@@ -25,6 +25,18 @@ def parse_source(text):
 
 
 class TestUnit(unittest.TestCase):
+    def test_submodule_headers_preserve_names_and_source(self):
+        text = (
+            'submodule (ancestor) Child\n'
+            'end submodule Child\n'
+            'submodule (ancestor:Child) Descendant\n'
+            'end submodule Descendant\n'
+        )
+        source = parse_source(text)
+        self.assertEqual(source.source_text(), text)
+        self.assertEqual([(unit.utype, unit.name) for unit in source.units],
+                         [('submodule', 'child'), ('submodule', 'descendant')])
+
     def test_labelled_end_closes_implicit_main_without_duplication(self):
         text = 'goto 10\nerror stop\n10 end\n'
         source = parse_source(text)

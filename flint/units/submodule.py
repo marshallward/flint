@@ -4,6 +4,7 @@
 :license: Apache License, Version 2.0, see LICENSE for details.
 """
 from flint.units.unit import Unit
+from flint.syntax import is_name
 
 
 class Submodule(Unit):
@@ -11,22 +12,23 @@ class Submodule(Unit):
     def __init__(self):
         super(Submodule, self).__init__()
 
+    def parse_header(self, stmt):
+        super().parse_header(stmt)
+        self.name = stmt[stmt.index(')') + 1]
+
 
 def is_submodule(line):
     """Return True if the line is a valid submodule statement."""
-    if len(line) < 2:
-        # XXX: This is just to prevent index error in the next test
-        #   Not entirely sure what this ought to be, come back to it...
+    if len(line) not in (5, 7):
         return False
 
     if (line[0], line[1]) != ('submodule', '('):
         return False
 
-    # Not a great test, but enough to get things going.
-    if len(line) == 5 and line[3] != ')':
+    if not is_name(line[2]) or line[-2] != ')' or not is_name(line[-1]):
         return False
 
-    if len(line) == 7 and (line[4], line[6]) != (':', ')'):
+    if len(line) == 7 and (line[3] != ':' or not is_name(line[4])):
         return False
 
     return True

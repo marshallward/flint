@@ -36,6 +36,23 @@ end subroutine external_routine
 
 
 class DocumentationModelTests(unittest.TestCase):
+    def test_sibling_and_nested_submodules_have_distinct_identities(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, parent in [('first', 'ancestor'), ('second', 'ancestor'),
+                                 ('nested', 'ancestor:first')]:
+                (root / (name + '.F90')).write_text(
+                    f'submodule ({parent}) {name}\n'
+                    'contains\n'
+                    'subroutine helper()\n'
+                    'end subroutine helper\n'
+                    f'end submodule {name}\n')
+            generate_docs([root], root / 'docs', link_format='html')
+            text = (root / 'docs' / 'External.rst').read_text()
+            for name in ('first', 'second', 'nested'):
+                self.assertIn(name, text)
+            self.assertNotIn('External::(', text)
+
     def test_definition_case_and_compact_signatures_keep_stable_links(self):
         text = '''module Ocean_API
 contains
