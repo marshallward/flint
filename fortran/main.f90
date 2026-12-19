@@ -28,6 +28,7 @@ program fast_flint_cli
     type(document), allocatable :: docs(:)
     logical :: checking=.false., arguments=.false., strict=.false., generating=.false., generated
     character(:), allocatable :: destination
+    character(:), allocatable :: markup
     integer :: omissions
     type(options) :: config
     type(policy) :: style
@@ -54,9 +55,14 @@ program fast_flint_cli
     call get_environment_variable('NO_COLOR',status=status)
     if (status == 0) color = .false.
     query = ''
+    markup = 'plain'
     allocate(config%dirs(n))
     do while (first <= n)
         arg = argument(first)
+        if (generating.and.index(arg,'--markup=')==1) then
+            markup=arg(10:)
+            arg='--markup='
+        end if
         if (checking.or.generating) then
             if (index(arg,'-')/=1) then
                 call collect(arg,failed)
@@ -93,6 +99,19 @@ program fast_flint_cli
             first=first+1
             destination=argument(first)
             if (len(destination)==0) call usage()
+        case ('--markup','--markup=')
+            if (.not.generating) call usage()
+            if (arg=='--markup') then
+                if (first==n) call usage()
+                first=first+1
+                markup=argument(first)
+            end if
+            select case(markup)
+            case ('plain','rst','doxygen')
+            case default
+                write(error_unit,'(a)') 'Unknown documentation markup: '//markup
+                stop 2,quiet=.true.
+            end select
         case ('index','outline','lexemes','report','format','tag','--outline','--lexemes')
             if (modern .or. len(query) > 0 .or. show_units .or. show_lexemes) exit
             modern = arg(1:1) /= '-'
@@ -197,7 +216,7 @@ program fast_flint_cli
     !$omp end parallel do
     if (failed .or. any(results%failed)) stop 2, quiet=.true.
     if (generating) then
-        call generate(docs,destination,generated)
+        call generate(docs,destination,markup,generated)
         if (.not.generated) stop 2,quiet=.true.
         stop
     end if
@@ -323,7 +342,7 @@ contains
             '  outline    List program unit headers', &
             '  tag        Classify statements and parse declarations', &
             '  check-docs [--strict] [--arguments]   Report missing documentation', &
-            '  gendoc -o DIR   Generate plain reStructuredText module references', &
+            '  gendoc -o DIR [--markup plain|rst|doxygen]   Generate reStructuredText module references', &
             '  report     Check whitespace, indentation and line lengths', &
             '  format     Check spacing (requires a path); --diff previews, --write applies', &
             '  index      Summarize tokens, statements and units', &

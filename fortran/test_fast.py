@@ -60,6 +60,56 @@ end module
                 self.assertEqual(pages(expected), pages(actual))
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_native_markup(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'demo.F90'
+            source.write_text(r'''!> Example.
+module demo
+contains
+!> See [method](@ref method) and \cite Paper2001.
+!!
+!! \f{eqnarray*}{
+!! x & = & y \\
+!! z & = & t
+!! \f}
+!!
+!! \verbatim
+!!   |-- root
+!!   \unknown
+!! \endverbatim
+!!
+!! \param[in] x Sample.
+subroutine advance(x)
+real, intent(in) :: x !< Value \f$ |x| \f$.
+                      !!
+                      !! .. math::
+                      !!
+                      !!    x^2
+end subroutine
+!> \namespace method
+!! \section method Details
+!!
+!! | Symbol | Parameter |
+!! | --- | --- |
+!! | \f$ |x| \f$ | <code>X_SCALE</code> |
+end module
+''')
+            for mode in ('rst', 'doxygen'):
+                expected, actual = root / mode, root / ('native-' + mode)
+                subprocess.run([sys.executable, '-m', 'flint', 'gendoc', source, '--markup', mode,
+                                '-o', expected], cwd=HERE.parent, check=True)
+                subprocess.run([cli, 'gendoc', source, '--markup=' + mode, '-o', actual], check=True)
+                self.assertEqual((expected / 'demo.rst').read_bytes(), (actual / 'demo.rst').read_bytes())
+            for comment in (r'\unknown arg', r'\f$ x', r'\verbatim unclosed'):
+                source.write_text(f'!> {comment}\nmodule demo\nend module\n')
+                result = subprocess.run([cli, 'gendoc', source, '--markup', 'doxygen', '-o', actual],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('Unsupported Doxygen command', result.stderr)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_native_check_docs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

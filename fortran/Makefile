@@ -40,7 +40,7 @@ $(OUT)/version.inc: FORCE
 	@cmp -s $@.tmp $@ || cp $@.tmp $@
 	@rm -f $@.tmp
 
-$(CLI): $(SOURCES) states.inc intrinsics.inc $(OBJECTS) $(OUT)/version.inc Makefile
+$(CLI): $(SOURCES) states.inc intrinsics.inc markup.inc $(OBJECTS) $(OUT)/version.inc Makefile
 	$(FC) -O3 -fopenmp $(FFLAGS) -J$(OUT) $(SOURCES) $(OBJECTS) -o $@
 
 $(OUT)/test_liminals: bulk.f90 states.inc tests/liminals.f90 Makefile

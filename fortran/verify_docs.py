@@ -13,21 +13,26 @@ def verify(cli, root):
     args = [source, '-I', root / 'config_src/memory/dynamic_symmetric']
     python = [sys.executable, '-m', 'flint']
     exclude = ['--exclude', source / 'parameterizations/CVmix']
-    with TemporaryDirectory() as tmp:
-        expected = Path(tmp, 'python')
-        actual = Path(tmp, 'native')
-        subprocess.run([*python, 'gendoc', *args, *exclude, '-j', '6', '-o', expected],
+    def compare_pages(tmp, markup):
+        expected = Path(tmp, 'python-' + markup)
+        actual = Path(tmp, 'native-' + markup)
+        command = ['gendoc', *args, '--markup', markup]
+        subprocess.run([*python, *command, *exclude, '-j', '6', '-o', expected],
                        cwd=checkout, check=True)
         start = perf_counter()
-        subprocess.run([cli, 'gendoc', *args, '-o', actual], check=True)
+        subprocess.run([cli, *command, '-o', actual], check=True)
         elapsed = perf_counter() - start
         pages = {p.name for p in expected.glob('*.rst')}
         if not pages or pages != {p.name for p in actual.glob('*.rst')}:
             raise AssertionError('Different or empty module page sets')
         for name in sorted(pages):
             if (expected / name).read_bytes() != (actual / name).read_bytes():
-                raise AssertionError(f'Different documentation for {name}')
-        print(f'{len(pages)} byte-identical pages; native generation {elapsed * 1000:.1f} ms')
+                raise AssertionError(f'Different {markup} documentation for {name}')
+        print(f'{markup}: {len(pages)} byte-identical pages; native generation {elapsed * 1000:.1f} ms')
+
+    with TemporaryDirectory() as tmp:
+        for markup in ('plain', 'rst', 'doxygen'):
+            compare_pages(tmp, markup)
 
     for options in ([], ['--strict', '--arguments']):
         command = ['check-docs', *args, *options]

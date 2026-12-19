@@ -1,4 +1,4 @@
-! Plain reStructuredText backend. The model is immutable after extraction;
+! reStructuredText backend. The model is immutable after extraction;
 ! page identities and cross-references belong to this project-wide pass.
 module rst
     use iso_c_binding, only: c_int,c_char,c_null_char
@@ -113,9 +113,11 @@ contains
         end do
     end function
 
-    subroutine generate(docs,dir,ok)
+    include 'markup.inc'
+
+    subroutine generate(docs,dir,markup,ok)
         type(document), target, intent(in) :: docs(:)
-        character(*), intent(in) :: dir
+        character(*), intent(in) :: dir,markup
         logical, intent(out) :: ok
         type(entry), allocatable :: entries(:)
         type(unit_doc), target :: external
@@ -219,7 +221,7 @@ contains
             end if
             associate(d=>entries(page)%unit)
                 title=d%name//' module reference'
-                call emit(repeat('=',len(title))//lf//title//lf//repeat('=',len(title))//lf//plain(d%summary,'')//lf)
+                call emit(repeat('=',len(title))//lf//title//lf//repeat('=',len(title))//lf//prose(d%summary,'')//lf)
                 do section=1,4
                     found=.false.
                     do k=2,n
@@ -230,10 +232,10 @@ contains
                             found=.true.
                         end if
                         call emit('   * - '//link(page,k,entries(k)%unit%name)//lf//'     - '// &
-                            plain(entries(k)%unit%summary,'       ',.true.)//lf//lf)
+                            prose(entries(k)%unit%summary,'       ',overview=.true.)//lf//lf)
                     end do
                 end do
-                if (len(d%footer)>0) call emit('Detailed Description'//lf//repeat('=',20)//lf//plain(d%footer,'')//lf)
+                if (len(d%footer)>0) call emit('Detailed Description'//lf//repeat('=',20)//lf//prose(d%footer,'')//lf)
                 do section=1,4
                     found=.false.
                     do k=2,n
@@ -253,6 +255,31 @@ contains
         end do
         ok=.true.
     contains
+        function prose(text,pad,overview) result(value)
+            character(*), intent(in) :: text,pad
+            logical, optional, intent(in) :: overview
+            character(:), allocatable :: value
+            integer :: split
+            if (markup=='plain') then
+                value=plain(text,pad,present(overview))
+                if (.not.present(overview).and.len(value)>0) value=pad//value
+                return
+            end if
+            if (markup=='rst') then
+                value=dedent(text)
+            else
+                value=doxygen(text,file)
+            end if
+            if (present(overview)) then
+                split=index(value,lf//lf)
+                if (split>0) value=value(:split-1)
+                if (index(adjustl(value),'.. ')==1) value=''
+                value=replace_all(value,lf,lf//pad)
+            else
+                value=indented(value,pad)
+            end if
+        end function
+
         subroutine emit(line)
             character(*), intent(in) :: line
             write(out,'(a)',iostat=status) line
@@ -384,8 +411,8 @@ contains
                     pad=pad//'   '
                 end if
                 body=pad//'.. _'//e%id//':'//lf//lf//pad//d%signature//lf
-                line=plain(d%summary,pad//'  ')
-                if (len(line)>0) body=body//pad//'  '//line
+                line=prose(d%summary,pad//'  ')
+                body=body//line
                 body=body//lf//lf
                 params=.false.
                 do h=1,d%count
@@ -393,9 +420,15 @@ contains
                         if (len(v%description)==0) cycle
                         if (.not.params) body=body//pad//'  Parameters'//lf
                         params=.true.
-                        line=pad//'    - **'//v%name//'** :: '
-                        if (len(v%intent)>0) line=line//'['//v%intent//'] '
-                        body=body//line//plain(v%description,pad//'      ',.true.)//lf//lf
+                        line=pad//'    - **'//v%name//'**'
+                        if (markup=='plain') then
+                            line=line//' :: '
+                            if (len(v%intent)>0) line=line//'['//v%intent//'] '
+                            body=body//line//plain(v%description,pad//'      ',.true.)//lf//lf
+                        else
+                            if (len(v%intent)>0) line=line//' ['//v%intent//']'
+                            body=body//line//lf//lf//prose(v%description,pad//'      ')//lf//lf
+                        end if
                     end associate
                 end do
                 heading='Implementations'

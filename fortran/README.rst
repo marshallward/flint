@@ -144,15 +144,23 @@ abstract types, private parameters and procedure bindings. ``--arguments``
 checks dummy arguments independently. Exit statuses are 0 for no omissions,
 1 for missing documentation and 2 for input or processing errors.
 
-``gendoc`` writes plain reStructuredText pages named after lowercase module
+``gendoc`` writes reStructuredText pages named after lowercase module
 names, with a separate ``External.rst`` for standalone program units.
 It creates the output directory, replacing the pages it generates. Reference
 resolution uses lexical scope, visibility, imports, renames and re-exports.
 This is structural analysis: it does not perform generic overload selection,
 full macro expansion or compiler validation. Header declarations are
 examined separately without adding their tokens to the searchable source.
-For Doxygen markup, graph images or HTML link destinations, use
-``flint-py gendoc``.
+``--markup`` selects how to read documentation comments:
+
+* ``plain`` (default) escapes prose and preserves paragraphs.
+* ``rst`` preserves reStructuredText blocks and relative indentation.
+* ``doxygen`` translates a subset of Doxygen, including equations, sections,
+  references, citations, parameter descriptions, literal blocks and tables.
+  Unsupported commands produce an error. The document renderer resolves
+  reference and citation roles.
+
+For graph images or HTML link destinations, use ``flint-py gendoc``.
 
 With the Python package and the MOM6 sample installed, run
 ``make -C fortran mom6-docs`` to compare every page byte for byte and

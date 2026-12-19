@@ -389,8 +389,10 @@ contains
                     if (len(raw)<2) cycle
                     if (index('!<>',raw(2:2))==0) cycle
                     if (prev>0) then
+                        if (notes(h)%line>prev+1.and.len(value)>0) then
+                            if (value(len(value):)/=lf) value=value//lf
+                        end if
                         value=value//lf
-                        if (notes(h)%line>prev+1) value=value//lf
                     end if
                     prev=notes(h)%line
                     m=3
@@ -409,7 +411,8 @@ contains
                     if (index(notes(h)%raw,'!>@}')==1) group=''
                     if (index(notes(h)%raw,'!>@{')==1) then
                         call strip(h,r,group)
-                        group=adjustl(group(3:))
+                        group=group(3:)
+                        if (index(group,' ')==1) group=group(2:)
                     end if
                 end do
                 shared=leading(l,r,.false.).or.len_trim(group)>0
