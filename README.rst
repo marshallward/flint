@@ -25,11 +25,15 @@ installation is required::
    make install
    flint outline fortran/
    flint find scan_file fortran/
+   flint format --diff fortran/
 
 The default destination is ``~/.local/bin``; add it to ``PATH`` if needed.
 See `installation and CLI options <fortran/README.rst>`_ for details.
 The CLI indexes all branches by default. Use ``--cpp``, ``-D``, ``-U`` or
 ``-I`` to select active source for a build configuration.
+Native ``flint format`` checks assignment, operator and callable comma
+spacing. Use ``--write`` to apply fixes. For ``flint.toml`` settings and
+additional diagnostics, use ``flint-py format`` below.
 The optional Python interface adds scoped reference searches and rename
 previews. See the
 `MOM6 benchmarks <fortran/performance.rst>`_ for indexing and parsing times.

@@ -5,6 +5,8 @@ program fast_flint_cli
     use preprocessing, only: options, preprocess, read_source, string
     use conditions, only: identifier
     use paths
+    use reporting, only: report_source
+    use formatting, only: policy, rules, select_rules, format_source
     use iso_c_binding, only: c_int
     implicit none
     interface
@@ -16,14 +18,15 @@ program fast_flint_cli
     type result
         character(:), allocatable :: path
         integer(int64) :: tokens = 0, statements = 0, units = 0, matches = 0
-        logical :: failed = .false.
+        logical :: failed = .false., changed = .false.
     end type
     type(result), allocatable :: results(:)
     type(options) :: config
+    type(policy) :: style
     type(string), allocatable :: components(:)
     character(:), allocatable :: query, arg, value, label
     integer :: first, n, i, k
-    logical :: show_units, show_lexemes, modern, failed, color, json
+    logical :: show_units, show_lexemes, show_report, modern, failed, color, json, formatting_mode, paths_given
     integer :: context, status
     include 'version.inc'
 
@@ -31,6 +34,9 @@ program fast_flint_cli
     first = 1
     show_units = .false.
     show_lexemes = .false.
+    show_report = .false.
+    formatting_mode = .false.
+    paths_given = .false.
     modern = .false.
     failed = .false.
     json = .false.
@@ -42,12 +48,26 @@ program fast_flint_cli
     allocate(config%dirs(n))
     do while (first <= n)
         arg = argument(first)
+        if (formatting_mode) then
+            if (index(arg,'-') /= 1) then
+                call collect(arg,failed)
+                paths_given = .true.
+                first = first+1
+                cycle
+            end if
+            if (format_option(arg)) then
+                first = first+1
+                cycle
+            end if
+        end if
         select case (arg)
-        case ('index','outline','lexemes','--outline','--lexemes')
+        case ('index','outline','lexemes','report','format','--outline','--lexemes')
             if (modern .or. len(query) > 0 .or. show_units .or. show_lexemes) exit
             modern = arg(1:1) /= '-'
             show_units = arg == 'outline' .or. arg == '--outline'
             show_lexemes = arg == 'lexemes' .or. arg == '--lexemes'
+            show_report = arg == 'report'
+            formatting_mode = arg == 'format'
         case ('find','--find')
             if (modern .or. show_units .or. show_lexemes .or. len(query) > 0) exit
             if (first == n) call usage()
@@ -110,26 +130,36 @@ program fast_flint_cli
         first = first+1
     end do
     if (json .and. context > 0) call usage()
-    if (first > n) then
+    if (first > n .and. .not. paths_given) then
+        if (formatting_mode) then
+            write(error_unit,'(a)') 'flint format: provide a file or directory, or use --list-rules'
+            stop 2, quiet=.true.
+        end if
         if (.not. modern) call usage()
         call collect('.',failed)
     end if
     do i = first, n
         call collect(argument(i),failed)
     end do
+    if (failed .and. formatting_mode) stop 2, quiet=.true.
     allocate(results(nfiles))
     do i = 1, nfiles
         call move_alloc(files(i)%value,results(i)%path)
     end do
     ! Keep printed locations in input order; summary mode parallelizes files.
-    !$omp parallel do schedule(dynamic) if(.not. show_units .and. .not. show_lexemes .and. len(query) == 0)
+    !$omp parallel do schedule(dynamic) if(.not. (show_units .or. show_lexemes .or. show_report &
+    !$omp     .or. formatting_mode .or. len(query) > 0))
     do i = 1, nfiles
         call inspect(results(i))
     end do
     !$omp end parallel do
     if (failed .or. any(results%failed)) stop 2, quiet=.true.
+    if (formatting_mode) then
+        if (any(results%changed) .and. .not. style%write_file) stop 1, quiet=.true.
+        stop
+    end if
     if (modern .and. len(query) > 0 .and. sum(results%matches) == 0) stop 1, quiet=.true.
-    if (modern .and. (len(query) > 0 .or. show_units .or. show_lexemes)) stop
+    if (modern .and. (len(query) > 0 .or. show_units .or. show_lexemes .or. show_report)) stop
     label = 'Raw source: '
     if (config%enabled) label = 'Active source: '
     print '(4(a,i0),a)', label, size(results), ' files, ', &
@@ -137,6 +167,54 @@ program fast_flint_cli
         ' statements, ', sum(results%units), ' unit headers'
     if (len(query) > 0) print '(i0,a)', sum(results%matches), ' matches'
 contains
+    logical function format_option(option) result(handled)
+        character(*), intent(in) :: option
+        character(:), allocatable :: key,item
+        integer :: pos
+        handled = .true.
+        pos = index(option,'=')
+        key = option
+        if (pos > 0) key = option(:pos-1)
+        select case (key)
+        case ('--only','--skip','--exclude-function')
+            if (pos > 0) then
+                item = option(pos+1:)
+            else
+                first = first+1
+                if (first > n) call usage()
+                item = argument(first)
+            end if
+            select case (key)
+            case ('--only')
+                call select_rules(item,style%only)
+            case ('--skip')
+                call select_rules(item,style%skip)
+            case ('--exclude-function')
+                if (len(item) == 0 .or. identifier(item) /= len(item)) call usage()
+                if (.not. allocated(style%excluded)) style%excluded = ','
+                style%excluded = style%excluded//lower(item)//','
+            end select
+            return
+        end select
+        select case (option)
+        case ('--list-rules')
+            do pos = 1,size(rules)
+                print '(a)',trim(rules(pos))
+            end do
+            stop
+        case ('--diff')
+            style%diff = .true.
+        case ('--write')
+            style%write_file = .true.
+        case ('--strict','--no-strict')
+            style%strict = option == '--strict'
+        case ('--do-controls','--no-do-controls')
+            style%controls = option == '--do-controls'
+        case default
+            handled = .false.
+        end select
+    end function
+
     subroutine parse_query()
         integer :: j, p, last, parts
         parts = 1
@@ -166,6 +244,8 @@ contains
         write(out,'(a)') 'Usage: flint COMMAND [OPTIONS] [PATH...]', '', &
             '  find NAME  Find identifiers or component chains (GV%ke), ignoring case, strings and comments', &
             '  outline    List program unit headers', &
+            '  report     Check whitespace, indentation and line lengths', &
+            '  format     Check spacing (requires a path); --diff previews, --write applies', &
             '  index      Summarize tokens, statements and units', &
             '  lexemes    List zero-based half-open byte ranges and kinds', '', &
             'Paths default to ".". Directories are searched recursively for free-form Fortran.', &
@@ -174,6 +254,10 @@ contains
             '  -I DIR                 Search for headers; enables --cpp', &
             '  -C N, --context N      Show N lines around each find match', &
             '  --json                 Emit one JSON object per find match', &
+            '  --list-rules           List native format rules', &
+            '  --only LIST --skip LIST  Select comma-separated format rules', &
+            '  --strict --do-controls   Require exact spacing or compact DO controls', &
+            '  --exclude-function NAME  Skip comma spacing for this callable', &
             '  -h, --help  --version  Show help or version', '', &
             'Example: flint find temperature -DDEBUG src/'
         if (present(unit)) stop
@@ -297,7 +381,13 @@ contains
         cursor = 1
         line = 1
         start = 1
-        if (show_lexemes) then
+        if (formatting_mode) then
+            call format_source(style,info%path,text,lo,hi,hash,stmt(:counts(2)+1),candidate, &
+                               event(:counts(3)),info%changed,ok)
+            info%failed = .not. ok
+        else if (show_report) then
+            call report_source(info%path,text,ends(:counts(4)),kinds(:counts(4)),color)
+        else if (show_lexemes) then
             start = 0
             do j = 1, counts(4)
                 k = kinds(j)

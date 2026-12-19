@@ -26,11 +26,12 @@ $(LIB): bulk.f90 states.inc Makefile
 	mkdir -p $(OUT)/shared
 	$(FC) -O3 -frecursive -fPIC -shared -J$(OUT)/shared bulk.f90 -o $@
 
-SOURCES = bulk.f90 conditions.f90 preprocess.f90 paths.f90 main.f90
+SOURCES = bulk.f90 conditions.f90 preprocess.f90 paths.f90 report.f90 edits.f90 format.f90 main.f90
+OBJECTS = $(OUT)/paths.o $(OUT)/replace.o
 
-$(OUT)/paths.o: paths.c Makefile
+$(OUT)/%.o: %.c Makefile
 	mkdir -p $(OUT)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c paths.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 $(OUT)/version.inc: FORCE
 	mkdir -p $(OUT)
@@ -38,8 +39,8 @@ $(OUT)/version.inc: FORCE
 	@cmp -s $@.tmp $@ || cp $@.tmp $@
 	@rm -f $@.tmp
 
-$(CLI): $(SOURCES) states.inc $(OUT)/paths.o $(OUT)/version.inc Makefile
-	$(FC) -O3 -fopenmp $(FFLAGS) -J$(OUT) $(SOURCES) $(OUT)/paths.o -o $@
+$(CLI): $(SOURCES) states.inc intrinsics.inc $(OBJECTS) $(OUT)/version.inc Makefile
+	$(FC) -O3 -fopenmp $(FFLAGS) -J$(OUT) $(SOURCES) $(OBJECTS) -o $@
 
 $(OUT)/test_liminals: bulk.f90 states.inc tests/liminals.f90 Makefile
 	mkdir -p $(OUT)/tests

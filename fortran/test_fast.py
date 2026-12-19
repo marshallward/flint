@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 import unittest
@@ -11,6 +12,67 @@ from flint.tools.gendoc import generate_docs
 
 
 class SourceIndexTests(unittest.TestCase):
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_format_spacing(self):
+        source = (b'\xef\xbb\xbfsubroutine demo(a, b)\r\n#if 0\r\n  hidden=a+b\r\n#endif\r\n'
+                  b'  x=a+b; y=- a**2 ! keep\r\n  call f(a,b,& ! note\r\n'
+                  b'    & key = max(a,b))\r\n  print *, "x=a+b"\r\nend')
+        formatted = source.replace(b'x=a+b; y=- a', b'x = a + b; y = -a').replace(
+            b'f(a,b,', b'f(a, b,').replace(b'key = max(a,b)', b'key=max(a, b)')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'a file.F90')
+            path.write_bytes(source)
+            path.chmod(0o640)
+
+            def run(*args, status=0):
+                p = subprocess.run([os.environ['FLINT_NATIVE'], 'format', path, '--cpp', *args],
+                                   capture_output=True)
+                self.assertEqual(p.returncode, status, p.stderr)
+                return p.stdout
+
+            report = run(status=1)
+            for rule in (b'assignment-spacing', b'operator-spacing', b'callable-comma-spacing'):
+                self.assertIn(rule, report)
+            preview = run('--diff', status=1)
+            self.assertIn(b'+  x = a + b; y = -a**2 ! keep\r\n', preview)
+            self.assertEqual(path.read_bytes(), source)
+            self.assertEqual(run('--diff', '--write'), preview)
+            self.assertEqual(path.read_bytes(), formatted)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(run('--write'), b'')
+            self.assertEqual(run(), b'')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_format_selectors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'example.F90')
+            source = 'real :: h(n,n)\ndo i = 1, n\n  x  =  h(i+1,j)+max(a,b)\n  call f(a,b)\nenddo\n'
+            path.write_text(source)
+            cmd = [os.environ['FLINT_NATIVE'], 'format', '--write', path]
+            self.assertEqual(subprocess.run([*cmd, '--only', 'typo'], capture_output=True).returncode, 2)
+            self.assertEqual(path.read_text(), source)
+            subprocess.check_output([*cmd, '--only', 'assignment-spacing,operator-spacing',
+                                     '--only', 'callable-comma-spacing', '--skip', 'operator-spacing',
+                                     '--strict', '--do-controls', '--exclude-function=F'])
+            self.assertEqual(path.read_text(), 'real :: h(n,n)\ndo i=1,n\n  x = h(i+1,j)+max(a, b)\n  call f(a,b)\nenddo\n')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_native_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'sample.F90')
+            data = ('program p\r\n \tinteger :: x   \r\nx\t= 1\n'
+                    'print *, "!\t" ! \tcomment\n'
+                    'print *, "' + 'é'*121 + '"\n'
+                    'print *, "' + 'é'*122 + '"\n'
+                    '!' + 'a'*511 + '\n!' + 'a'*512 + '\nend program p  ').encode()
+            path.write_bytes(data)
+            expected = subprocess.check_output(
+                [sys.executable, '-m', 'flint', 'report', path], cwd=HERE.parent)
+            actual = subprocess.check_output([os.environ['FLINT_NATIVE'], 'report', tmp])
+            self.assertEqual(actual, expected)
+            self.assertEqual(actual.count(b'sample.F90('), 6)
+            self.assertEqual(path.read_bytes(), data)
+
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_component_search(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -26,6 +26,8 @@ From the repository root, build and install without Python::
     flint --help
     flint index samples/mom6/src/
     flint outline fortran/
+    flint report fortran/
+    flint format --diff fortran/
     flint find MOM_debugging_init -C 2 samples/mom6/src/
     flint find 'GV%ke' samples/mom6/src/
     flint find area --json fortran/fixtures/
@@ -53,6 +55,44 @@ Matches are highlighted on terminals
 unless ``NO_COLOR`` is set. Use ``-C N`` for context or ``--json`` for
 one JSON object per occurrence (path, line, column and original name).
 The exit status is 0 for matches, 1 for no matches and 2 for errors.
+
+``report`` checks physical lines, including inactive branches, for trailing
+whitespace, mixed tabs and spaces in indentation, tabs between tokens,
+code over 132 characters (excluding trailing comments and whitespace),
+and lines over 512 characters including comments. Like ``flint-py report``,
+it prints findings without editing files or setting a failure status for
+findings.
+
+Native spacing formatter
+------------------------
+
+``flint format`` requires an explicit file or directory. It reports violations
+without writing by default. Preview the combined edits before applying them::
+
+    flint format --list-rules
+    flint format src/
+    flint format --only assignment-spacing,operator-spacing --diff src/
+    flint format --diff --write src/
+
+The native rules are ``assignment-spacing``, ``operator-spacing`` and
+``callable-comma-spacing``. Repeat ``--only`` and ``--skip`` or pass
+comma-separated names. Existing alignment spaces are normally preserved.
+``--strict`` requests exact spacing, ``--do-controls`` compacts loop
+controls, and ``--exclude-function NAME`` skips comma spacing for a
+callable. The latter can be repeated. Call recognition uses local and
+host declarations; imported arrays can be mistaken for functions.
+
+By default all branches are checked. Use ``--cpp`` or ``-D``, ``-U``,
+``-I`` to restrict edits to active code. Formatting operates on physical
+tokens, without expanding macros. The formatter preserves comments, line
+endings and unrelated bytes. ``--write`` replaces changed files individually
+and requires owned, writable regular files without symbolic or hard links.
+Exit status is 1 for proposed changes without ``--write``, 0 for success,
+or 2 for errors.
+
+Use ``flint-py format`` for ``flint.toml`` configuration, indentation
+diagnostics and real-addition parentheses checks. The native command
+does not read ``flint.toml`` or apply its exclusions.
 
 By default searches cover all conditional branches. To select a build
 configuration, use ``--cpp`` or supply ``-D``, ``-U`` or ``-I`` before
