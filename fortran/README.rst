@@ -17,20 +17,50 @@ as shown below, without the fixed counts or timing budget.
 Standalone Fortran CLI
 ----------------------
 
-From the repository root, build and run without Python::
+On Linux, install Make, GNU Fortran with OpenMP and a C compiler.
+From the repository root, build and install without Python::
 
-    make -C fortran
-    build/fortran/flint --outline fortran/*.f90
-    build/fortran/flint --find MOM_debugging_init samples/mom6/src/core/MOM.F90
-    find samples/mom6/src -iname '*.f90' -print0 | xargs -0 build/fortran/flint
+    make
+    make install
+    export PATH="$HOME/.local/bin:$PATH"
+    flint --help
+    flint index samples/mom6/src/
+    flint outline fortran/
+    flint find MOM_debugging_init -C 2 samples/mom6/src/
+    flint find 'GV%ke' samples/mom6/src/
+    flint find area --json fortran/fixtures/
+    flint lexemes fortran/fixtures/demo.f90
+
+``make install`` installs ``~/.local/bin/flint``.
+Use ``make uninstall`` to remove it. Override ``PREFIX`` for both
+commands to choose another installation prefix, or use ``DESTDIR`` for
+package staging. To run directly from the checkout, substitute
+``build/fortran/flint`` for ``flint``. The original ``--find``,
+``--outline`` and ``--lexemes`` forms retain their summary output.
+
+Paths default to the current directory. Directory searches visit files
+in name order, skipping hidden entries and symlinks. They select free-form
+``.f90``, ``.f95``, ``.f03``, ``.f08``, ``.f18`` and ``.f23`` files
+case-insensitively. Explicit file arguments bypass extension filtering.
+Use ``--`` before paths beginning with a dash.
+
+``find`` matches identifiers and ``%``-separated component chains
+case-insensitively. For example, ``GV%ke`` matches ``gv % KE`` and
+``state%GV%ke`` but not ``GV%keep``. Spaces and Fortran line continuations
+between tokens are ignored. The location points to the first matched
+identifier; JSON names preserve case and omit intervening whitespace.
+Matches are highlighted on terminals
+unless ``NO_COLOR`` is set. Use ``-C N`` for context or ``--json`` for
+one JSON object per occurrence (path, line, column and original name).
+The exit status is 0 for matches, 1 for no matches and 2 for errors.
 
 By default searches cover all conditional branches. To select a build
 configuration, use ``--cpp`` or supply ``-D``, ``-U`` or ``-I`` before
 the file names::
 
-    build/fortran/flint --find print -DDEBUG fortran/fixtures/geometry.F90
-    find samples/mom6/src -iname '*.f90' -print0 | xargs -0 build/fortran/flint \
-        -I samples/mom6/src/framework -I samples/mom6/config_src/memory/dynamic_symmetric
+    flint find print -DDEBUG fortran/fixtures/geometry.F90
+    flint index -I samples/mom6/src/framework \
+        -I samples/mom6/config_src/memory/dynamic_symmetric samples/mom6/src/
 
 The standalone Fortran preprocessor marks inactive source and preserves
 original line and byte positions. It handles nested conditional groups,

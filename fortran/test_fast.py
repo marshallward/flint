@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import tempfile
@@ -10,6 +11,67 @@ from flint.tools.gendoc import generate_docs
 
 
 class SourceIndexTests(unittest.TestCase):
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_component_search(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'components.F90')
+            path.write_text("""n = GV%ke + gv % KE
+n = state%Gv% & ! continuation
+    & ke
+n = GV%keep + otherGV%ke + GV + ke
+print *, 'GV%ke' ! GV%ke
+#if 0
+n = GV%ke
+#endif
+""")
+            def find(query):
+                output = subprocess.check_output(
+                    [os.environ['FLINT_NATIVE'], 'find', query, '--cpp', '--json', path],
+                    text=True)
+                return [(h['line'], h['column'], h['name'])
+                        for h in map(json.loads, output.splitlines())]
+
+            self.assertEqual(find('GV%ke'), [(1, 5, 'GV%ke'), (1, 13, 'gv%KE'), (2, 11, 'Gv%ke')])
+            self.assertEqual(find('state % gv % ke'), [(2, 5, 'state%Gv%ke')])
+            bad = subprocess.run([os.environ['FLINT_NATIVE'], 'find', 'GV%%ke', path],
+                                 capture_output=True, text=True)
+            self.assertEqual(bad.returncode, 2)
+            self.assertIn('component chain', bad.stderr)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_recursive_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / 'a directory'
+            folder.mkdir()
+            path = folder / 'file "one".F90'
+            path.write_bytes(b'! item\r\ninteger :: Item\r\n! between\r\nitem = 1\r\n')
+            (root / 'cycle').symlink_to(root)
+            (root / 'ignore.txt').write_text('item = 3')
+            (root / '.hidden.f90').write_text('item = 4')
+            (root / 'z.f08').write_text('module sample\nend module\n')
+
+            def run(*args, code=0):
+                proc = subprocess.run([os.environ['FLINT_NATIVE'], *args], cwd=root,
+                                      capture_output=True, text=True)
+                self.assertEqual(proc.returncode, code, proc.stderr)
+                return proc.stdout
+
+            self.assertIn('2 files', run('index'))
+            self.assertIn('module sample', run('outline', '.'))
+            self.assertIn('comment', run('lexemes', path))
+            self.assertEqual(run('find', 'item', '-C', '1', folder).splitlines(), [
+                f'{path}-1- ! item', f'{path}:2:12: integer :: Item',
+                f'{path}-3- ! between', f'{path}:4:1: item = 1'])
+            hits = list(map(json.loads, run('find', 'ITEM', '--json', root).splitlines()))
+            self.assertEqual(hits, [
+                dict(path=str(path), line=2, column=12, name='Item'),
+                dict(path=str(path), line=4, column=1, name='item')])
+            self.assertEqual(run('find', 'item', 'ignore.txt'), 'ignore.txt:1:1: item = 3\n')
+            self.assertEqual(run('find', 'absent', code=1), '')
+            self.assertEqual(run('find', 'item', 'missing', code=2), '')
+            self.assertEqual(run('find', code=2), '')
+
     def test_lossless_liminals(self):
         data = (b'\xef\xbb\xbf! caf\xc3\xa9\r\n#if 0\r\ninteger :: hidden ! disabled\r\n'
                 b'#endif\r  real :: x; x = & ! continue\n  & 2  ! tail')

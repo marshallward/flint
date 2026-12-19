@@ -44,8 +44,8 @@ literals, such as ``1.23q-01`` and ``1.5Q2``, with an explicit error.
 Use ``flint.parse(path, standard=False)`` or the ``--no-standard`` option on a
 CLI subcommand to accept this extension, preserving the original spelling::
 
-   flint format --standard source.f90
-   flint format --no-standard source.f90
+   flint-py format --standard source.f90
+   flint-py format --no-standard source.f90
 
 The default is ``standard=True``. The setting also applies to preprocessor
 includes and macro definitions. ``Scanner``, ``Lexer``, ``Source``, and
@@ -58,9 +58,10 @@ Fortran standards validator or a language-version selector.
 Commands
 --------
 
-Use ``flint`` or ``python -m flint`` to invoke the CLI.
+Use ``flint-py`` or ``python -m flint`` to invoke the Python CLI.
+The separate `native CLI <../fortran/README.rst>`_ is installed as ``flint``.
 
-``flint report``
+``flint-py report``
    Apply a generic linter and static analysis to a Fortran project.
 
    The following tests are included:
@@ -70,14 +71,14 @@ Use ``flint`` or ``python -m flint`` to invoke the CLI.
    * Tabs within statements
    * Excessive line length (both with and without comments)
 
-``flint gendoc``
+``flint-py gendoc``
    Generate reST reference pages from source documentation, with plain, reST,
    or supported Doxygen markup.
 
-``flint check-docs``
+``flint-py check-docs``
    Check for missing source documentation without generating reference pages.
 
-``flint format``
+``flint-py format``
     Report spacing and indentation issues with file, line, and rule name.
     Use ``--diff`` to preview spacing fixes or ``--write`` to apply them.
 
@@ -85,7 +86,7 @@ Use ``flint`` or ``python -m flint`` to invoke the CLI.
     more terms added without grouping when the operands resolve to a real
     expression. Run it alone with::
 
-       flint format src --only real-addition-parentheses
+       flint-py format src --only real-addition-parentheses
 
     ``a + b + c`` and ``(a + b + c)`` are reported for reals;
     ``(a + b) + c``, ``a + (b + c)``, and integer-only sums are accepted.
@@ -97,7 +98,7 @@ Use ``flint`` or ``python -m flint`` to invoke the CLI.
     names, imported declarations and external function results are skipped;
     the assignment target does not determine an expression's type.
 
-``flint tag``
+``flint-py tag``
    Return the input files, with statements tagged based on type.  For example,
    a ``module`` statement is tagged with the letter ``M``.
 
@@ -126,7 +127,7 @@ Documentation generation
 Documentation presence checks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``flint check-docs src -I include`` checks documentation without rendering a
+``flint-py check-docs src -I include`` checks documentation without rendering a
 site. It reports ``path:line: missing-documentation: kind qualified_name`` and
 returns a nonzero exit status when required documentation is absent. Explicit
 ``!>``, ``!<``, and ``!!`` descriptions and declaration-group descriptions count;
@@ -174,7 +175,7 @@ Generating the reference
 
 To generate linked reST, SVG call graphs, and diagnostic reports::
 
-   flint gendoc src -o reference --markup doxygen --link-format html \
+   flint-py gendoc src -o reference --markup doxygen --link-format html \
        --call-graphs svg --include-private --reports reports --index api-index.rst
 
 Source selection follows resolved symlink targets when applying ``--exclude``.
@@ -203,7 +204,7 @@ accepts a mapping from diagnostic labels to paths. Optional ``reports`` output
 contains ``parse.log``, ``excluded-dependencies.txt``, ``external.txt``, and
 ``unresolved.txt``. HTML rendering and site navigation belong to the caller.
 
-``flint gendoc`` separates source extraction from reStructuredText rendering:
+``flint-py gendoc`` separates source extraction from reStructuredText rendering:
 
 * ``flint.docgen.model.iter_module_documentation(project)`` yields immutable
   module snapshots, one at a time. Each record contains plain strings and
@@ -261,7 +262,7 @@ Select the source comment format explicitly with ``--markup`` (or the
 
 For example::
 
-    flint gendoc src --output reference --markup doxygen --link-format html
+    flint-py gendoc src --output reference --markup doxygen --link-format html
 
 All modes use the existing ``!>``, ``!<``, and ``!!`` comment markers. Extraction
 retains indentation and paragraph boundaries in both unit and variable comments.
@@ -288,7 +289,7 @@ Cross-module documentation links
 
 To prepare independently rendered HTML pages::
 
-    flint gendoc src --output reference --link-format html
+    flint-py gendoc src --output reference --link-format html
 
 Render each resulting ``.rst`` file with Docutils, Pandoc, or another reST
 renderer, using the same basename and an ``.html`` extension in one directory.
@@ -360,7 +361,7 @@ Call graph diagrams
 To add caller/callee diagrams to the generated reference, install Graphviz
 (providing the ``dot`` executable) and run::
 
-    flint gendoc src --output reference --link-format html --call-graphs svg
+    flint-py gendoc src --output reference --link-format html --call-graphs svg
 
 Flint writes DOT and SVG files beside the reST pages, which reference the SVG
 images. Render the reST to HTML in that same directory and retain the SVG files
@@ -383,7 +384,7 @@ produce large diagrams, so start with the default depth.
 
 For DOT export without installing Graphviz::
 
-    flint gendoc src --output reference --call-graphs dot
+    flint-py gendoc src --output reference --call-graphs dot
 
 The Python API separates graph extraction from rendering:
 ``flint.docgen.graphs.call_graph(references, qualified_name, depth=1,
@@ -398,13 +399,13 @@ Formatting rules
 Formatting is one application of Flint's parsing and source-analysis API.
 All selected rules share one project parse::
 
-   flint format src/
-   flint format --diff src/
-   flint format --write src/
-   flint format --only assignment-spacing,operator-spacing src/
-   flint format --skip callable-comma-spacing src/
-   flint format --only indentation src/
-   flint format --list-rules
+   flint-py format src/
+   flint-py format --diff src/
+   flint-py format --write src/
+   flint-py format --only assignment-spacing,operator-spacing src/
+   flint-py format --skip callable-comma-spacing src/
+   flint-py format --only indentation src/
+   flint-py format --list-rules
 
 ``python -m flint`` also invokes the CLI. Source paths may be files or
 directories. ``--only`` and ``--skip`` accept repeatable, comma-separated rule
@@ -485,7 +486,7 @@ or writing.
 Project formatting configuration
 --------------------------------
 
-``flint format`` discovers the nearest ``flint.toml`` in the current working
+``flint-py format`` discovers the nearest ``flint.toml`` in the current working
 directory or its parents. Only that file is loaded; files are not merged.
 Discovery starts from the working directory, not each source path.
 ``--config PATH`` selects an explicit file instead. An empty configuration file

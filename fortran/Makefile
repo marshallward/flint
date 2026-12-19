@@ -1,4 +1,7 @@
 FC = gfortran
+PREFIX ?= $(HOME)/.local
+BINDIR ?= $(PREFIX)/bin
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 PYTHON ?= python3
 OUT = ../build/fortran
 CLI = $(OUT)/flint
@@ -8,18 +11,35 @@ MAX_MS ?= 100
 export OMP_NUM_THREADS ?= 6
 export OMP_DYNAMIC = FALSE
 
-.PHONY: all check mom6
+.PHONY: all cli install uninstall check mom6 FORCE
 all: $(CLI) $(LIB)
+cli: $(CLI)
+
+install: $(CLI)
+	install -d "$(DESTDIR)$(BINDIR)"
+	install -m 755 $(CLI) "$(DESTDIR)$(BINDIR)/flint"
+
+uninstall:
+	rm -f "$(DESTDIR)$(BINDIR)/flint"
 
 $(LIB): bulk.f90 states.inc Makefile
 	mkdir -p $(OUT)/shared
 	$(FC) -O3 -frecursive -fPIC -shared -J$(OUT)/shared bulk.f90 -o $@
 
-SOURCES = bulk.f90 conditions.f90 preprocess.f90 main.f90
+SOURCES = bulk.f90 conditions.f90 preprocess.f90 paths.f90 main.f90
 
-$(CLI): $(SOURCES) states.inc Makefile
+$(OUT)/paths.o: paths.c Makefile
 	mkdir -p $(OUT)
-	$(FC) -O3 -fopenmp $(FFLAGS) -J$(OUT) $(SOURCES) -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c paths.c -o $@
+
+$(OUT)/version.inc: FORCE
+	mkdir -p $(OUT)
+	@echo "character(*), parameter :: version = '$(VERSION)'" > $@.tmp
+	@cmp -s $@.tmp $@ || cp $@.tmp $@
+	@rm -f $@.tmp
+
+$(CLI): $(SOURCES) states.inc $(OUT)/paths.o $(OUT)/version.inc Makefile
+	$(FC) -O3 -fopenmp $(FFLAGS) -J$(OUT) $(SOURCES) $(OUT)/paths.o -o $@
 
 $(OUT)/test_liminals: bulk.f90 states.inc tests/liminals.f90 Makefile
 	mkdir -p $(OUT)/tests

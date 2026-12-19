@@ -1,10 +1,18 @@
 ! Standalone source index. No Python runtime or build-time generator required.
 program fast_flint_cli
-    use iso_fortran_env, only: error_unit, int64, int8
+    use iso_fortran_env, only: error_unit, output_unit, int64, int8
     use bulk_scanner, only: index_source, kind_names, inactive_bit
-    use preprocessing, only: options, preprocess, read_source
+    use preprocessing, only: options, preprocess, read_source, string
     use conditions, only: identifier
+    use paths
+    use iso_c_binding, only: c_int
     implicit none
+    interface
+        integer(c_int) function is_terminal(fd) bind(c,name='isatty')
+            import c_int
+            integer(c_int), value :: fd
+        end function
+    end interface
     type result
         character(:), allocatable :: path
         integer(int64) :: tokens = 0, statements = 0, units = 0, matches = 0
@@ -12,35 +20,62 @@ program fast_flint_cli
     end type
     type(result), allocatable :: results(:)
     type(options) :: config
+    type(string), allocatable :: components(:)
     character(:), allocatable :: query, arg, value, label
     integer :: first, n, i, k
-    logical :: show_units, show_lexemes
+    logical :: show_units, show_lexemes, modern, failed, color, json
+    integer :: context, status
+    include 'version.inc'
 
     n = command_argument_count()
     first = 1
     show_units = .false.
     show_lexemes = .false.
+    modern = .false.
+    failed = .false.
+    json = .false.
+    context = 0
+    color = is_terminal(1) /= 0
+    call get_environment_variable('NO_COLOR',status=status)
+    if (status == 0) color = .false.
     query = ''
     allocate(config%dirs(n))
     do while (first <= n)
         arg = argument(first)
         select case (arg)
-        case ('--outline','--lexemes')
-            if (len(query) > 0 .or. show_units .or. show_lexemes) call usage()
-            show_units = arg == '--outline'
-            show_lexemes = arg == '--lexemes'
-        case ('--find')
-            if (first == n .or. show_units .or. show_lexemes .or. len(query) > 0) call usage()
+        case ('index','outline','lexemes','--outline','--lexemes')
+            if (modern .or. len(query) > 0 .or. show_units .or. show_lexemes) exit
+            modern = arg(1:1) /= '-'
+            show_units = arg == 'outline' .or. arg == '--outline'
+            show_lexemes = arg == 'lexemes' .or. arg == '--lexemes'
+        case ('find','--find')
+            if (modern .or. show_units .or. show_lexemes .or. len(query) > 0) exit
+            if (first == n) call usage()
+            if (argument(first+1) == '--help') call usage(output_unit)
+            modern = arg == 'find'
             first = first+1
             query = lower(argument(first))
-            if (len(query) == 0 .or. identifier(query) /= len(query)) call usage()
+            call parse_query()
+        case ('--json')
+            if (.not. modern .or. len(query) == 0) call usage()
+            json = .true.
+        case ('-C','--context')
+            if (.not. modern .or. len(query) == 0 .or. first == n) call usage()
+            first = first+1
+            value = argument(first)
+            if (len(value) == 0 .or. verify(value,'0123456789') /= 0) call usage()
+            read(value,*,iostat=status) context
+            if (status /= 0) call usage()
         case ('--cpp')
             config%enabled = .true.
         case ('--')
             first = first+1
             exit
-        case ('--help')
-            call usage()
+        case ('--help','-h')
+            call usage(output_unit)
+        case ('--version')
+            print '(a)', 'flint '//version
+            stop
         case default
             if (index(arg,'-') /= 1) exit
             if (len(arg) < 2) call usage()
@@ -74,19 +109,27 @@ program fast_flint_cli
         end select
         first = first+1
     end do
-    if (first > n) call usage()
-    allocate(results(first:n))
-    ! Resolve variable-length arguments outside the threaded loop.
+    if (json .and. context > 0) call usage()
+    if (first > n) then
+        if (.not. modern) call usage()
+        call collect('.',failed)
+    end if
     do i = first, n
-        results(i)%path = argument(i)
+        call collect(argument(i),failed)
+    end do
+    allocate(results(nfiles))
+    do i = 1, nfiles
+        call move_alloc(files(i)%value,results(i)%path)
     end do
     ! Keep printed locations in input order; summary mode parallelizes files.
     !$omp parallel do schedule(dynamic) if(.not. show_units .and. .not. show_lexemes .and. len(query) == 0)
-    do i = first, n
+    do i = 1, nfiles
         call inspect(results(i))
     end do
     !$omp end parallel do
-    if (any(results%failed)) error stop 1
+    if (failed .or. any(results%failed)) stop 2, quiet=.true.
+    if (modern .and. len(query) > 0 .and. sum(results%matches) == 0) stop 1, quiet=.true.
+    if (modern .and. (len(query) > 0 .or. show_units .or. show_lexemes)) stop
     label = 'Raw source: '
     if (config%enabled) label = 'Active source: '
     print '(4(a,i0),a)', label, size(results), ' files, ', &
@@ -94,17 +137,121 @@ program fast_flint_cli
         ' statements, ', sum(results%units), ' unit headers'
     if (len(query) > 0) print '(i0,a)', sum(results%matches), ' matches'
 contains
-    subroutine usage()
-        print '(a)', 'Usage: '//argument(0)//' [--outline | --lexemes | --find NAME] [OPTIONS] FILE...', &
-            'Default: index raw source, including all conditional branches.', &
-            '--lexemes  Show zero-based, half-open byte ranges and lexeme kinds.', &
-            '--cpp  Select active branches. -DNAME[=N], -UNAME and -I DIR enable --cpp.', &
-            'Headers supply definitions only. Search matches physical source names.'
-        if (n == 1) then
-            if (argument(1) == '--help') stop
-        end if
-        error stop 1
+    subroutine parse_query()
+        integer :: j, p, last, parts
+        parts = 1
+        do j = 1,len(query)
+            if (query(j:j) == '%') parts = parts+1
+        end do
+        allocate(components(parts))
+        p = 1
+        do j = 1,parts
+            last = index(query(p:),'%')+p-2
+            if (j == parts) last = len(query)
+            components(j)%value = trim(adjustl(query(p:last)))
+            if (len(components(j)%value) == 0 .or. &
+                identifier(components(j)%value) /= len(components(j)%value)) then
+                write(error_unit,'(a)') 'flint: expected an identifier or component chain such as GV%ke'
+                stop 2, quiet=.true.
+            end if
+            p = last+2
+        end do
     end subroutine
+
+    subroutine usage(unit)
+        integer, optional, intent(in) :: unit
+        integer :: out
+        out = error_unit
+        if (present(unit)) out = unit
+        write(out,'(a)') 'Usage: flint COMMAND [OPTIONS] [PATH...]', '', &
+            '  find NAME  Find identifiers or component chains (GV%ke), ignoring case, strings and comments', &
+            '  outline    List program unit headers', &
+            '  index      Summarize tokens, statements and units', &
+            '  lexemes    List zero-based half-open byte ranges and kinds', '', &
+            'Paths default to ".". Directories are searched recursively for free-form Fortran.', &
+            '  --cpp                  Select active branches (default: all branches)', &
+            '  -DNAME[=N] -UNAME      Define or undefine a macro; enables --cpp', &
+            '  -I DIR                 Search for headers; enables --cpp', &
+            '  -C N, --context N      Show N lines around each find match', &
+            '  --json                 Emit one JSON object per find match', &
+            '  -h, --help  --version  Show help or version', '', &
+            'Example: flint find temperature -DDEBUG src/'
+        if (present(unit)) stop
+        stop 2, quiet=.true.
+    end subroutine
+
+    subroutine show_match(path,text,a,b,line,start,next_match,shown,name)
+        character(*), intent(in) :: path,name
+        character, intent(in) :: text(:)
+        integer, intent(in) :: a,b,line,start,next_match
+        integer, intent(inout) :: shown
+        integer :: left,right,number
+        character(*), parameter :: red = achar(27)//'[1;31m', reset = achar(27)//'[0m'
+
+        if (json) then
+            print '(3a,i0,a,i0,3a)', '{"path":',quoted(path),',"line":',line,',"column":',a-start+1, &
+                ',"name":"',name,'"}'
+            return
+        end if
+        left = start
+        number = line
+        do while (line-number < context .and. left > 1 .and. number > shown+1)
+            left = left-1
+            if (left > 1) then
+                if (text(left) == achar(10) .and. text(left-1) == achar(13)) left = left-1
+            end if
+            do while (left > 1)
+                if (text(left-1) == achar(10) .or. text(left-1) == achar(13)) exit
+                left = left-1
+            end do
+            number = number-1
+        end do
+        do while (left <= size(text) .and. number-line <= context)
+            right = left
+            do while (right <= size(text))
+                if (text(right) == achar(10) .or. text(right) == achar(13)) exit
+                right = right+1
+            end do
+            if (number /= line .and. right > next_match) exit
+            if (number /= line) then
+                print '(a,i0,a,*(a))',path//'-',number,'- ',text(left:right-1)
+            else if (color) then
+                print '(a,i0,a,i0,a,*(a))',path//':',line,':',a-start+1,': ', &
+                    text(left:a-1),red,text(a:min(b,right-1)),reset,text(min(b+1,right):right-1)
+            else
+                print '(a,i0,a,i0,a,*(a))',path//':',line,':',a-start+1,': ',text(left:right-1)
+            end if
+            shown = number
+            left = right+1
+            if (right < size(text)) then
+                if (text(right) == achar(13) .and. text(right+1) == achar(10)) left = left+1
+            end if
+            number = number+1
+        end do
+    end subroutine
+
+    function quoted(path) result(value)
+        character(*), intent(in) :: path
+        character(:), allocatable :: value
+        integer :: j, pos
+        allocate(character(6*len(path)+2) :: value)
+        value(1:1) = '"'
+        pos = 2
+        do j = 1,len(path)
+            select case (path(j:j))
+            case ('"',achar(92))
+                value(pos:pos+1) = achar(92)//path(j:j)
+                pos = pos+2
+            case (achar(0):achar(31))
+                write(value(pos:pos+5),'(a,z4.4)') achar(92)//'u',iachar(path(j:j))
+                pos = pos+6
+            case default
+                value(pos:pos) = path(j:j)
+                pos = pos+1
+            end select
+        end do
+        value = value(:pos-1)//'"'
+    end function
 
     function argument(k) result(value)
         integer, intent(in) :: k
@@ -115,25 +262,13 @@ contains
         call get_command_argument(k, value=value)
     end function
 
-    pure function lower(value) result(folded)
-        character(*), intent(in) :: value
-        character(len(value)) :: folded
-        integer :: j
-        folded = value
-        do j = 1, len(value)
-            select case (value(j:j))
-            case ('A':'Z')
-                folded(j:j) = achar(iachar(value(j:j))+32)
-            end select
-        end do
-    end function
-
     subroutine inspect(info)
         type(result), intent(inout) :: info
         character, allocatable :: text(:), mask(:)
         integer, allocatable :: lo(:), hi(:), stmt(:), hash(:), event(:), candidate(:), ends(:)
         integer(int8), allocatable :: kinds(:)
-        integer :: counts(4), m, k, j, cursor, line, start
+        integer :: counts(4), m, k, j, cursor, line, start, pending, shown, s, last, t, width
+        character(:), allocatable :: name
         logical :: ok
 
         info%failed = .true.
@@ -176,21 +311,47 @@ contains
                 if (j > 0) call display(info%path, text, lo(j)+1, hi(j+1), cursor, line, start)
             end do
         else if (len(query) > 0) then
-            do j = 1, counts(1)
-                if (hi(j)-lo(j) /= len(query)) cycle
-                if (hash(j) == 0) cycle
-                if (lower(transfer(text(lo(j)+1:hi(j)),query)) /= query) cycle
-                call display(info%path, text, lo(j)+1, hi(j), cursor, line, start)
-                info%matches = info%matches+1
+            ! One hit of lookahead keeps context from swallowing the next match.
+            pending = 0
+            shown = 0
+            width = 2*size(components)-1
+            do s = 1,counts(2)
+                ! Whitespace and continuations are gaps, but a statement
+                ! boundary must never join unrelated identifiers.
+                hits: do j = stmt(s)+1,stmt(s+1)-width+1
+                    last = j+width-1
+                    do t = j,last,2
+                        if (hash(t) == 0) cycle hits
+                        k = (t-j)/2+1
+                        if (hi(t)-lo(t) /= len(components(k)%value)) cycle hits
+                        if (lower(transfer(text(lo(t)+1:hi(t)),components(k)%value)) /= components(k)%value) cycle hits
+                        if (t == last) exit
+                        if (hi(t+1)-lo(t+1) /= 1 .or. text(hi(t+1)) /= '%') cycle hits
+                    end do
+                    if (pending > 0) call display(info%path,text,lo(pending)+1,hi(pending+width-1), &
+                        cursor,line,start,lo(j)+1,shown,name)
+                    pending = j
+                    name = transfer(text(lo(j)+1:hi(j)),components(1)%value)
+                    do k = 2,size(components)
+                        t = j+2*(k-1)
+                        name = name//'%'//transfer(text(lo(t)+1:hi(t)),components(k)%value)
+                    end do
+                    info%matches = info%matches+1
+                end do hits
             end do
+            if (pending > 0) call display(info%path,text,lo(pending)+1,hi(pending+width-1), &
+                cursor,line,start,m+1,shown,name)
         end if
     end subroutine
 
-    subroutine display(path, text, a, b, cursor, line, start)
+    subroutine display(path, text, a, b, cursor, line, start, next_match, shown, name)
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
         integer, intent(in) :: a, b
         integer, intent(inout) :: cursor, line, start
+        integer, optional, intent(in) :: next_match
+        integer, optional, intent(inout) :: shown
+        character(*), optional, intent(in) :: name
         do while (cursor < a)
             if (text(cursor) == achar(10) .or. text(cursor) == achar(13)) then
                 if (text(cursor) == achar(13) .and. cursor+1 < a) then
@@ -201,6 +362,10 @@ contains
             end if
             cursor = cursor+1
         end do
-        print '(a,i0,a,i0,a,*(a))', path//':', line, ':', a-start+1, ': ', text(a:b)
+        if (modern .and. len(query) > 0) then
+            call show_match(path,text,a,b,line,start,next_match,shown,name)
+        else
+            print '(a,i0,a,i0,a,*(a))', path//':', line, ':', a-start+1, ': ', text(a:b)
+        end if
     end subroutine
 end program

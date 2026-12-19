@@ -66,10 +66,10 @@ jobs:
       - name: Check installed CLI outside checkout
         working-directory: ${{ runner.temp }}
         run: |
-          flint --help
+          flint-py --help
           python -m flint --help
           python -c "import flint.docgen.model; import flint.formatting.rules"
       - name: Check editable installation
         run: |
           python -m pip install -e .
-          flint --version
+          flint-py --version

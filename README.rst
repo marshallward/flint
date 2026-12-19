@@ -2,8 +2,8 @@
 Flint
 =====
 
-Flint is a Python library and command-line toolkit for understanding and working
-with Fortran source code.
+Flint is a native Fortran source search tool (``flint``) and a Python
+library with its own command-line toolkit (``flint-py``).
 
 Flint provides an API for exploring and analyzing source code, and making
 precise, context-aware changes where needed.  Command-line tools built on this
@@ -14,38 +14,41 @@ Flint is under active development.  Its analysis is structural rather than a
 substitute for compiler validation, and its APIs may change.
 
 
-Installation
-============
+Native Fortran source index
+===========================
 
-Flint requires Python 3.10 or newer.  From a source checkout::
+For fast source navigation on Linux, build the standalone ``flint``
+command with Make, GNU Fortran (OpenMP), and a C compiler. No Python
+installation is required::
+
+   make
+   make install
+   flint outline fortran/
+   flint find scan_file fortran/
+
+The default destination is ``~/.local/bin``; add it to ``PATH`` if needed.
+See `installation and CLI options <fortran/README.rst>`_ for details.
+The CLI indexes all branches by default. Use ``--cpp``, ``-D``, ``-U`` or
+``-I`` to select active source for a build configuration.
+The optional Python interface adds scoped reference searches and rename
+previews. See the
+`MOM6 benchmarks <fortran/performance.rst>`_ for indexing and parsing times.
+
+
+Python toolkit
+==============
+
+The Python tools require Python 3.10 or newer. From a source checkout::
 
    python -m venv .venv
    source .venv/bin/activate
    python -m pip install .
+   flint-py --help
 
+Use ``flint-py`` or ``python -m flint`` for the commands below. Reinstall
+older Python packages to replace their ``flint`` launcher with ``flint-py``.
 On Windows, activate the environment with ``.venv\Scripts\activate`` in Command
-Prompt.  Graphviz is optional and is needed only to render SVG call graphs.
-
-
-Native Fortran source index
-===========================
-
-For fast source navigation, build the standalone Fortran CLI with
-GNU Fortran and OpenMP::
-
-   make -C fortran
-   build/fortran/flint --outline fortran/*.f90
-   build/fortran/flint --find scan_file fortran/*.f90
-
-The CLI indexes all branches by default. Use ``--cpp``, ``-D``, ``-U`` or
-``-I`` to select active source for a build configuration.
-The `Python interface <fortran/README.rst>`_ adds conditional preprocessing,
-scoped reference searches and rename previews. See the
-`MOM6 benchmarks <fortran/performance.rst>`_ for indexing and parsing times.
-
-
-Everyday usage
-==============
+Prompt. Graphviz is optional and is needed only to render SVG call graphs.
 
 Commands accept source files or directories.  Directory discovery selects
 ``.f90`` and ``.F90`` files.  Use ``-I include/`` to supply additional include
@@ -57,15 +60,15 @@ Check formatting
 
 Report spacing and indentation issues, preview spacing fixes, or apply them::
 
-   flint format src/
-   flint format --diff src/
-   flint format --write src/
+   flint-py format src/
+   flint-py format --diff src/
+   flint-py format --write src/
 
 Files are edited only with ``--write``.  Indentation and real-addition grouping
 checks report issues without changing them.  Report and diff modes return a
 nonzero exit status when issues remain.
 
-Use ``flint format --list-rules`` to see available rules.  Project settings can
+Use ``flint-py format --list-rules`` to see available rules.  Project settings can
 be stored in ``flint.toml``.
 
 
@@ -74,7 +77,7 @@ Check source documentation
 
 Find declarations with missing documentation::
 
-   flint check-docs src/
+   flint-py check-docs src/
 
 The default policy checks concrete derived types, named interfaces and generic
 bindings, module variables, and type components, with some exclusions.  Add
@@ -89,7 +92,7 @@ Generate reference documentation
 
 Generate reStructuredText reference pages from source comments::
 
-   flint gendoc src/ -o reference/
+   flint-py gendoc src/ -o reference/
 
 For large projects, use ``-j 6`` to extract documentation in six worker
 processes. From a Linux checkout, ``make -C fortran`` also enables the
@@ -101,7 +104,7 @@ Flint generates reference sources, not a complete website; render the pages
 with a separate reST tool.  Cross-module HTML links, indexes, and call graphs
 are available through additional options.
 
-Run ``flint --help`` or ``flint COMMAND --help`` for command-line options.
+Run ``flint-py --help`` or ``flint-py COMMAND --help`` for Python command-line options.
 ``python -m flint`` provides the same interface.  The ``report`` and ``tag``
 commands provide basic lint reports and statement tags.
 
