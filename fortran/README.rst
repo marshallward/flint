@@ -93,9 +93,32 @@ in ``entities`` has a ``name``, a range covering its entire declarator,
 and an optional ``initialization`` range including ``=`` or ``=>``.
 Nested selectors, shapes and initializers are balanced, not type-checked.
 
-Configured tagging recognizes object macros that expand to an empty string
-or one comma-prefixed simple declaration attribute. The attribute range
-points to the original macro invocation. This is not general macro expansion.
+Configured ``tag``, ``check-docs`` and ``gendoc`` analyze a second token
+stream with object and named-parameter function macros expanded. Definitions
+are case-sensitive and apply at the invocation site, including definitions
+from nested headers. Calls can span continuations and contain nested
+arguments, strings and array constructors. Expansion is bounded and
+recursive references are left unexpanded.
+
+For example, given::
+
+    #define SZI_(G) G%isd:G%ied
+    #define DECL(x) real :: x(SZI_(grid))
+    DECL(h)
+
+``flint tag --cpp --json`` reports a declaration of ``h``. On statements
+with substitutions, ``expansions`` lists each outer invocation's original
+``span`` and the resulting ``tokens`` in order. Here they spell
+``real :: h(grid%isd:grid%ied)``. Both the type and entity ranges point
+to ``DECL(h)``. Generated ranges can overlap and are not individual edit
+targets. An empty expansion has an empty token list; a statement that
+vanishes keeps its original statement number and has kind ``empty``.
+
+The original lexemes, inactive branches and gaps remain the source of
+truth for display, search and formatting. ``index`` and ``outline`` also
+report physical tokens and headers. Token pasting, stringification,
+variadic macros and replacements generating multiple statements are
+outside the supported source macro subset.
 
 Native documentation
 --------------------

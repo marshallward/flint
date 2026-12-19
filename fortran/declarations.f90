@@ -1,9 +1,7 @@
 ! Structural declarations. Spans are inclusive indices into the caller's
-! physical token arrays. Zero means absent. Expressions remain opaque.
+! semantic token arrays. Zero means absent. Expressions remain opaque.
 module declarations
-    use paths, only: lower
     use bulk_scanner, only: matches_key, fold_span
-    use preprocessing, only: macro_history
     implicit none
     private
     public :: span, entity, declaration, parse_declaration, spelling, group_end, keyword_length
@@ -63,12 +61,10 @@ contains
         end do
     end function
 
-    subroutine parse_declaration(text,lo,hi,hash,first,last,decl,history)
+    subroutine parse_declaration(text,lo,hi,hash,first,last,decl)
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),first,last
         type(declaration), intent(out) :: decl
-        type(macro_history), intent(in) :: history
-        character(:), allocatable :: value
         type(span) :: attrs(last-first+1)
         type(entity) :: objects(last-first+1)
         integer :: p,start,spec_end,na,ne,init
@@ -94,32 +90,7 @@ contains
         spec_end = p-1
         na = 0
         pointer_attr = .false.
-        do while (p <= last)
-            ! A configuration header can supply a whole optional attribute.
-            ! Keep its invocation as the source span, never synthetic bytes.
-            if (hash(p) /= 0 .and. history%used > 0) then
-                call history%replacement(lo(p),transfer(text(lo(p)+1:hi(p)),repeat(' ',hi(p)-lo(p))),value)
-                if (len(value) == 0) then
-                    p = p+1
-                    cycle
-                end if
-                if (value(:1) == ',') then
-                    value = lower(trim(adjustl(value(2:))))
-                    select case(value)
-                    case ('pointer','private','public','optional','protected','save')
-                        if (value == 'pointer') pointer_attr = .true.
-                    case ('allocatable','asynchronous','contiguous','external','intrinsic','parameter','target','value','volatile')
-                        if (proc) return
-                    case default
-                        return
-                    end select
-                    na = na+1
-                    attrs(na) = span(p,p)
-                    p = p+1
-                    cycle
-                end if
-            end if
-            if (.not. at(',')) exit
+        do while (at(','))
             p = p+1
             if (p > last) return
             start = p

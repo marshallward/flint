@@ -3,7 +3,8 @@
 module documentation
     use iso_fortran_env, only: int8
     use bulk_scanner, only: comment, newline, inactive_bit, index_source
-    use preprocessing, only: string, macro_history
+    use preprocessing, only: string, macro_history, macro_table
+    use expansion, only: semantic_source, expand_source
     use paths, only: lower
     use syntax
     use declarations, only: spelling
@@ -36,7 +37,7 @@ module documentation
         type(unit_doc), allocatable :: units(:)
     end type
     type remark
-        integer :: gap,line
+        integer :: gap,line,after_line
         character(:), allocatable :: raw
     end type
 contains
@@ -72,21 +73,28 @@ contains
         visible=unit%exports%has(key).or.(unit%default_public.and..not.unit%hidden%has(key))
     end function
 
-    recursive subroutine extract(text,lo,hi,hash,stmt,events,history,ends,kinds,doc,ok)
-        character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),events(:),ends(:)
-        integer(int8), intent(in) :: kinds(:)
+    recursive subroutine extract(view,history,ends,kinds,doc,ok)
+        type(semantic_source), target, intent(in) :: view
+        integer, intent(in) :: ends(:)
         type(macro_history), intent(in) :: history
+        integer(int8), intent(in) :: kinds(:)
         type(document), intent(out) :: doc
         logical, intent(out) :: ok
+        character, contiguous, pointer :: text(:)
+        integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:)
         type(statement), allocatable :: st(:)
         type(remark), allocatable :: notes(:)
         integer, allocatable :: lines(:),before(:),owner(:),capacity(:)
-        integer :: i,j,k,t,n,s,u,p,a,b,l,r,nt,line,offset,first,last,closing
+        integer :: i,j,k,t,n,s,u,p,a,b,l,r,nt,line,offset,first,last,closing,site,after_line
         character(:), allocatable :: group,key,word,previous
         logical :: binding
 
-        call classify(text,lo,hi,hash,stmt,events,history,st)
+        text=>view%text
+        lo=>view%lo
+        hi=>view%hi
+        hash=>view%hash
+        stmt=>view%stmt
+        call classify(text,lo,hi,hash,stmt,view%events,st)
         nt=stmt(size(stmt))
         allocate(lines(0:nt),before(0:nt+1),notes(count(kinds==comment)))
         ! before(t) counts comments before token t. Gap t is shared by
@@ -95,20 +103,38 @@ contains
         t=0
         line=1
         offset=0
+        site=1
+        after_line=0
         before(0)=0
         lines(0)=0
         do i=1,size(ends)
-            if (t<nt) then
-                if (hi(t+1)==ends(i)) then
-                    t=t+1
-                    lines(t)=line
-                    before(t)=n
-                end if
+            ! Generated tokens share the location of their source invocation.
+            do while(t<nt)
+                if (view%source_lo(t+1)>=ends(i)) exit
+                t=t+1
+                lines(t)=line
+                before(t)=n
+            end do
+            if (t>0) then
+                if (view%source_hi(t)==ends(i)) after_line=line
             end if
             if (kinds(i)==comment) then
+                ! Internal comments remain in the physical invocation. Only
+                ! its outer gaps supply documentation for generated entities.
+                do while(site<=view%count)
+                    if (view%expansions(site)%right>offset) exit
+                    site=site+1
+                end do
+                if (site<=view%count) then
+                    if (view%expansions(site)%left<=offset) then
+                        offset=ends(i)
+                        cycle
+                    end if
+                end if
                 n=n+1
                 notes(n)%gap=t
                 notes(n)%line=line
+                notes(n)%after_line=after_line
                 notes(n)%raw=bytes(offset,ends(i))
             end if
             if (iand(kinds(i),inactive_bit-1_int8)==newline) line=line+1
@@ -181,11 +207,7 @@ contains
                     d%signature=''
                     previous=''
                     do j=first,last
-                        if (hash(j)/=0) then
-                            call history%replacement(lo(j),token(j),word)
-                        else
-                            word=token(j)
-                        end if
+                        word=token(j)
                         if (j>first.and.index(' ( ) [ ] , % = : ',' '//word//' ')==0.and. &
                             index(' ( [ % = : ',' '//previous//' ')==0) d%signature=d%signature//' '
                         d%signature=d%signature//word
@@ -205,7 +227,7 @@ contains
                     call strip(before(closing)+1,before(closing+1),d%footer)
                     d%documented=leading(l,r,.true.).or.leading(before(closing)+1,before(closing+1),.true.)
                     do j=r+1,before(last+1)
-                        if (index(notes(j)%raw,'!>')==1.or.notes(j)%line>lines(notes(j)%gap)+1) exit
+                        if (index(notes(j)%raw,'!>')==1.or.notes(j)%line>notes(j)%after_line+1) exit
                         if (marked(j)) d%documented=.true.
                     end do
                     if (d%kind=='interface') then
@@ -308,12 +330,13 @@ contains
                 ! The first statement following the include has the same
                 ! enclosing scope (including when it is the scope's END).
                 do s=1,size(stmt)-1
-                    if (lo(stmt(s)+1)>=header%offset) exit
+                    if (stmt(s)==stmt(s+1)) cycle
+                    if (view%source_lo(stmt(s)+1)>=header%offset) exit
                 end do
                 if (s>=size(stmt)) cycle
                 p=owner(st(s)%scope)
                 if (p==0) cycle
-                call include_variables(header%path,header%text,header%mask,doc%units(p),ok)
+                call include_variables(header%path,header%text,header%mask,header%macros,doc%units(p),ok)
                 if (.not.ok) return
             end associate
         end do
@@ -352,7 +375,7 @@ contains
                 if (backward) cycle
                 if (index(notes(h)%raw,'!>')==1) leading=marked(h)
                 if (index(notes(h)%raw,'!!')/=1.or..not.marked(h)) cycle
-                if (scope.and.notes(h)%line>lines(notes(h)%gap)) leading=.true.
+                if (scope.and.notes(h)%line>notes(h)%after_line) leading=.true.
             end do
         end function
         subroutine strip(x,y,value)
@@ -415,7 +438,7 @@ contains
                     y=min(last,decl%entities(h)%tokens%last+1)
                     d%count=d%count+1
                     associate(v=>d%vars(d%count))
-                        call history%replacement(lo(x),token(x),v%name)
+                        v%name=token(x)
                         v%line=lines(x)
                         v%parameter=param
                         v%intent=intent
@@ -436,12 +459,12 @@ contains
                         v%documented=shared
                         do q=start,finish
                             z=notes(q)%gap
-                            if (index(notes(q)%raw,'!>')==1.or.notes(q)%line>lines(z)+1) exit
+                            if (index(notes(q)%raw,'!>')==1.or.notes(q)%line>notes(q)%after_line+1) exit
                             if (.not.marked(q)) cycle
                             v%documented=.true.
                             if (z<decl%entities(h)%tokens%last) cycle
                             do x=base+1,d%count-1
-                                if (d%vars(x)%line==lines(z).or.(z==last.and.notes(q)%line>lines(z))) &
+                                if (d%vars(x)%line==lines(z).or.(z==last.and.notes(q)%line>notes(q)%after_line)) &
                                     d%vars(x)%documented=.true.
                             end do
                         end do
@@ -456,9 +479,11 @@ contains
         end subroutine
     end subroutine
 
-    recursive subroutine include_variables(path,text,mask,parent,ok)
+    recursive subroutine include_variables(path,text,mask,macros,parent,ok)
         character(*), intent(in) :: path
         character, contiguous, intent(in) :: text(:),mask(:)
+        type(macro_table), intent(in) :: macros
+        type(semantic_source) :: view
         type(unit_doc), intent(inout) :: parent
         logical, intent(out) :: ok
         type(document) :: header
@@ -472,8 +497,9 @@ contains
         call index_source(text,lo,hi,stmt,hash,event,candidate,ends,kinds,counts,mask)
         ok=counts(1)>=0
         if (.not.ok.or.counts(2)==0) return
-        call extract(text,lo,hi,hash,stmt(:counts(2)+1),event(:counts(3)),history, &
-                     ends(:counts(4)),kinds(:counts(4)),header,ok)
+        call expand_source(path,text,lo,hi,hash,stmt(:counts(2)+1),macros,view,ok)
+        if (.not.ok) return
+        call extract(view,history,ends(:counts(4)),kinds(:counts(4)),header,ok)
         if (.not.ok) return
         n=header%units(0)%count
         if (n==0) return

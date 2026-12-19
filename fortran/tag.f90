@@ -2,23 +2,47 @@ module tagging
     use iso_fortran_env, only: output_unit
     use syntax
     use declarations, only: span
-    use preprocessing, only: macro_history
+    use expansion, only: semantic_source
     implicit none
     private
-    public :: tag_source
+    public :: tag_source, quoted
 contains
-    subroutine tag_source(json,path,text,lo,hi,hash,stmt,events,history)
+    function quoted(path) result(value)
+        character(*), intent(in) :: path
+        character(:), allocatable :: value
+        integer :: j, pos
+        allocate(character(6*len(path)+2) :: value)
+        value(1:1) = '"'
+        pos = 2
+        do j = 1,len(path)
+            select case (path(j:j))
+            case ('"',achar(92))
+                value(pos:pos+1) = achar(92)//path(j:j)
+                pos = pos+2
+            case (achar(0):achar(31))
+                write(value(pos:pos+5),'(a,z4.4)') achar(92)//'u',iachar(path(j:j))
+                pos = pos+6
+            case default
+                value(pos:pos) = path(j:j)
+                pos = pos+1
+            end select
+        end do
+        value = value(:pos-1)//'"'
+    end function
+
+    subroutine tag_source(json,path,text,lo,hi,stmt,view)
         logical, intent(in) :: json
-        type(macro_history), intent(in) :: history
+        type(semantic_source), intent(in) :: view
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),events(:)
+        integer, intent(in) :: lo(:),hi(:),stmt(:)
         type(statement), allocatable :: items(:)
-        integer :: s,i,j,line,left,right,first,last,used
+        integer :: s,i,j,line,left,right,first,last,used,exp
         character(65536) :: buffer
         character :: marker
 
-        call classify(text,lo,hi,hash,stmt,events,history,items)
+        call classify(view%text,view%lo,view%hi,view%hash,view%stmt,view%events,items)
+        exp=1
         line = 1
         used = 0
         i = 1
@@ -112,19 +136,41 @@ contains
 
         subroutine offsets(range)
             type(span), intent(in) :: range
-            write(output_unit,'(a,i0,a,i0,a)',advance='no') '[',lo(range%first),',',hi(range%last),']'
+            write(output_unit,'(a,i0,a,i0,a)',advance='no') '[',view%source_lo(range%first),',',view%source_hi(range%last),']'
         end subroutine
 
+        function token(t) result(word)
+            integer, intent(in) :: t
+            character(view%hi(t)-view%lo(t)) :: word
+            word=transfer(view%text(view%lo(t)+1:view%hi(t)),word)
+        end function
+
         subroutine record()
-            integer :: t,k
+            integer :: t,k,start
             associate(item => items(s), d => items(s)%decl)
                 write(output_unit,'(a,i0,a,i0,a,i0,a)',advance='no') &
                     '{"path":'//path//',"statement":',s,',"line":',line,',"scope":',item%scope, &
                     ',"tag":"'//item%tag//'","kind":"'//trim(item%kind)//'","span":'
-                call offsets(span(first,last))
+                write(output_unit,'(a,i0,a,i0,a)',advance='no') '[',lo(first),',',hi(last),']'
+                start=exp
+                do while(exp<=view%count)
+                    associate(site=>view%expansions(exp))
+                        if (site%statement/=s) exit
+                        if (start==exp) write(output_unit,'(a)',advance='no') ',"expansions":['
+                        if (start/=exp) write(output_unit,'(a)',advance='no') ','
+                        write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"span":[',site%left,',',site%right,'],"tokens":['
+                        do t=site%first,site%last
+                            if (t>site%first) write(output_unit,'(a)',advance='no') ','
+                            write(output_unit,'(a)',advance='no') quoted(token(t))
+                        end do
+                        write(output_unit,'(a)',advance='no') ']}'
+                    end associate
+                    exp=exp+1
+                end do
+                if (exp>start) write(output_unit,'(a)',advance='no') ']'
                 t = item%name
                 if (t > 0) then
-                    if (hash(t) /= 0) write(output_unit,'(*(a))',advance='no') ',"name":"',text(lo(t)+1:hi(t)),'"'
+                    if (view%hash(t) /= 0) write(output_unit,'(a)',advance='no') ',"name":'//quoted(token(t))
                 end if
                 if (item%closing > 0) write(output_unit,'(a,i0)',advance='no') ',"closing":',item%closing
                 if (allocated(d%entities)) then
@@ -139,7 +185,7 @@ contains
                     do k = 1,size(d%entities)
                         if (k > 1) write(output_unit,'(a)',advance='no') ','
                         t = d%entities(k)%tokens%first
-                        write(output_unit,'(*(a))',advance='no') '{"name":"',text(lo(t)+1:hi(t)),'","span":'
+                        write(output_unit,'(a)',advance='no') '{"name":'//quoted(token(t))//',"span":'
                         call offsets(d%entities(k)%tokens)
                         if (d%entities(k)%initialization%first > 0) then
                             write(output_unit,'(a)',advance='no') ',"initialization":'

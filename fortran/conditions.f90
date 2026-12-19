@@ -3,7 +3,7 @@ module conditions
     use iso_fortran_env, only: int64
     implicit none
     private
-    public :: environment, identifier, evaluate, whitespace
+    public :: environment, identifier, evaluate, whitespace, argument, arguments
     character(*), parameter :: whitespace = ' ' // achar(9) // achar(13)
     character(*), parameter :: letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_'
     character(*), parameter :: digits = '0123456789'

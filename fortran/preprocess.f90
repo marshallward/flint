@@ -5,7 +5,7 @@ module preprocessing
     use conditions
     implicit none
     private
-    public :: options, string, preprocess, read_source, macro_history
+    public :: options, string, preprocess, read_source, macro_history, macro_table
 
     type string
         character(:), allocatable :: value
@@ -23,19 +23,22 @@ module preprocessing
         integer :: offset
         type(environment) :: env
     end type
+    type macro_table
+        type(snapshot), allocatable :: entries(:)
+        integer :: used = 0
+    contains
+        procedure :: record
+    end type
     type included_source
         integer :: offset
         character(:), allocatable :: path
         character, allocatable :: text(:), mask(:)
+        type(macro_table) :: macros
     end type
-    type macro_history
-        type(snapshot), allocatable :: entries(:)
-        integer :: used = 0
+    type, extends(macro_table) :: macro_history
         type(included_source), allocatable :: includes(:)
         integer :: included = 0, insertion = 0
         logical :: capture_headers = .false.
-    contains
-        procedure :: record, replacement
     end type
     ! One CLI invocation. Cache bytes only; macro state varies at each include.
     type header_entry
@@ -48,7 +51,7 @@ contains
     ! Only syntax consumers request snapshots. A nested include contributes
     ! its final environment at the following line of the original source.
     subroutine record(history,offset,env)
-        class(macro_history), intent(inout) :: history
+        class(macro_table), intent(inout) :: history
         integer, intent(in) :: offset
         type(environment), intent(in) :: env
         type(snapshot), allocatable :: larger(:)
@@ -61,25 +64,6 @@ contains
         history%used = history%used+1
         history%entries(history%used)%offset = offset
         history%entries(history%used)%env = env
-    end subroutine
-
-    subroutine replacement(history,offset,name,value)
-        class(macro_history), intent(in) :: history
-        integer, intent(in) :: offset
-        character(*), intent(in) :: name
-        character(:), allocatable, intent(out) :: value
-        integer :: i,k
-        value = name
-        do i = history%used,1,-1
-            if (history%entries(i)%offset > offset) cycle
-            associate(env => history%entries(i)%env)
-                k = env%lookup(name)
-                if (k > 0) then
-                    if (.not.env%items(k)%function_like) value = env%items(k)%replacement
-                end if
-            end associate
-            return
-        end do
     end subroutine
 
     subroutine read_source(path, text)
@@ -123,23 +107,25 @@ contains
         call process(config, env, path, text, 0, ok, mask, history)
     end subroutine
 
-    recursive subroutine process(config, env, path, text, level, ok, mask, history)
+    recursive subroutine process(config, env, path, text, level, ok, mask, history, local)
         type(options), intent(in) :: config
         type(environment), intent(inout) :: env
         character(*), intent(in) :: path
         character, contiguous, intent(in) :: text(:)
         character, optional, intent(inout) :: mask(:)
         type(macro_history), optional, intent(inout) :: history
+        type(macro_table), optional, intent(inout) :: local
         integer, intent(in) :: level
         logical, intent(out) :: ok
         type(branch) :: stack(128)
         integer :: first, last, p, depth, number, n, j, next_line, start_line
-        logical :: active, yes
+        logical :: active, yes, changed
         character(:), allocatable :: line, key, arg
 
         ok = .true.
         depth = 0
         active = .true.
+        changed = .true.
         number = 0
         first = 1
         if (size(text) >= 3) then
@@ -168,6 +154,12 @@ contains
                 cycle
             end if
             if (text(p) /= '#') then
+                ! Most headers only define macros. Save a local snapshot
+                ! only where active Fortran actually needs one.
+                if (present(local).and.changed.and.active.and.text(p)/='!') then
+                    call local%record(first-1,env)
+                    changed=.false.
+                end if
                 first = next_line
                 cycle
             end if
@@ -280,6 +272,7 @@ contains
                     ok = .false.
                 end select
                 if (present(history).and.level==0.and.ok) call history%record(first-1,env)
+                changed=.true.
             end select
             if (.not. ok) exit
         end do
@@ -359,6 +352,7 @@ contains
         logical, intent(out) :: ok
         type(macro_history), optional, intent(inout) :: history
         type(included_source), allocatable :: more(:)
+        type(macro_table) :: local
         character, allocatable :: header(:),mask(:)
         character(:), allocatable :: name, candidate
         integer :: i, n
@@ -393,8 +387,9 @@ contains
             ! They never enter the main file's token or byte-offset arrays.
             allocate(mask(size(header)))
             mask=achar(0)
-            call process(config,env,candidate,header,level+1,ok,mask,history)
+            call process(config,env,candidate,header,level+1,ok,mask,history,local)
             if (.not.ok) return
+            if (local%used==0) return
             if (.not.allocated(history%includes)) allocate(history%includes(4))
             n=history%included
             if (n==size(history%includes)) then
@@ -406,6 +401,8 @@ contains
             associate(item=>history%includes(n+1))
                 item%path=candidate
                 item%offset=history%insertion
+                item%macros%used=local%used
+                call move_alloc(local%entries,item%macros%entries)
                 call move_alloc(header,item%text)
                 call move_alloc(mask,item%mask)
             end associate

@@ -159,6 +159,7 @@ contains
             first = stmt(s)+1
             last = stmt(s+1)
             candidate(s) = 0
+            if (first > last) cycle
             if (text(lo(first)+1) >= '0' .and. text(lo(first)+1) <= '9') first = first+1
             if (first > last) cycle
             if (word(first,'integer') .or. word(first,'real') .or. word(first,'complex') .or. &

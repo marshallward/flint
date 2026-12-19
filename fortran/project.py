@@ -9,6 +9,7 @@ from timeit import repeat
 from fast import Project, native
 from flint.declarations import parse_declaration
 from flint.lexer import Lexer
+from flint.token import PToken
 
 
 def verify_cli(project, cli):
@@ -24,6 +25,26 @@ def verify_cli(project, cli):
         if actual != expected:
             raise AssertionError(f'{source.path}: {actual!r} != {expected!r}')
     print(f'Native --cpp counts matched for {len(project.sources)} files')
+
+
+def check_expansions(statement, record):
+    """Compare both replacement spellings and outer invocation byte ranges."""
+    offset = record['span'][0]
+    expected = []
+    for token in statement:
+        display = str(token)
+        end = offset + len(display.encode())
+        # A list-valued pp is a continued source token, not a macro.
+        if isinstance(token, PToken) and isinstance(token.pp, str):
+            if display:
+                expected.append({'span': [offset, end], 'tokens': []})
+            if not token.is_macro_anchor:
+                expected[-1]['tokens'].append(token.original)
+        offset = end + len(''.join(token.tail).encode())
+    actual = record.get('expansions', [])
+    if actual != expected:
+        raise AssertionError(f'{record["path"]}:{record["line"]}: {actual} != {expected}')
+    return len(actual)
 
 
 def check_declaration(statement, decl, record):
@@ -44,7 +65,7 @@ def check_declaration(statement, decl, record):
         return [spans[first][0], spans[stop-1][1]]
 
     expected = (bounds(decl.type_spec), list(map(bounds, decl.attributes)),
-                [(str(statement[i]), bounds((i, j))) for i, j in decl.entities],
+                [(statement[i].original, bounds((i, j))) for i, j in decl.entities],
                 list(map(bounds, decl.initializations)))
     entities = record['entities']
     actual = (record['type'], record['attributes'], [(e['name'], e['span']) for e in entities],
@@ -56,7 +77,7 @@ def check_declaration(statement, decl, record):
 
 def verify(project, cli=None):
     visible = hidden = declarations = 0
-    lexemes = entities = 0
+    lexemes = entities = expansions = 0
     for source in project.sources:
         # Rebuild using active token spans interleaved with retained gaps.
         restored = bytearray()
@@ -95,6 +116,8 @@ def verify(project, cli=None):
                 decl = parse_declaration(expected, expected.code_index) if expected.kind == 'declaration' else None
                 if cli:
                     record = records[index]
+                    if 'expansions' in record or any(isinstance(t, PToken) for t in expected):
+                        expansions += check_expansions(expected, record)
                     if (record['line'] != expected.line_number or
                             source.data[slice(*record['span'])] != text.encode() or
                             ('entities' in record) != bool(decl)):
@@ -116,6 +139,7 @@ def verify(project, cli=None):
     print(f'{visible:,} visible statements matched; {hidden:,} included statements excluded')
     print(f'{declarations:,} recognized declaration statements covered by native filter')
     if cli:
+        print(f'{expansions:,} native macro expansions matched Python tokens and source ranges')
         print(f'{entities:,} native entities matched Python declaration spans')
 
 

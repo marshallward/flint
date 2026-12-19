@@ -1,7 +1,6 @@
 ! Statement and scope metadata shared by tag and documentation consumers.
 module syntax
     use declarations
-    use preprocessing, only: macro_history
     implicit none
     private
     public :: statement, classify, intrinsic_name
@@ -22,10 +21,9 @@ contains
         end select
     end function
 
-    subroutine classify(text,lo,hi,hash,stmt,events,history,items)
+    subroutine classify(text,lo,hi,hash,stmt,events,items)
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),events(:)
-        type(macro_history), intent(in) :: history
         type(statement), allocatable, intent(out) :: items(:)
         integer :: s,first,last,p,t,ev,scope,depth,terminal(size(stmt)),label
         character(keyword_length) :: word,next
@@ -40,6 +38,13 @@ contains
         do s = 1,size(stmt)-1
             first = stmt(s)+1
             last = stmt(s+1)
+            if (first>last) then
+                items(s)%scope=scope
+                items(s)%code=first
+                items(s)%kind='empty'
+                items(s)%tag=' '
+                cycle
+            end if
             p = first
             label = 0
             if (digits(p)) then
@@ -107,7 +112,7 @@ contains
             end if
             select case(word)
             case ('integer','real','logical','complex','double','character','class','type','procedure')
-                call parse_declaration(text,lo,hi,hash,p,last,items(s)%decl,history)
+                call parse_declaration(text,lo,hi,hash,p,last,items(s)%decl)
                 if (allocated(items(s)%decl%entities)) then
                     items(s)%tag = 'D'
                     items(s)%kind = 'declaration'

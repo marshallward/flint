@@ -6,7 +6,8 @@ program fast_flint_cli
     use conditions, only: identifier
     use paths
     use reporting, only: report_source
-    use tagging, only: tag_source
+    use tagging, only: tag_source, quoted
+    use expansion, only: semantic_source, expand_source
     use documentation, only: document, extract, check_docs
     use rst, only: generate
     use formatting, only: policy, rules, select_rules, format_source
@@ -393,29 +394,6 @@ contains
         end do
     end subroutine
 
-    function quoted(path) result(value)
-        character(*), intent(in) :: path
-        character(:), allocatable :: value
-        integer :: j, pos
-        allocate(character(6*len(path)+2) :: value)
-        value(1:1) = '"'
-        pos = 2
-        do j = 1,len(path)
-            select case (path(j:j))
-            case ('"',achar(92))
-                value(pos:pos+1) = achar(92)//path(j:j)
-                pos = pos+2
-            case (achar(0):achar(31))
-                write(value(pos:pos+5),'(a,z4.4)') achar(92)//'u',iachar(path(j:j))
-                pos = pos+6
-            case default
-                value(pos:pos) = path(j:j)
-                pos = pos+1
-            end select
-        end do
-        value = value(:pos-1)//'"'
-    end function
-
     function argument(k) result(value)
         integer, intent(in) :: k
         character(:), allocatable :: value
@@ -429,6 +407,7 @@ contains
         integer, intent(in) :: file_index
         type(result), intent(inout) :: info
         type(macro_history) :: history
+        type(semantic_source) :: view
         character, allocatable :: text(:), mask(:)
         integer, allocatable :: lo(:), hi(:), stmt(:), hash(:), event(:), candidate(:), ends(:)
         integer(int8), allocatable :: kinds(:)
@@ -466,9 +445,13 @@ contains
         cursor = 1
         line = 1
         start = 1
+        if (checking.or.generating.or.show_tags) then
+            call expand_source(info%path,text,lo,hi,hash,stmt(:counts(2)+1),history,view,ok)
+            info%failed=.not.ok
+            if (.not.ok) return
+        end if
         if (checking.or.generating) then
-            call extract(text,lo,hi,hash,stmt(:counts(2)+1),event(:counts(3)),history, &
-                         ends(:counts(4)),kinds(:counts(4)),docs(file_index),ok)
+            call extract(view,history,ends(:counts(4)),kinds(:counts(4)),docs(file_index),ok)
             info%failed=.not.ok
             if (.not.ok) write(error_unit,'(a)') info%path//': incomplete documentation scope'
         else if (formatting_mode) then
@@ -476,7 +459,7 @@ contains
                                event(:counts(3)),info%changed,ok)
             info%failed = .not. ok
         else if (show_tags) then
-            call tag_source(json,quoted(info%path),text,lo,hi,hash,stmt(:counts(2)+1),event(:counts(3)),history)
+            call tag_source(json,quoted(info%path),text,lo,hi,stmt(:counts(2)+1),view)
         else if (show_report) then
             call report_source(info%path,text,ends(:counts(4)),kinds(:counts(4)),color)
         else if (show_lexemes) then

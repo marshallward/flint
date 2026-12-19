@@ -169,6 +169,117 @@ end module""".replace(b'\n', b'\r\n'))
             self.assertEqual(text(records[8]['entities'][1]['span']), 'names(3)*10')
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_semantic_macro_tokens(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'macros.F90'
+            (root / 'inner.h').write_text('#define SZI_(G) G%isd:G%ied\n')
+            (root / 'outer.h').write_text('#include "inner.h"\n#define ALLOC_(x) allocate(x)\n')
+            data = b'''#include "outer.h"
+#define DECL(n) real :: n(SZI_(G))
+#define PAIR(a,b) a+b
+#define ALIAS PAIR
+#define TARGET() ALIAS
+#define ERASE(x)
+#define N 3
+#define SIZE N
+#define DOUBLE(x) (x+x)
+#define SELF(x) SELF(x)
+#define A B
+#define B A
+DECL(h)
+ALLOC_(h(SZI_(G)))
+x = TARGET()(f(1, 2), & ! comment
+             & g("a,b"))
+y = DOUBLE(DOUBLE(SIZE))
+z = SELF(A)
+ERASE(call_me())
+print *, "N", n, N
+#undef N
+#define N 5
+y = SIZE
+'''.replace(b'\n', b'\r\n')
+            path.write_bytes(data)
+            out = subprocess.check_output([cli, 'tag', '--cpp', '--json', path])
+            rows = list(map(json.loads, out.splitlines()))
+            self.assertEqual(rows[0]['entities'], [{'name': 'h', 'span': rows[0]['span']}])
+            self.assertEqual(data[slice(*rows[0]['type'])], b'DECL(h)')
+            replacements = [r['expansions'][0]['tokens'] for r in rows]
+            self.assertEqual([''.join(tokens) for tokens in replacements], [
+                'real::h(G%isd:G%ied)', 'allocate(h(G%isd:G%ied))',
+                'f(1,2)+g("a,b")', '((3+3)+(3+3))', 'SELF(A)', '', '3', '5'])
+            self.assertEqual(replacements[2][-2], '"a,b"')
+            self.assertEqual(rows[5]['kind'], 'empty')
+            self.assertEqual(len(rows[6]['expansions']), 1)
+            self.assertEqual(data[slice(*rows[2]['expansions'][0]['span'])],
+                             b'TARGET()(f(1, 2), & ! comment\r\n             & g("a,b"))')
+            raw = subprocess.check_output([cli, 'tag', '--json', path])
+            self.assertNotIn(b'"expansions"', raw)
+            self.assertEqual(subprocess.run([cli, 'find', 'isd', '--cpp', path],
+                                            capture_output=True).returncode, 1)
+            self.assertEqual(path.read_bytes(), data)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_macro_generated_documentation(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'demo.F90'
+            header = root / 'decls.h'
+            header.write_text('#define NAME from_header\nDECLARE(NAME)\n#undef NAME\n')
+            source.write_text('''#define MODULE_NAME Demo
+#define DECLARE(x) integer :: x
+#define ROUTINE(x) subroutine x(i)
+#define DO_WORK(x) call work(x)
+module MODULE_NAME
+#include "decls.h"
+contains
+ROUTINE(run)
+DECLARE(i) !< Number of steps.
+DO_WORK(i)
+end subroutine
+ROUTINE(work)
+DECLARE(i)
+end subroutine
+end module
+''')
+            result = subprocess.run([cli, 'check-docs', '--arguments', source], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout.splitlines(), [
+                f'{header}:2: missing-documentation: variable Demo::from_header',
+                f'{source}:13: missing-documentation: argument Demo::work::i'])
+            subprocess.run([cli, 'gendoc', source, '-o', root / 'docs'], check=True)
+            page = (root / 'docs/demo.rst').read_text()
+            self.assertIn('subroutine run(i)', page)
+            self.assertIn('**i** :: Number of steps.', page)
+            self.assertIn('Calls into\n     `work <flint-demo-1work_>`__', page)
+            self.assertIn('Called by', page)
+            source.write_text('''#define DECL(x) integer :: x
+module m
+DECL( & ! ordinary
+  & a &
+  & ) !< Documented.
+DECL( & !< Internal only
+  b)
+end module
+''')
+            result = subprocess.run([cli, 'check-docs', source], capture_output=True, text=True)
+            self.assertEqual(result.stdout.splitlines(), [f'{source}:6: missing-documentation: variable m::b'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_invalid_source_macros(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'bad.F90')
+            for definition, use in [('PAIR(a,b) a+b', 'PAIR(1)'), ('PAIR(a,b) a+b', 'PAIR(1,2'),
+                                    ('NAME(x) prefix ## x', 'NAME(a)')]:
+                path.write_text(f'#define {definition}\nx = {use}\n')
+                result = subprocess.run([os.environ['FLINT_NATIVE'], 'tag', '--cpp', path],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn(definition.split('(')[0], result.stderr)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_tag_attribute_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'attrs.F90')
