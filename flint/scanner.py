@@ -376,13 +376,17 @@ class Scanner(object):
             lexemes.append(line[ileft:])
 
         if self.standard:
-            for lexeme in lexemes:
-                if lexeme and (lexeme[0].isdigit() or (
-                        lexeme[0] == '.' and len(lexeme) > 1 and lexeme[1].isdigit())):
-                    literal = lexeme.partition('_')[0]
-                    if 'q' in literal.lower():
-                        raise ValueError(
-                            'Q exponent is a nonstandard Fortran extension: ' + lexeme
-                        )
+            self.check_standard(lexemes)
 
         return lexemes
+
+    @staticmethod
+    def check_standard(lexemes):
+        for lexeme in lexemes:
+            if lexeme and (lexeme[0].isdigit() or (
+                    lexeme[0] == '.' and len(lexeme) > 1 and lexeme[1].isdigit())):
+                literal = lexeme.partition('_')[0]
+                if 'q' in literal.lower():
+                    raise ValueError(
+                        'Q exponent is a nonstandard Fortran extension: ' + lexeme
+                    )

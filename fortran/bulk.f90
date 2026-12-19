@@ -1,0 +1,347 @@
+! Input: UTF-8 source with LF line endings. Output: exclusive byte ends,
+! including whitespace and comments. Negative count reports an error byte.
+module bulk_scanner
+    use iso_c_binding
+    implicit none
+    include 'states.inc'
+    character(*), parameter :: blank = ' ' // achar(9) // achar(11) // achar(12) // achar(13)
+contains
+    ! Single-file entry point for documentation workers. The caller provides
+    ! space for 2*n+1 offsets, including empty continued string fragments.
+    integer(c_int) function scan_source(n, text, ends) bind(c)
+        integer(c_int), value :: n
+        character(kind=c_char), intent(in) :: text(n)
+        integer(c_int), intent(out) :: ends(2*n+1)
+        scan_source = scan_file(text, ends)
+    end function
+
+    integer(c_int) function find_names(n, hashes, key, hits) bind(c)
+        integer(c_int), value :: n, key
+        integer(c_int), intent(in) :: hashes(n)
+        integer(c_int), intent(out) :: hits(n)
+        integer :: i
+        find_names = 0
+        do i = 1, n
+            if (hashes(i) /= key) cycle
+            find_names = find_names+1
+            hits(find_names) = i-1
+        end do
+    end function
+
+    ! Pack source tokens into parallel arrays. Keep separate physical fragments
+    ! of continued tokens: their intervening comments belong to the source.
+    subroutine index_files(n, buffers, sizes, starts, stops, statements, hashes, events, declarations, counts) bind(c)
+        integer(c_int), value :: n
+        type(c_ptr), intent(in) :: buffers(n), starts(n), stops(n), statements(n), hashes(n), events(n)
+        type(c_ptr), intent(in) :: declarations(n)
+        integer(c_int), intent(in) :: sizes(n)
+        integer(c_int), intent(out) :: counts(3,n)
+        character(kind=c_char), pointer, contiguous :: text(:)
+        integer(c_int), pointer, contiguous :: lo(:), hi(:), stmt(:), hash(:), event(:)
+        integer(c_int), pointer, contiguous :: candidate(:)
+        integer :: k, m
+
+        !$omp parallel do schedule(dynamic) private(text, lo, hi, stmt, hash, event, candidate, m)
+        do k = 1, n
+            m = sizes(k)
+            call c_f_pointer(buffers(k), text, [m])
+            call c_f_pointer(starts(k), lo, [m])
+            call c_f_pointer(stops(k), hi, [m])
+            call c_f_pointer(statements(k), stmt, [m+1])
+            call c_f_pointer(hashes(k), hash, [m])
+            call c_f_pointer(events(k), event, [m])
+            call c_f_pointer(declarations(k), candidate, [m])
+            call index_source(text, lo, hi, stmt, hash, event, candidate, counts(:,k))
+        end do
+        !$omp end parallel do
+    end subroutine
+
+    subroutine index_source(text, lo, hi, stmt, hash, event, candidate, counts)
+        character(kind=c_char), contiguous, intent(in) :: text(:)
+        integer, contiguous, intent(out) :: lo(:), hi(:), stmt(:), hash(:), event(:), candidate(:)
+        integer, intent(out) :: counts(3)
+        integer, allocatable :: raw(:)
+        integer :: nr
+
+        allocate(raw(2*size(text)+1))
+        nr = scan_file(text, raw, .true.)
+        if (nr < 0) then
+            counts = nr
+            return
+        end if
+        call assemble(text, raw(:nr), lo, hi, stmt, hash, counts(:2))
+        call outline(text, lo, hi, stmt(:counts(2)+1), event, candidate, counts(3))
+    end subroutine
+
+    ! Emit opening keyword indices and negated closing statement numbers.
+    ! Only explicit program units; interface bodies also have their own scope.
+    subroutine outline(text, lo, hi, stmt, event, candidate, ne)
+        character(kind=c_char), intent(in) :: text(:)
+        integer, intent(in) :: lo(:), hi(:), stmt(:)
+        integer, intent(out) :: event(:), candidate(:), ne
+        integer :: s, first, last, j, depth
+        ne = 0
+        do s = 1, size(stmt)-1
+            first = stmt(s)+1
+            last = stmt(s+1)
+            candidate(s) = 0
+            if (text(lo(first)+1) >= '0' .and. text(lo(first)+1) <= '9') first = first+1
+            if (first > last) cycle
+            if (word(first,'integer') .or. word(first,'real') .or. word(first,'complex') .or. &
+                word(first,'double') .or. word(first,'logical') .or. word(first,'character') .or. &
+                word(first,'type') .or. word(first,'class') .or. word(first,'procedure')) candidate(s) = 1
+            if (word(first,'end')) then
+                if (first < last) then
+                    if (.not. unit_keyword(first+1)) cycle
+                end if
+                ne = ne+1
+                event(ne) = -s
+                cycle
+            end if
+            if (word(first,'endsubroutine') .or. word(first,'endfunction') .or. &
+                word(first,'endmodule') .or. word(first,'endprogram')) then
+                ne = ne+1
+                event(ne) = -s
+                cycle
+            end if
+            depth = 0
+            do j = first, last-1
+                if (word(j,'(')) depth = depth+1
+                if (word(j,')')) depth = depth-1
+                if (depth /= 0) cycle
+                if (word(j,'=') .or. word(j,'::') .or. word(j,'%') .or. word(j,',')) exit
+                if (.not. unit_keyword(j)) cycle
+                if (word(j,'module')) then
+                    if (word(j+1,'procedure')) exit
+                    if (unit_keyword(j+1)) cycle
+                end if
+                select case (text(lo(j+1)+1))
+                case ('a':'z','A':'Z','_')
+                    ne = ne+1
+                    event(ne) = j
+                end select
+                exit
+            end do
+        end do
+    contains
+        logical function unit_keyword(k)
+            integer, intent(in) :: k
+            unit_keyword = word(k,'subroutine') .or. word(k,'function') .or. &
+                           word(k,'module') .or. word(k,'program')
+        end function
+
+        logical function word(k, target)
+            integer, intent(in) :: k
+            character(*), intent(in) :: target
+            integer :: p, code
+            word = .false.
+            if (hi(k)-lo(k) /= len(target)) return
+            do p = 1, len(target)
+                code = iachar(text(lo(k)+p))
+                if (code >= 65 .and. code <= 90) code = code+32
+                if (code /= iachar(target(p:p))) return
+            end do
+            word = .true.
+        end function
+    end subroutine
+
+    subroutine assemble(text, raw, lo, hi, stmt, hash, counts)
+        character(kind=c_char), intent(in) :: text(:)
+        integer, intent(in) :: raw(:)
+        integer, intent(out) :: lo(:), hi(:), stmt(:), hash(:), counts(2)
+        integer :: i, j, a, b, nt, ns, code, h
+        logical :: continuation, leading, new_statement
+
+        nt = 0
+        ns = 0
+        b = 0
+        continuation = .false.
+        leading = .true.
+        new_statement = .true.
+        do i = 1, size(raw)
+            a = b+1
+            b = abs(raw(i))
+            if (b < a) cycle
+            if (raw(i) > 0) then
+                select case (text(a))
+                case (' ', achar(9), achar(11), achar(12), achar(13), '!', '#')
+                    cycle
+                case (achar(10))
+                    if (.not. continuation) new_statement = .true.
+                    leading = .true.
+                    cycle
+                case (';')
+                    new_statement = .true.
+                    continuation = .false.
+                    cycle
+                case ('&')
+                    continuation = .not. leading
+                    leading = .false.
+                    cycle
+                end select
+            end if
+            leading = .false.
+            continuation = .false.
+            if (new_statement) then
+                ns = ns+1
+                stmt(ns) = nt
+                new_statement = .false.
+            end if
+            nt = nt+1
+            lo(nt) = a-1
+            hi(nt) = b
+            ! Filter name lookups cheaply. Python confirms exact spelling.
+            h = 0
+            if (raw(i) > 0) then
+                select case (text(a))
+                case ('a':'z','A':'Z','_')
+                    do j = a, b
+                        code = iachar(text(j))
+                        if (code >= 65 .and. code <= 90) code = code+32
+                        h = ieor(ishftc(h, 5), code)
+                    end do
+                    if (h == 0) h = 1  ! Zero is reserved for non-names.
+                end select
+            end if
+            hash(nt) = h
+        end do
+        stmt(ns+1) = nt
+        counts = [nt, ns]
+    end subroutine
+
+    subroutine scan_files(n, buffers, sizes, outputs, counts) bind(c)
+        integer(c_int), value :: n
+        type(c_ptr), intent(in) :: buffers(n), outputs(n)
+        integer(c_int), intent(in) :: sizes(n)
+        integer(c_int), intent(out) :: counts(n)
+        character(kind=c_char), pointer, contiguous :: text(:)
+        integer(c_int), pointer, contiguous :: ends(:)
+        integer :: k
+
+        !$omp parallel do schedule(dynamic) private(text, ends)
+        do k = 1, n
+            call c_f_pointer(buffers(k), text, [sizes(k)])
+            ! A continued literal may include an empty string fragment.
+            call c_f_pointer(outputs(k), ends, [2*sizes(k)+1])
+            counts(k) = scan_file(text, ends)
+        end do
+        !$omp end parallel do
+    end subroutine
+
+    function scan_file(text, ends, mark_fragments) result(count)
+        character(kind=c_char), contiguous, intent(in) :: text(:)
+        integer(c_int), contiguous, intent(out) :: ends(:)
+        logical, optional, intent(in) :: mark_fragments
+        logical :: fragment
+        integer :: count, first, last, i, j, state, delim, ch, left
+
+        count = 0
+        fragment = .false.
+        delim = 0
+        first = 1
+        do while (first <= size(text))
+            last = first
+            do while (last < size(text))
+                if (text(last) == achar(10)) exit
+                last = last + 1
+            end do
+            left = first
+            state = s_start
+            if (delim /= 0) then
+                do while (left <= last)
+                    if (index(blank, text(left)) == 0) exit
+                    left = left + 1
+                end do
+                if (left > first) call emit(left-1)
+                if (left <= last) then
+                    if (text(left) /= '!' .and. text(left) /= achar(10)) then
+                        state = delim
+                        delim = 0
+                        if (text(left) == '&') call emit(left)
+                        fragment = present(mark_fragments)
+                    end if
+                end if
+            end if
+            do i = left, last
+                ch = iachar(text(i))
+                if (ch >= 128) then
+                    select case (state)
+                    case (s_str_a, s_str_a_lc)
+                        state = s_str_a
+                    case (s_str_q, s_str_q_lc)
+                        state = s_str_q
+                    case default
+                        count = -i
+                        return
+                    end select
+                    cycle
+                end if
+                state = transit(ch, state)
+                if (state == s_end) then
+                    call emit(i-1)
+                    state = transit(ch, s_start)
+                end if
+                if (state == s_cmt) then
+                    if (text(last) == achar(10)) call emit(last-1)
+                    exit
+                end if
+                if (state > 0) cycle
+                select case (state)
+                case (s_op_def_slash)
+                    j = i+1
+                    do while (j <= last)
+                        if (index(blank, text(j)) == 0) exit
+                        j = j+1
+                    end do
+                    state = s_op
+                    if (j <= last) then
+                        if (text(j) == ')') then
+                            call emit(i-1)
+                        else if (index('=/', text(i+1)) /= 0) then
+                            call emit(i-1)
+                            state = s_op_slash
+                        end if
+                    end if
+                case (s_str_a_lc_end, s_str_q_lc_end)
+                    j = i-1
+                    do while (text(j) /= '&')
+                        j = j-1
+                    end do
+                    call emit(j-1)
+                    call emit(j)
+                    if (j < i-1) call emit(i-1)
+                    delim = merge(s_str_a, s_str_q, state == s_str_a_lc_end)
+                case (s_num_op_kw_end, s_num_exponent_word)
+                    j = i-1
+                    do while (j >= left)
+                        if (text(j) == '.') exit
+                        j = j-1
+                    end do
+                    if (state == s_num_op_kw_end) then
+                        call emit(j-1)
+                        state = s_op
+                    else if (j < left) then
+                        call emit(i-2)
+                        state = merge(s_id_kind, s_id, text(i) == '_')
+                    else
+                        state = s_num_op_kw
+                    end if
+                case default
+                    count = -i
+                    return
+                end select
+            end do
+            if (left <= last) call emit(last)
+            first = last+1
+        end do
+    contains
+        subroutine emit(pos)
+            integer, value :: pos
+            count = count+1
+            ends(count) = pos
+            if (fragment) ends(count) = -pos
+            fragment = .false.
+            left = pos+1
+        end subroutine
+    end function
+end module

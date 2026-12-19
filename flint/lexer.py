@@ -103,13 +103,13 @@ cpp_op_rank = {
 class Lexer(object):
     """An iterator which returns the lexemes from an input stream."""
     def __init__(self, source, include_paths=None, *, macros=None, fn_macros=None,
-                 standard=True):
+                 standard=True, scanner=None):
         self.standard = standard
         self.source = source
         self.include_paths = include_paths if include_paths else []
 
         # A reuseable Lexeme scanner
-        self.scanner = Scanner(standard=standard)
+        self.scanner = scanner if scanner is not None else Scanner(standard=standard)
 
         # Cached statements from preprocessed headers
         self.includes = deque()

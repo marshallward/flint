@@ -6,6 +6,7 @@
 from collections.abc import Mapping
 import contextlib
 from dataclasses import dataclass, replace
+from functools import partial
 import io
 from pathlib import Path
 import sys
@@ -120,10 +121,28 @@ def generate_graphs(references, output, *, format, depth, html_links,
     return images, count
 
 
+def _extract(path, *, include_dirs, standard, native):
+    """Keep parser objects in the worker; return only snapshots and diagnostics."""
+    diagnostics = io.StringIO()
+    with contextlib.redirect_stderr(diagnostics):
+        if native:
+            from flint.native import file_scanner
+            project = flint.Project(standard=standard)
+            project.include_dirs = include_dirs
+            project.parse(str(path), scanner_factory=file_scanner)
+        else:
+            project = flint.parse(str(path), includes=include_dirs, standard=standard)
+    messages = diagnostics.getvalue()
+    if messages or len(project.sources) != 1:
+        return None, messages
+    return tuple(iter_module_documentation(project)), messages
+
+
 def generate_docs(srcdirs, docdir, includes=None, excludes=None, link_format=None,
                   call_graphs=None, graph_depth=1, markup='plain', *,
                   include_private=False, graph_fontsize=None, reports=None,
-                  index_file=None, index_title='API reference', standard=True):
+                  index_file=None, index_title='API reference', standard=True,
+                  native=False, jobs=1):
     """Generate linked reST and optional graphs, returning page titles and counts.
 
     Only documentation snapshots are retained between files. ``reports`` enables
@@ -131,6 +150,11 @@ def generate_docs(srcdirs, docdir, includes=None, excludes=None, link_format=Non
     ``excludes`` accepts either paths or a mapping of library labels to paths.
     ``index_file`` optionally names a reST index alongside the module pages.
     """
+    if jobs < 1:
+        raise ValueError('Worker count must be positive')
+    if native:
+        from flint.native import load_scanner
+        load_scanner()
     if markup not in ('plain', 'rst', 'doxygen'):
         raise ValueError(f'Unsupported documentation markup: {markup}')
     if link_format not in (None, 'html'):
@@ -161,19 +185,21 @@ def generate_docs(srcdirs, docdir, includes=None, excludes=None, link_format=Non
             log = stack.enter_context((reports / 'parse.log').open('w', encoding='utf-8'))
             stack.enter_context(contextlib.redirect_stdout(log))
             stack.enter_context(contextlib.redirect_stderr(log))
-        for path in files:
-            diagnostics = io.StringIO()
-            try:
-                with contextlib.redirect_stderr(diagnostics):
-                    project = flint.parse(str(path), includes=include_dirs, standard=standard)
-            finally:
-                if reports is not None:
-                    log.write(diagnostics.getvalue())
-            if diagnostics.getvalue():
-                raise ValueError(f'Incomplete parse of {path}:\n{diagnostics.getvalue().rstrip()}')
-            if len(project.sources) != 1:
+        extract = partial(_extract, include_dirs=include_dirs, standard=standard, native=native)
+        if jobs > 1 and len(files) > 1:
+            from concurrent.futures import ProcessPoolExecutor
+            pool = stack.enter_context(ProcessPoolExecutor(max_workers=min(jobs, len(files))))
+            snapshots = pool.map(extract, files)
+        else:
+            snapshots = map(extract, files)
+        for path, (entries, diagnostics) in zip(files, snapshots):
+            if reports is not None:
+                log.write(diagnostics)
+            if diagnostics:
+                raise ValueError(f'Incomplete parse of {path}:\n{diagnostics.rstrip()}')
+            if entries is None:
                 raise ValueError(f'Unable to parse {path}')
-            for module in iter_module_documentation(project):
+            for module in entries:
                 if module.name == 'External' and not module.kind:
                     external = module
                     externals.extend(module.procedures)
@@ -183,7 +209,6 @@ def generate_docs(srcdirs, docdir, includes=None, excludes=None, link_format=Non
                         raise ValueError(f'Duplicate module {module.name}: {owners[name]} and {path}')
                     owners[name] = path
                     modules.append(module)
-            del project
     if externals:
         modules.append(replace(external, procedures=tuple(externals)))
     pages = {module.name: module.display_name or module.name for module in modules}

@@ -33,7 +33,7 @@ class Project(object):
 
     # TODO: *paths is generally a bad idea for a public API.  I am only using
     #   it here to get sensible output in my MOM6 tests.
-    def parse(self, *paths, excludes=None, followlinks=False):
+    def parse(self, *paths, excludes=None, followlinks=False, scanner_factory=None):
         # Set up the exclusion list
         if excludes:
             exclude_dirs = {os.path.normcase(os.path.realpath(p)) for p in excludes}
@@ -68,7 +68,7 @@ class Project(object):
             f90file = Source(standard=self.standard)
             f90file.include_paths = self.directories + self.include_dirs
             try:
-                f90file.parse(fpath, graph=self.graph)
+                f90file.parse(fpath, graph=self.graph, scanner_factory=scanner_factory)
             except IOError:
                 print('flint: {}: Unable to open file; skipping.'.format(fpath),
                       file=sys.stderr)

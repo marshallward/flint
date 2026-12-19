@@ -27,6 +27,22 @@ On Windows, activate the environment with ``.venv\Scripts\activate`` in Command
 Prompt.  Graphviz is optional and is needed only to render SVG call graphs.
 
 
+Native Fortran source index
+===========================
+
+For fast source navigation, build the standalone Fortran CLI with
+GNU Fortran and OpenMP::
+
+   make -C fortran
+   build/fortran/flint --outline fortran/*.f90
+   build/fortran/flint --find scan_file fortran/*.f90
+
+The CLI indexes raw source, including inactive preprocessor branches.
+The `Python interface <fortran/README.rst>`_ adds conditional preprocessing,
+scoped reference searches and rename previews. See the
+`MOM6 benchmarks <fortran/performance.rst>`_ for indexing and parsing times.
+
+
 Everyday usage
 ==============
 
@@ -73,6 +89,10 @@ Generate reference documentation
 Generate reStructuredText reference pages from source comments::
 
    flint gendoc src/ -o reference/
+
+For large projects, use ``-j 6`` to extract documentation in six worker
+processes. From a Linux checkout, ``make -C fortran`` also enables the
+Fortran scanner with ``python -m flint gendoc --native -j 6 src/ -o reference/``.
 
 Comments are treated as plain prose by default.  Use ``--markup rst`` for
 native reStructuredText or ``--markup doxygen`` for supported Doxygen markup.

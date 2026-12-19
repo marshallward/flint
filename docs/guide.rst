@@ -231,6 +231,23 @@ Snapshots retain the parser's call-name evidence. Reference resolution and
 link destinations are handled separately, as described below. Call lists are
 sorted for reproducible output.
 
+Use ``--jobs N`` (``-j N``) to extract files in parallel processes. The
+default is one. Workers return documentation snapshots in source order;
+the parent resolves links and writes the pages. More workers use more memory.
+
+On Linux, build the optional Fortran scanner from a checkout::
+
+    make -C fortran
+    python -m flint gendoc --native -j 6 src/ -o reference/
+
+``--native`` scans top-level source files in Fortran. Python handles
+preprocessing, statement and unit analysis, and rendering. Included files
+and inputs requiring Python scanner handling (such as CRLF, BOM or
+multiline macro definitions) use the original scanner. For an installed
+Flint, set ``FLINT_SCAN_LIBRARY`` to the absolute path of the built
+``build/fortran/libflint_scan.so``. The corresponding ``generate_docs``
+keywords are ``native=True`` and ``jobs=6``.
+
 Select the source comment format explicitly with ``--markup`` (or the
 ``markup=`` keyword of ``write_module``, ``write_unit``, and ``generate_docs``):
 

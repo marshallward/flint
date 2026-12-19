@@ -38,13 +38,14 @@ class Source(object):
             for statement in self.statements for token in statement
         )
 
-    def parse(self, path, graph=None):
+    def parse(self, path, graph=None, *, scanner_factory=None):
         self.path = path
         # XXX: This chokes on non-unicode strings (e.g. latin-1).
         #  Using errors='replace' gets past these errors but will break
         #  roundtrip parsing.  This needs some additional thought.
         with open(path, encoding='utf-8', errors='replace', newline='') as fpath:
-            lexer = Lexer(fpath, self.include_paths, standard=self.standard)
+            scanner = scanner_factory(fpath, self.standard) if scanner_factory else None
+            lexer = Lexer(fpath, self.include_paths, standard=self.standard, scanner=scanner)
             # Ordinarily shared with the first token's head. Keep an owner
             # even when comments/directives produce no semantic statements.
             self.leading_liminals = lexer.prior_tail
