@@ -176,13 +176,22 @@ the file names::
 
 The standalone Fortran preprocessor marks inactive source and preserves
 original line and byte positions. It handles nested conditional groups,
-``defined``, decimal integer expressions, ``#define``, ``#undef`` and
-nested includes. Quoted includes search the including directory first;
+``defined``, ``#elifdef``, ``#elifndef``, ``#define``, ``#undef``,
+backslash-continued directives and nested includes. Quoted includes
+search the including directory first;
 angle includes search only the supplied directories. Header definitions
 affect subsequent conditions, but header text and macro expansions are
-not injected into search results. As in the Python condition evaluator,
-empty or nonnumeric object definitions count as one and bare function
-macros as zero. Multiline directives are unsupported.
+not injected into search results.
+
+In ``#if`` and ``#elif``, object and function macros expand as tokens at
+the point of use. For example, ``#define N 1+2`` makes ``N*3`` evaluate
+to 7. Empty object flags count as one; undefined names and uninvoked
+function macros count as zero. Recursion is suppressed and expansion
+is bounded. Expressions support decimal, octal, binary and hexadecimal
+integers, arithmetic and bitwise operators, short-circuit ``&&`` and
+``||``, and ``?:``. Arithmetic uses signed 64-bit integers even with
+``U`` or ``L`` suffixes. This is not a full C preprocessor: variadic
+macros, stringification and token pasting are not supported in conditions.
 
 Locations are one-based lines and byte columns. The
 scanner table in ``states.inc`` ships with the Fortran sources. After

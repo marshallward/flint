@@ -388,6 +388,86 @@ logical :: item
             self.assertIn('missing #endif', error.exception.stderr)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_conditional_macro_expansion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'flags.h').write_text(
+                '#define MASK (1U << BIT)\n#define TEST(x, y) (((x) & (y)) != 0)\n'
+                '#define CHECK TEST\n#define ENABLED CHECK\n#define VALUE() 0x10UL\n'
+                '#define APPLY(f) f()\n'
+                '#define SUM(a,b) ((a)+(b))\n#define RAW 1+2\n')
+            source = root / 'conditions.F90'
+            source.write_text('''#include "flags.h"
+#define BIT 4
+#if !defined(TEST) || TEST || defined(test)
+integer :: wrong1
+#elif ENABLED(SUM(APPLY(VALUE), SUM(2, 3)), MASK) && RAW*3 == 7
+integer :: first
+#endif
+#undef BIT
+#define BIT 5
+#if TEST(VALUE(), MASK)
+integer :: wrong2
+#elif (BIT > 4 ? 010 : 1/0) == 8 && (-4 >> 1) == -2 && 0b11 == 3
+integer :: second
+#endif
+#define A B
+#define B A
+#if A || (0 && 1/0)
+integer :: wrong3
+#elifndef ABSENT
+integer :: third
+#elif 1/0
+integer :: wrong4
+#endif
+#undef TEST
+#ifdef TEST
+integer :: wrong5
+#elifdef FLAG
+integer :: fourth
+#endif
+''')
+            result = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--json', '-DFLAG', source])
+            self.assertEqual([json.loads(row)['entities'][0]['name'] for row in result.splitlines()],
+                             ['first', 'second', 'third', 'fourth'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_spliced_directive_ranges(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'splice.F90')
+            for eol in (b'\n', b'\r\n', b'\r'):
+                data = eol.join([b'#define MATCH(x) \\', b'  ((x) == 12)', b'#if MAT\\',
+                                 b'CH(1\\', b'2) && defined/**/(MATCH)', b'integer :: selected',
+                                 b'#else', b'integer :: inactive', b'#endif'])
+                path.write_bytes(data)
+                rows = subprocess.check_output([cli, 'tag', '--json', '--cpp', path]).splitlines()
+                row, = map(json.loads, rows)
+                self.assertEqual(row['line'], 6)
+                self.assertEqual(data[slice(*row['span'])], b'integer :: selected')
+                for options in ([], ['--cpp']):
+                    lines = subprocess.check_output([cli, 'lexemes', *options, path], text=True)
+                    cursor = 0
+                    for line in lines.splitlines():
+                        _, start, end, kind = line.rsplit(':', 3)
+                        self.assertEqual(int(start), cursor)
+                        cursor = int(end)
+                        if cursor <= data.index(b'integer'):
+                            self.assertIn(kind.strip(), ('directive', 'newline'))
+                    self.assertEqual(cursor, len(data))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_invalid_conditions_fail_at_directive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'invalid.F90')
+            for expr in ('PAIR(1)', 'PAIR(1,2', '0xg', '1/0', '1 ? 2', 'defined()', '2 + \\\n  )'):
+                path.write_text(f'#define PAIR(a,b) a+b\n#if {expr}\nx=1\n#endif\n')
+                result = subprocess.run([os.environ['FLINT_NATIVE'], 'index', '--cpp', path],
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 2, expr)
+                self.assertIn(f'{path}:2:', result.stderr)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_per_file_definitions(self):
         with tempfile.TemporaryDirectory() as tmp:
             first = Path(tmp, 'first.F90')

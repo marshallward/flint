@@ -242,7 +242,7 @@ contains
                 kinds(i) = kinds(i)+empty_fragment
                 cycle
             end if
-            if (.not. fragment .and. kinds(i) /= inactive_bit+opaque) then
+            if (.not. fragment .and. kinds(i) /= inactive_bit+opaque .and. kinds(i) /= directive) then
                 select case (text(a))
                 case (' ', achar(9), achar(11), achar(12))
                     kinds(i) = kinds(i)+space_gap
@@ -330,11 +330,12 @@ contains
         logical, optional, intent(in) :: mark_fragments
         character(kind=c_char), optional, intent(in) :: mask(:)
         integer(c_int8_t), optional, intent(out) :: kinds(:)
-        logical :: fragment, inactive, eol, failed
+        logical :: fragment, inactive, eol, failed, continued_directive
         integer :: count, first, last, i, j, state, delim, ch, left, physical_end
         integer :: before, active_delim, skipped_delim
 
         count = 0
+        continued_directive = .false.
         fragment = .false.
         active_delim = 0
         skipped_delim = 0
@@ -364,6 +365,23 @@ contains
                 if (text(last+1) == achar(10)) physical_end = last+1
             end if
             left = first
+            ! A backslash-spliced directive owns its following physical
+            ! lines even in a raw index. Keep each original newline separate.
+            if (continued_directive) then
+                j = merge(last-1,last,eol)
+                continued_directive = .false.
+                if (j >= first) then
+                    continued_directive = text(j) == achar(92)
+                    call emit(j)
+                    if (present(kinds)) kinds(count) = directive
+                end if
+                if (eol) then
+                    call emit(physical_end)
+                    if (present(kinds)) kinds(count) = code_token
+                end if
+                first = physical_end+1
+                cycle
+            end if
             state = s_start
             if (delim /= 0) then
                 do while (left <= last)
@@ -401,6 +419,7 @@ contains
                     state = transit(ch, s_start)
                 end if
                 if (state == s_cmt) then
+                    if (eol .and. text(left) == '#') continued_directive = text(last-1) == achar(92)
                     if (eol) call emit(last-1)
                     exit
                 end if

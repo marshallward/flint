@@ -74,7 +74,9 @@ contains
             if (history%entries(i)%offset > offset) cycle
             associate(env => history%entries(i)%env)
                 k = env%lookup(name)
-                if (k > 0) value = env%items(k)%replacement
+                if (k > 0) then
+                    if (.not.env%items(k)%function_like) value = env%items(k)%replacement
+                end if
             end associate
             return
         end do
@@ -131,7 +133,7 @@ contains
         integer, intent(in) :: level
         logical, intent(out) :: ok
         type(branch) :: stack(128)
-        integer :: first, last, p, depth, number, n, j, next_line
+        integer :: first, last, p, depth, number, n, j, next_line, start_line
         logical :: active, yes
         character(:), allocatable :: line, key, arg
 
@@ -145,6 +147,7 @@ contains
         end if
         do while (first <= size(text))
             number = number+1
+            start_line = number
             last = first
             do while (last <= size(text))
                 if (text(last) == achar(10) .or. text(last) == achar(13)) exit
@@ -172,6 +175,27 @@ contains
             allocate(character(last-p-1) :: line)
             if (len(line) > 0) line(:) = transfer(text(p+1:last-1),line)
             first = next_line
+            ! Splice before removing comments. Never modify the source or
+            ! insert a separator: a splice can occur inside a single token.
+            do while (len(line)>0)
+                if (line(len(line):) /= achar(92)) exit
+                if (first>size(text)) then
+                    ok=.false.
+                    exit
+                end if
+                number=number+1
+                last=first
+                do while (last<=size(text))
+                    if (text(last)==achar(10).or.text(last)==achar(13)) exit
+                    last=last+1
+                end do
+                line=line(:len(line)-1)//transfer(text(first:last-1),repeat(' ',last-first))
+                first=last+1
+                if (last<size(text)) then
+                    if (text(last)==achar(13).and.text(last+1)==achar(10)) first=first+1
+                end if
+            end do
+            if (.not.ok) exit
             call clean(line, ok)
             if (.not. ok) exit
             p = verify(line,whitespace)
@@ -205,7 +229,7 @@ contains
                 depth = depth+1
                 stack(depth) = branch(active,yes,.false.)
                 active = yes
-            case ('elif','else')
+            case ('elif','elifdef','elifndef','else')
                 if (depth == 0) then
                     ok = .false.
                     exit
@@ -216,7 +240,16 @@ contains
                 end if
                 active = stack(depth)%parent .and. .not. stack(depth)%taken
                 stack(depth)%otherwise = key == 'else'
-                if (active .and. key == 'elif') call evaluate(env,arg,active,ok)
+                if (active) then
+                    select case(key)
+                    case ('elif')
+                        call evaluate(env,arg,active,ok)
+                    case ('elifdef','elifndef')
+                        ok=n>0.and.n==len(arg)
+                        active=env%lookup(arg)>0
+                        if (key=='elifndef') active=.not.active
+                    end select
+                end if
                 if (active) stack(depth)%taken = .true.
             case ('endif')
                 if (depth == 0) then
@@ -251,7 +284,7 @@ contains
             if (.not. ok) exit
         end do
         if (.not. ok) then
-            write(error_unit,'(a,i0,a)') path//':',number,': invalid or unsupported preprocessor directive'
+            write(error_unit,'(a,i0,a)') path//':',start_line,': invalid or unsupported preprocessor directive'
         else if (depth /= 0) then
             write(error_unit,'(a,i0,a)') path//':',number,': missing #endif'
             ok = .false.
@@ -289,8 +322,6 @@ contains
             end if
             i = i+1
         end do
-        i = len_trim(line)
-        if (i > 0) ok = line(i:i) /= achar(92)
     end subroutine
 
     ! Called under file_io. Return a private copy so recursive processing
