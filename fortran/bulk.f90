@@ -12,6 +12,38 @@ module bulk_scanner
         'comment', 'directive', 'newline', 'semicolon', 'continuation', 'bom', 'opaque', 'empty']
     character(*), parameter :: bom = char(239)//char(187)//char(191)
 contains
+    ! Fortran identifiers are ASCII. Do not fold punctuation or UTF-8 bytes.
+    pure integer function folded_code(ch) result(folded)
+        character, intent(in) :: ch
+        folded = iachar(ch)
+        if (folded >= iachar('A') .and. folded <= iachar('Z')) folded = folded+32
+    end function
+
+    ! Compare a zero-based, half-open source span with an already folded key.
+    pure logical function matches_key(text,a,b,key) result(equal)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: a,b
+        character(*), intent(in) :: key
+        integer :: j
+        equal = .false.
+        if (b-a /= len(key)) return
+        do j = 1,len(key)
+            if (folded_code(text(a+j)) /= iachar(key(j:j))) return
+        end do
+        equal = .true.
+    end function
+
+    pure subroutine fold_span(text,a,b,dest)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: a,b
+        character(*), intent(out) :: dest
+        integer :: j
+        if (b-a < len(dest)) dest(b-a+1:) = ' '
+        do j = 1,b-a
+            dest(j:j) = achar(folded_code(text(a+j)))
+        end do
+    end subroutine
+
     ! Pass the populated slices only. Gap i is both the tail of token i and
     ! the head of token i+1. Gap 0 precedes the first token; with no tokens
     ! it is the whole source. The returned Fortran slice may be empty.

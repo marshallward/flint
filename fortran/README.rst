@@ -26,6 +26,7 @@ From the repository root, build and install without Python::
     flint --help
     flint index samples/mom6/src/
     flint outline fortran/
+    flint tag --cpp fortran/fixtures/geometry.F90
     flint report fortran/
     flint format --diff fortran/
     flint find MOM_debugging_init -C 2 samples/mom6/src/
@@ -62,6 +63,39 @@ code over 132 characters (excluding trailing comments and whitespace),
 and lines over 512 characters including comments. Like ``flint-py report``,
 it prints findings without editing files or setting a failure status for
 findings.
+
+Statement tags and declaration spans
+------------------------------------
+
+``flint tag`` displays a letter beside each statement, with blank markers
+for continuation lines and intervening comments. Like the other native
+commands it defaults to all branches; select a configuration when comparing
+against ``flint-py tag``::
+
+    flint tag --cpp fortran/fixtures/geometry.F90
+    flint tag --json -I samples/mom6/src/framework \
+        -I samples/mom6/config_src/memory/dynamic_symmetric samples/mom6/src/core/MOM.F90
+
+Common tags include ``M`` (module), ``P`` (program or interface procedure),
+``S`` (subroutine), ``F`` (function), ``T`` (derived type), ``I`` (implicit
+or interface), ``U`` (use), ``D`` (declaration), ``d`` (access or binding),
+``C`` (construct boundary), ``E`` (executable), ``e`` (inside a construct)
+and ``X`` (unclassified specification). These are structural labels, not
+compiler diagnostics.
+
+JSON output contains one record per indexed statement. ``statement`` and
+``line`` are one-based within each file. ``scope`` points to the enclosing
+unit, interface or type's opening statement, or zero outside those scopes.
+An opening statement's ``closing`` points to its end when known.
+``span`` is a zero-based half-open byte range into the original file.
+For declarations, ``type`` and ``attributes`` are ranges, and each entry
+in ``entities`` has a ``name``, a range covering its entire declarator,
+and an optional ``initialization`` range including ``=`` or ``=>``.
+Nested selectors, shapes and initializers are balanced, not type-checked.
+
+Configured tagging recognizes object macros that expand to an empty string
+or one comma-prefixed simple declaration attribute. The attribute range
+points to the original macro invocation. This is not general macro expansion.
 
 Native spacing formatter
 ------------------------

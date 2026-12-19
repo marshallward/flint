@@ -1,11 +1,12 @@
 ! Standalone source index. No Python runtime or build-time generator required.
 program fast_flint_cli
     use iso_fortran_env, only: error_unit, output_unit, int64, int8
-    use bulk_scanner, only: index_source, kind_names, inactive_bit
-    use preprocessing, only: options, preprocess, read_source, string
+    use bulk_scanner, only: index_source, kind_names, inactive_bit, matches_key
+    use preprocessing, only: options, preprocess, read_source, string, macro_history
     use conditions, only: identifier
     use paths
     use reporting, only: report_source
+    use tagging, only: tag_source
     use formatting, only: policy, rules, select_rules, format_source
     use iso_c_binding, only: c_int
     implicit none
@@ -26,7 +27,7 @@ program fast_flint_cli
     type(string), allocatable :: components(:)
     character(:), allocatable :: query, arg, value, label
     integer :: first, n, i, k
-    logical :: show_units, show_lexemes, show_report, modern, failed, color, json, formatting_mode, paths_given
+    logical :: show_units, show_lexemes, show_report, show_tags, modern, failed, color, json, formatting_mode, paths_given
     integer :: context, status
     include 'version.inc'
 
@@ -35,6 +36,7 @@ program fast_flint_cli
     show_units = .false.
     show_lexemes = .false.
     show_report = .false.
+    show_tags = .false.
     formatting_mode = .false.
     paths_given = .false.
     modern = .false.
@@ -61,12 +63,13 @@ program fast_flint_cli
             end if
         end if
         select case (arg)
-        case ('index','outline','lexemes','report','format','--outline','--lexemes')
+        case ('index','outline','lexemes','report','format','tag','--outline','--lexemes')
             if (modern .or. len(query) > 0 .or. show_units .or. show_lexemes) exit
             modern = arg(1:1) /= '-'
             show_units = arg == 'outline' .or. arg == '--outline'
             show_lexemes = arg == 'lexemes' .or. arg == '--lexemes'
             show_report = arg == 'report'
+            show_tags = arg == 'tag'
             formatting_mode = arg == 'format'
         case ('find','--find')
             if (modern .or. show_units .or. show_lexemes .or. len(query) > 0) exit
@@ -77,7 +80,7 @@ program fast_flint_cli
             query = lower(argument(first))
             call parse_query()
         case ('--json')
-            if (.not. modern .or. len(query) == 0) call usage()
+            if (.not. show_tags .and. (.not. modern .or. len(query) == 0)) call usage()
             json = .true.
         case ('-C','--context')
             if (.not. modern .or. len(query) == 0 .or. first == n) call usage()
@@ -148,7 +151,7 @@ program fast_flint_cli
     end do
     ! Keep printed locations in input order; summary mode parallelizes files.
     !$omp parallel do schedule(dynamic) if(.not. (show_units .or. show_lexemes .or. show_report &
-    !$omp     .or. formatting_mode .or. len(query) > 0))
+    !$omp     .or. formatting_mode .or. show_tags .or. len(query) > 0))
     do i = 1, nfiles
         call inspect(results(i))
     end do
@@ -159,7 +162,7 @@ program fast_flint_cli
         stop
     end if
     if (modern .and. len(query) > 0 .and. sum(results%matches) == 0) stop 1, quiet=.true.
-    if (modern .and. (len(query) > 0 .or. show_units .or. show_lexemes .or. show_report)) stop
+    if (modern .and. (len(query) > 0 .or. show_units .or. show_lexemes .or. show_report .or. show_tags)) stop
     label = 'Raw source: '
     if (config%enabled) label = 'Active source: '
     print '(4(a,i0),a)', label, size(results), ' files, ', &
@@ -244,6 +247,7 @@ contains
         write(out,'(a)') 'Usage: flint COMMAND [OPTIONS] [PATH...]', '', &
             '  find NAME  Find identifiers or component chains (GV%ke), ignoring case, strings and comments', &
             '  outline    List program unit headers', &
+            '  tag        Classify statements and parse declarations', &
             '  report     Check whitespace, indentation and line lengths', &
             '  format     Check spacing (requires a path); --diff previews, --write applies', &
             '  index      Summarize tokens, statements and units', &
@@ -253,7 +257,7 @@ contains
             '  -DNAME[=N] -UNAME      Define or undefine a macro; enables --cpp', &
             '  -I DIR                 Search for headers; enables --cpp', &
             '  -C N, --context N      Show N lines around each find match', &
-            '  --json                 Emit one JSON object per find match', &
+            '  --json                 Emit one JSON object per find match or tagged statement', &
             '  --list-rules           List native format rules', &
             '  --only LIST --skip LIST  Select comma-separated format rules', &
             '  --strict --do-controls   Require exact spacing or compact DO controls', &
@@ -348,6 +352,7 @@ contains
 
     subroutine inspect(info)
         type(result), intent(inout) :: info
+        type(macro_history) :: history
         character, allocatable :: text(:), mask(:)
         integer, allocatable :: lo(:), hi(:), stmt(:), hash(:), event(:), candidate(:), ends(:)
         integer(int8), allocatable :: kinds(:)
@@ -364,7 +369,11 @@ contains
         m = size(text)
         if (config%enabled) then
             allocate(mask(m))
-            call preprocess(config,info%path,text,ok,mask)
+            if (show_tags) then
+                call preprocess(config,info%path,text,ok,mask,history)
+            else
+                call preprocess(config,info%path,text,ok,mask)
+            end if
             if (.not. ok) return
         end if
         allocate(lo(m), hi(m), stmt(m+1), hash(m), event(m), candidate(m))
@@ -385,6 +394,8 @@ contains
             call format_source(style,info%path,text,lo,hi,hash,stmt(:counts(2)+1),candidate, &
                                event(:counts(3)),info%changed,ok)
             info%failed = .not. ok
+        else if (show_tags) then
+            call tag_source(json,quoted(info%path),text,lo,hi,hash,stmt(:counts(2)+1),event(:counts(3)),history)
         else if (show_report) then
             call report_source(info%path,text,ends(:counts(4)),kinds(:counts(4)),color)
         else if (show_lexemes) then
@@ -413,8 +424,7 @@ contains
                     do t = j,last,2
                         if (hash(t) == 0) cycle hits
                         k = (t-j)/2+1
-                        if (hi(t)-lo(t) /= len(components(k)%value)) cycle hits
-                        if (lower(transfer(text(lo(t)+1:hi(t)),components(k)%value)) /= components(k)%value) cycle hits
+                        if (.not. matches_key(text,lo(t),hi(t),components(k)%value)) cycle hits
                         if (t == last) exit
                         if (hi(t+1)-lo(t+1) /= 1 .or. text(hi(t+1)) /= '%') cycle hits
                     end do

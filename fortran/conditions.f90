@@ -9,7 +9,7 @@ module conditions
     character(*), parameter :: digits = '0123456789'
 
     type macro
-        character(:), allocatable :: name
+        character(:), allocatable :: name, replacement
         integer(int64) :: value
     end type
     type environment
@@ -66,6 +66,7 @@ contains
         end if
         ! Match Flint's integer treatment of nonnumeric and function macros.
         env%items(i)%value = 1
+        env%items(i)%replacement = trim(adjustl(replacement))
         j = verify(replacement, whitespace)
         if (j == 0) return
         if (j == 1 .and. replacement(j:j) == '(') then

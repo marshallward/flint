@@ -5,7 +5,7 @@ module preprocessing
     use conditions
     implicit none
     private
-    public :: options, string, preprocess, read_source
+    public :: options, string, preprocess, read_source, macro_history
 
     type string
         character(:), allocatable :: value
@@ -19,6 +19,16 @@ module preprocessing
     type branch
         logical :: parent, taken, otherwise
     end type
+    type snapshot
+        integer :: offset
+        type(environment) :: env
+    end type
+    type macro_history
+        type(snapshot), allocatable :: entries(:)
+        integer :: used = 0
+    contains
+        procedure :: record, replacement
+    end type
     ! One CLI invocation. Cache bytes only; macro state varies at each include.
     type header_entry
         character(:), allocatable :: path
@@ -27,6 +37,41 @@ module preprocessing
     type(header_entry), save :: headers(32)
     integer, save :: cached = 0
 contains
+    ! Only syntax consumers request snapshots. A nested include contributes
+    ! its final environment at the following line of the original source.
+    subroutine record(history,offset,env)
+        class(macro_history), intent(inout) :: history
+        integer, intent(in) :: offset
+        type(environment), intent(in) :: env
+        type(snapshot), allocatable :: larger(:)
+        if (.not. allocated(history%entries)) allocate(history%entries(4))
+        if (history%used == size(history%entries)) then
+            allocate(larger(2*history%used))
+            larger(:history%used) = history%entries
+            call move_alloc(larger,history%entries)
+        end if
+        history%used = history%used+1
+        history%entries(history%used)%offset = offset
+        history%entries(history%used)%env = env
+    end subroutine
+
+    function replacement(history,offset,name) result(value)
+        class(macro_history), intent(in) :: history
+        integer, intent(in) :: offset
+        character(*), intent(in) :: name
+        character(:), allocatable :: value
+        integer :: i,k
+        value = name
+        do i = history%used,1,-1
+            if (history%entries(i)%offset > offset) cycle
+            associate(env => history%entries(i)%env)
+                k = env%lookup(name)
+                if (k > 0) value = env%items(k)%replacement
+            end associate
+            return
+        end do
+    end function
+
     subroutine read_source(path, text)
         character(*), intent(in) :: path
         character, allocatable, intent(out) :: text(:)
@@ -52,24 +97,27 @@ contains
         end if
     end subroutine
 
-    subroutine preprocess(config, path, text, ok, mask)
+    subroutine preprocess(config, path, text, ok, mask, history)
         type(options), intent(in) :: config
         character(*), intent(in) :: path
         character, contiguous, intent(in) :: text(:)
         character, intent(out) :: mask(:)
+        type(macro_history), optional, intent(out) :: history
         logical, intent(out) :: ok
         type(environment) :: env
         env = config%initial
         mask = achar(0)
-        call process(config, env, path, text, 0, ok, mask)
+        if (present(history)) call history%record(0,env)
+        call process(config, env, path, text, 0, ok, mask, history)
     end subroutine
 
-    recursive subroutine process(config, env, path, text, level, ok, mask)
+    recursive subroutine process(config, env, path, text, level, ok, mask, history)
         type(options), intent(in) :: config
         type(environment), intent(inout) :: env
         character(*), intent(in) :: path
         character, contiguous, intent(in) :: text(:)
         character, optional, intent(inout) :: mask(:)
+        type(macro_history), optional, intent(inout) :: history
         integer, intent(in) :: level
         logical, intent(out) :: ok
         type(branch) :: stack(128)
@@ -187,6 +235,7 @@ contains
                 case default
                     ok = .false.
                 end select
+                if (present(history) .and. ok) call history%record(first-1,env)
             end select
             if (.not. ok) exit
         end do

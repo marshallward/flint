@@ -1,5 +1,6 @@
 """Time the source index, optionally comparing each statement with Python."""
 import argparse
+import json
 import os
 from statistics import median
 import subprocess
@@ -25,9 +26,37 @@ def verify_cli(project, cli):
     print(f'Native --cpp counts matched for {len(project.sources)} files')
 
 
-def verify(project):
+def check_declaration(statement, decl, record):
+    """Map the Python grammar's token spans back to physical UTF-8 byte ranges."""
+    start = offset = record['span'][0]
+    spans = []
+    for token in statement:
+        display = str(token)
+        if display:
+            start = offset
+            offset += len(display.encode())
+        # Expansion-only tokens share their invocation's physical spelling.
+        spans.append((start, offset))
+        offset += len(''.join(token.tail).encode())
+
+    def bounds(pair):
+        first, stop = pair
+        return [spans[first][0], spans[stop-1][1]]
+
+    expected = (bounds(decl.type_spec), list(map(bounds, decl.attributes)),
+                [(str(statement[i]), bounds((i, j))) for i, j in decl.entities],
+                list(map(bounds, decl.initializations)))
+    entities = record['entities']
+    actual = (record['type'], record['attributes'], [(e['name'], e['span']) for e in entities],
+              [e['initialization'] for e in entities if 'initialization' in e])
+    if actual != expected:
+        raise AssertionError(f'{record["path"]}:{record["line"]}: {actual} != {expected}')
+    return len(entities)
+
+
+def verify(project, cli=None):
     visible = hidden = declarations = 0
-    lexemes = 0
+    lexemes = entities = 0
     for source in project.sources:
         # Rebuild using active token spans interleaved with retained gaps.
         restored = bytearray()
@@ -45,6 +74,12 @@ def verify(project):
         if token != len(source.lo) or restored != source.data:
             raise AssertionError(f'{source.path}: source reconstruction failed')
         lexemes += len(source.ends)
+        if cli:
+            includes = [f'-I{d}' for d in project.directories]
+            lines = subprocess.check_output([cli, 'tag', '--cpp', '--json', *includes, source.path])
+            records = list(map(json.loads, lines.splitlines()))
+            if len(records) != len(source.statements)-1:
+                raise AssertionError(f'{source.path}: native tag count mismatch')
         index = 0
         with source.path.open(encoding='utf8', newline='') as stream:
             for expected in Lexer(stream, project.directories):
@@ -57,7 +92,16 @@ def verify(project):
                 if text != got:
                     raise AssertionError(f'{source.path}:{expected.line_number}: {text!r} != {got!r}')
                 actual = source.statement(index)
-                if expected.kind == 'declaration' and parse_declaration(expected, expected.code_index):
+                decl = parse_declaration(expected, expected.code_index) if expected.kind == 'declaration' else None
+                if cli:
+                    record = records[index]
+                    if (record['line'] != expected.line_number or
+                            source.data[slice(*record['span'])] != text.encode() or
+                            ('entities' in record) != bool(decl)):
+                        raise AssertionError(f'{source.path}:{expected.line_number}: unexpected tag {record}')
+                    if decl:
+                        entities += check_declaration(expected, decl, record)
+                if decl:
                     if not source.candidates[index]:
                         raise AssertionError(f'{source.path}:{expected.line_number}: missed declaration')
                     declarations += 1
@@ -71,6 +115,8 @@ def verify(project):
     print(f'{lexemes:,} retained lexemes reconstructed source byte-for-byte')
     print(f'{visible:,} visible statements matched; {hidden:,} included statements excluded')
     print(f'{declarations:,} recognized declaration statements covered by native filter')
+    if cli:
+        print(f'{entities:,} native entities matched Python declaration spans')
 
 
 if __name__ == '__main__':
@@ -99,7 +145,7 @@ if __name__ == '__main__':
         if counts != (245, 12671730, 166828, 245, 2897):
             raise SystemExit(f'MOM6 baseline mismatch (files, bytes, statements, modules, units): {counts}')
     if args.verify or args.mom6_baseline:
-        verify(project)
+        verify(project, args.verify_cli)
     if args.verify_cli:
         verify_cli(project, args.verify_cli)
     if args.max_ms is not None and seconds*1000 > args.max_ms:

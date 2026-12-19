@@ -1,6 +1,6 @@
 module formatting
     use iso_fortran_env, only: error_unit
-    use paths, only: lower
+    use bulk_scanner, only: fold_span
     use source_edits
     implicit none
     private
@@ -244,7 +244,7 @@ contains
         function token(t) result(spelling)
             integer, intent(in) :: t
             character(hi(t)-lo(t)) :: spelling
-            spelling = lower(transfer(text(lo(t)+1:hi(t)),spelling))
+            call fold_span(text,lo(t),hi(t),spelling)
         end function
 
         subroutine around(rule,replacement)

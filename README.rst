@@ -24,6 +24,7 @@ installation is required::
    make
    make install
    flint outline fortran/
+   flint tag --cpp fortran/fixtures/geometry.F90
    flint find scan_file fortran/
    flint format --diff fortran/
 
@@ -31,6 +32,8 @@ The default destination is ``~/.local/bin``; add it to ``PATH`` if needed.
 See `installation and CLI options <fortran/README.rst>`_ for details.
 The CLI indexes all branches by default. Use ``--cpp``, ``-D``, ``-U`` or
 ``-I`` to select active source for a build configuration.
+``flint tag`` labels statements and ``flint tag --json`` exposes nested
+scopes and the original byte ranges of declarations and their entities.
 Native ``flint format`` checks assignment, operator and callable comma
 spacing. Use ``--write`` to apply fixes. For ``flint.toml`` settings and
 additional diagnostics, use ``flint-py format`` below.
