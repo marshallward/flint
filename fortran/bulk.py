@@ -48,8 +48,6 @@ def main(root, check):
     if not n:
         raise ValueError(f'No Fortran sources in {root}')
     data = [path.read_bytes() for path in paths]
-    if any(b'\r' in b or b.startswith(b'\xef\xbb\xbf') for b in data):
-        raise ValueError('This benchmark requires LF input without BOM')
     buffers = (ct.c_char_p * n)(*data)
     sizes = (ct.c_int * n)(*map(len, data))
     storage = [(ct.c_int * (2*size+1))() for size in sizes]

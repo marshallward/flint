@@ -24,12 +24,54 @@ From the repository root, build and run without Python::
     build/fortran/flint --find MOM_debugging_init samples/mom6/src/core/MOM.F90
     find samples/mom6/src -iname '*.f90' -print0 | xargs -0 build/fortran/flint
 
-The CLI reads raw files, including inactive branches, with no macro or
-header expansion. Locations are one-based lines and byte columns. The
+By default searches cover all conditional branches. To select a build
+configuration, use ``--cpp`` or supply ``-D``, ``-U`` or ``-I`` before
+the file names::
+
+    build/fortran/flint --find print -DDEBUG fortran/fixtures/geometry.F90
+    find samples/mom6/src -iname '*.f90' -print0 | xargs -0 build/fortran/flint \
+        -I samples/mom6/src/framework -I samples/mom6/config_src/memory/dynamic_symmetric
+
+The standalone Fortran preprocessor marks inactive source and preserves
+original line and byte positions. It handles nested conditional groups,
+``defined``, decimal integer expressions, ``#define``, ``#undef`` and
+nested includes. Quoted includes search the including directory first;
+angle includes search only the supplied directories. Header definitions
+affect subsequent conditions, but header text and macro expansions are
+not injected into search results. As in the Python condition evaluator,
+empty or nonnumeric object definitions count as one and bare function
+macros as zero. Multiline directives are unsupported.
+
+Locations are one-based lines and byte columns. The
 scanner table in ``states.inc`` ships with the Fortran sources. After
 changing the Python grammar, regenerate it from the repository root::
 
     python fortran/generate_states.py
+
+Lossless source and liminals
+-----------------------------
+
+The native index retains the complete lexeme stream by default. Inspect
+the zero-based, half-open byte spans and kinds directly::
+
+    build/fortran/flint --cpp --lexemes fortran/fixtures/geometry.F90
+
+``index_source`` returns the lexeme count in ``counts(4)``. Lexeme ``i``
+ends at ``ends(i)`` and begins immediately after the previous lexeme.
+``kinds(i)`` records its spelling category; ``inactive_bit`` marks excluded
+source without erasing it. Only ``code_token`` enters the active token
+index. Disabled lines that cannot be scanned are retained as opaque text.
+LF, CRLF, CR, a UTF-8 BOM and a missing final newline are preserved.
+
+In Fortran, token ``i`` and token ``i+1`` share one gap. Get its inclusive
+range in the lexeme arrays with::
+
+    call liminal_range(ends(:counts(4)), hi(:counts(1)), i, first, last)
+
+Use gap zero for leading material and gap ``counts(1)`` for trailing
+material. A source with no active tokens consists entirely of gap zero.
+An empty gap has ``first > last``. The CLI releases the buffers after
+processing each file; the library caller controls their lifetime.
 
 Python interface
 ----------------
@@ -57,6 +99,8 @@ In the shell::
     refs = list(p.references(decl))
     print([(r.line, r.scope) for r in refs[:3]])
     print("".join(p.rename_diff(decl, "input_params")))
+    print([(lx.kind, lx.spelling) for lx in decl.tail])
+    assert ''.join(map(str, decl.source.lexemes)).encode() == decl.source.data
 
 ``references`` starts at a declared variable, excludes the declaration,
 and follows host association and direct explicit USE items, including
@@ -79,7 +123,7 @@ requested. Verification compares visible statement text, token values,
 kinds and line numbers to the normal Lexer. It also checks that the
 candidate filter covers every declaration recognized by Flint.
 
-The index expects UTF-8, LF, no BOM and single-line directives in
+The index expects UTF-8 and single-line directives in
 the main sources. It indexes physical spellings, excluding hidden header
 statements and expansion-only tokens. Split identifiers can appear as
 separate fragments. Unit ranges are structural approximations, including

@@ -1,11 +1,45 @@
-! Input: UTF-8 source with LF line endings. Output: exclusive byte ends,
+! Input: UTF-8 source. Output: exclusive byte ends,
 ! including whitespace and comments. Negative count reports an error byte.
 module bulk_scanner
     use iso_c_binding
     implicit none
     include 'states.inc'
     character(*), parameter :: blank = ' ' // achar(9) // achar(11) // achar(12) // achar(13)
+    ! The low bits describe the original spelling, independent of CPP selection.
+    integer(c_int8_t), parameter :: code_token=0, space_gap=1, comment=2, directive=3, newline=4, &
+        separator=5, continuation_mark=6, signature=7, opaque=8, empty_fragment=9, inactive_bit=16
+    character(12), parameter :: kind_names(0:9) = [character(12) :: 'token', 'whitespace', &
+        'comment', 'directive', 'newline', 'semicolon', 'continuation', 'bom', 'opaque', 'empty']
+    character(*), parameter :: bom = char(239)//char(187)//char(191)
 contains
+    ! Pass the populated slices only. Gap i is both the tail of token i and
+    ! the head of token i+1. Gap 0 precedes the first token; with no tokens
+    ! it is the whole source. The returned Fortran slice may be empty.
+    pure subroutine liminal_range(ends, hi, gap, first, last)
+        integer, intent(in) :: ends(:), hi(:), gap
+        integer, intent(out) :: first, last
+
+        first = 1
+        last = size(ends)
+        if (gap > 0) first = locate(hi(gap))+1
+        if (gap < size(hi)) last = locate(hi(gap+1))-1
+    contains
+        pure integer function locate(offset) result(left)
+            integer, intent(in) :: offset
+            integer :: right, mid
+            left = 1
+            right = size(ends)+1
+            do while (left < right)
+                mid = left+(right-left)/2
+                if (ends(mid) < offset) then
+                    left = mid+1
+                else
+                    right = mid
+                end if
+            end do
+        end function
+    end subroutine
+
     ! Single-file entry point for documentation workers. The caller provides
     ! space for 2*n+1 offsets, including empty continued string fragments.
     integer(c_int) function scan_source(n, text, ends) bind(c)
@@ -30,18 +64,21 @@ contains
 
     ! Pack source tokens into parallel arrays. Keep separate physical fragments
     ! of continued tokens: their intervening comments belong to the source.
-    subroutine index_files(n, buffers, sizes, starts, stops, statements, hashes, events, declarations, counts) bind(c)
+    subroutine index_files(n, buffers, sizes, starts, stops, statements, hashes, events, declarations, &
+                           masks, boundaries, categories, counts) bind(c)
         integer(c_int), value :: n
         type(c_ptr), intent(in) :: buffers(n), starts(n), stops(n), statements(n), hashes(n), events(n)
         type(c_ptr), intent(in) :: declarations(n)
+        type(c_ptr), intent(in) :: masks(n), boundaries(n), categories(n)
         integer(c_int), intent(in) :: sizes(n)
-        integer(c_int), intent(out) :: counts(3,n)
-        character(kind=c_char), pointer, contiguous :: text(:)
+        integer(c_int), intent(out) :: counts(4,n)
+        character(kind=c_char), pointer, contiguous :: text(:), mask(:)
         integer(c_int), pointer, contiguous :: lo(:), hi(:), stmt(:), hash(:), event(:)
-        integer(c_int), pointer, contiguous :: candidate(:)
+        integer(c_int), pointer, contiguous :: candidate(:), ends(:)
+        integer(c_int8_t), pointer, contiguous :: kinds(:)
         integer :: k, m
 
-        !$omp parallel do schedule(dynamic) private(text, lo, hi, stmt, hash, event, candidate, m)
+        !$omp parallel do schedule(dynamic) private(text, lo, hi, stmt, hash, event, candidate, m, mask, ends, kinds)
         do k = 1, n
             m = sizes(k)
             call c_f_pointer(buffers(k), text, [m])
@@ -51,25 +88,30 @@ contains
             call c_f_pointer(hashes(k), hash, [m])
             call c_f_pointer(events(k), event, [m])
             call c_f_pointer(declarations(k), candidate, [m])
-            call index_source(text, lo, hi, stmt, hash, event, candidate, counts(:,k))
+            call c_f_pointer(masks(k), mask, [m])
+            call c_f_pointer(boundaries(k), ends, [2*m+1])
+            call c_f_pointer(categories(k), kinds, [2*m+1])
+            call index_source(text, lo, hi, stmt, hash, event, candidate, ends, kinds, counts(:,k), mask)
         end do
         !$omp end parallel do
     end subroutine
 
-    subroutine index_source(text, lo, hi, stmt, hash, event, candidate, counts)
+    subroutine index_source(text, lo, hi, stmt, hash, event, candidate, ends, kinds, counts, mask)
         character(kind=c_char), contiguous, intent(in) :: text(:)
         integer, contiguous, intent(out) :: lo(:), hi(:), stmt(:), hash(:), event(:), candidate(:)
-        integer, intent(out) :: counts(3)
-        integer, allocatable :: raw(:)
+        integer, contiguous, intent(out) :: ends(:)
+        integer(c_int8_t), contiguous, intent(out) :: kinds(:)
+        integer, intent(out) :: counts(4)
+        character(kind=c_char), optional, intent(in) :: mask(:)
         integer :: nr
 
-        allocate(raw(2*size(text)+1))
-        nr = scan_file(text, raw, .true.)
+        nr = scan_file(text, ends, .true., mask, kinds)
         if (nr < 0) then
             counts = nr
             return
         end if
-        call assemble(text, raw(:nr), lo, hi, stmt, hash, counts(:2))
+        counts(4) = nr
+        call assemble(text, ends(:nr), kinds(:nr), lo, hi, stmt, hash, counts(:2))
         call outline(text, lo, hi, stmt(:counts(2)+1), event, candidate, counts(3))
     end subroutine
 
@@ -145,12 +187,13 @@ contains
         end function
     end subroutine
 
-    subroutine assemble(text, raw, lo, hi, stmt, hash, counts)
+    subroutine assemble(text, raw, kinds, lo, hi, stmt, hash, counts)
         character(kind=c_char), intent(in) :: text(:)
-        integer, intent(in) :: raw(:)
+        integer, intent(inout) :: raw(:)
+        integer(c_int8_t), intent(inout) :: kinds(:)
         integer, intent(out) :: lo(:), hi(:), stmt(:), hash(:), counts(2)
         integer :: i, j, a, b, nt, ns, code, h
-        logical :: continuation, leading, new_statement
+        logical :: continuation, leading, new_statement, fragment
 
         nt = 0
         ns = 0
@@ -160,26 +203,47 @@ contains
         new_statement = .true.
         do i = 1, size(raw)
             a = b+1
+            fragment = raw(i) < 0
             b = abs(raw(i))
-            if (b < a) cycle
-            if (raw(i) > 0) then
+            raw(i) = b
+            if (b < a) then
+                kinds(i) = kinds(i)+empty_fragment
+                cycle
+            end if
+            if (.not. fragment .and. kinds(i) /= inactive_bit+opaque) then
                 select case (text(a))
-                case (' ', achar(9), achar(11), achar(12), achar(13), '!', '#')
-                    cycle
-                case (achar(10))
-                    if (.not. continuation) new_statement = .true.
-                    leading = .true.
-                    cycle
+                case (' ', achar(9), achar(11), achar(12))
+                    kinds(i) = kinds(i)+space_gap
+                case ('!')
+                    kinds(i) = kinds(i)+comment
+                case ('#')
+                    kinds(i) = kinds(i)+directive
+                case (achar(10),achar(13))
+                    kinds(i) = kinds(i)+newline
                 case (';')
-                    new_statement = .true.
-                    continuation = .false.
-                    cycle
+                    kinds(i) = kinds(i)+separator
                 case ('&')
-                    continuation = .not. leading
-                    leading = .false.
-                    cycle
+                    kinds(i) = kinds(i)+continuation_mark
                 end select
             end if
+            select case (kinds(i))
+            case (newline)
+                if (.not. continuation) new_statement = .true.
+                leading = .true.
+                cycle
+            case (separator)
+                new_statement = .true.
+                continuation = .false.
+                cycle
+            case (continuation_mark)
+                continuation = .not. leading
+                leading = .false.
+                cycle
+            case (code_token)
+                ! Only active tokens enter the semantic index.
+            case default
+                cycle
+            end select
             leading = .false.
             continuation = .false.
             if (new_statement) then
@@ -192,7 +256,7 @@ contains
             hi(nt) = b
             ! Filter name lookups cheaply. Python confirms exact spelling.
             h = 0
-            if (raw(i) > 0) then
+            if (.not. fragment) then
                 select case (text(a))
                 case ('a':'z','A':'Z','_')
                     do j = a, b
@@ -228,33 +292,55 @@ contains
         !$omp end parallel do
     end subroutine
 
-    function scan_file(text, ends, mark_fragments) result(count)
+    function scan_file(text, ends, mark_fragments, mask, kinds) result(count)
         character(kind=c_char), contiguous, intent(in) :: text(:)
         integer(c_int), contiguous, intent(out) :: ends(:)
         logical, optional, intent(in) :: mark_fragments
-        logical :: fragment
-        integer :: count, first, last, i, j, state, delim, ch, left
+        character(kind=c_char), optional, intent(in) :: mask(:)
+        integer(c_int8_t), optional, intent(out) :: kinds(:)
+        logical :: fragment, inactive, eol, failed
+        integer :: count, first, last, i, j, state, delim, ch, left, physical_end
+        integer :: before, active_delim, skipped_delim
 
         count = 0
         fragment = .false.
-        delim = 0
+        active_delim = 0
+        skipped_delim = 0
         first = 1
+        if (size(text) >= 3) then
+            if (transfer(text(:3),bom) == bom) then
+                count = 1
+                ends(1) = 3
+                if (present(kinds)) kinds(1) = signature
+                first = 4
+            end if
+        end if
         do while (first <= size(text))
+            before = count
+            inactive = .false.
+            if (present(mask)) inactive = mask(first) /= achar(0)
+            delim = merge(skipped_delim,active_delim,inactive)
+            failed = .false.
             last = first
             do while (last < size(text))
-                if (text(last) == achar(10)) exit
+                if (text(last) == achar(10) .or. text(last) == achar(13)) exit
                 last = last + 1
             end do
+            physical_end = last
+            eol = text(last) == achar(10) .or. text(last) == achar(13)
+            if (text(last) == achar(13) .and. last < size(text)) then
+                if (text(last+1) == achar(10)) physical_end = last+1
+            end if
             left = first
             state = s_start
             if (delim /= 0) then
                 do while (left <= last)
-                    if (index(blank, text(left)) == 0) exit
+                    if (text(left) == achar(13) .or. index(blank, text(left)) == 0) exit
                     left = left + 1
                 end do
                 if (left > first) call emit(left-1)
                 if (left <= last) then
-                    if (text(left) /= '!' .and. text(left) /= achar(10)) then
+                    if (text(left) /= '!' .and. text(left) /= '#' .and. .not. (left == last .and. eol)) then
                         state = delim
                         delim = 0
                         if (text(left) == '&') call emit(left)
@@ -264,6 +350,7 @@ contains
             end if
             do i = left, last
                 ch = iachar(text(i))
+                if (ch == 13) ch = 10
                 if (ch >= 128) then
                     select case (state)
                     case (s_str_a, s_str_a_lc)
@@ -271,8 +358,8 @@ contains
                     case (s_str_q, s_str_q_lc)
                         state = s_str_q
                     case default
-                        count = -i
-                        return
+                        failed = .true.
+                        exit
                     end select
                     cycle
                 end if
@@ -282,7 +369,7 @@ contains
                     state = transit(ch, s_start)
                 end if
                 if (state == s_cmt) then
-                    if (text(last) == achar(10)) call emit(last-1)
+                    if (eol) call emit(last-1)
                     exit
                 end if
                 if (state > 0) cycle
@@ -327,12 +414,36 @@ contains
                         state = s_num_op_kw
                     end if
                 case default
-                    count = -i
-                    return
+                    failed = .true.
+                    exit
                 end select
             end do
-            if (left <= last) call emit(last)
-            first = last+1
+            if (failed) then
+                if (.not. inactive) then
+                    count = -i
+                    return
+                end if
+                ! Disabled branches need not contain valid Fortran.
+                count = before
+                fragment = .false.
+                call emit(merge(last-1,last,eol))
+                kinds(count) = inactive_bit+opaque
+                if (eol) then
+                    call emit(physical_end)
+                    kinds(count) = inactive_bit
+                end if
+                delim = 0
+            else
+                if (left <= last) call emit(physical_end)
+                if (present(kinds)) kinds(before+1:count) = merge(inactive_bit,code_token,inactive)
+            end if
+            if (inactive) then
+                skipped_delim = delim
+            else
+                active_delim = delim
+                skipped_delim = 0
+            end if
+            first = physical_end+1
         end do
     contains
         subroutine emit(pos)

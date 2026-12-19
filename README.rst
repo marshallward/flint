@@ -37,7 +37,8 @@ GNU Fortran and OpenMP::
    build/fortran/flint --outline fortran/*.f90
    build/fortran/flint --find scan_file fortran/*.f90
 
-The CLI indexes raw source, including inactive preprocessor branches.
+The CLI indexes all branches by default. Use ``--cpp``, ``-D``, ``-U`` or
+``-I`` to select active source for a build configuration.
 The `Python interface <fortran/README.rst>`_ adds conditional preprocessing,
 scoped reference searches and rename previews. See the
 `MOM6 benchmarks <fortran/performance.rst>`_ for indexing and parsing times.

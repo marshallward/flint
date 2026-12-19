@@ -10,6 +10,102 @@ from flint.tools.gendoc import generate_docs
 
 
 class SourceIndexTests(unittest.TestCase):
+    def test_lossless_liminals(self):
+        data = (b'\xef\xbb\xbf! caf\xc3\xa9\r\n#if 0\r\ninteger :: hidden ! disabled\r\n'
+                b'#endif\r  real :: x; x = & ! continue\n  & 2  ! tail')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'demo.F90')
+            path.write_bytes(data)
+            p = Project(path)
+            s, = p.sources
+            self.assertEqual(''.join(map(str, s.lexemes)).encode(), data)
+            self.assertEqual(s.lexemes[0].kind, 'bom')
+            self.assertEqual([str(x) for x in s.lexemes if x.kind == 'newline'],
+                             ['\r\n', '\r\n', '\r\n', '\r', '\n'])
+            hidden, = [x for x in s.lexemes if str(x) == 'hidden']
+            self.assertTrue(hidden.inactive and hidden.liminal)
+            self.assertEqual(list(p.names('hidden')), [])
+            x, use = p.names('x')
+            self.assertEqual(x.line, 5)
+            self.assertEqual(x.tail, use.head)
+            self.assertEqual([x.kind for x in x.tail], ['semicolon', 'whitespace'])
+            self.assertEqual(s.statement(0)[-1].tail, [';', ' '])
+            self.assertEqual(s.statement(1)[0].head, [';', ' '])
+            self.assertEqual([str(x) for x in s.token(-1).head],
+                             [' ', '&', ' ', '! continue', '\n', '  ', '&', ' '])
+            self.assertEqual([str(x) for x in s.token(-1).tail], ['  ', '! tail'])
+            parts = [str(x) for x in s.gap(0)]
+            for i in range(len(s.lo)):
+                token = s.token(i)
+                parts.append(token.spelling)
+                parts.extend(map(str, token.tail))
+            self.assertEqual(''.join(parts).encode(), data)
+            if os.getenv('FLINT_NATIVE'):
+                output = subprocess.check_output(
+                    [os.environ['FLINT_NATIVE'], '--cpp', '--lexemes', path], text=True)
+                self.assertEqual(output.splitlines()[:-1], [
+                    f'{path}:{x.span[0]}:{x.span[1]}: {x.kind}' + (' inactive' if x.inactive else '')
+                    for x in s.lexemes])
+
+    def test_no_active_tokens(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'demo.F90')
+            for data in (b'', b'! lone comment', b'#if 0\n\xce\xb1\n#endif\n', b' \t\r\n'):
+                with self.subTest(data=data):
+                    path.write_bytes(data)
+                    s, = Project(path).sources
+                    self.assertEqual(len(s.lo), 0)
+                    self.assertEqual(''.join(map(str, s.gap(0))).encode(), data)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_native_conditionals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'settings.h').write_text('#include "defaults.h"\n#undef OFF\n')
+            (root / 'defaults.h').write_text('#define LIMIT 4\n')
+            source = root / 'demo.F90'
+            source.write_text("""#include <settings.h>
+#if defined(OFF) || !defined(ON)
+integer :: item
+#elif LIMIT * 2 + 1 == VALUE && defined/**/(ON)
+  #if 0
+  #include "missing.h"
+  #define BAD
+  #endif
+  #ifndef BAD
+  real :: item
+  #endif
+#else
+logical :: item
+#endif
+""")
+            def find(*options):
+                return subprocess.check_output([os.environ['FLINT_NATIVE'], '--find', 'item',
+                                                *options, source], text=True, stderr=subprocess.PIPE)
+            self.assertIn('3 matches', find())
+            self.assertIn(':3:12: item', find('-I', root, '-DON', '-UON'))
+            selected = find('-I'+tmp, '-DOFF', '-DON', '-DVALUE=9')
+            self.assertIn('1 matches', selected)
+            self.assertIn(':10:11: item', selected)
+            self.assertIn(':13:12: item', find('-I', root, '-DON'))
+            source.write_text('#if 1\ninteger :: item\n')
+            with self.assertRaises(subprocess.CalledProcessError) as error:
+                find('--cpp')
+            self.assertIn('missing #endif', error.exception.stderr)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_per_file_definitions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp, 'first.F90')
+            second = Path(tmp, 'second.F90')
+            first.write_text('#undef FEATURE\n#ifdef FEATURE\ninteger :: x\n#endif\n')
+            second.write_text('#if defined FEATURE && (FEATURE == 2 || 1/0)\nreal :: x\n#endif\n')
+            for threads in ('1', '2'):
+                result = subprocess.check_output(
+                    [os.environ['FLINT_NATIVE'], '-DFEATURE=2', first, second], text=True,
+                    env=dict(os.environ, OMP_NUM_THREADS=threads))
+                self.assertIn('Active source: 2 files, 3 token fragments, 1 statements', result)
+
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the library')
     def test_parallel_native_documentation(self):
         with tempfile.TemporaryDirectory() as tmp:

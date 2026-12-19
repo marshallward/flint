@@ -1,5 +1,6 @@
 """Interactive, source-oriented Fortran index. Run from the checkout on Linux."""
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
+from collections.abc import Sequence
 import ctypes as ct
 from dataclasses import dataclass
 from difflib import unified_diff
@@ -23,7 +24,8 @@ def native():
         lib = build(Path(tmp), False)
     ptr = ct.POINTER(ct.c_int)
     lib.index_files.argtypes = [ct.c_int, ct.POINTER(ct.c_char_p), ptr,
-                                *([ct.POINTER(ct.c_void_p)] * 6), ptr]
+                                *([ct.POINTER(ct.c_void_p)] * 6), ct.POINTER(ct.c_char_p),
+                                ct.POINTER(ct.c_void_p), ct.POINTER(ct.c_void_p), ptr]
     lib.index_files.restype = None
     lib.find_names.argtypes = [ct.c_int, ptr, ct.c_int, ptr]
     lib.find_names.restype = ct.c_int
@@ -31,16 +33,17 @@ def native():
 
 
 def preprocess(source, directories, headers):
-    """Mask inactive lines without moving offsets. Reuse Flint's CPP evaluator."""
+    """Mark inactive regions separately; never overwrite original lexemes."""
     data = source.data
     if b'#' not in data:
-        return data
+        return None
     lexer = Lexer(io.StringIO(), directories)
     masked = None
     start = None
-    for match in re.finditer(rb'#[^\n]*', data):
-        line = data.rfind(b'\n', 0, match.start()) + 1
-        if data[line:match.start()].strip():
+    for match in re.finditer(rb'#[^\r\n]*', data):
+        line = source.line_start(match.start())
+        prefix = data[line:match.start()]
+        if (prefix.removeprefix(b'\xef\xbb\xbf') if line == 0 else prefix).strip():
             continue
         directive = match[0].decode()
         if directive.rstrip().endswith('\\'):
@@ -56,16 +59,66 @@ def preprocess(source, directories, headers):
             lexer.preprocess(directive)
         if not lexer.stop_parsing:
             source.environments[match.end()] = lexer.macros.copy(), lexer.fn_macros.copy()
-        if lexer.stop_parsing and start is None:
-            start = match.start()
-        elif not lexer.stop_parsing and start is not None:
+        if start is not None and line > start:
             if masked is None:
-                masked = bytearray(data)
-            masked[start:match.start()] = re.sub(rb'[^\n]', b' ', data[start:match.start()])
-            start = None
+                masked = bytearray(len(data))
+            masked[start:line] = b'\1' * (line-start)
+        start = match.end() if lexer.stop_parsing else None
     if lexer.pp_group_stack:
         raise ValueError('Unclosed CPP conditional')
-    return data if masked is None else bytes(masked)
+    return bytes(masked) if masked is not None else None
+
+
+# Mirrors kind_names and inactive_bit in bulk.f90.
+KINDS = ('token', 'whitespace', 'comment', 'directive', 'newline',
+         'semicolon', 'continuation', 'bom', 'opaque', 'empty')
+INACTIVE = 16
+
+
+@dataclass(frozen=True)
+class Lexeme:
+    source: 'Source'
+    index: int
+
+    @property
+    def span(self):
+        ends = self.source.ends
+        return (ends[self.index-1] if self.index else 0), ends[self.index]
+
+    @property
+    def kind(self):
+        return KINDS[self.source.kinds[self.index] & (INACTIVE-1)]
+
+    @property
+    def inactive(self):
+        return bool(self.source.kinds[self.index] & INACTIVE)
+
+    @property
+    def liminal(self):
+        return self.source.kinds[self.index] != 0
+
+    @property
+    def spelling(self):
+        a, b = self.span
+        return self.source.data[a:b].decode()
+
+    def __str__(self):
+        return self.spelling
+
+
+class Lexemes(Sequence):
+    """Lazy views into packed offsets. Slicing materializes only the requested range."""
+    def __init__(self, source):
+        self.source = source
+
+    def __len__(self):
+        return len(self.source.ends)
+
+    def __getitem__(self, index):
+        indices = range(len(self))
+        if isinstance(index, slice):
+            return tuple(Lexeme(self.source, i) for i in indices[index])
+        return Lexeme(self.source, indices[index])
 
 
 @dataclass(frozen=True)
@@ -86,6 +139,14 @@ class Match:
     index: int
 
     @property
+    def head(self):
+        return self.source.gap(self.index)
+
+    @property
+    def tail(self):
+        return self.source.gap(self.index+1)
+
+    @property
     def statement(self):
         return bisect_right(self.source.statements, self.index) - 1
 
@@ -99,7 +160,7 @@ class Match:
 
     @property
     def line(self):
-        return self.source.data.count(b'\n', 0, self.span[0]) + 1
+        return self.source.line_number(self.span[0])
 
     @property
     def entity(self):
@@ -109,14 +170,14 @@ class Match:
         s = self.source
         stmt = s.statement(self.statement)
         start = s.lo[s.statements[self.statement]]
-        column = len(s.data[s.data.rfind(b'\n', 0, start)+1:start].decode()) + 1
+        column = len(s.data[s.line_start(start):start].decode()) + 1
         locations = {loc.index: loc for loc in statement_locations(stmt, column=column)}
         for entity in declared_entities(stmt, locations=locations) or ():
             loc = entity.location
             if not loc or loc.line != self.line or entity.name.original != self.spelling:
                 continue
             a, b = self.span
-            prefix = s.data[s.data.rfind(b'\n', 0, a)+1:a].decode()
+            prefix = s.data[s.line_start(a):a].decode()
             if loc.column == len(prefix)+1 and str(entity.name).encode() == s.data[a:b]:
                 return entity
         return None
@@ -163,8 +224,34 @@ class Source:
         self.path = path
         self.environments = {0: ({}, {})}
         self.data = path.read_bytes()
-        if b'\r' in self.data or self.data.startswith(b'\xef\xbb\xbf'):
-            raise ValueError(f'{path}: expected LF input without BOM')
+        self.has_cr = b'\r' in self.data
+
+    def line_start(self, offset):
+        start = self.data.rfind(b'\n', 0, offset) + 1
+        if self.has_cr:
+            start = max(start, self.data.rfind(b'\r', start, offset)+1)
+        return start
+
+    def line_number(self, offset):
+        line = self.data.count(b'\n', 0, offset) + 1
+        if self.has_cr:
+            line += self.data.count(b'\r', 0, offset) - self.data.count(b'\r\n', 0, offset)
+        return line
+
+    @property
+    def lexemes(self):
+        return Lexemes(self)
+
+    def gap(self, index):
+        """Liminals before token index, or after the final token at len(lo)."""
+        if not 0 <= index <= len(self.lo):
+            raise IndexError(index)
+        first = bisect_left(self.ends, self.hi[index-1])+1 if index else 0
+        stop = bisect_left(self.ends, self.hi[index]) if index < len(self.lo) else len(self.ends)
+        return self.lexemes[first:stop]
+
+    def token(self, index):
+        return Match(self, range(len(self.lo))[index])
 
     def text(self, statement):
         a, b = self.statements[statement:statement+2]
@@ -191,10 +278,12 @@ class Source:
         offset = self.lo[self.statements[index]]
         env = next(k for k in reversed(self.environments) if k <= offset)
         macros, functions = self.environments[env]
-        stream = io.StringIO(self.text(index) + '\n')
+        stream = io.StringIO(self.text(index) + '\n', newline='')
         statement = next(Lexer(stream, macros=macros.copy(), fn_macros=functions.copy()))
+        statement[0].head = [str(x) for x in self.gap(self.statements[index])]
+        statement[-1].tail = [str(x) for x in self.gap(self.statements[index+1])]
         statement.source_path = str(self.path)
-        statement.line_number = self.data.count(b'\n', 0, offset) + 1
+        statement.line_number = self.line_number(offset)
         return statement
 
     def __repr__(self):
@@ -213,13 +302,17 @@ class Project:
         n = len(paths)
         headers = {}
         self.directories = dirs
-        buffers = (ct.c_char_p * n)(*(preprocess(s, dirs, headers) for s in self.sources))
+        buffers = (ct.c_char_p * n)(*(s.data for s in self.sources))
+        masks = (ct.c_char_p * n)(*(preprocess(s, dirs, headers) for s in self.sources))
         sizes = (ct.c_int * n)(*(len(s.data) for s in self.sources))
-        counts = (ct.c_int * (3*n))()
+        counts = (ct.c_int * (4*n))()
         # Reserve worst-case virtual space; pages are committed only on use.
         capacity = sum(sizes) + n
-        block = mmap.mmap(-1, 6*capacity*ct.sizeof(ct.c_int), flags=mmap.MAP_PRIVATE)
-        view = memoryview(block).cast('i')
+        # Allow for empty continuation fragments: up to two lexemes per byte.
+        kinds_start = 8*capacity*ct.sizeof(ct.c_int)
+        block = mmap.mmap(-1, kinds_start + 2*capacity, flags=mmap.MAP_PRIVATE)
+        view = memoryview(block)[:kinds_start].cast('i')
+        kinds = memoryview(block)[kinds_start:]
         base = ct.addressof(ct.c_int.from_buffer(block))
         offsets = []
         offset = 0
@@ -228,9 +321,11 @@ class Project:
             offset += size+1
         arrays = [(ct.c_void_p * n)(*(base + (j*capacity+off)*view.itemsize for off in offsets))
                   for j in range(6)]
-        lib.index_files(n, buffers, sizes, *arrays, counts)
+        boundaries = (ct.c_void_p * n)(*(base + (6*capacity+2*off)*view.itemsize for off in offsets))
+        categories = (ct.c_void_p * n)(*(base + kinds_start + 2*off for off in offsets))
+        lib.index_files(n, buffers, sizes, *arrays, masks, boundaries, categories, counts)
         for i, source in enumerate(self.sources):
-            nt, ns, ne = counts[3*i:3*i+3]
+            nt, ns, ne, nr = counts[4*i:4*i+4]
             if nt < 0:
                 raise ValueError(f'{source.path}: scanner error at byte {-nt}')
             for j, (name, length) in enumerate(zip(('lo', 'hi', 'statements', 'hashes'),
@@ -241,6 +336,9 @@ class Project:
             source.outline(view[start:start+ne])
             start = 5*capacity + offsets[i]
             source.candidates = view[start:start+ns]
+            start = 6*capacity + 2*offsets[i]
+            source.ends = view[start:start+nr].toreadonly()
+            source.kinds = kinds[2*offsets[i]:2*offsets[i]+nr].toreadonly()
         self.units = [unit for source in self.sources for unit in source.units]
         self.modules = [unit for unit in self.units if unit.kind == 'module']
         self.bindings = Bindings(self)

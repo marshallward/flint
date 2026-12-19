@@ -1,0 +1,296 @@
+! Mark inactive physical lines separately from the immutable source bytes.
+module preprocessing
+    use iso_fortran_env, only: error_unit, int64
+    use bulk_scanner, only: bom
+    use conditions
+    implicit none
+    private
+    public :: options, string, preprocess, read_source
+
+    type string
+        character(:), allocatable :: value
+    end type
+    type options
+        type(environment) :: initial
+        type(string), allocatable :: dirs(:)
+        integer :: ndirs = 0
+        logical :: enabled = .false.
+    end type
+    type branch
+        logical :: parent, taken, otherwise
+    end type
+    ! One CLI invocation. Cache bytes only; macro state varies at each include.
+    type header_entry
+        character(:), allocatable :: path
+        character, allocatable :: bytes(:)
+    end type
+    type(header_entry), save :: headers(32)
+    integer, save :: cached = 0
+contains
+    subroutine read_source(path, text)
+        character(*), intent(in) :: path
+        character, allocatable, intent(out) :: text(:)
+        integer :: file, status
+        integer(int64) :: bytes
+        character(256) :: message
+        open(newunit=file, file=path, status='old', action='read', access='stream', &
+             form='unformatted', iostat=status, iomsg=message)
+        if (status == 0) then
+            inquire(unit=file, size=bytes)
+            if (bytes < 0 .or. bytes > (huge(0)-1)/2) then
+                status = 1
+                message = 'unsupported file size'
+            else
+                allocate(text(bytes))
+                read(file, iostat=status, iomsg=message) text
+            end if
+            close(file)
+        end if
+        if (status /= 0) then
+            if (allocated(text)) deallocate(text)
+            write(error_unit,'(a)') path//': '//trim(message)
+        end if
+    end subroutine
+
+    subroutine preprocess(config, path, text, ok, mask)
+        type(options), intent(in) :: config
+        character(*), intent(in) :: path
+        character, contiguous, intent(in) :: text(:)
+        character, intent(out) :: mask(:)
+        logical, intent(out) :: ok
+        type(environment) :: env
+        env = config%initial
+        mask = achar(0)
+        call process(config, env, path, text, 0, ok, mask)
+    end subroutine
+
+    recursive subroutine process(config, env, path, text, level, ok, mask)
+        type(options), intent(in) :: config
+        type(environment), intent(inout) :: env
+        character(*), intent(in) :: path
+        character, contiguous, intent(in) :: text(:)
+        character, optional, intent(inout) :: mask(:)
+        integer, intent(in) :: level
+        logical, intent(out) :: ok
+        type(branch) :: stack(128)
+        integer :: first, last, p, depth, number, n, j, next_line
+        logical :: active, yes
+        character(:), allocatable :: line, key, arg
+
+        ok = .true.
+        depth = 0
+        active = .true.
+        number = 0
+        first = 1
+        if (size(text) >= 3) then
+            if (transfer(text(:3),bom) == bom) first = 4
+        end if
+        do while (first <= size(text))
+            number = number+1
+            last = first
+            do while (last <= size(text))
+                if (text(last) == achar(10) .or. text(last) == achar(13)) exit
+                last = last+1
+            end do
+            next_line = last+1
+            if (last < size(text)) then
+                if (text(last) == achar(13) .and. text(last+1) == achar(10)) next_line = next_line+1
+            end if
+            p = first
+            do while (p < last)
+                if (text(p) /= ' ' .and. text(p) /= achar(9)) exit
+                p = p+1
+            end do
+            if (present(mask) .and. .not. active) mask(first) = achar(1)
+            if (p == last) then
+                first = next_line
+                cycle
+            end if
+            if (text(p) /= '#') then
+                first = next_line
+                cycle
+            end if
+            if (present(mask)) mask(first) = achar(0)
+            allocate(character(last-p-1) :: line)
+            if (len(line) > 0) line(:) = transfer(text(p+1:last-1),line)
+            first = next_line
+            call clean(line, ok)
+            if (.not. ok) exit
+            p = verify(line,whitespace)
+            if (p == 0) then
+                deallocate(line)
+                cycle
+            end if
+            n = identifier(line(p:))
+            key = line(p:p+n-1)
+            j = verify(line(p+n:),whitespace)
+            arg = ''
+            if (j > 0) arg = trim(line(p+n+j-1:))
+            deallocate(line)
+            n = identifier(arg)
+            select case (key)
+            case ('if','ifdef','ifndef')
+                if (depth == size(stack)) then
+                    ok = .false.
+                    exit
+                end if
+                yes = .false.
+                if (active) then
+                    if (key == 'if') then
+                        call evaluate(env,arg,yes,ok)
+                    else
+                        ok = n > 0 .and. n == len(arg)
+                        yes = env%lookup(arg) > 0
+                        if (key == 'ifndef') yes = .not. yes
+                    end if
+                end if
+                depth = depth+1
+                stack(depth) = branch(active,yes,.false.)
+                active = yes
+            case ('elif','else')
+                if (depth == 0) then
+                    ok = .false.
+                    exit
+                end if
+                if (stack(depth)%otherwise) then
+                    ok = .false.
+                    exit
+                end if
+                active = stack(depth)%parent .and. .not. stack(depth)%taken
+                stack(depth)%otherwise = key == 'else'
+                if (active .and. key == 'elif') call evaluate(env,arg,active,ok)
+                if (active) stack(depth)%taken = .true.
+            case ('endif')
+                if (depth == 0) then
+                    ok = .false.
+                    exit
+                end if
+                active = stack(depth)%parent
+                depth = depth-1
+            case default
+                if (.not. active) cycle
+                select case (key)
+                case ('define')
+                    ok = n > 0
+                    if (ok) call env%define(arg(:n), arg(n+1:))
+                case ('undef')
+                    ok = n > 0 .and. n == len(arg)
+                    if (ok) call env%undefine(arg)
+                case ('include')
+                    call include_header(config,env,path,arg,level,ok)
+                    if (.not. ok) then
+                        write(error_unit,'(a,i0,2a)') path//':',number,': cannot process include ',arg
+                        return
+                    end if
+                case ('pragma','line','warning')
+                    cycle
+                case default
+                    ok = .false.
+                end select
+            end select
+            if (.not. ok) exit
+        end do
+        if (.not. ok) then
+            write(error_unit,'(a,i0,a)') path//':',number,': invalid or unsupported preprocessor directive'
+        else if (depth /= 0) then
+            write(error_unit,'(a,i0,a)') path//':',number,': missing #endif'
+            ok = .false.
+        end if
+    end subroutine
+
+    subroutine clean(line, ok)
+        character(*), intent(inout) :: line
+        logical, intent(out) :: ok
+        integer :: i, j
+        character :: quote
+        ok = .true.
+        quote = ' '
+        i = 1
+        do while (i <= len(line))
+            if (quote /= ' ') then
+                if (line(i:i) == quote) quote = ' '
+            else if (line(i:i) == '"' .or. line(i:i) == "'") then
+                quote = line(i:i)
+            else if (line(i:i) == achar(9) .or. line(i:i) == achar(13)) then
+                line(i:i) = ' '
+            else if (i < len(line)) then
+                if (line(i:i+1) == '//') then
+                    line(i:) = ' '
+                    exit
+                else if (line(i:i+1) == '/*') then
+                    j = index(line(i+2:),'*/')
+                    if (j == 0) then
+                        ok = .false.
+                        return
+                    end if
+                    line(i:i+j+2) = ' '
+                    i = i+j+2
+                end if
+            end if
+            i = i+1
+        end do
+        i = len_trim(line)
+        if (i > 0) ok = line(i:i) /= achar(92)
+    end subroutine
+
+    ! Called under file_io. Return a private copy so recursive processing
+    ! runs outside the lock. Bound the cache to 32 small headers.
+    subroutine load_header(path, header, found)
+        character(*), intent(in) :: path
+        character, allocatable, intent(out) :: header(:)
+        logical, intent(out) :: found
+        integer :: i
+
+        do i = 1, cached
+            if (headers(i)%path /= path) cycle
+            found = allocated(headers(i)%bytes)
+            if (found) header = headers(i)%bytes
+            return
+        end do
+        inquire(file=path,exist=found)
+        if (found) then
+            call read_source(path,header)
+            if (.not. allocated(header)) return
+            if (size(header) > 65536) return
+        end if
+        ! Remember failed probes too, e.g. an earlier -I directory.
+        if (cached == size(headers)) return
+        cached = cached+1
+        headers(cached)%path = path
+        if (found) headers(cached)%bytes = header
+    end subroutine
+
+    recursive subroutine include_header(config, env, path, arg, level, ok)
+        type(options), intent(in) :: config
+        type(environment), intent(inout) :: env
+        character(*), intent(in) :: path, arg
+        integer, intent(in) :: level
+        logical, intent(out) :: ok
+        character, allocatable :: header(:)
+        character(:), allocatable :: name, candidate
+        integer :: i, n
+        logical :: found
+
+        ok = .false.
+        n = len(arg)
+        if (n < 3 .or. level >= 64) return
+        if (arg(1:1)//arg(n:n) /= '""' .and. arg(1:1)//arg(n:n) /= '<>') return
+        name = arg(2:n-1)
+        do i = 0, config%ndirs
+            if (name(:1) == '/') then
+                candidate = name
+            else if (i == 0) then
+                if (arg(1:1) == '<') cycle
+                candidate = path(:index(path,'/',back=.true.))//name
+            else
+                candidate = config%dirs(i)%value//'/'//name
+            end if
+            !$omp critical(file_io)
+            call load_header(candidate,header,found)
+            !$omp end critical(file_io)
+            if (.not. found) cycle
+            if (allocated(header)) call process(config,env,candidate,header,level+1,ok)
+            return
+        end do
+    end subroutine
+end module
