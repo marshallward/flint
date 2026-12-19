@@ -12,6 +12,7 @@ offsets and should not be reused with a different parse.
 
 from typing import NamedTuple
 from flint.endlines import count_endlines, line_tail
+from flint.token import ExpansionGap
 
 
 class LineChange(NamedTuple):
@@ -49,6 +50,8 @@ def propose_edit(liminals, replacement):
     Keep the original parsed lists alive while using these proposals; object
     IDs are only meaningful during their lifetime and may later be reused.
     """
+    if isinstance(liminals, ExpansionGap):
+        return []
     original = tuple(liminals)
     replacement = tuple(replacement)
     if ''.join(original) == ''.join(replacement):

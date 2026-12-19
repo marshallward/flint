@@ -184,6 +184,11 @@ def _token_from_lexeme(value, head):
     return token
 
 
+class ExpansionGap(list):
+    """Liminals between tokens of one expansion, with no physical source gap."""
+    __slots__ = ()
+
+
 class PToken(Token):
     """Preprocessed Token which prints its origin macro."""
     is_macro_anchor = False

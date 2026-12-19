@@ -40,6 +40,21 @@ end subroutine demo
         project = flint.parse(str(path))
         return path, project, project.sources[0]
 
+    def test_macro_expansion_has_no_editable_internal_gaps(self):
+        source = (
+            '#define IMPLIES(A, B) ((.not. (A)) .or. (B))\n'
+            '#define LIMIT (n+1)\n'
+            'call assert(IMPLIES(a, b == c), msg)\n'
+            'call assert(IMPLIES(.not. a, b == c+1), msg)\n'
+            'x=LIMIT+1\n'
+        )
+        statements = list(Lexer(io.StringIO(source)))
+        formatted, changes = format_spacing(
+            statements, lambda stmt: assignments.collect_spacing_edits(stmt)
+            + operators.collect_spacing_edits(stmt))
+        self.assertEqual(formatted, source.replace('x=LIMIT+1', 'x = LIMIT + 1'))
+        self.assertEqual([change.line_number for change in changes], [5])
+
     def test_all_formatters_leave_shared_parse_unchanged(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             path, _, source = self.parse_source(tmpdir)

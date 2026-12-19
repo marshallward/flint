@@ -15,7 +15,7 @@ import sys
 from flint.scanner import Scanner
 from flint.macros import expand_at
 from flint.statement import Statement
-from flint.token import PToken, TokenKind, classify_lexeme, _token_from_lexeme
+from flint.token import ExpansionGap, PToken, TokenKind, classify_lexeme, _token_from_lexeme
 
 
 def _unterminated_cpp_comment(scanner, token):
@@ -306,6 +306,10 @@ class Lexer(object):
                 output[0].pp = original
             output[0].head = tokens[index].head
             output[-1].tail = tokens[end - 1].tail
+            # Only the outer gaps exist in source. The invocation (including
+            # its arguments) is already rendered in full by the first token.
+            for left, right in zip(output, output[1:]):
+                left.tail = right.head = ExpansionGap()
             result.extend(output)
             index = end
         return result
