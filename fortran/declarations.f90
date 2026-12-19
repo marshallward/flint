@@ -98,7 +98,7 @@ contains
             ! A configuration header can supply a whole optional attribute.
             ! Keep its invocation as the source span, never synthetic bytes.
             if (hash(p) /= 0 .and. history%used > 0) then
-                value = history%replacement(lo(p),transfer(text(lo(p)+1:hi(p)),repeat(' ',hi(p)-lo(p))))
+                call history%replacement(lo(p),transfer(text(lo(p)+1:hi(p)),repeat(' ',hi(p)-lo(p))),value)
                 if (len(value) == 0) then
                     p = p+1
                     cycle

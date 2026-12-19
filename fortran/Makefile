@@ -11,7 +11,7 @@ MAX_MS ?= 100
 export OMP_NUM_THREADS ?= 6
 export OMP_DYNAMIC = FALSE
 
-.PHONY: all cli install uninstall check mom6 FORCE
+.PHONY: all cli install uninstall check mom6 mom6-docs FORCE
 all: $(CLI) $(LIB)
 cli: $(CLI)
 
@@ -27,7 +27,7 @@ $(LIB): bulk.f90 states.inc Makefile
 	$(FC) -O3 -frecursive -fPIC -shared -J$(OUT)/shared bulk.f90 -o $@
 
 SOURCES = bulk.f90 conditions.f90 preprocess.f90 paths.f90 declarations.f90 syntax.f90 tag.f90 \
-          report.f90 edits.f90 format.f90 main.f90
+          documentation.f90 rst.f90 report.f90 edits.f90 format.f90 main.f90
 OBJECTS = $(OUT)/paths.o $(OUT)/replace.o
 
 $(OUT)/%.o: %.c Makefile
@@ -52,6 +52,9 @@ check: all $(OUT)/test_liminals
 	FLINT_NATIVE=$(abspath $(CLI)) $(PYTHON) test_fast.py
 	$(PYTHON) bulk.py fixtures --check
 	$(PYTHON) project.py fixtures --verify --verify-cli $(CLI)
+
+mom6-docs: $(CLI)
+	$(PYTHON) verify_docs.py $(CLI) $(MOM6)
 
 mom6: $(CLI)
 	test -f $(MOM6)/config_src/memory/dynamic_symmetric/MOM_memory.h

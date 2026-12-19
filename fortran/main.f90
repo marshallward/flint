@@ -7,6 +7,8 @@ program fast_flint_cli
     use paths
     use reporting, only: report_source
     use tagging, only: tag_source
+    use documentation, only: document, extract, check_docs
+    use rst, only: generate
     use formatting, only: policy, rules, select_rules, format_source
     use iso_c_binding, only: c_int
     implicit none
@@ -22,6 +24,10 @@ program fast_flint_cli
         logical :: failed = .false., changed = .false.
     end type
     type(result), allocatable :: results(:)
+    type(document), allocatable :: docs(:)
+    logical :: checking=.false., arguments=.false., strict=.false., generating=.false., generated
+    character(:), allocatable :: destination
+    integer :: omissions
     type(options) :: config
     type(policy) :: style
     type(string), allocatable :: components(:)
@@ -50,6 +56,14 @@ program fast_flint_cli
     allocate(config%dirs(n))
     do while (first <= n)
         arg = argument(first)
+        if (checking.or.generating) then
+            if (index(arg,'-')/=1) then
+                call collect(arg,failed)
+                paths_given=.true.
+                first=first+1
+                cycle
+            end if
+        end if
         if (formatting_mode) then
             if (index(arg,'-') /= 1) then
                 call collect(arg,failed)
@@ -63,6 +77,21 @@ program fast_flint_cli
             end if
         end if
         select case (arg)
+        case ('check-docs','gendoc')
+            if (modern) call usage()
+            modern=.true.
+            checking=arg=='check-docs'
+            generating=arg=='gendoc'
+            config%enabled=.true.
+        case ('--arguments','--strict')
+            if (.not.checking) call usage()
+            if (arg=='--arguments') arguments=.true.
+            if (arg=='--strict') strict=.true.
+        case ('-o','--output')
+            if (.not.generating.or.first==n) call usage()
+            first=first+1
+            destination=argument(first)
+            if (len(destination)==0) call usage()
         case ('index','outline','lexemes','report','format','tag','--outline','--lexemes')
             if (modern .or. len(query) > 0 .or. show_units .or. show_lexemes) exit
             modern = arg(1:1) /= '-'
@@ -146,6 +175,15 @@ program fast_flint_cli
     end do
     if (failed .and. formatting_mode) stop 2, quiet=.true.
     allocate(results(nfiles))
+    if (checking.or.generating) then
+        if (generating.and..not.allocated(destination)) call usage()
+        if (nfiles==0.or.failed) then
+            write(error_unit,'(a)') 'flint: unable to select Fortran sources'
+            stop 2,quiet=.true.
+        end if
+        allocate(docs(nfiles))
+        call source_directories()
+    end if
     do i = 1, nfiles
         call move_alloc(files(i)%value,results(i)%path)
     end do
@@ -153,10 +191,24 @@ program fast_flint_cli
     !$omp parallel do schedule(dynamic) if(.not. (show_units .or. show_lexemes .or. show_report &
     !$omp     .or. formatting_mode .or. show_tags .or. len(query) > 0))
     do i = 1, nfiles
-        call inspect(results(i))
+        call inspect(results(i),i)
     end do
     !$omp end parallel do
     if (failed .or. any(results%failed)) stop 2, quiet=.true.
+    if (generating) then
+        call generate(docs,destination,generated)
+        if (.not.generated) stop 2,quiet=.true.
+        stop
+    end if
+    if (checking) then
+        omissions=0
+        do i=1,nfiles
+            call check_docs(docs(i),results(i)%path,strict,arguments,omissions)
+        end do
+        write(error_unit,'(a,i0,a,i0,a)') 'Checked ',nfiles,' source files: ',omissions,' undocumented API entities.'
+        if (omissions>0) stop 1,quiet=.true.
+        stop
+    end if
     if (formatting_mode) then
         if (any(results%changed) .and. .not. style%write_file) stop 1, quiet=.true.
         stop
@@ -170,6 +222,27 @@ program fast_flint_cli
         ' statements, ', sum(results%units), ' unit headers'
     if (len(query) > 0) print '(i0,a)', sum(results%matches), ' matches'
 contains
+    ! Match documentation projects' include search order: explicit -I paths
+    ! first, then the directories of the selected free-form sources.
+    subroutine source_directories()
+        type(string), allocatable :: dirs(:)
+        character(:), allocatable :: dir
+        integer :: j,h,pos
+        allocate(dirs(config%ndirs+nfiles))
+        dirs(:config%ndirs)=config%dirs(:config%ndirs)
+        sources: do j=1,nfiles
+            pos=index(files(j)%value,'/',back=.true.)
+            dir='.'
+            if (pos>0) dir=files(j)%value(:max(1,pos-1))
+            do h=1,config%ndirs
+                if (dirs(h)%value==dir) cycle sources
+            end do
+            config%ndirs=config%ndirs+1
+            dirs(config%ndirs)%value=dir
+        end do sources
+        call move_alloc(dirs,config%dirs)
+    end subroutine
+
     logical function format_option(option) result(handled)
         character(*), intent(in) :: option
         character(:), allocatable :: key,item
@@ -248,6 +321,8 @@ contains
             '  find NAME  Find identifiers or component chains (GV%ke), ignoring case, strings and comments', &
             '  outline    List program unit headers', &
             '  tag        Classify statements and parse declarations', &
+            '  check-docs [--strict] [--arguments]   Report missing documentation', &
+            '  gendoc -o DIR   Generate plain reStructuredText module references', &
             '  report     Check whitespace, indentation and line lengths', &
             '  format     Check spacing (requires a path); --diff previews, --write applies', &
             '  index      Summarize tokens, statements and units', &
@@ -350,7 +425,8 @@ contains
         call get_command_argument(k, value=value)
     end function
 
-    subroutine inspect(info)
+    subroutine inspect(info,file_index)
+        integer, intent(in) :: file_index
         type(result), intent(inout) :: info
         type(macro_history) :: history
         character, allocatable :: text(:), mask(:)
@@ -369,8 +445,8 @@ contains
         m = size(text)
         if (config%enabled) then
             allocate(mask(m))
-            if (show_tags) then
-                call preprocess(config,info%path,text,ok,mask,history)
+            if (show_tags.or.checking.or.generating) then
+                call preprocess(config,info%path,text,ok,mask,history,checking.or.generating)
             else
                 call preprocess(config,info%path,text,ok,mask)
             end if
@@ -390,7 +466,12 @@ contains
         cursor = 1
         line = 1
         start = 1
-        if (formatting_mode) then
+        if (checking.or.generating) then
+            call extract(text,lo,hi,hash,stmt(:counts(2)+1),event(:counts(3)),history, &
+                         ends(:counts(4)),kinds(:counts(4)),docs(file_index),ok)
+            info%failed=.not.ok
+            if (.not.ok) write(error_unit,'(a)') info%path//': incomplete documentation scope'
+        else if (formatting_mode) then
             call format_source(style,info%path,text,lo,hi,hash,stmt(:counts(2)+1),candidate, &
                                event(:counts(3)),info%changed,ok)
             info%failed = .not. ok

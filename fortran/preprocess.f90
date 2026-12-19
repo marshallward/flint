@@ -23,9 +23,17 @@ module preprocessing
         integer :: offset
         type(environment) :: env
     end type
+    type included_source
+        integer :: offset
+        character(:), allocatable :: path
+        character, allocatable :: text(:), mask(:)
+    end type
     type macro_history
         type(snapshot), allocatable :: entries(:)
         integer :: used = 0
+        type(included_source), allocatable :: includes(:)
+        integer :: included = 0, insertion = 0
+        logical :: capture_headers = .false.
     contains
         procedure :: record, replacement
     end type
@@ -55,11 +63,11 @@ contains
         history%entries(history%used)%env = env
     end subroutine
 
-    function replacement(history,offset,name) result(value)
+    subroutine replacement(history,offset,name,value)
         class(macro_history), intent(in) :: history
         integer, intent(in) :: offset
         character(*), intent(in) :: name
-        character(:), allocatable :: value
+        character(:), allocatable, intent(out) :: value
         integer :: i,k
         value = name
         do i = history%used,1,-1
@@ -70,7 +78,7 @@ contains
             end associate
             return
         end do
-    end function
+    end subroutine
 
     subroutine read_source(path, text)
         character(*), intent(in) :: path
@@ -97,17 +105,19 @@ contains
         end if
     end subroutine
 
-    subroutine preprocess(config, path, text, ok, mask, history)
+    subroutine preprocess(config, path, text, ok, mask, history, capture_headers)
         type(options), intent(in) :: config
         character(*), intent(in) :: path
         character, contiguous, intent(in) :: text(:)
         character, intent(out) :: mask(:)
         type(macro_history), optional, intent(out) :: history
+        logical, optional, intent(in) :: capture_headers
         logical, intent(out) :: ok
         type(environment) :: env
         env = config%initial
         mask = achar(0)
         if (present(history)) call history%record(0,env)
+        if (present(history).and.present(capture_headers)) history%capture_headers=capture_headers
         call process(config, env, path, text, 0, ok, mask, history)
     end subroutine
 
@@ -225,7 +235,8 @@ contains
                     ok = n > 0 .and. n == len(arg)
                     if (ok) call env%undefine(arg)
                 case ('include')
-                    call include_header(config,env,path,arg,level,ok)
+                    if (level==0.and.present(history)) history%insertion=first-1
+                    call include_header(config,env,path,arg,level,ok,history)
                     if (.not. ok) then
                         write(error_unit,'(a,i0,2a)') path//':',number,': cannot process include ',arg
                         return
@@ -235,7 +246,7 @@ contains
                 case default
                     ok = .false.
                 end select
-                if (present(history) .and. ok) call history%record(first-1,env)
+                if (present(history).and.level==0.and.ok) call history%record(first-1,env)
             end select
             if (.not. ok) exit
         end do
@@ -309,16 +320,18 @@ contains
         if (found) headers(cached)%bytes = header
     end subroutine
 
-    recursive subroutine include_header(config, env, path, arg, level, ok)
+    recursive subroutine include_header(config, env, path, arg, level, ok, history)
         type(options), intent(in) :: config
         type(environment), intent(inout) :: env
         character(*), intent(in) :: path, arg
         integer, intent(in) :: level
         logical, intent(out) :: ok
-        character, allocatable :: header(:)
+        type(macro_history), optional, intent(inout) :: history
+        type(included_source), allocatable :: more(:)
+        character, allocatable :: header(:),mask(:)
         character(:), allocatable :: name, candidate
         integer :: i, n
-        logical :: found
+        logical :: found,capture
 
         ok = .false.
         n = len(arg)
@@ -338,7 +351,33 @@ contains
             call load_header(candidate,header,found)
             !$omp end critical(file_io)
             if (.not. found) cycle
-            if (allocated(header)) call process(config,env,candidate,header,level+1,ok)
+            if (.not.allocated(header)) return
+            capture=.false.
+            if (present(history)) capture=history%capture_headers
+            if (.not.capture) then
+                call process(config,env,candidate,header,level+1,ok)
+                return
+            end if
+            ! Documentation may inspect declarations in headers separately.
+            ! They never enter the main file's token or byte-offset arrays.
+            allocate(mask(size(header)))
+            mask=achar(0)
+            call process(config,env,candidate,header,level+1,ok,mask,history)
+            if (.not.ok) return
+            if (.not.allocated(history%includes)) allocate(history%includes(4))
+            n=history%included
+            if (n==size(history%includes)) then
+                allocate(more(2*n))
+                more(:n)=history%includes
+                call move_alloc(more,history%includes)
+            end if
+            history%included=n+1
+            associate(item=>history%includes(n+1))
+                item%path=candidate
+                item%offset=history%insertion
+                call move_alloc(header,item%text)
+                call move_alloc(mask,item%mask)
+            end associate
             return
         end do
     end subroutine

@@ -1,0 +1,561 @@
+! Source-independent documentation records. Indices into units are local to
+! one source file; slot zero represents the external program-unit group.
+module documentation
+    use iso_fortran_env, only: int8
+    use bulk_scanner, only: comment, newline, inactive_bit, index_source
+    use preprocessing, only: string, macro_history
+    use paths, only: lower
+    use syntax
+    use declarations, only: spelling
+    implicit none
+    private
+    public :: document, unit_doc, extract, check_docs, names, visible
+    character(*), parameter :: lf=achar(10)
+
+    type names
+        type(string), allocatable :: list(:)
+        integer :: n=0
+    contains
+        procedure :: add, has
+    end type
+    type variable
+        character(:), allocatable :: name, description, intent, origin
+        character(16) :: category
+        integer :: line
+        logical :: documented, parameter
+    end type
+    type unit_doc
+        character(:), allocatable :: name, qualified, signature, summary, footer
+        character(16) :: kind
+        integer :: parent=0, line=0, count=0
+        logical :: documented=.false., abstract=.false., default_public=.true., body=.false.
+        type(variable), allocatable :: vars(:)
+        type(names) :: args, exports, hidden, specifics, calls, uses, imports, called_keys
+    end type
+    type document
+        type(unit_doc), allocatable :: units(:)
+    end type
+    type remark
+        integer :: gap,line
+        character(:), allocatable :: raw
+    end type
+contains
+    logical function has(self,name)
+        class(names), intent(in) :: self
+        character(*), intent(in) :: name
+        integer :: i
+        has=.true.
+        do i=1,self%n
+            if (self%list(i)%value == name) return
+        end do
+        has=.false.
+    end function
+
+    subroutine add(self,name)
+        class(names), intent(inout) :: self
+        character(*), intent(in) :: name
+        type(string), allocatable :: more(:)
+        if (self%has(name)) return
+        if (.not.allocated(self%list)) allocate(self%list(4))
+        if (size(self%list)==self%n) then
+            allocate(more(2*self%n))
+            more(:self%n)=self%list
+            call move_alloc(more,self%list)
+        end if
+        self%n=self%n+1
+        self%list(self%n)%value=name
+    end subroutine
+
+    logical function visible(unit,key)
+        type(unit_doc), intent(in) :: unit
+        character(*), intent(in) :: key
+        visible=unit%exports%has(key).or.(unit%default_public.and..not.unit%hidden%has(key))
+    end function
+
+    recursive subroutine extract(text,lo,hi,hash,stmt,events,history,ends,kinds,doc,ok)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),events(:),ends(:)
+        integer(int8), intent(in) :: kinds(:)
+        type(macro_history), intent(in) :: history
+        type(document), intent(out) :: doc
+        logical, intent(out) :: ok
+        type(statement), allocatable :: st(:)
+        type(remark), allocatable :: notes(:)
+        integer, allocatable :: lines(:),before(:),owner(:),capacity(:)
+        integer :: i,j,k,t,n,s,u,p,a,b,l,r,nt,line,offset,first,last,closing
+        character(:), allocatable :: group,key,word,previous
+        logical :: binding
+
+        call classify(text,lo,hi,hash,stmt,events,history,st)
+        nt=stmt(size(stmt))
+        allocate(lines(0:nt),before(0:nt+1),notes(count(kinds==comment)))
+        ! before(t) counts comments before token t. Gap t is shared by
+        ! the tail of t and the head of t+1, including the file boundaries.
+        n=0
+        t=0
+        line=1
+        offset=0
+        before(0)=0
+        lines(0)=0
+        do i=1,size(ends)
+            if (t<nt) then
+                if (hi(t+1)==ends(i)) then
+                    t=t+1
+                    lines(t)=line
+                    before(t)=n
+                end if
+            end if
+            if (kinds(i)==comment) then
+                n=n+1
+                notes(n)%gap=t
+                notes(n)%line=line
+                notes(n)%raw=bytes(offset,ends(i))
+            end if
+            if (iand(kinds(i),inactive_bit-1_int8)==newline) line=line+1
+            offset=ends(i)
+        end do
+        before(nt+1)=n
+        ok=.false.
+        allocate(owner(0:size(stmt)-1),capacity(0:size(stmt)-1))
+        owner=0
+        capacity=0
+        n=0
+        do s=1,size(stmt)-1
+            p=owner(st(s)%scope)
+            if (st(s)%name>0.or.st(s)%kind=='interface') then
+                if (st(s)%closing==0) return
+                n=n+1
+                owner(s)=n
+            else if (allocated(st(s)%decl%entities)) then
+                capacity(p)=capacity(p)+size(st(s)%decl%entities)
+            else if (st(s)%tag=='d') then
+                capacity(p)=capacity(p)+stmt(s+1)-stmt(s)
+            end if
+        end do
+        allocate(doc%units(0:n))
+        do i=0,n
+            allocate(doc%units(i)%vars(capacity(i)))
+        end do
+        doc%units(0)%qualified=''
+        doc%units(0)%name='External'
+        doc%units(0)%kind='external'
+        group=''
+        do s=1,size(stmt)-1
+            p=owner(st(s)%scope)
+            first=stmt(s)+1
+            last=stmt(s+1)
+            a=st(s)%code
+            if (a>last) cycle
+            l=before(first-1)+1
+            r=before(first)
+            if (owner(s)>0) then
+                group=''
+                u=owner(s)
+                closing=stmt(st(s)%closing)
+                associate(d=>doc%units(u))
+                    d%parent=p
+                    d%kind=st(s)%kind
+                    d%line=lines(first)
+                    d%name=''
+                    b=st(s)%name
+                    if (b>0) d%name=token(b)
+                    d%abstract=spelling(text,lo,hi,a)=='abstract'
+                    if (d%kind=='type') then
+                        do j=a+1,b-1
+                            if (spelling(text,lo,hi,j)=='abstract') d%abstract=.true.
+                        end do
+                    end if
+                    if (d%kind=='interface'.and.b>0) then
+                        do j=b+1,last
+                            d%name=d%name//token(j)
+                        end do
+                    end if
+                    if (doc%units(p)%kind=='interface') then
+                        d%body=.true.
+                        d%abstract=doc%units(p)%abstract
+                        call doc%units(p)%specifics%add(lower(d%name))
+                        d%parent=doc%units(p)%parent
+                    end if
+                    d%qualified=d%name
+                    if (d%parent>0) d%qualified=doc%units(d%parent)%qualified//'::'//d%name
+                    d%signature=''
+                    previous=''
+                    do j=first,last
+                        if (hash(j)/=0) then
+                            call history%replacement(lo(j),token(j),word)
+                        else
+                            word=token(j)
+                        end if
+                        if (j>first.and.index(' ( ) [ ] , % = : ',' '//word//' ')==0.and. &
+                            index(' ( [ % = : ',' '//previous//' ')==0) d%signature=d%signature//' '
+                        d%signature=d%signature//word
+                        previous=word
+                    end do
+                    if (d%kind=='subroutine'.or.d%kind=='function') then
+                        if (b<last) then
+                            if (token(b+1)=='(') then
+                                do j=b+2,last
+                                    if (token(j)==')') exit
+                                    if (hash(j)/=0) call d%args%add(lower(token(j)))
+                                end do
+                            end if
+                        end if
+                    end if
+                    call strip(l,r,d%summary)
+                    call strip(before(closing)+1,before(closing+1),d%footer)
+                    d%documented=leading(l,r,.true.).or.leading(before(closing)+1,before(closing+1),.true.)
+                    do j=r+1,before(last+1)
+                        if (index(notes(j)%raw,'!>')==1.or.notes(j)%line>lines(notes(j)%gap)+1) exit
+                        if (marked(j)) d%documented=.true.
+                    end do
+                    if (d%kind=='interface') then
+                        call strip(before(last)+1,before(last+1),word)
+                        d%documented=len_trim(d%summary//word)>0
+                    end if
+                end associate
+                cycle
+            end if
+            associate(d=>doc%units(p))
+                select case(st(s)%kind)
+                case ('public','private')
+                    if (a==last) d%default_public=st(s)%kind=='public'
+                    do j=a+1,last
+                        if (hash(j)==0) cycle
+                        if (st(s)%kind=='public') then
+                            call d%exports%add(lower(token(j)))
+                        else
+                            call d%hidden%add(lower(token(j)))
+                        end if
+                    end do
+                case ('use')
+                    j=a+1
+                    do k=j,last
+                        if (spelling(text,lo,hi,k)=='intrinsic') exit
+                        if (token(k)=='::') j=k+1
+                    end do
+                    if (k<=last) cycle
+                    if (j>last) cycle
+                    key=lower(token(j))
+                    k=j+2
+                    if (k<=last) then
+                        if (spelling(text,lo,hi,k)=='only') then
+                            k=k+2
+                        else
+                            call d%uses%add(key)
+                        end if
+                    else
+                        call d%uses%add(key)
+                    end if
+                    do while(k<=last)
+                        if (hash(k)/=0) then
+                            word=lower(token(k))
+                            if (k+2<=last) then
+                                if (token(k+1)=='=>') k=k+2
+                            end if
+                            call d%imports%add(word//':'//key//':'//lower(token(k)))
+                        end if
+                        k=k+1
+                    end do
+                case ('declaration')
+                    call variables(d)
+                case ('procedure','generic','final')
+                    binding=d%kind=='type'
+                    if (.not.binding.and.d%kind/='interface') cycle
+                    j=a+1
+                    do k=j,last
+                        if (token(k)=='::'.or.spelling(text,lo,hi,k)=='procedure') j=k+1
+                    end do
+                    do k=j,last
+                        if (hash(k)==0) cycle
+                        if (k>j) then
+                            if (token(k-1)/=',') cycle
+                        end if
+                        if (binding) then
+                            d%count=d%count+1
+                            associate(v=>d%vars(d%count))
+                                v%name=token(k)
+                                v%category='binding'
+                                if (st(s)%kind=='generic') v%category='generic-binding'
+                                if (st(s)%kind=='final') v%category='final-binding'
+                                v%line=lines(k)
+                                v%description=''
+                                v%intent=''
+                                v%parameter=.false.
+                                call strip(before(last)+1,before(last+1),word)
+                                v%documented=leading(l,r,.false.).or.len_trim(word)>0
+                            end associate
+                            if (st(s)%kind=='generic') exit
+                        else
+                            call d%specifics%add(lower(token(k)))
+                        end if
+                    end do
+                case default
+                    if (index('EeC',st(s)%tag)==0) cycle
+                    do j=a+1,last-1
+                        if (hash(j)==0) cycle
+                        if (text(lo(j+1)+1)/='(') cycle
+                        if (text(lo(j-1)+1)=='%') cycle
+                        key=lower(token(j))
+                        if (intrinsic_name(key).or.d%called_keys%has(key)) cycle
+                        call d%called_keys%add(key)
+                        call d%calls%add(token(j))
+                    end do
+                end select
+            end associate
+        end do
+        do i=1,history%included
+            associate(header=>history%includes(i))
+                ! The first statement following the include has the same
+                ! enclosing scope (including when it is the scope's END).
+                do s=1,size(stmt)-1
+                    if (lo(stmt(s)+1)>=header%offset) exit
+                end do
+                if (s>=size(stmt)) cycle
+                p=owner(st(s)%scope)
+                if (p==0) cycle
+                call include_variables(header%path,header%text,header%mask,doc%units(p),ok)
+                if (.not.ok) return
+            end associate
+        end do
+        ok=.true.
+    contains
+        function bytes(x,y) result(value)
+            integer, intent(in) :: x,y
+            character(y-x) :: value
+            value=transfer(text(x+1:y),value)
+        end function
+        function token(idx) result(value)
+            integer, intent(in) :: idx
+            character(hi(idx)-lo(idx)) :: value
+            value=bytes(lo(idx),hi(idx))
+        end function
+        logical function marked(idx)
+            integer, intent(in) :: idx
+            associate(raw=>notes(idx)%raw)
+                marked=.false.
+                if (len(raw)<3.or.index(raw,'!>@')==1) return
+                marked=index('!<>',raw(2:2))>0.and.len_trim(raw(3:))>0
+            end associate
+        end function
+        logical function leading(x,y,scope)
+            integer, intent(in) :: x,y
+            logical, intent(in) :: scope
+            integer :: h,previous_line
+            logical :: backward
+            leading=.false.
+            backward=.false.
+            previous_line=0
+            do h=x,y
+                if (notes(h)%line>previous_line+1.or.index(notes(h)%raw,'!>')==1) backward=.false.
+                previous_line=notes(h)%line
+                if (index(notes(h)%raw,'!<')==1) backward=.true.
+                if (backward) cycle
+                if (index(notes(h)%raw,'!>')==1) leading=marked(h)
+                if (index(notes(h)%raw,'!!')/=1.or..not.marked(h)) cycle
+                if (scope.and.notes(h)%line>lines(notes(h)%gap)) leading=.true.
+            end do
+        end function
+        subroutine strip(x,y,value)
+            integer, intent(in) :: x,y
+            character(:), allocatable, intent(out) :: value
+            integer :: h,m,prev
+            value=''
+            prev=0
+            do h=x,y
+                associate(raw=>notes(h)%raw)
+                    if (len(raw)<2) cycle
+                    if (index('!<>',raw(2:2))==0) cycle
+                    if (prev>0) then
+                        value=value//lf
+                        if (notes(h)%line>prev+1) value=value//lf
+                    end if
+                    prev=notes(h)%line
+                    m=3
+                    if (index(raw(3:),' ')==1) m=4
+                    value=value//raw(m:)
+                end associate
+            end do
+        end subroutine
+        subroutine variables(d)
+            type(unit_doc), intent(inout) :: d
+            integer :: h,q,x,y,z,base,start,finish
+            logical :: param,ptr,shared
+            character(:), allocatable :: intent,access
+            associate(decl=>st(s)%decl)
+                do h=l,r
+                    if (index(notes(h)%raw,'!>@}')==1) group=''
+                    if (index(notes(h)%raw,'!>@{')==1) then
+                        call strip(h,r,group)
+                        group=adjustl(group(3:))
+                    end if
+                end do
+                shared=leading(l,r,.false.).or.len_trim(group)>0
+                intent=''
+                access=''
+                param=.false.
+                ptr=.false.
+                do h=1,size(decl%attributes)
+                    x=decl%attributes(h)%first
+                    select case(spelling(text,lo,hi,x))
+                    case ('intent')
+                        do q=x+2,decl%attributes(h)%last-1
+                            intent=intent//token(q)
+                        end do
+                    case ('public','private')
+                        access=lower(token(x))
+                    case ('parameter')
+                        param=.true.
+                    case ('pointer')
+                        ptr=.true.
+                    end select
+                end do
+                base=d%count
+                do h=1,size(decl%entities)
+                    x=decl%entities(h)%tokens%first
+                    y=min(last,decl%entities(h)%tokens%last+1)
+                    d%count=d%count+1
+                    associate(v=>d%vars(d%count))
+                        call history%replacement(lo(x),token(x),v%name)
+                        v%line=lines(x)
+                        v%parameter=param
+                        v%intent=intent
+                        v%category='local'
+                        if (d%args%has(lower(v%name))) v%category='argument'
+                        if (d%kind=='type') v%category='component'
+                        if (d%kind=='module') then
+                            v%category='variable'
+                            if (spelling(text,lo,hi,a)=='procedure'.and..not.ptr) v%category='procedure'
+                        end if
+                        if (access=='public') call d%exports%add(lower(v%name))
+                        if (access=='private') call d%hidden%add(lower(v%name))
+                        start=before(x)+1
+                        finish=before(y+1)
+                        call strip(start,finish,v%description)
+                        if (len(v%description)==0.or.index(v%description,'@{')>0.or.index(v%description,'@}')>0) &
+                            v%description=group
+                        v%documented=shared
+                        do q=start,finish
+                            z=notes(q)%gap
+                            if (index(notes(q)%raw,'!>')==1.or.notes(q)%line>lines(z)+1) exit
+                            if (.not.marked(q)) cycle
+                            v%documented=.true.
+                            if (z<decl%entities(h)%tokens%last) cycle
+                            do x=base+1,d%count-1
+                                if (d%vars(x)%line==lines(z).or.(z==last.and.notes(q)%line>lines(z))) &
+                                    d%vars(x)%documented=.true.
+                            end do
+                        end do
+                    end associate
+                end do
+                ! The legacy renderer shares the last description. Presence
+                ! checks above deliberately retain more precise ownership.
+                do h=base+1,d%count-1
+                    if (len(d%vars(h)%description)==0) d%vars(h)%description=d%vars(d%count)%description
+                end do
+            end associate
+        end subroutine
+    end subroutine
+
+    recursive subroutine include_variables(path,text,mask,parent,ok)
+        character(*), intent(in) :: path
+        character, contiguous, intent(in) :: text(:),mask(:)
+        type(unit_doc), intent(inout) :: parent
+        logical, intent(out) :: ok
+        type(document) :: header
+        type(macro_history) :: history
+        type(variable), allocatable :: merged(:)
+        integer, allocatable :: lo(:),hi(:),hash(:),stmt(:),event(:),candidate(:),ends(:)
+        integer(int8), allocatable :: kinds(:)
+        integer :: m,counts(4),k,n
+        m=size(text)
+        allocate(lo(m),hi(m),hash(m),stmt(m+1),event(m),candidate(m),ends(2*m+1),kinds(2*m+1))
+        call index_source(text,lo,hi,stmt,hash,event,candidate,ends,kinds,counts,mask)
+        ok=counts(1)>=0
+        if (.not.ok.or.counts(2)==0) return
+        call extract(text,lo,hi,hash,stmt(:counts(2)+1),event(:counts(3)),history, &
+                     ends(:counts(4)),kinds(:counts(4)),header,ok)
+        if (.not.ok) return
+        n=header%units(0)%count
+        if (n==0) return
+        allocate(merged(parent%count+n))
+        merged(:parent%count)=parent%vars(:parent%count)
+        merged(parent%count+1:)=header%units(0)%vars(:n)
+        do k=parent%count+1,size(merged)
+            associate(v=>merged(k))
+                v%origin=path
+                if (parent%kind=='module') v%category='variable'
+                if (parent%kind=='type') v%category='component'
+                if (parent%args%has(lower(v%name))) v%category='argument'
+            end associate
+        end do
+        call move_alloc(merged,parent%vars)
+        parent%count=parent%count+n
+    end subroutine
+
+    subroutine check_docs(doc,path,strict,arguments,total)
+        type(document), intent(in) :: doc
+        character(*), intent(in) :: path
+        logical, intent(in) :: strict,arguments
+        integer, intent(inout) :: total
+        type issue
+            integer :: line
+            character(:), allocatable :: name,kind,source
+        end type
+        type(issue), allocatable :: issues(:)
+        integer :: i,j,k,n
+        n=0
+        do i=1,ubound(doc%units,1)
+            n=n+1+doc%units(i)%count+doc%units(i)%args%n
+        end do
+        allocate(issues(n))
+        n=0
+        do i=1,ubound(doc%units,1)
+            associate(d=>doc%units(i))
+                if (.not.d%documented.and.len(d%name)>0) then
+                    if (strict.or.d%kind=='interface'.or.(d%kind=='type'.and..not.d%abstract)) &
+                        call missing(d%line,trim(d%kind),d%qualified)
+                end if
+                do j=1,d%count
+                    associate(v=>d%vars(j))
+                        if (v%documented.or.v%category=='local') cycle
+                        if (v%category=='argument'.and..not.arguments) cycle
+                        if (.not.strict) then
+                            if (v%category=='procedure'.or.v%category=='binding'.or.v%category=='final-binding') cycle
+                            if (v%parameter.and.d%kind=='module'.and..not.visible(d,lower(v%name))) cycle
+                        end if
+                        call missing(v%line,trim(v%category),d%qualified//'::'//v%name,v%origin)
+                    end associate
+                end do
+                if (.not.arguments) cycle
+                args: do j=1,d%args%n
+                    do k=1,d%count
+                        if (lower(d%vars(k)%name)==d%args%list(j)%value) cycle args
+                    end do
+                    call missing(d%line,'argument',d%qualified//'::'//d%args%list(j)%value)
+                end do args
+            end associate
+        end do
+        do i=1,n
+            print '(a,i0,a)',issues(i)%source//':',issues(i)%line, &
+                ': missing-documentation: '//issues(i)%kind//' '//issues(i)%name
+        end do
+        total=total+n
+    contains
+        subroutine missing(line,kind,name,origin)
+            integer, intent(in) :: line
+            character(*), intent(in) :: kind,name
+            character(*), optional, intent(in) :: origin
+            integer :: pos
+            pos=n+1
+            do while(pos>1)
+                if (issues(pos-1)%line<line) exit
+                if (issues(pos-1)%line==line.and.issues(pos-1)%name<=name) exit
+                issues(pos)=issues(pos-1)
+                pos=pos-1
+            end do
+            issues(pos)=issue(line,name,kind,path)
+            if (present(origin)) issues(pos)%source=origin
+            n=n+1
+        end subroutine
+    end subroutine
+end module

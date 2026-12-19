@@ -4,7 +4,7 @@ module syntax
     use preprocessing, only: macro_history
     implicit none
     private
-    public :: statement, classify
+    public :: statement, classify, intrinsic_name
 
     type statement
         integer :: code=0, scope=0, name=0, closing=0
@@ -13,6 +13,15 @@ module syntax
         type(declaration) :: decl
     end type
 contains
+    logical function intrinsic_name(name)
+        character(*), intent(in) :: name
+        select case(name)
+        include 'intrinsics.inc'
+        case default
+            intrinsic_name = .false.
+        end select
+    end function
+
     subroutine classify(text,lo,hi,hash,stmt,events,history,items)
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),events(:)

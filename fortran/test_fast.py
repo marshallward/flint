@@ -13,6 +13,95 @@ from flint.tools.gendoc import generate_docs
 
 class SourceIndexTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_native_documentation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'api.F90'
+            path.write_text('''!> The API: use `advance` to update a field.
+module API
+  private
+  public :: advance
+  !> State vector.
+  type :: field
+    real :: val !< Value [m].
+  end type field
+  !> Generic entry.
+  interface advance
+    module procedure step
+  end interface
+contains
+  !> Step once.
+  subroutine step(x)
+    type(field), intent(inout) :: x !< The state.
+    x%val = x%val + 1
+  end subroutine
+end module
+''')
+            (root / 'client.f90').write_text('''module Client
+  use API, only: advance
+contains
+  subroutine run(x)
+    real :: x
+    call advance(x)
+  end subroutine
+end module
+''')
+            cli = os.environ['FLINT_NATIVE']
+            for source in (HERE / 'fixtures', root):
+                expected, actual = root / source.name / 'python', root / source.name / 'native'
+                subprocess.run([sys.executable, '-m', 'flint', 'gendoc', source, '-o', expected],
+                               cwd=HERE.parent, check=True)
+                subprocess.run([cli, 'gendoc', source, '-o', actual], check=True)
+
+                def pages(directory):
+                    return {p.name: p.read_bytes() for p in directory.glob('*.rst')}
+
+                self.assertTrue(pages(expected))
+                self.assertEqual(pages(expected), pages(actual))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_native_check_docs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'demo.F90'
+            (root / 'outer.h').write_text('#include "inner.h"\n')
+            (root / 'inner.h').write_text('#ifdef ENABLE\ninteger :: missing\n#endif\n')
+            path.write_text('''!> Demo.
+module Demo
+#include "outer.h"
+private
+integer, parameter :: hidden = 1
+!>@{ Group description.
+real :: first, second
+!>@}
+real :: third, &
+        fourth !< Fourth only.
+contains
+subroutine run(x, y)
+real :: x !< Input.
+real :: local
+end subroutine
+end module
+''')
+            cli = os.environ['FLINT_NATIVE']
+            cmd = [cli, 'check-docs', path, '-DENABLE']
+            result = subprocess.run(cmd, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout.splitlines(), [
+                f'{root}/inner.h:2: missing-documentation: variable Demo::missing',
+                f'{path}:9: missing-documentation: variable Demo::third'])
+            result = subprocess.run([*cmd, '--strict', '--arguments'], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('variable Demo::hidden', result.stdout)
+            self.assertIn('argument Demo::run::y', result.stdout)
+            self.assertIn('subroutine Demo::run', result.stdout)
+            self.assertIn('5 undocumented API entities', result.stderr)
+            path.write_text('module ok\nend module\n')
+            self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            path.write_text('#include "absent.h"\n')
+            self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 2)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_native_tag(self):
         fixtures = HERE / 'fixtures'
         expected = subprocess.check_output([sys.executable, '-m', 'flint', 'tag', fixtures], cwd=HERE.parent)

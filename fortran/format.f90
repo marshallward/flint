@@ -1,6 +1,7 @@
 module formatting
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: fold_span
+    use syntax, only: intrinsic_name
     use source_edits
     implicit none
     private
@@ -36,15 +37,6 @@ contains
             first = last+1
         end do
     end subroutine
-
-    logical function intrinsic_name(name)
-        character(*), intent(in) :: name
-        select case(name)
-        include 'intrinsics.inc'
-        case default
-            intrinsic_name = .false.
-        end select
-    end function
 
     subroutine format_source(opts,path,text,lo,hi,hash,stmt,decl,events,changed,ok)
         type(policy), intent(in) :: opts

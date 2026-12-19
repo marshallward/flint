@@ -4,6 +4,30 @@
 #include <fts.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <stdlib.h>
+
+int ensure_directory(const char *path)
+{
+    char *copy = strdup(path);
+    if (!copy) return 1;
+    for (char *p = copy + 1; ; ++p) {
+        if (*p && *p != '/') continue;
+        char saved = *p;
+        *p = 0;
+        struct stat st;
+        if ((mkdir(copy, 0777) && errno != EEXIST) ||
+            stat(copy, &st) || !S_ISDIR(st.st_mode)) {
+            fprintf(stderr, "Cannot create directory: %s\n", copy);
+            free(copy);
+            return 1;
+        }
+        if (!saved) break;
+        *p = saved;
+    }
+    free(copy);
+    return 0;
+}
 
 extern void accept_path(const char *path, size_t length, int explicit_file);
 

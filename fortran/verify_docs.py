@@ -1,0 +1,45 @@
+"""Compare the standalone documentation commands with Python on MOM6."""
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+
+def verify(cli, root):
+    checkout = Path(__file__).resolve().parents[1]
+    root = root.resolve()
+    source = root / 'src'
+    args = [source, '-I', root / 'config_src/memory/dynamic_symmetric']
+    python = [sys.executable, '-m', 'flint']
+    exclude = ['--exclude', source / 'parameterizations/CVmix']
+    with TemporaryDirectory() as tmp:
+        expected = Path(tmp, 'python')
+        actual = Path(tmp, 'native')
+        subprocess.run([*python, 'gendoc', *args, *exclude, '-j', '6', '-o', expected],
+                       cwd=checkout, check=True)
+        start = perf_counter()
+        subprocess.run([cli, 'gendoc', *args, '-o', actual], check=True)
+        elapsed = perf_counter() - start
+        pages = {p.name for p in expected.glob('*.rst')}
+        if not pages or pages != {p.name for p in actual.glob('*.rst')}:
+            raise AssertionError('Different or empty module page sets')
+        for name in sorted(pages):
+            if (expected / name).read_bytes() != (actual / name).read_bytes():
+                raise AssertionError(f'Different documentation for {name}')
+        print(f'{len(pages)} byte-identical pages; native generation {elapsed * 1000:.1f} ms')
+
+    for options in ([], ['--strict', '--arguments']):
+        command = ['check-docs', *args, *options]
+        reference = subprocess.run([*python, *command, *exclude], cwd=checkout, capture_output=True)
+        result = subprocess.run([cli, *command], capture_output=True)
+        if reference.returncode not in (0, 1):
+            raise RuntimeError(reference.stderr.decode())
+        if (reference.returncode, reference.stdout, reference.stderr) != (
+                result.returncode, result.stdout, result.stderr):
+            raise AssertionError(f'Different diagnostics for check-docs {options}')
+        print(result.stderr.decode().strip())
+
+
+if __name__ == '__main__':
+    verify(sys.argv[1], Path(sys.argv[2]))

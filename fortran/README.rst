@@ -97,6 +97,44 @@ Configured tagging recognizes object macros that expand to an empty string
 or one comma-prefixed simple declaration attribute. The attribute range
 points to the original macro invocation. This is not general macro expansion.
 
+Native documentation
+--------------------
+
+``check-docs`` and ``gendoc`` select active branches by default. They use
+the same statement and declaration parser as ``tag``, extract per-file
+documentation in parallel, then check or link the results in source order.
+Set ``OMP_NUM_THREADS`` to control parallelism. The include search also
+checks the selected sources' directories after explicit ``-I`` paths.
+For example, from the repository root::
+
+    flint check-docs --strict --arguments fortran/fixtures/
+    flint gendoc fortran/fixtures/ -o reference/
+    flint gendoc samples/mom6/src -o reference/mom6 \
+        -I samples/mom6/config_src/memory/dynamic_symmetric
+
+``check-docs`` reports missing descriptions with physical file and line
+locations, including declarations in active headers. It recognizes ``!>``,
+``!<``, ``!!`` and declaration groups delimited by ``!>@{`` and ``!>@}``.
+It checks concrete types, components, generic interfaces and module data
+except private parameters. ``--strict`` additionally checks unit headers,
+abstract types, private parameters and procedure bindings. ``--arguments``
+checks dummy arguments independently. Exit statuses are 0 for no omissions,
+1 for missing documentation and 2 for input or processing errors.
+
+``gendoc`` writes plain reStructuredText pages named after lowercase module
+names, with a separate ``External.rst`` for standalone program units.
+It creates the output directory, replacing the pages it generates. Reference
+resolution uses lexical scope, visibility, imports, renames and re-exports.
+This is structural analysis: it does not perform generic overload selection,
+full macro expansion or compiler validation. Header declarations are
+examined separately without adding their tokens to the searchable source.
+For Doxygen markup, graph images or HTML link destinations, use
+``flint-py gendoc``.
+
+With the Python package and the MOM6 sample installed, run
+``make -C fortran mom6-docs`` to compare every page byte for byte and
+verify both relaxed and strict argument-checking diagnostics.
+
 Native spacing formatter
 ------------------------
 
