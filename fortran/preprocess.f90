@@ -1,11 +1,12 @@
 ! Mark inactive physical lines separately from the immutable source bytes.
 module preprocessing
-    use iso_fortran_env, only: error_unit, int64
-    use bulk_scanner, only: bom
+    use iso_fortran_env, only: error_unit, int64, int8
+    use bulk_scanner, only: bom, scan_file, code_token, directive
     use conditions
     implicit none
     private
     public :: options, string, preprocess, read_source, macro_history, macro_table
+    public :: validate_extensions, validate_macro
 
     type string
         character(:), allocatable :: value
@@ -15,7 +16,7 @@ module preprocessing
         type(environment) :: initial
         type(string), allocatable :: dirs(:)
         integer :: ndirs = 0
-        logical :: enabled = .false.
+        logical :: enabled = .false., standard=.true.
     end type
     type branch
         logical :: parent, taken, otherwise
@@ -90,6 +91,112 @@ contains
             if (allocated(text)) deallocate(text)
             write(error_unit,'(a)') path//': '//trim(message)
         end if
+    end subroutine
+
+    ! Policy is separate from scanning. Negative ends mark continued string
+    ! fragments, which may look like numbers but are still literal text.
+    recursive subroutine validate_extensions(path,text,ends,kinds,raw,ok,origin)
+        character(*), intent(in) :: path
+        character, intent(in) :: text(:)
+        integer, intent(in) :: ends(:)
+        integer(int8), intent(in) :: kinds(:)
+        logical, intent(in) :: raw
+        logical, intent(out) :: ok
+        integer, optional, intent(in) :: origin
+        integer :: i,a,b,j,line,p,start,number
+        logical :: numeric,joined,cleaned
+        character(:), allocatable :: body
+        ok=.true.
+        line=1
+        if (present(origin)) line=origin
+        b=0
+        numeric=.false.
+        joined=.false.
+        do i=1,size(ends)
+            a=b+1
+            b=abs(ends(i))
+            if (b<a) cycle
+            if (text(a)==achar(10).or.text(a)==achar(13)) then
+                line=line+1
+                if (.not.joined) numeric=.false.
+                cycle
+            end if
+            if (ends(i)<0.or.kinds(i)/=code_token) cycle
+            select case(text(a))
+            case ('#')
+                ! Configured preprocessing checks active definitions itself.
+                if (.not.raw) cycle
+                body=transfer(text(a+1:b),repeat(' ',b-a))
+                j=i
+                do while(len(body)>0.and.j+2<=size(ends))
+                    if (body(len(body):)/=achar(92)) exit
+                    if (kinds(j+2)/=directive) exit
+                    j=j+2
+                    body=body(:len(body)-1)//transfer(text(ends(j-1)+1:ends(j)),repeat(' ',ends(j)-ends(j-1)))
+                end do
+                if (scan(body,'qQ')==0) cycle
+                call clean(body,cleaned)
+                if (.not.cleaned) cycle
+                body=adjustl(body)
+                if (index(body,'define ')/=1) cycle
+                call validate_macro(path,line,body(8:),ok)
+                if (.not.ok) return
+                cycle
+            case ('&')
+                joined=numeric
+                cycle
+            case (' ',achar(9),'!')
+                if (.not.joined) numeric=.false.
+                cycle
+            case ('0':'9','.')
+                if (text(a)=='.') then
+                    numeric=.false.
+                    if (a==b) cycle
+                    if (text(a+1)<'0'.or.text(a+1)>'9') cycle
+                end if
+                numeric=.true.
+                start=a
+                number=line
+            case ('q','Q')
+                if (.not.joined.or..not.numeric) cycle
+                if (b>a) then
+                    if (index('0123456789',text(a+1))==0) cycle
+                end if
+            case default
+                numeric=.false.
+                joined=.false.
+                cycle
+            end select
+            joined=.false.
+            do p=a,b
+                select case(text(p))
+                case ('_','e','E','d','D')
+                    numeric=.false.
+                    exit
+                case ('q','Q')
+                    write(error_unit,'(a,i0,a,*(a))') path//':',number, &
+                        ': Q exponent is a nonstandard Fortran extension: ',text(start:b)
+                    ok=.false.
+                    return
+                end select
+            end do
+        end do
+    end subroutine
+
+    recursive subroutine validate_macro(path,line,body,ok)
+        character(*), intent(in) :: path,body
+        integer, intent(in) :: line
+        logical, intent(out) :: ok
+        character, allocatable :: bytes(:)
+        integer, allocatable :: ends(:)
+        integer(int8), allocatable :: kinds(:)
+        integer :: n
+        ok=.true.
+        if (scan(body,'qQ')==0) return
+        bytes=transfer(body,[' '])
+        allocate(ends(2*len(body)+1),kinds(2*len(body)+1))
+        n=scan_file(bytes,ends,.true.,kinds=kinds)
+        if (n>0) call validate_extensions(path,bytes,ends(:n),kinds(:n),.false.,ok,line)
     end subroutine
 
     subroutine preprocess(config, path, text, ok, mask, history, capture_headers)
@@ -256,6 +363,10 @@ contains
                 select case (key)
                 case ('define')
                     ok = n > 0
+                    if (ok.and.config%standard) then
+                        call validate_macro(path,start_line,arg(n+1:),ok)
+                        if (.not.ok) return
+                    end if
                     if (ok) call env%define(arg(:n), arg(n+1:))
                 case ('undef')
                     ok = n > 0 .and. n == len(arg)
@@ -359,6 +470,9 @@ contains
         type(included_source), allocatable :: more(:)
         type(macro_table) :: local
         character, allocatable :: header(:),mask(:)
+        integer, allocatable :: ends(:)
+        integer(int8), allocatable :: kinds(:)
+        logical :: validate
         character(:), allocatable :: name, candidate
         integer :: i, n
         logical :: found,capture
@@ -384,7 +498,8 @@ contains
             if (.not.allocated(header)) return
             capture=.false.
             if (present(history)) capture=history%capture_headers
-            if (.not.capture) then
+            validate=config%standard.and.any(header=='q'.or.header=='Q')
+            if (.not.capture.and..not.validate) then
                 call process(config,env,candidate,header,level+1,ok)
                 return
             end if
@@ -392,8 +507,19 @@ contains
             ! They never enter the main file's token or byte-offset arrays.
             allocate(mask(size(header)))
             mask=achar(0)
-            call process(config,env,candidate,header,level+1,ok,mask,history,local)
+            if (capture) then
+                call process(config,env,candidate,header,level+1,ok,mask,history,local)
+            else
+                call process(config,env,candidate,header,level+1,ok,mask)
+            end if
             if (.not.ok) return
+            if (validate) then
+                allocate(ends(2*size(header)+1),kinds(2*size(header)+1))
+                n=scan_file(header,ends,.true.,mask,kinds)
+                if (n>0) call validate_extensions(candidate,header,ends(:n),kinds(:n),.false.,ok)
+                if (.not.ok) return
+            end if
+            if (.not.capture) return
             if (local%used==0) return
             if (.not.allocated(history%includes)) allocate(history%includes(4))
             n=history%included

@@ -1,8 +1,8 @@
 ! Standalone source index. No Python runtime or build-time generator required.
 program fast_flint_cli
     use iso_fortran_env, only: error_unit, output_unit, int64, int8
-    use bulk_scanner, only: index_source, kind_names, inactive_bit, matches_key
-    use preprocessing, only: options, preprocess, read_source, string, macro_history
+    use bulk_scanner, only: scan_file, index_lexemes, kind_names, inactive_bit, matches_key
+    use preprocessing, only: options, preprocess, read_source, string, macro_history, validate_extensions, validate_macro
     use conditions, only: identifier
     use paths
     use reporting, only: report_source
@@ -41,7 +41,7 @@ program fast_flint_cli
     type(exclusions) :: omit,deferred
     integer :: jobs=0,log_unit
     character(:), allocatable :: config_file
-    logical :: diagnostics=.false.
+    logical :: diagnostics=.false., valid
     type(string), allocatable :: components(:)
     character(:), allocatable :: query, arg, value, label
     integer :: first, n, i, k
@@ -194,6 +194,8 @@ program fast_flint_cli
             if (status /= 0) call usage()
         case ('--cpp')
             config%enabled = .true.
+        case ('--standard','--no-standard')
+            config%standard=arg=='--standard'
         case ('--')
             first = first+1
             exit
@@ -236,6 +238,12 @@ program fast_flint_cli
         first = first+1
     end do
     if (json .and. context > 0) call usage()
+    if (config%standard) then
+        do i=1,config%initial%used
+            call validate_macro('<command line>',1,config%initial%items(i)%replacement,valid)
+            if (.not.valid) stop 2,quiet=.true.
+        end do
+    end if
     if (generating.and..not.allocated(destination)) call usage()
     if (first > n .and. .not. paths_given) then
         if (formatting_mode) then
@@ -440,6 +448,7 @@ contains
             '  lexemes    List zero-based half-open byte ranges and kinds', '', &
             'Paths default to ".". Directories are searched recursively for free-form Fortran.', &
             '  --cpp                  Select active branches (default: all branches)', &
+            '  --standard / --no-standard   Reject language extensions (default) or allow them', &
             '  -DNAME[=N] -UNAME      Define or undefine a macro; enables --cpp', &
             '  -I DIR, --include DIR  Search for headers; enables --cpp', &
             '  -C N, --context N      Show N lines around each find match', &
@@ -543,11 +552,16 @@ contains
         end if
         allocate(lo(m), hi(m), stmt(m+1), hash(m), event(m), candidate(m))
         allocate(ends(2*m+1), kinds(2*m+1))
-        call index_source(text, lo, hi, stmt, hash, event, candidate, ends, kinds, counts, mask)
-        if (counts(1) < 0) then
-            write(error_unit,'(a,i0)') info%path//': scanner error at byte ', -counts(1)
+        k=scan_file(text,ends,.true.,mask,kinds)
+        if (k < 0) then
+            write(error_unit,'(a,i0)') info%path//': scanner error at byte ', -k
             return
         end if
+        if (config%standard) then
+            call validate_extensions(info%path,text,ends(:k),kinds(:k),.not.config%enabled,ok)
+            if (.not.ok) return
+        end if
+        call index_lexemes(text,lo,hi,stmt,hash,event,candidate,ends(:k),kinds(:k),counts)
         info%failed = .false.
         info%tokens = counts(1)
         info%statements = counts(2)

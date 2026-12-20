@@ -142,8 +142,17 @@ contains
             counts = nr
             return
         end if
-        counts(4) = nr
-        call assemble(text, ends(:nr), kinds(:nr), lo, hi, stmt, hash, counts(:2))
+        call index_lexemes(text,lo,hi,stmt,hash,event,candidate,ends(:nr),kinds(:nr),counts)
+    end subroutine
+
+    ! Consumers may inspect the original fragment boundaries before assembly.
+    subroutine index_lexemes(text,lo,hi,stmt,hash,event,candidate,ends,kinds,counts)
+        character(kind=c_char), intent(in) :: text(:)
+        integer, intent(out) :: lo(:),hi(:),stmt(:),hash(:),event(:),candidate(:),counts(4)
+        integer, intent(inout) :: ends(:)
+        integer(c_int8_t), intent(inout) :: kinds(:)
+        counts(4) = size(ends)
+        call assemble(text, ends, kinds, lo, hi, stmt, hash, counts(:2))
         call outline(text, lo, hi, stmt(:counts(2)+1), event, candidate, counts(3))
     end subroutine
 

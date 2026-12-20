@@ -13,6 +13,48 @@ from flint.tools.gendoc import generate_docs
 
 class SourceIndexTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_native_language_extensions(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'demo.F90'
+
+            def run(command, *options, status=0):
+                result = subprocess.run([cli, command, path, *options], capture_output=True)
+                self.assertEqual(result.returncode, status, result.stderr)
+                if status == 2:
+                    self.assertIn(b'Q exponent is a nonstandard Fortran extension', result.stderr)
+                return result
+
+            for literal in (b'1.23q-01', b'1.5Q2', b'1Q+2', b'.5q0', b'1.q0',
+                            b'1.23q-&\r\n        &01', b'1.23&\r\n        &q-01',
+                            b'1.23Q&\r\n        &+01'):
+                original = b'! header\r\nx=' + literal + b'\r\n'
+                path.write_bytes(original)
+                self.assertIn(b'demo.F90:2:', run('index', status=2).stderr)
+                run('format', '--write', '--no-standard', '--standard', status=2)
+                self.assertEqual(path.read_bytes(), original)
+                run('format', '--write', '--no-standard')
+                self.assertEqual(path.read_bytes(), original.replace(b'x=', b'x = '))
+
+            path.write_bytes(b'x=1.e2+1D-2+1.0_quad+1_quad ! 1Q2\n'
+                             b'if (x.eq.q) print *, "1.0q0", 4_"Q", "x&\n&1Q2"\n')
+            self.assertEqual(run('lexemes', '--standard').stdout, run('lexemes', '--no-standard').stdout)
+            path.write_text('#define VALUE(x) (x + 1.2\\\nQ2)\nx=VALUE(1)\n')
+            run('tag', status=2)
+            run('tag', '--cpp', status=2)
+            self.assertIn(b'"1.2Q2"', run('tag', '--cpp', '--json', '--no-standard').stdout)
+            path.write_text('#include "value.h"\nx=VALUE\n')
+            for content in ('#define VALUE 1.0q0', 'real, parameter :: VALUE = 1.0Q0'):
+                (root / 'value.h').write_text(content + '\n')
+                self.assertIn(b'value.h:1:', run('index', '--cpp', status=2).stderr)
+                run('index', '--cpp', '--no-standard')
+            path.write_text('#if 0\nx=1q2\n#endif\nx=VALUE\n')
+            run('index', '--cpp')
+            run('index', '-DVALUE=1Q2', status=2)
+            run('index', '-DVALUE=1Q2', '--no-standard')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_native_documentation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

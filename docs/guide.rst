@@ -46,6 +46,7 @@ CLI subcommand to accept this extension, preserving the original spelling::
 
    flint-py format --standard source.f90
    flint-py format --no-standard source.f90
+   flint format --no-standard source.f90
 
 The default is ``standard=True``. The setting also applies to preprocessor
 includes and macro definitions. ``Scanner``, ``Lexer``, ``Source``, and

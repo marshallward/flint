@@ -47,6 +47,14 @@ in name order, skipping hidden entries and symlinks. They select free-form
 case-insensitively. Explicit file arguments bypass extension filtering.
 Use ``--`` before paths beginning with a dash.
 
+``--standard`` (the default) checks for unsupported language extensions
+after scanning. Currently this rejects ``Q`` exponents such as ``1.5Q2``;
+it is not a full conformance check. Use ``--no-standard`` to accept these
+literals and preserve their spelling. Raw commands check all branches.
+With preprocessing enabled the check covers active code, included headers
+and macro definitions. The low-level scanner always retains the original
+tokens and byte offsets.
+
 ``find`` matches identifiers and ``%``-separated component chains
 case-insensitively. For example, ``GV%ke`` matches ``gv % KE`` and
 ``state%GV%ke`` but not ``GV%keep``. Spaces and Fortran line continuations
@@ -213,8 +221,6 @@ remaining CLI differences separately from source-analysis limitations.
 
    * - Area
      - Missing behavior or different interface
-   * - Source selection
-     - ``--standard`` / ``--no-standard``.
    * - Format configuration
      - All five rules are supported. The native reader accepts the documented
        formatting schema, not arbitrary TOML syntax.

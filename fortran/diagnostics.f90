@@ -387,7 +387,7 @@ contains
                 ty=integer_type
                 do k=v%lo(t)+1,v%hi(t)
                     if (v%text(k)=='_') exit
-                    if (index('.eEdD',v%text(k))>0) ty=real_type
+                    if (index('.eEdDqQ',v%text(k))>0) ty=real_type
                 end do
                 return
             end if

@@ -165,6 +165,9 @@ contains
                         if (len(word) >= 3) op = word(1:1) == '.' .and. word(len(word):) == '.'
                     end select
                     if (arithmetic .and. (loop .or. stack(depth)%compact)) op = .false.
+                    if (word=='+' .or. word=='-') then
+                        if (exponent_sign()) op=.false.
+                    end if
                     if (word == '*' .and. (prior == 'print' .or. prior == 'read')) op = .false.
                     if (op .and. .not. prefix .and. .not. stack(depth)%generic) then
                         if (unary .and. (word == '+' .or. word == '-')) then
@@ -190,6 +193,21 @@ contains
         changed = .true.
         call apply_edits(path,text,changes(:n),rules,opts%diff,opts%write_file,ok)
     contains
+        ! A continuation can split 1.0Q-2 immediately before the Q or
+        ! immediately after it. Never space that sign as a binary operator.
+        logical function exponent_sign() result(found)
+            integer :: t
+            found=.false.
+            if (j<=code.or.len(prior)==0) return
+            if (index('edq',prior(len(prior):))==0) return
+            t=j-1
+            if (len(prior)==1) t=t-1
+            if (t<code) return
+            if (index('0123456789.',text(lo(t)+1))==0) return
+            if (hi(t)>=lo(t+1)) return
+            found=text(hi(t)+1)=='&'.and.text(lo(t+1))=='&'
+        end function
+
         ! Track declared objects in this scope and its hosts. A name followed
         ! by parentheses in an expression may be a subscript, not a call.
         subroutine remember_variables()
