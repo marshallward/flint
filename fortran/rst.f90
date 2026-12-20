@@ -5,10 +5,13 @@ module rst
     use iso_fortran_env, only: error_unit
     use documentation
     use graphs, only: graph_options, graph_node, connect, export_graphs
-    use paths, only: lower
+    use paths, only: lower, open_output
     implicit none
     private
-    public :: generate
+    public :: generate, doc_options
+    type doc_options
+        character(:), allocatable :: title,index_file,reports
+    end type
     character(*), parameter :: lf=achar(10), slash=achar(92)
     type entry
         type(unit_doc), pointer :: unit=>null()
@@ -116,7 +119,8 @@ contains
 
     include 'markup.inc'
 
-    subroutine generate(docs,dir,markup,graph,ok)
+    subroutine generate(docs,dir,markup,graph,options,ok)
+        type(doc_options), intent(in) :: options
         type(graph_options), intent(in) :: graph
         type(graph_node), allocatable :: nodes(:)
         type(document), target, intent(in) :: docs(:)
@@ -132,7 +136,9 @@ contains
             'Procedure Interfaces','Functions/Subroutines']
         character(40), parameter :: details(4)=[character(40) :: 'Type Documentation', &
             'Generic Interface Documentation','Procedure Interface Documentation','Functions/Subroutine Documentation']
-        logical :: found
+        logical :: found,data,ambiguous
+        integer :: unresolved,external_log
+        character(:), allocatable :: scope_key,message
         ok=.false.
         n=1
         do f=1,size(docs)
@@ -186,6 +192,19 @@ contains
                 end associate
             end do
         end do
+        if (allocated(options%index_file)) then
+            key=lower(options%index_file(:len(options%index_file)-4))
+            do i=1,n
+                if (entries(i)%page/=i) cycle
+                if (key/=lower(entries(i)%key)) cycle
+                write(error_unit,'(a)') 'Index filename conflicts with a module page: '//options%index_file
+                return
+            end do
+        end if
+        if (allocated(options%reports)) then
+            call open_output(options%reports,'unresolved.txt',unresolved)
+            call open_output(options%reports,'external.txt',external_log)
+        end if
         if (graph%format/=''.and.graph%depth>0) then
             allocate(nodes(n))
             do i=2,n
@@ -218,14 +237,30 @@ contains
                 end do
                 ordered=d%calls
                 call sort_names(ordered)
+                scope_key=lower(e%qualified)
+                if (e%page==1) scope_key(:8)='External'
                 do j=1,ordered%n
                     label=ordered%list(j)%value
                     key=lower(label)
                     origin=''
                     remote=''
-                    target=resolve(i,key,origin,remote)
+                    target=resolve(i,key,origin,remote,data,ambiguous)
                     if (target==0) then
-                        if (len(origin)>0) call e%external%add(origin//' '//label//' '//remote)
+                        if (data) cycle
+                        if (len(origin)>0) then
+                            call e%external%add(origin//' '//label//' '//remote)
+                            if (allocated(options%reports)) write(external_log,'(a)') &
+                                scope_key//': '//label//': : '//origin//'::'//remote
+                        else
+                            message=scope_key//': '//label//': '
+                            if (ambiguous) then
+                                message=message//'ambiguous reference'
+                            else
+                                message=message//'unresolved reference'
+                            end if
+                            if (allocated(options%reports)) write(unresolved,'(a)') message
+                            write(error_unit,'(a)') 'gendoc: '//message
+                        end if
                         cycle
                     end if
                     if (key==entries(target)%key) label=entries(target)%unit%name
@@ -235,6 +270,10 @@ contains
                 end do
             end associate
         end do
+        if (allocated(options%reports)) then
+            close(external_log)
+            close(unresolved)
+        end if
         if (ensure_directory(dir//c_null_char)/=0) return
         if (allocated(nodes)) then
             call export_graphs(nodes,dir,graph,ok)
@@ -283,8 +322,41 @@ contains
             close(out,iostat=status)
             if (status/=0) return
         end do
+        if (allocated(options%index_file)) call write_index()
         ok=.true.
     contains
+        subroutine write_index()
+            integer :: pages(n),h,m,num,length
+            character(:), allocatable :: suffix
+            file=dir//'/'//options%index_file
+            call open_output(dir,options%index_file,out)
+            title='API reference'
+            if (allocated(options%title)) title=options%title
+            length=0
+            do h=1,len(title)
+                if (iand(iachar(title(h:h)),192)/=128) length=length+1
+            end do
+            call emit(title//lf//repeat('=',length)//lf//lf//'Modules'//lf//'-------'//lf)
+            suffix='.rst'
+            if (graph%html) suffix='.html'
+            num=0
+            do h=1,n
+                if (entries(h)%page/=h) cycle
+                do m=num,1,-1
+                    if (lower(entries(pages(m))%key)<lower(entries(h)%key)) exit
+                    pages(m+1)=pages(m)
+                end do
+                pages(m+1)=h
+                num=num+1
+            end do
+            do h=1,num
+                associate(e=>entries(pages(h)))
+                    call emit('* `'//e%unit%name//' <'//e%key//suffix//'>`__')
+                end associate
+            end do
+            close(out)
+        end subroutine
+
         function prose(text,pad,overview) result(value)
             character(*), intent(in) :: text,pad
             logical, optional, intent(in) :: overview
@@ -345,19 +417,29 @@ contains
             published=entries(parent)%section==0.and.visible(entries(parent)%unit,entries(idx)%key)
         end function
 
-        recursive integer function resolve(idx,name,source,symbol) result(match)
+        recursive integer function resolve(idx,name,source,symbol,is_data,unclear) result(match)
+            logical, intent(out) :: is_data,unclear
+            logical :: imported_data,conflict
             integer, intent(in) :: idx
             character(*), intent(in) :: name
             character(:), allocatable, intent(inout) :: source,symbol
             integer :: scope,h,m,q,b,c,candidate
             character(:), allocatable :: module_name,via,remote_name
             match=0
+            is_data=.false.
+            unclear=.false.
             scope=idx
             do while(scope>1)
                 associate(d=>entries(scope)%unit)
-                    if (d%args%has(name)) return
+                    if (d%args%has(name)) then
+                        is_data=.true.
+                        return
+                    end if
                     do h=1,d%count
-                        if (lower(d%vars(h)%name)==name) return
+                        if (lower(d%vars(h)%name)==name) then
+                            is_data=.true.
+                            return
+                        end if
                     end do
                     match=child(scope,name,.false.)
                     if (match/=0) return
@@ -394,8 +476,14 @@ contains
                         visiting(m)=.true.
                         via=''
                         remote_name=''
-                        candidate=resolve(m,symbol,via,remote_name)
+                        candidate=resolve(m,symbol,via,remote_name,imported_data,conflict)
                         visiting(m)=.false.
+                        if (imported_data.or.conflict) then
+                            is_data=imported_data
+                            unclear=conflict
+                            match=0
+                            return
+                        end if
                         if (len(via)>0) then
                             source=via
                             symbol=remote_name
@@ -404,6 +492,7 @@ contains
                         if (candidate==0) cycle
                         if (.not.published(candidate)) cycle
                         if (match/=0.and.match/=candidate) then
+                            unclear=.true.
                             match=0
                             return
                         end if
@@ -420,7 +509,12 @@ contains
             integer, intent(in) :: current,dest
             character(*), intent(in) :: text
             character(:), allocatable :: value
-            if (entries(current)%page==entries(dest)%page) then
+            character(:), allocatable :: url
+            if (graph%html) then
+                url='#'//entries(dest)%id
+                if (entries(current)%page/=entries(dest)%page) url=entries(entries(dest)%page)%key//'.html'//url
+                value='`'//plain(text,'')//' <'//url//'>`__'
+            else if (entries(current)%page==entries(dest)%page) then
                 value='`'//plain(text,'')//' <'//entries(dest)%id//'_>`__'
             else
                 value='``'//text//'``'

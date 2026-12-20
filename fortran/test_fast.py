@@ -60,6 +60,65 @@ end module
                 self.assertEqual(pages(expected), pages(actual))
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_native_doc_options(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / 'src'
+            headers = src / 'headers'
+            vendor = src / 'vendor'
+            headers.mkdir(parents=True)
+            vendor.mkdir()
+            (vendor / 'bad.f90').write_text('#error excluded\n')
+            (src / 'alias.f90').symlink_to(vendor / 'bad.f90')
+            (src / 'absent.f90').symlink_to(vendor / 'missing.f90')
+            (headers / 'names.h').write_text('#define NAME Step\n')
+            (src / 'api.f90').write_text('''#include "names.h"
+module API
+contains
+subroutine NAME()
+end subroutine
+end module
+''')
+            (src / 'demo.f90').write_text('''module Demo
+use API, only: Step
+use library, only: send => transmit
+contains
+subroutine run()
+call Step()
+call send()
+if (ready()) write(*,*) 1
+call write()
+end subroutine
+subroutine write()
+end subroutine
+end module
+''')
+            command = ['gendoc', src, '--exclude', vendor, '--link-format', 'html',
+                       '--index', 'contents.rst', '--index-title', 'Résumé', '--call-graphs', 'dot']
+            for executable, name in (([sys.executable, '-m', 'flint'], 'py'), ([cli], 'native')):
+                result = subprocess.run([*executable, *command, '-j', '2', '-o', root / name,
+                                         '--reports', root / name / 'reports'], cwd=HERE.parent,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('ready: unresolved reference', result.stderr)
+                self.assertNotIn('write: unresolved', result.stderr)
+            for expected in (root / 'py').rglob('*'):
+                if expected.is_file():
+                    actual = root / 'native' / expected.relative_to(root / 'py')
+                    self.assertEqual(actual.read_bytes(), expected.read_bytes(), expected.name)
+            for invalid in ('API.rst', '../outside.rst', 'index.md'):
+                result = subprocess.run([cli, *command, '-o', root / 'invalid', '--index', invalid],
+                                        capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertFalse((root / 'invalid').exists())
+            (headers / 'names.h').unlink()
+            result = subprocess.run([cli, *command, '-o', root / 'invalid', '--reports', root / 'errors'],
+                                    capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('names.h', (root / 'errors/parse.log').read_text())
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_native_graphs(self):
         cli = os.environ['FLINT_NATIVE']
         with tempfile.TemporaryDirectory() as tmp:
@@ -187,6 +246,9 @@ end module
             self.assertEqual(result.stdout.splitlines(), [
                 f'{root}/inner.h:2: missing-documentation: variable Demo::missing',
                 f'{path}:9: missing-documentation: variable Demo::third'])
+            cmd.extend(['--defer-include', root / 'inner.h'])
+            result = subprocess.run(cmd, text=True, capture_output=True)
+            self.assertEqual(result.stdout.splitlines(), [f'{path}:9: missing-documentation: variable Demo::third'])
             result = subprocess.run([*cmd, '--strict', '--arguments'], text=True, capture_output=True)
             self.assertEqual(result.returncode, 1)
             self.assertIn('variable Demo::hidden', result.stdout)

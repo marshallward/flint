@@ -11,6 +11,7 @@ module preprocessing
         character(:), allocatable :: value
     end type
     type options
+        integer :: log_unit=0
         type(environment) :: initial
         type(string), allocatable :: dirs(:)
         integer :: ndirs = 0
@@ -264,6 +265,7 @@ contains
                     call include_header(config,env,path,arg,level,ok,history)
                     if (.not. ok) then
                         write(error_unit,'(a,i0,2a)') path//':',number,': cannot process include ',arg
+                        if (config%log_unit/=0) write(config%log_unit,'(a,i0,2a)') path//':',number,': cannot process include ',arg
                         return
                     end if
                 case ('pragma','line','warning')
@@ -278,8 +280,11 @@ contains
         end do
         if (.not. ok) then
             write(error_unit,'(a,i0,a)') path//':',start_line,': invalid or unsupported preprocessor directive'
+            if (config%log_unit/=0) write(config%log_unit,'(a,i0,a)') &
+                path//':',start_line,': invalid or unsupported preprocessor directive'
         else if (depth /= 0) then
             write(error_unit,'(a,i0,a)') path//':',number,': missing #endif'
+            if (config%log_unit/=0) write(config%log_unit,'(a,i0,a)') path//':',number,': missing #endif'
             ok = .false.
         end if
     end subroutine

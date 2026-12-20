@@ -4,36 +4,125 @@ module paths
     implicit none
     private
     public :: files, nfiles, collect, lower, canonical
+    public :: exclusions, filter, open_output, source_file, doc_discovery
+    logical :: doc_discovery=.false.
+    type exclusion
+        character(:), allocatable :: label,root
+    end type
+    type exclusions
+        type(exclusion), allocatable :: paths(:)
+    contains
+        procedure :: add
+        procedure :: matches
+    end type
     type(string), allocatable :: files(:)
     integer :: nfiles = 0
 
     interface
-        integer(c_int) function canonical_path(path,result,capacity) bind(c)
+        integer(c_int) function ensure_directory(path) bind(c)
+            import c_int,c_char
+            character(c_char), intent(in) :: path(*)
+        end function
+        integer(c_int) function canonical_path(path,result,capacity,missing) bind(c)
             import c_int,c_char,c_size_t
             character(c_char), intent(in) :: path(*)
             character(c_char), intent(out) :: result(*)
             integer(c_size_t), value :: capacity
+            integer(c_int), value :: missing
         end function
-        integer(c_int) function walk_path(root) bind(c)
+        integer(c_int) function walk_path(root,docs) bind(c)
             import c_int, c_char
             character(c_char), intent(in) :: root(*)
+            integer(c_int), value :: docs
         end function
     end interface
 contains
-    function canonical(path) result(full)
+    subroutine open_output(dir,name,unit)
+        use iso_fortran_env, only: error_unit
+        character(*), intent(in) :: dir,name
+        integer, intent(out) :: unit
+        integer :: status
+        status=ensure_directory(dir//c_null_char)
+        if (status==0) open(newunit=unit,file=dir//'/'//name,status='replace',action='write',iostat=status)
+        if (status/=0) then
+            write(error_unit,'(a)') 'Cannot write '//dir//'/'//name
+            stop 2,quiet=.true.
+        end if
+    end subroutine
+
+    subroutine add(self,path)
+        class(exclusions), intent(inout) :: self
         character(*), intent(in) :: path
         character(:), allocatable :: full
+        full=canonical(path,.true.)
+        if (.not.allocated(self%paths)) allocate(self%paths(0))
+        if (len(full)>0) self%paths=[self%paths,exclusion(path,full)]
+    end subroutine
+
+    logical function matches(self,path)
+        class(exclusions), intent(in) :: self
+        character(*), intent(in) :: path
+        character(:), allocatable :: full
+        integer :: j
+        matches=.false.
+        if (.not.allocated(self%paths)) return
+        full=canonical(path)
+        do j=1,size(self%paths)
+            matches=full==self%paths(j)%root
+            if (matches) return
+        end do
+    end function
+
+    subroutine filter(omit,log)
+        type(exclusions), intent(in) :: omit
+        integer, optional, intent(in) :: log
+        character(:), allocatable :: path
+        integer :: i,j,k
+        if (.not.allocated(omit%paths)) return
+        k=0
+        sources: do i=1,nfiles
+            path=canonical(files(i)%value,.true.)
+            do j=1,size(omit%paths)
+                associate(prefix=>omit%paths(j)%root)
+                    if (prefix/='/'.and.index(path//'/',prefix//'/')/=1) cycle
+                    if (present(log).and.source_file(files(i)%value)) &
+                        write(log,'(a)') omit%paths(j)%label//': '//files(i)%value//' -> '//path
+                    cycle sources
+                end associate
+            end do
+            k=k+1
+            if (i/=k) call move_alloc(files(i)%value,files(k)%value)
+        end do sources
+        nfiles=k
+    end subroutine
+
+    function canonical(path,missing) result(full)
+        character(*), intent(in) :: path
+        logical, optional, intent(in) :: missing
+        character(:), allocatable :: full
         character(4096) :: buffer
-        integer :: n
-        n=canonical_path(path//c_null_char,buffer,len(buffer,kind=c_size_t))
+        integer :: n,weak
+        weak=0
+        if (present(missing)) weak=merge(1,0,missing)
+        n=canonical_path(path//c_null_char,buffer,len(buffer,kind=c_size_t),weak)
         full=buffer(:max(0,n))
     end function
 
     subroutine collect(root, failed)
         character(*), intent(in) :: root
         logical, intent(inout) :: failed
-        if (walk_path(root//c_null_char) /= 0) failed = .true.
+        if (walk_path(root//c_null_char,merge(1,0,doc_discovery)) /= 0) failed = .true.
     end subroutine
+
+    logical function source_file(path)
+        character(*), intent(in) :: path
+        select case(lower(path(index(path,'.',back=.true.)+1:)))
+        case ('f90','f95','f03','f08','f18','f23')
+            source_file=.true.
+        case default
+            source_file=.false.
+        end select
+    end function
 
     ! Called serially before the OpenMP file loop.
     subroutine accept_path(bytes, length, explicit_file) bind(c)
@@ -45,14 +134,8 @@ contains
         integer :: i
 
         path = transfer(bytes,path)
-        if (explicit_file == 0) then
-            select case (lower(path(index(path,'.',back=.true.)+1:)))
-            case ('f90','f95','f03','f08','f18','f23')
-                ! Free-form Fortran source.
-            case default
-                return
-            end select
-        end if
+        if (explicit_file==0.and..not.doc_discovery.and..not.source_file(path)) return
+        if (explicit_file==2.and..not.source_file(path)) return
         if (.not. allocated(files)) allocate(files(64))
         if (nfiles == size(files)) then
             allocate(larger(2*nfiles))

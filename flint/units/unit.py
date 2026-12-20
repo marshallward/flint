@@ -235,13 +235,13 @@ class Unit(object):
         # TODO: Could also be that `function` is the only one that is not
         # the first character...
 
-        if utype_idx is not None and len(stmt) >= 2:
-            # This fails for derived types (which aren't program units and
-            # don't belong here but we're stuck with it for now..)
-            self.name = stmt[utype_idx + 1]
-            # A dumb fix for the moment..
+        if utype_idx is not None:
+            # An object macro may leave a source-only anchor before the
+            # actual name. Use the same semantic spelling as the signature.
+            header = semantic_tokens(stmt[utype_idx + 1:])
+            self.name = next(header, None)
             if self.name == '::':
-                self.name = stmt[utype_idx + 2]
+                self.name = next(header, None)
         else:
             self.name = None
 

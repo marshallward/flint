@@ -16,13 +16,18 @@ def verify(cli, root):
     def compare_pages(tmp, markup):
         expected = Path(tmp, 'python-' + markup)
         actual = Path(tmp, 'native-' + markup)
-        command = ['gendoc', *args, '--markup', markup]
+        command = ['gendoc', *args, *exclude, '-j', '6', '--markup', markup]
+        py_reports = Path(tmp, 'py-reports')
+        native_reports = Path(tmp, 'native-reports')
+        py_args, native_args = [], []
         if markup == 'plain':
-            command.extend(['--call-graphs', 'dot'])
-        subprocess.run([*python, *command, *exclude, '-j', '6', '-o', expected],
+            command.extend(['--call-graphs', 'dot', '--index', 'index.rst', '--link-format', 'html'])
+            py_args = ['--reports', py_reports]
+            native_args = ['--reports', native_reports]
+        subprocess.run([*python, *command, *py_args, '-o', expected],
                        cwd=checkout, check=True)
         start = perf_counter()
-        subprocess.run([cli, *command, '-o', actual], check=True)
+        subprocess.run([cli, *command, *native_args, '-o', actual], check=True)
         elapsed = perf_counter() - start
         pages = {p.name for p in expected.glob('*.rst')}
         if not pages or pages != {p.name for p in actual.glob('*.rst')}:
@@ -32,6 +37,10 @@ def verify(cli, root):
                 raise AssertionError(f'Different {markup} documentation for {name}')
         print(f'{markup}: {len(pages)} byte-identical pages; native generation {elapsed * 1000:.1f} ms')
         if markup == 'plain':
+            for report in py_reports.iterdir():
+                if report.read_bytes() != (native_reports / report.name).read_bytes():
+                    raise AssertionError(f'Different report: {report.name}')
+            print('HTML destinations, index and generation reports matched')
             graphs = {p.name for p in expected.glob('*.dot')}
             if not graphs or graphs != {p.name for p in actual.glob('*.dot')}:
                 raise AssertionError('Different or empty call graph sets')
@@ -47,7 +56,7 @@ def verify(cli, root):
     for options in ([], ['--strict', '--arguments']):
         command = ['check-docs', *args, *options]
         reference = subprocess.run([*python, *command, *exclude], cwd=checkout, capture_output=True)
-        result = subprocess.run([cli, *command], capture_output=True)
+        result = subprocess.run([cli, *command, *exclude], capture_output=True)
         if reference.returncode not in (0, 1):
             raise RuntimeError(reference.stderr.decode())
         if (reference.returncode, reference.stdout, reference.stderr) != (

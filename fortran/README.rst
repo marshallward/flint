@@ -126,14 +126,19 @@ Native documentation
 ``check-docs`` and ``gendoc`` select active branches by default. They use
 the same statement and declaration parser as ``tag``, extract per-file
 documentation in parallel, then check or link the results in source order.
-Set ``OMP_NUM_THREADS`` to control parallelism. The include search also
-checks the selected sources' directories after explicit ``-I`` paths.
+Set ``OMP_NUM_THREADS`` to control parallelism or use ``gendoc -j N``.
+The include search checks selected source directories after explicit
+``-I`` / ``--include`` paths. ``gendoc`` also checks header-only directories.
+Repeat ``--exclude PATH`` to omit files or directory trees from discovery.
 For example, from the repository root::
 
     flint check-docs --strict --arguments fortran/fixtures/
     flint gendoc fortran/fixtures/ -o reference/
     flint gendoc samples/mom6/src -o reference/mom6 \
-        -I samples/mom6/config_src/memory/dynamic_symmetric
+        -I samples/mom6/config_src/memory/dynamic_symmetric \
+        --exclude samples/mom6/src/parameterizations/CVmix \
+        --index index.rst --index-title "MOM6 API" --link-format html \
+        --reports build/doc-reports -j 6
 
 ``check-docs`` reports missing descriptions with physical file and line
 locations, including declarations in active headers. It recognizes ``!>``,
@@ -141,7 +146,9 @@ locations, including declarations in active headers. It recognizes ``!>``,
 It checks concrete types, components, generic interfaces and module data
 except private parameters. ``--strict`` additionally checks unit headers,
 abstract types, private parameters and procedure bindings. ``--arguments``
-checks dummy arguments independently. Exit statuses are 0 for no omissions,
+checks dummy arguments independently. Repeat ``--defer-include FILE`` to
+omit findings from specific included headers in relaxed mode. Strict mode
+still checks them. Exit statuses are 0 for no omissions,
 1 for missing documentation and 2 for input or processing errors.
 
 ``gendoc`` writes reStructuredText pages named after lowercase module
@@ -151,6 +158,15 @@ resolution uses lexical scope, visibility, imports, renames and re-exports.
 This is structural analysis: it does not perform generic overload selection,
 full macro expansion or compiler validation. Header declarations are
 examined separately without adding their tokens to the searchable source.
+
+``--index FILE.rst`` adds a sorted module listing in the output directory.
+``--index-title`` defaults to ``API reference``. ``--link-format html``
+targets HTML pages and anchors from reST and graph sources. The output
+pages are still reStructuredText. Unresolved calls are reported on stderr.
+``--reports DIR`` writes ``parse.log``, ``excluded-dependencies.txt``,
+``external.txt`` and ``unresolved.txt``. Calls imported explicitly from
+unindexed modules are reported as external rather than unresolved.
+
 ``--markup`` selects how to read documentation comments:
 
 * ``plain`` (default) escapes prose and preserves paragraphs.
@@ -182,8 +198,9 @@ their own diagrams. Generic interfaces remain distinct nodes. Unresolved
 calls are omitted. Use a fresh output directory to avoid stale diagrams.
 
 With the Python package and the MOM6 sample installed, run
-``make -C fortran mom6-docs`` to compare all three markup modes and DOT
-files byte for byte and verify relaxed and strict argument diagnostics.
+``make -C fortran mom6-docs`` to compare all three markup modes, HTML links,
+index, reports and DOT files byte for byte and verify relaxed and strict
+argument diagnostics.
 
 Remaining differences from flint-py
 ------------------------------------
@@ -197,21 +214,13 @@ remaining CLI differences separately from source-analysis limitations.
    * - Area
      - Missing behavior or different interface
    * - Source selection
-     - ``--exclude`` outside ``format``, ``--standard`` / ``--no-standard``
-       and the long ``--include`` spelling (use ``-I``).
+     - ``--standard`` / ``--no-standard``.
    * - Format configuration
      - All five rules are supported. The native reader accepts the documented
        formatting schema, not arbitrary TOML syntax.
-   * - Documentation checks
-     - ``--defer-include``.
-   * - Documentation output
-     - ``--link-format html``, ``--reports``, ``--index``, ``--index-title``
-       and unresolved-reference diagnostics.
    * - Graph rendering
      - ``--call-graphs svg`` and ``--graph-fontsize``. Native Flint exports
        DOT or D2 for a separate renderer.
-   * - Documentation workers
-     - Use ``OMP_NUM_THREADS`` instead of ``-j``. Scanning is always native.
    * - Report
      - Full diagnostic parity still needs verification. Keep ``report``
        until its checks are available in ``format``.

@@ -2,46 +2,13 @@
 ! arrays of strings. Reject unsupported syntax before applying any edits.
 module format_config
     use iso_fortran_env, only: error_unit
-    use preprocessing, only: read_source, string
-    use paths, only: canonical, lower, files, nfiles
+    use preprocessing, only: read_source
+    use paths, only: canonical, lower, exclusions, filter
     use formatting
     implicit none
     private
-    public :: configure, exclusions
-    type exclusions
-        type(string), allocatable :: paths(:)
-    contains
-        procedure :: add
-    end type
+    public :: configure
 contains
-    subroutine add(self,path)
-        class(exclusions), intent(inout) :: self
-        character(*), intent(in) :: path
-        character(:), allocatable :: full
-        full=canonical(path)
-        if (.not.allocated(self%paths)) allocate(self%paths(0))
-        if (len(full)>0) self%paths=[self%paths,string(full)]
-    end subroutine
-
-    subroutine filter(omit)
-        type(exclusions), intent(in) :: omit
-        character(:), allocatable :: path
-        integer :: i,j,k
-        if (.not.allocated(omit%paths)) return
-        k=0
-        sources: do i=1,nfiles
-            path=canonical(files(i)%value)
-            do j=1,size(omit%paths)
-                associate(prefix=>omit%paths(j)%value)
-                    if (prefix=='/'.or.index(path//'/',prefix//'/')==1) cycle sources
-                end associate
-            end do
-            k=k+1
-            if (i/=k) call move_alloc(files(i)%value,files(k)%value)
-        end do sources
-        nfiles=k
-    end subroutine
-
     subroutine configure(opts,explicit,cli)
         type(policy), intent(inout) :: opts
         character(:), allocatable, intent(in) :: explicit

@@ -8,7 +8,7 @@ module graphs
     type graph_options
         character(3) :: format=''
         integer :: depth=1
-        logical :: include_private=.false.
+        logical :: include_private=.false., html=.false.
     end type
     type graph_node
         character(:), allocatable :: key,id,page,module_name,label
@@ -41,7 +41,7 @@ contains
         logical, intent(out) :: ok
         integer, allocatable :: queue(:),distance(:),grouped(:)
         integer :: root,direction,head,tail,i,j,k,v,w,unit,status
-        character(:), allocatable :: path,prefix,page,color
+        character(:), allocatable :: path,prefix,page,color,link
         logical :: reverse,dot
         ok=.false.
         dot=options%format=='dot'
@@ -103,10 +103,13 @@ contains
                             end if
                         end if
                         color=merge('#bfdbfe','#f1f5f9',grouped(i)==root)
+                        link=''
                         if (dot) then
-                            call emit('    "'//node%key//'" [label="'//node%label//'", fillcolor="'//color//'"];')
+                            if (options%html) link=', URL="'//page//'.html#'//node%id//'", target="_top"'
+                            call emit('    "'//node%key//'" [label="'//node%label//'", fillcolor="'//color//'"'//link//'];')
                         else
-                            call emit('    '//node%id//': "'//node%label//'" {style.fill: "'//color//'"}')
+                            if (options%html) link='; link: "'//page//'.html#'//node%id//'"'
+                            call emit('    '//node%id//': "'//node%label//'" {style.fill: "'//color//'"'//link//'}')
                         end if
                     end associate
                 end do

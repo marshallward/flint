@@ -7,7 +7,7 @@ module documentation
     use expansion, only: semantic_source, expand_source
     use paths, only: lower
     use syntax
-    use declarations, only: spelling
+    use declarations, only: spelling,group_end
     implicit none
     private
     public :: document, unit_doc, extract, check_docs, names, visible
@@ -313,11 +313,14 @@ contains
                     end do
                 case default
                     if (index('EeC',st(s)%tag)==0) cycle
+                    word=spelling(text,lo,hi,a)
+                    if (word=='format'.and.a>first.and.st(s)%kind/='assignment') cycle
                     do j=a+1,last-1
                         if (hash(j)==0) cycle
                         if (text(lo(j+1)+1)/='(') cycle
                         if (text(lo(j-1)+1)=='%') cycle
                         key=lower(token(j))
+                        if (keyword_group(j,key,word)) cycle
                         if (intrinsic_name(key).or.d%called_keys%has(key)) cycle
                         call d%called_keys%add(key)
                         call d%calls%add(token(j))
@@ -347,6 +350,42 @@ contains
             character(y-x) :: value
             value=transfer(text(x+1:y),value)
         end function
+        ! Only suppress keywords in their syntactic position. In particular,
+        ! CALL write(x) and a nested function in an I/O list are real calls.
+        logical function keyword_group(t,name,initial) result(keyword)
+            integer, intent(in) :: t
+            character(*), intent(in) :: name,initial
+            integer :: h,action
+            keyword=.false.
+            select case(name)
+            case ('if')
+                keyword=initial=='else'.and.t==a+1
+            case ('case','type')
+                keyword=initial=='select'.and.t==a+1
+            case ('is')
+                keyword=(initial=='type'.or.initial=='class').and.t==a+1
+            case ('while','concurrent')
+                if (initial/='do') return
+                do h=a+1,t-1
+                    if (verify(token(h),'0123456789,')/=0) return
+                end do
+                keyword=.true.
+            case default
+                action=a
+                if (initial=='if') action=group_end(text,lo,hi,a+1,last)+1
+                if (action<1.or.action>last) return
+                if (t==action) then
+                    select case(name)
+                    case ('read','write','open','close','inquire','backspace','rewind','endfile','flush','wait','allocate')
+                        keyword=.true.
+                    end select
+                else if (t==action+2.and.spelling(text,lo,hi,action)=='allocate') then
+                    h=group_end(text,lo,hi,t+1,last)
+                    if (h>0.and.h<last) keyword=token(h+1)=='::'
+                end if
+            end select
+        end function
+
         function token(idx) result(value)
             integer, intent(in) :: idx
             character(hi(idx)-lo(idx)) :: value
@@ -521,7 +560,9 @@ contains
         parent%count=parent%count+n
     end subroutine
 
-    subroutine check_docs(doc,path,strict,arguments,total)
+    subroutine check_docs(doc,path,strict,arguments,total,deferred)
+        use paths, only: exclusions
+        type(exclusions), intent(in) :: deferred
         type(document), intent(in) :: doc
         character(*), intent(in) :: path
         logical, intent(in) :: strict,arguments
@@ -575,6 +616,9 @@ contains
             character(*), intent(in) :: kind,name
             character(*), optional, intent(in) :: origin
             integer :: pos
+            if (present(origin).and..not.strict) then
+                if (deferred%matches(origin)) return
+            end if
             pos=n+1
             do while(pos>1)
                 if (issues(pos-1)%line<line) exit

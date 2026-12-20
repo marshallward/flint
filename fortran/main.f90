@@ -9,10 +9,11 @@ program fast_flint_cli
     use tagging, only: tag_source, quoted
     use expansion, only: semantic_source, expand_source
     use documentation, only: document, extract, check_docs
-    use rst, only: generate
+    use rst, only: generate, doc_options
     use graphs, only: graph_options
     use formatting, only: policy, rules, select_rules, format_source, indentation
-    use format_config, only: configure, exclusions
+    use format_config, only: configure
+    use omp_lib, only: omp_set_num_threads
     use format_diagnostics, only: diagnose
     use iso_c_binding, only: c_int
     implicit none
@@ -35,8 +36,10 @@ program fast_flint_cli
     integer :: omissions
     type(options) :: config
     type(graph_options) :: graph
+    type(doc_options) :: output
     type(policy) :: style
-    type(exclusions) :: omit
+    type(exclusions) :: omit,deferred
+    integer :: jobs=0,log_unit
     character(:), allocatable :: config_file
     logical :: diagnostics=.false.
     type(string), allocatable :: components(:)
@@ -66,11 +69,15 @@ program fast_flint_cli
     allocate(config%dirs(n))
     do while (first <= n)
         arg = argument(first)
-        if (generating) then
+        if (generating.and.index(arg,'-j')==1.and.len(arg)>2) then
+            if (arg(3:3)/='=') arg='-j='//arg(3:)
+        end if
+        if (index(arg,'-')==1) then
             k=index(arg,'=')
             if (k==0) k=len(arg)+1
             select case(arg(:k-1))
-            case ('--markup','--call-graphs','--graph-depth')
+            case ('--markup','--call-graphs','--graph-depth','--link-format','--index','--index-title', &
+                  '--reports','--jobs','-j','--defer-include','--exclude','--include','--output','-o')
                 if (k<=len(arg)) then
                     value=arg(k+1:)
                     arg=arg(:k-1)
@@ -79,9 +86,10 @@ program fast_flint_cli
                     first=first+1
                     value=argument(first)
                 end if
+                if (len(value)==0) call usage()
             end select
         end if
-        if (checking.or.generating) then
+        if (modern) then
             if (index(arg,'-')/=1) then
                 call collect(arg,failed)
                 paths_given=.true.
@@ -90,12 +98,6 @@ program fast_flint_cli
             end if
         end if
         if (formatting_mode) then
-            if (index(arg,'-') /= 1) then
-                call collect(arg,failed)
-                paths_given = .true.
-                first = first+1
-                cycle
-            end if
             if (format_option(arg)) then
                 first = first+1
                 cycle
@@ -107,16 +109,42 @@ program fast_flint_cli
             modern=.true.
             checking=arg=='check-docs'
             generating=arg=='gendoc'
+            doc_discovery=generating
             config%enabled=.true.
         case ('--arguments','--strict')
             if (.not.checking) call usage()
             if (arg=='--arguments') arguments=.true.
             if (arg=='--strict') strict=.true.
+        case ('--include')
+            config%enabled=.true.
+            config%ndirs=config%ndirs+1
+            config%dirs(config%ndirs)%value=value
+        case ('--exclude')
+            call omit%add(value)
+        case ('--defer-include')
+            if (.not.checking) call usage()
+            call deferred%add(value)
+        case ('--jobs','-j')
+            if (.not.generating.or.verify(value,'0123456789')/=0) call usage()
+            read(value,*,iostat=status) jobs
+            if (status/=0) call usage()
+            if (jobs<1) call usage()
+        case ('--link-format')
+            if (.not.generating.or.value/='html') call usage()
+            graph%html=.true.
+        case ('--index')
+            if (.not.generating.or.index(value,'/')/=0.or.len(value)<=4) call usage()
+            if (value(len(value)-3:)/='.rst') call usage()
+            output%index_file=value
+        case ('--index-title')
+            if (.not.generating) call usage()
+            output%title=value
+        case ('--reports')
+            if (.not.generating) call usage()
+            output%reports=value
         case ('-o','--output')
-            if (.not.generating.or.first==n) call usage()
-            first=first+1
-            destination=argument(first)
-            if (len(destination)==0) call usage()
+            if (.not.generating) call usage()
+            destination=value
         case ('--include-private')
             if (.not.generating) call usage()
             graph%include_private=.true.
@@ -208,6 +236,7 @@ program fast_flint_cli
         first = first+1
     end do
     if (json .and. context > 0) call usage()
+    if (generating.and..not.allocated(destination)) call usage()
     if (first > n .and. .not. paths_given) then
         if (formatting_mode) then
             write(error_unit,'(a)') 'flint format: provide a file or directory, or use --list-rules'
@@ -224,17 +253,24 @@ program fast_flint_cli
         call configure(style,config_file,omit)
         if (.not.any(style%enabled)) stop
         diagnostics=any(style%enabled(indentation:))
+    else if (allocated(output%reports)) then
+        call open_output(output%reports,'excluded-dependencies.txt',log_unit)
+        call filter(omit,log_unit)
+        close(log_unit)
+        call open_output(output%reports,'parse.log',config%log_unit)
+    else
+        call filter(omit)
     end if
-    allocate(results(nfiles))
     if (checking.or.generating) then
-        if (generating.and..not.allocated(destination)) call usage()
+        call source_directories()
         if (nfiles==0.or.failed) then
             write(error_unit,'(a)') 'flint: unable to select Fortran sources'
             stop 2,quiet=.true.
         end if
         allocate(docs(nfiles))
-        call source_directories()
+        if (jobs>0) call omp_set_num_threads(min(jobs,nfiles))
     end if
+    allocate(results(nfiles))
     do i = 1, nfiles
         call move_alloc(files(i)%value,results(i)%path)
     end do
@@ -245,16 +281,22 @@ program fast_flint_cli
         call inspect(results(i),i)
     end do
     !$omp end parallel do
+    if (allocated(output%reports)) then
+        do i=1,nfiles
+            if (results(i)%failed) write(config%log_unit,'(a)') 'Incomplete parse of '//results(i)%path
+        end do
+        close(config%log_unit)
+    end if
     if (failed .or. any(results%failed)) stop 2, quiet=.true.
     if (generating) then
-        call generate(docs,destination,markup,graph,generated)
+        call generate(docs,destination,markup,graph,output,generated)
         if (.not.generated) stop 2,quiet=.true.
         stop
     end if
     if (checking) then
         omissions=0
         do i=1,nfiles
-            call check_docs(docs(i),results(i)%path,strict,arguments,omissions)
+            call check_docs(docs(i),results(i)%path,strict,arguments,omissions,deferred)
         end do
         write(error_unit,'(a,i0,a,i0,a)') 'Checked ',nfiles,' source files: ',omissions,' undocumented API entities.'
         if (omissions>0) stop 1,quiet=.true.
@@ -275,11 +317,12 @@ program fast_flint_cli
     if (len(query) > 0) print '(i0,a)', sum(results%matches), ' matches'
 contains
     ! Match documentation projects' include search order: explicit -I paths
-    ! first, then the directories of the selected free-form sources.
+    ! first, then selected directories (including header-only directories
+    ! for gendoc). Only free-form sources enter the parallel parser.
     subroutine source_directories()
         type(string), allocatable :: dirs(:)
         character(:), allocatable :: dir
-        integer :: j,h,pos
+        integer :: j,h,pos,kept
         allocate(dirs(config%ndirs+nfiles))
         dirs(:config%ndirs)=config%dirs(:config%ndirs)
         sources: do j=1,nfiles
@@ -293,6 +336,14 @@ contains
             dirs(config%ndirs)%value=dir
         end do sources
         call move_alloc(dirs,config%dirs)
+        if (.not.generating) return
+        kept=0
+        do j=1,nfiles
+            if (.not.source_file(files(j)%value)) cycle
+            kept=kept+1
+            if (kept/=j) call move_alloc(files(j)%value,files(kept)%value)
+        end do
+        nfiles=kept
     end subroutine
 
     logical function format_option(option) result(handled)
@@ -304,7 +355,7 @@ contains
         key = option
         if (pos > 0) key = option(:pos-1)
         select case (key)
-        case ('--only','--skip','--exclude-function','--config','--exclude')
+        case ('--only','--skip','--exclude-function','--config')
             if (pos > 0) then
                 item = option(pos+1:)
             else
@@ -315,8 +366,6 @@ contains
             select case (key)
             case ('--config')
                 config_file=item
-            case ('--exclude')
-                call omit%add(item)
             case ('--only')
                 call select_rules(item,style%only)
             case ('--skip')
@@ -379,18 +428,20 @@ contains
             '  find NAME  Find identifiers or component chains (GV%ke), ignoring case, strings and comments', &
             '  outline    List program unit headers', &
             '  tag        Classify statements and parse declarations', &
-            '  check-docs [--strict] [--arguments]   Report missing documentation', &
+            '  check-docs [--strict] [--arguments] [--defer-include FILE]   Report missing documentation', &
             '  gendoc -o DIR [--markup plain|rst|doxygen]   Generate reStructuredText module references', &
             '         [--call-graphs dot|d2] [--graph-depth N] [--include-private]', &
+            '         [-j N] [--link-format html] [--index FILE.rst] [--index-title TITLE] [--reports DIR]', &
             '  report     Check whitespace, indentation and line lengths', &
             '  format     Check formatting; --diff previews spacing edits, --write applies them', &
-            '  --config FILE --exclude PATH   Override flint.toml or its exclusions for format', &
+            '  --config FILE   Override flint.toml for format', &
+            '  --exclude PATH  Omit a source file or directory (repeatable)', &
             '  index      Summarize tokens, statements and units', &
             '  lexemes    List zero-based half-open byte ranges and kinds', '', &
             'Paths default to ".". Directories are searched recursively for free-form Fortran.', &
             '  --cpp                  Select active branches (default: all branches)', &
             '  -DNAME[=N] -UNAME      Define or undefine a macro; enables --cpp', &
-            '  -I DIR                 Search for headers; enables --cpp', &
+            '  -I DIR, --include DIR  Search for headers; enables --cpp', &
             '  -C N, --context N      Show N lines around each find match', &
             '  --json                 Emit one JSON object per find match or tagged statement', &
             '  --list-rules           List native format rules', &
