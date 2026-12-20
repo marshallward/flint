@@ -40,7 +40,8 @@ $(LIB): bulk.f90 states.inc Makefile
 	$(FC) -O3 -frecursive -fPIC -shared -J$(OUT)/shared bulk.f90 -o $@
 
 SOURCES = bulk.f90 conditions.f90 preprocess.f90 expansion.f90 paths.f90 declarations.f90 syntax.f90 tag.f90 \
-          documentation.f90 graphs.f90 rst.f90 edits.f90 format.f90 line_checks.f90 config.f90 diagnostics.f90 main.f90
+          documentation.f90 graphs.f90 rst.f90 edits.f90 format.f90 line_checks.f90 config.f90 diagnostics.f90 \
+          statistics.f90 main.f90
 F_OBJECTS = $(addprefix $(OUT)/,$(SOURCES:.f90=.o))
 # paths.c and paths.f90 both contribute to the executable.
 C_OBJECTS = $(OUT)/paths_c.o $(OUT)/replace_c.o
@@ -66,6 +67,7 @@ $(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o
 $(OUT)/paths.o: $(OUT)/preprocess.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/syntax.o: intrinsics.inc $(OUT)/declarations.o
+$(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o
 $(OUT)/tag.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o
 $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
                         $(OUT)/paths.o $(OUT)/syntax.o $(OUT)/declarations.o

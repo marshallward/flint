@@ -81,11 +81,16 @@ subroutine usage(unit)
             'Exit status: 0 = clean or fixed, 1 = findings remain, 2 = error.'
     case ('index')
         write(out,'(a)') 'Usage: flint index [OPTIONS] [PATH...]', '', &
-            'Count files, token fragments, statements and program unit headers.', &
-            'This is a structural summary, not a compiler validation pass.', '', &
+            'Summarize source size, statements and program units. With --cpp,', &
+            'statements and structure reflect active branches. Line counts and', &
+            'size always cover complete files.', '', &
             'Examples:', &
             '  flint index src/', &
-            '  flint index -DDEBUG -I include src/'
+            '  flint index --extended src/', &
+            '  flint index --json -DDEBUG -I include src/', '', &
+            'Options:', &
+            '  --extended   Count types, interfaces, line categories and declarations', &
+            '  --json       Emit one JSON object including zero counts and exact bytes'
     case ('outline')
         write(out,'(a)') 'Usage: flint outline [OPTIONS] [PATH...]', '', &
             'Show a tree per file with source line numbers. Modules, programs,', &

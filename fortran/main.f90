@@ -15,6 +15,7 @@ program fast_flint_cli
     use format_config, only: configure
     use omp_lib, only: omp_set_num_threads
     use format_diagnostics, only: diagnose
+    use index_statistics, only: metrics, measure, report_index
     use iso_c_binding, only: c_int
     implicit none
     interface
@@ -24,6 +25,7 @@ program fast_flint_cli
         end function
     end interface
     type result
+        type(metrics) :: stats
         character(:), allocatable :: path
         integer(int64) :: tokens = 0, statements = 0, units = 0, matches = 0
         logical :: failed = .false., changed = .false., issues=.false.
@@ -48,6 +50,7 @@ program fast_flint_cli
     integer :: first, n, i, k
     logical :: show_units, show_lexemes, show_tags, modern, failed, color, json, formatting_mode, paths_given
     logical :: flat = .false., ascii = .false., printed_tree = .false.
+    logical :: extended = .false.
     integer :: context, status
     include 'version.inc'
 
@@ -218,8 +221,11 @@ program fast_flint_cli
             if (arg == '--flat') flat = .true.
             if (arg == '--ascii') ascii = .true.
             if (flat .and. ascii) call usage()
+        case ('--extended')
+            if (command /= 'index') call usage()
+            extended = .true.
         case ('--json')
-            if (.not. show_tags .and. (.not. modern .or. len(query) == 0)) call usage()
+            if (command /= 'index' .and. .not. show_tags .and. (.not. modern .or. len(query) == 0)) call usage()
             json = .true.
         case ('-C','--context')
             if (.not. modern .or. len(query) == 0 .or. first == n) call usage()
@@ -356,6 +362,10 @@ program fast_flint_cli
     end if
     if (modern .and. len(query) > 0 .and. sum(results%matches) == 0) stop 1, quiet=.true.
     if (modern .and. (len(query) > 0 .or. show_units .or. show_lexemes .or. show_tags)) stop
+    if (command == 'index') then
+        call report_index(results%stats,config%enabled,extended,json)
+        stop
+    end if
     label = 'Raw source: '
     if (config%enabled) label = 'Active source: '
     print '(4(a,i0),a)', label, size(results), ' files, ', &
@@ -624,6 +634,8 @@ contains
             call format_source(style,info%path,text,lo,hi,hash,stmt(:counts(2)+1),candidate, &
                                event(:counts(3)),info%changed,ok)
             info%failed = .not. ok
+        else if (command == 'index') then
+            call measure(info%stats,text,kinds(:counts(4)),lo,hi,hash,stmt(:counts(2)+1),event(:counts(3)),extended)
         else if (show_tags) then
             call tag_source(json,quoted(info%path),text,lo,hi,stmt(:counts(2)+1),view)
         else if (show_lexemes) then

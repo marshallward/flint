@@ -14,6 +14,38 @@ from flint.tools.gendoc import generate_docs
 
 class SourceIndexTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_index_statistics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = (b'! header\r\n \r\nmodule example\r\ninteger, parameter :: n=1, k=2\r\n'
+                      b'type :: pair\r\nreal :: x,y ! components\r\nend type\r\n'
+                      b'interface work\r\nmodule procedure step\r\nend interface\r\n'
+                      b'contains\r\nsubroutine step(X)\r\nreal :: x, temp\r\nend\r\n'
+                      b'#ifdef EXTRA\r\nreal function extra()\r\nend\r\n#endif\r\nend module')
+            (root / 'example.F90').write_bytes(source)
+            (root / 'empty.f90').touch()
+
+            def run(*args, threads='1'):
+                return subprocess.check_output([os.environ['FLINT_NATIVE'], 'index', *args, root],
+                                               text=True, env=dict(os.environ, OMP_NUM_THREADS=threads))
+
+            basic = json.loads(run('--json'))
+            self.assertEqual(basic, dict(active=False, files=2, lines=19, statements=15,
+                                         bytes=len(source), programs=0, modules=1, functions=1, subroutines=1))
+            full = json.loads(run('--extended', '--json'))
+            self.assertEqual(full, dict(basic, derived_types=1, interfaces=1, code_lines=15,
+                                        comment_lines=1, blank_lines=1, preprocessor_lines=2,
+                                        variables=1, parameters=2, dummy_arguments=1, type_components=2))
+            self.assertEqual(full, json.loads(run('--json', '--extended', threads='2')))
+            self.assertEqual(json.loads(run('--cpp', '--extended', '--json')),
+                             dict(full, active=True, functions=0, statements=13))
+            self.assertNotIn('Programs', run())
+            self.assertNotIn('Declarations', run())
+            self.assertIn('Dummy arguments', run('--extended'))
+            (root / 'empty.f90').write_bytes(b'\n' * 1000)
+            self.assertIn('1,019', run())
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_outline_tree(self):
         cli = os.environ['FLINT_NATIVE']
         with tempfile.TemporaryDirectory() as tmp:
@@ -133,7 +165,8 @@ class SourceIndexTests(unittest.TestCase):
         self.assertEqual(candidates('gendoc', '--call-graphs', 'd'), ['dot', 'd2'])
         self.assertEqual(candidates('gendoc', '--markup=do'), ['--markup=doxygen'])
         self.assertEqual(candidates('find', 'x', '--j'), ['--json'])
-        self.assertEqual(candidates('index', '--j'), [])
+        self.assertEqual(candidates('index', '--j'), ['--json'])
+        self.assertEqual(candidates('index', '--ext'), ['--extended'])
         self.assertEqual(candidates('format', '--', '--on'), [':files'])
         self.assertEqual(candidates('gendoc', '-o', ''), [':dirs'])
         self.assertEqual(subprocess.run([cli, 'completion', 'unknown'], capture_output=True).returncode, 2)
@@ -947,7 +980,7 @@ n = GV%ke
                 self.assertEqual(proc.returncode, code, proc.stderr)
                 return proc.stdout
 
-            self.assertIn('2 files', run('index'))
+            self.assertRegex(run('index'), r'Files +2\n')
             self.assertIn('module sample', run('outline', '.'))
             self.assertIn('comment', run('lexemes', path))
             self.assertEqual(run('find', 'item', '-C', '1', folder).splitlines(), [

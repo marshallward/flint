@@ -50,6 +50,28 @@ package staging. To run directly from the checkout, substitute
 ``build/fortran/flint`` for ``flint``. The original ``--find``,
 ``--outline`` and ``--lexemes`` forms retain their summary output.
 
+Project statistics
+------------------
+
+``flint index src/`` summarizes physical size, statement counts and
+program unit headers. ``flint index --extended src/`` also classifies
+statements to count types, interfaces and declared entities. The original
+``flint PATH`` shorthand keeps its one-line summary with token counts.
+
+Use ``--json`` with either index report for a single object with exact
+byte counts and zero categories included. ``active`` is true when
+preprocessing selects branches for statements, headers and declarations.
+Physical lines and bytes always cover the complete selected files.
+Each physical line is counted once: blank, comment-only, preprocessor
+or code (including code with a trailing comment).
+
+These are structural counts. Procedure headers include interface bodies.
+Dummy arguments are explicitly declared names matching the enclosing
+procedure's argument list. Parameters use the ``parameter`` attribute.
+Variables exclude these categories, type components and procedure
+declarations. Counts use the source as written, without expanding macros
+or adding declarations from included headers.
+
 Reading an outline
 ------------------
 

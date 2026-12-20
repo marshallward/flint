@@ -88,6 +88,8 @@ subroutine candidates()
             options=options//' --json -C --context'
         case ('outline')
             options=options//' --ascii --flat'
+        case ('index')
+            options=options//' --extended --json'
         case ('tag')
             options=options//' --json'
         case ('check-docs')
