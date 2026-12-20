@@ -160,11 +160,64 @@ examined separately without adding their tokens to the searchable source.
   Unsupported commands produce an error. The document renderer resolves
   reference and citation roles.
 
-For graph images or HTML link destinations, use ``flint-py gendoc``.
+Call graph sources
+~~~~~~~~~~~~~~~~~~
+
+Export Graphviz DOT or D2 alongside the pages, then render selected diagrams
+in the documentation build. Flint requires neither renderer::
+
+    flint gendoc src/ -o reference/ --call-graphs dot
+    flint gendoc src/ -o reference/ --call-graphs d2 --graph-depth 2
+
+For a public ``run`` procedure in module ``demo``, for example::
+
+    dot -Tsvg reference/callees-flint-demo-1run.dot -o callees.svg
+    d2 reference/callers-flint-demo-1run.d2 callers.svg
+
+``callees-`` follows outgoing calls and ``callers-`` follows incoming calls.
+Arrows always point from caller to callee. The default depth is one hop;
+zero disables export. Empty diagrams are omitted. Private and internal
+procedures can appear as neighbors; ``--include-private`` also generates
+their own diagrams. Generic interfaces remain distinct nodes. Unresolved
+calls are omitted. Use a fresh output directory to avoid stale diagrams.
 
 With the Python package and the MOM6 sample installed, run
-``make -C fortran mom6-docs`` to compare every page byte for byte and
-verify both relaxed and strict argument-checking diagnostics.
+``make -C fortran mom6-docs`` to compare all three markup modes and DOT
+files byte for byte and verify relaxed and strict argument diagnostics.
+
+Remaining differences from flint-py
+------------------------------------
+
+All five Python commands have native counterparts. This table tracks
+remaining CLI differences separately from source-analysis limitations.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Area
+     - Missing behavior or different interface
+   * - Source selection
+     - ``--exclude``, ``--standard`` / ``--no-standard`` and the long
+       ``--include`` spelling (use ``-I``).
+   * - Format configuration
+     - ``flint.toml``, ``--config``, exclusions, ``--no-strict`` and
+       ``--no-do-controls``.
+   * - Format rules
+     - ``indentation`` and ``real-addition-parentheses`` (three of five
+       Python rules implemented).
+   * - Documentation checks
+     - ``--defer-include``.
+   * - Documentation output
+     - ``--link-format html``, ``--reports``, ``--index``, ``--index-title``
+       and unresolved-reference diagnostics.
+   * - Graph rendering
+     - ``--call-graphs svg`` and ``--graph-fontsize``. Native Flint exports
+       DOT or D2 for a separate renderer.
+   * - Documentation workers
+     - Use ``OMP_NUM_THREADS`` instead of ``-j``. Scanning is always native.
+   * - Report
+     - Full diagnostic parity still needs verification. Keep ``report``
+       until its checks are available in ``format``.
 
 Native spacing formatter
 ------------------------

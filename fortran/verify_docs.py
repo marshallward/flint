@@ -17,6 +17,8 @@ def verify(cli, root):
         expected = Path(tmp, 'python-' + markup)
         actual = Path(tmp, 'native-' + markup)
         command = ['gendoc', *args, '--markup', markup]
+        if markup == 'plain':
+            command.extend(['--call-graphs', 'dot'])
         subprocess.run([*python, *command, *exclude, '-j', '6', '-o', expected],
                        cwd=checkout, check=True)
         start = perf_counter()
@@ -29,6 +31,14 @@ def verify(cli, root):
             if (expected / name).read_bytes() != (actual / name).read_bytes():
                 raise AssertionError(f'Different {markup} documentation for {name}')
         print(f'{markup}: {len(pages)} byte-identical pages; native generation {elapsed * 1000:.1f} ms')
+        if markup == 'plain':
+            graphs = {p.name for p in expected.glob('*.dot')}
+            if not graphs or graphs != {p.name for p in actual.glob('*.dot')}:
+                raise AssertionError('Different or empty call graph sets')
+            for name in sorted(graphs):
+                if (expected / name).read_bytes() != (actual / name).read_bytes():
+                    raise AssertionError(f'Different call graph for {name}')
+            print(f'{len(graphs)} byte-identical DOT graphs included in plain generation')
 
     with TemporaryDirectory() as tmp:
         for markup in ('plain', 'rst', 'doxygen'):

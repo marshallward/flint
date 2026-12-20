@@ -4,6 +4,7 @@ module rst
     use iso_c_binding, only: c_int,c_char,c_null_char
     use iso_fortran_env, only: error_unit
     use documentation
+    use graphs, only: graph_options, graph_node, connect, export_graphs
     use paths, only: lower
     implicit none
     private
@@ -115,7 +116,9 @@ contains
 
     include 'markup.inc'
 
-    subroutine generate(docs,dir,markup,ok)
+    subroutine generate(docs,dir,markup,graph,ok)
+        type(graph_options), intent(in) :: graph
+        type(graph_node), allocatable :: nodes(:)
         type(document), target, intent(in) :: docs(:)
         character(*), intent(in) :: dir,markup
         logical, intent(out) :: ok
@@ -183,6 +186,27 @@ contains
                 end associate
             end do
         end do
+        if (graph%format/=''.and.graph%depth>0) then
+            allocate(nodes(n))
+            do i=2,n
+                if (entries(i)%section<2) cycle
+                associate(e=>entries(i),v=>nodes(i))
+                    v%key=lower(e%qualified)
+                    v%id=e%id
+                    v%page=entries(e%page)%key
+                    if (e%page==1) v%key(:len(v%page))=v%page
+                    v%module_name=entries(e%page)%unit%name
+                    v%label=e%unit%name
+                    if (e%parent/=e%page) then
+                        key=lower(entries(e%parent)%qualified)
+                        v%label=key(len(v%page)+3:)//achar(92)//'n'//v%label
+                    end if
+                    if (e%section==2) v%label=v%label//' (interface)'
+                    if (.not.published(i)) v%label=v%label//' [private/internal]'
+                    v%root=e%unit%kind/='program'.and.(published(i).or.graph%include_private)
+                end associate
+            end do
+        end if
         do i=2,n
             if (entries(i)%section==0) cycle
             associate(e=>entries(i),d=>entries(i)%unit)
@@ -205,12 +229,18 @@ contains
                         cycle
                     end if
                     if (key==entries(target)%key) label=entries(target)%unit%name
+                    if (allocated(nodes)) call connect(nodes,i,target)
                     if (published(target)) call e%calls%add(link(i,target,label))
                     call entries(target)%callers%add(lower(e%qualified)//' '//link(target,i,e%qualified))
                 end do
             end associate
         end do
         if (ensure_directory(dir//c_null_char)/=0) return
+        if (allocated(nodes)) then
+            call export_graphs(nodes,dir,graph,ok)
+            if (.not.ok) return
+            ok=.false.
+        end if
         do page=1,n
             if (entries(page)%page/=page) cycle
             file=dir//'/'//entries(page)%key//'.rst'

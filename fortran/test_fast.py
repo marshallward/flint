@@ -60,6 +60,53 @@ end module
                 self.assertEqual(pages(expected), pages(actual))
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_native_graphs(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'demo.F90'
+            source.write_text('''module Demo
+private
+public :: run
+contains
+recursive subroutine run()
+call work()
+call work()
+end subroutine
+subroutine work()
+call run()
+call helper()
+contains
+subroutine helper()
+call missing()
+end subroutine
+end subroutine
+end module
+subroutine driver()
+use Demo, only: start => run
+call start()
+end subroutine
+''')
+            for depth, extra in [(1, []), (2, ['--include-private'])]:
+                options = ['gendoc', source, '--graph-depth', str(depth), *extra]
+                expected, actual = root / f'py{depth}', root / f'native{depth}'
+                subprocess.run([sys.executable, '-m', 'flint', *options, '--call-graphs', 'dot',
+                                '-o', expected], cwd=HERE.parent, check=True)
+                subprocess.run([cli, *options, '--call-graphs=dot', '-o', actual], check=True)
+                files = {f.name: f.read_bytes() for f in expected.glob('*.dot')}
+                self.assertIn('callees-flint-demo-1run.dot', files)
+                self.assertEqual(files, {f.name: f.read_bytes() for f in actual.glob('*.dot')})
+                subprocess.run([cli, *options, '--call-graphs', 'd2', '-o', actual], check=True)
+                self.assertEqual({f.stem for f in actual.glob('*.d2')}, {Path(f).stem for f in files})
+                graph = (actual / 'callees-flint-demo-1run.d2').read_text()
+                self.assertIn('m_demo.flint-demo-1run -> m_demo.flint-demo-1work', graph)
+                self.assertEqual('helper' in graph, depth == 2)
+                self.assertNotIn('missing', graph)
+            subprocess.run([cli, 'gendoc', source, '--call-graphs', 'dot', '--graph-depth=0',
+                            '-o', root / 'zero'], check=True)
+            self.assertFalse(list((root / 'zero').glob('*.dot')))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_native_markup(self):
         cli = os.environ['FLINT_NATIVE']
         with tempfile.TemporaryDirectory() as tmp:

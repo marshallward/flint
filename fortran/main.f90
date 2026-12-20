@@ -10,6 +10,7 @@ program fast_flint_cli
     use expansion, only: semantic_source, expand_source
     use documentation, only: document, extract, check_docs
     use rst, only: generate
+    use graphs, only: graph_options
     use formatting, only: policy, rules, select_rules, format_source
     use iso_c_binding, only: c_int
     implicit none
@@ -31,6 +32,7 @@ program fast_flint_cli
     character(:), allocatable :: markup
     integer :: omissions
     type(options) :: config
+    type(graph_options) :: graph
     type(policy) :: style
     type(string), allocatable :: components(:)
     character(:), allocatable :: query, arg, value, label
@@ -59,9 +61,20 @@ program fast_flint_cli
     allocate(config%dirs(n))
     do while (first <= n)
         arg = argument(first)
-        if (generating.and.index(arg,'--markup=')==1) then
-            markup=arg(10:)
-            arg='--markup='
+        if (generating) then
+            k=index(arg,'=')
+            if (k==0) k=len(arg)+1
+            select case(arg(:k-1))
+            case ('--markup','--call-graphs','--graph-depth')
+                if (k<=len(arg)) then
+                    value=arg(k+1:)
+                    arg=arg(:k-1)
+                else
+                    if (first==n) call usage()
+                    first=first+1
+                    value=argument(first)
+                end if
+            end select
         end if
         if (checking.or.generating) then
             if (index(arg,'-')/=1) then
@@ -99,13 +112,21 @@ program fast_flint_cli
             first=first+1
             destination=argument(first)
             if (len(destination)==0) call usage()
-        case ('--markup','--markup=')
+        case ('--include-private')
             if (.not.generating) call usage()
-            if (arg=='--markup') then
-                if (first==n) call usage()
-                first=first+1
-                markup=argument(first)
-            end if
+            graph%include_private=.true.
+        case ('--graph-depth')
+            if (.not.generating) call usage()
+            if (len(value)==0.or.verify(value,'0123456789')/=0) call usage()
+            read(value,*,iostat=status) graph%depth
+            if (status/=0) call usage()
+        case ('--call-graphs')
+            if (.not.generating) call usage()
+            if (value/='dot'.and.value/='d2') call usage()
+            graph%format=value
+        case ('--markup')
+            if (.not.generating) call usage()
+            markup=value
             select case(markup)
             case ('plain','rst','doxygen')
             case default
@@ -216,7 +237,7 @@ program fast_flint_cli
     !$omp end parallel do
     if (failed .or. any(results%failed)) stop 2, quiet=.true.
     if (generating) then
-        call generate(docs,destination,markup,generated)
+        call generate(docs,destination,markup,graph,generated)
         if (.not.generated) stop 2,quiet=.true.
         stop
     end if
@@ -343,6 +364,7 @@ contains
             '  tag        Classify statements and parse declarations', &
             '  check-docs [--strict] [--arguments]   Report missing documentation', &
             '  gendoc -o DIR [--markup plain|rst|doxygen]   Generate reStructuredText module references', &
+            '         [--call-graphs dot|d2] [--graph-depth N] [--include-private]', &
             '  report     Check whitespace, indentation and line lengths', &
             '  format     Check spacing (requires a path); --diff previews, --write applies', &
             '  index      Summarize tokens, statements and units', &
