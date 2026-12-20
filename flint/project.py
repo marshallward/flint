@@ -35,14 +35,18 @@ class Project(object):
     # TODO: *paths is generally a bad idea for a public API.  I am only using
     #   it here to get sensible output in my MOM6 tests.
     def parse(self, *paths, excludes=None, followlinks=False, scanner_factory=None):
-        # Set up the exclusion list
-        if excludes:
-            exclude_dirs = {os.path.normcase(os.path.realpath(p)) for p in excludes}
-        else:
-            exclude_dirs = []
+        excluded = {Path(p).resolve() for p in excludes or ()}
+
+        def omitted(path):
+            if not excluded:
+                return False
+            target = Path(path).resolve()
+            return target in excluded or any(parent in excluded for parent in target.parents)
 
         filepaths = []
         for path in paths:
+            if omitted(path):
+                continue
             # Single files can be handled independently
             if os.path.isfile(path):
                 filepaths.append(path)
@@ -54,17 +58,15 @@ class Project(object):
 
             discovered = []
             for root, dirs, files in os.walk(self.path, followlinks=followlinks):
-                dirs.sort()
+                # Prune before descent. Check file targets too: a symlink
+                # outside a skipped tree can still write into that tree.
+                dirs[:] = sorted(d for d in dirs if not omitted(os.path.join(root, d)))
                 self.directories.append(root)
-
-                # Skip any excluded directories
-                if os.path.normcase(os.path.realpath(root)) in exclude_dirs:
-                    continue
 
                 for fname in files:
                     fpath = os.path.join(root, fname)
 
-                    if os.path.splitext(fname)[1] in Project.extensions:
+                    if os.path.splitext(fname)[1] in Project.extensions and not omitted(fpath):
                         discovered.append(fpath)
 
             # Match native depth-first traversal, interleaving directories

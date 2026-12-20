@@ -31,7 +31,8 @@ class SourceIndexTests(unittest.TestCase):
 
             basic = json.loads(run('--json'))
             self.assertEqual(basic, dict(active=False, files=2, lines=19, statements=15,
-                                         bytes=len(source), programs=0, modules=1, functions=1, subroutines=1))
+                                         bytes=len(source), programs=0, modules=1, functions=1, subroutines=1,
+                                         submodules=0, separate_procedures=0))
             full = json.loads(run('--extended', '--json'))
             self.assertEqual(full, dict(basic, derived_types=1, interfaces=1, code_lines=15,
                                         comment_lines=1, blank_lines=1, preprocessor_lines=2,
@@ -44,6 +45,116 @@ class SourceIndexTests(unittest.TestCase):
             self.assertIn('Dummy arguments', run('--extended'))
             (root / 'empty.f90').write_bytes(b'\n' * 1000)
             self.assertIn('1,019', run())
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_prefixed_and_separate_procedures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'units.f90')
+            path.write_text('''module demo
+interface
+    module subroutine step(x)
+        integer :: x
+    end subroutine
+end interface
+interface generic_square
+    module procedure square
+end interface
+contains
+module pure integer function square(x)
+    integer, intent(in) :: x
+    square = x*x
+end function
+end module
+submodule (demo) child
+contains
+module procedure step
+    x = square(x)
+end procedure
+end submodule
+module function
+end module
+submodule (demo:child) grandchild
+contains
+subroutine again()
+    print *, square(1)
+endsubroutine
+endsubmodule
+''')
+            cli = os.environ['FLINT_NATIVE']
+            def run(*args):
+                return subprocess.check_output([cli, *args, path], text=True)
+
+            tree = run('outline')
+            self.assertIn('function square', tree)
+            self.assertIn('module function', tree)
+            self.assertNotIn('module pure', tree)
+            self.assertIn('submodule child\n18  └── procedure step', tree)
+            self.assertIn('submodule (demo) child', run('outline', '--flat'))
+            stats = json.loads(run('index', '--extended', '--json'))
+            self.assertEqual((stats['modules'], stats['submodules'], stats['separate_procedures']), (2, 2, 1))
+            self.assertEqual((stats['functions'], stats['subroutines'], stats['dummy_arguments']), (1, 2, 2))
+            self.assertEqual([(u.kind, u.name) for u in Project(path).units], [
+                ('module', 'demo'), ('subroutine', 'step'), ('function', 'square'),
+                ('submodule', 'child'), ('procedure', 'step'), ('module', 'function'),
+                ('submodule', 'grandchild'), ('subroutine', 'again')])
+            run('format', '--only', 'indentation')
+            run('docs', 'generate', '--link-format', 'html', '-o', tmp)
+            self.assertIn('square', Path(tmp, 'demo.rst').read_text())
+            child = Path(tmp, 'demo@child.rst').read_text()
+            self.assertIn('step', child)
+            self.assertIn('demo.html#flint-demo-1square', child)
+            self.assertIn('demo.html#flint-demo-1square', Path(tmp, 'demo@grandchild.rst').read_text())
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_block_shadowing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'shadow.f90')
+            path.write_text('''subroutine work(arg)
+    integer :: arg
+    local: block
+        real :: arg
+        arg = arg + arg + arg
+    end block local
+    arg = arg + arg + arg
+end subroutine
+''')
+            cli = os.environ['FLINT_NATIVE']
+            records = list(map(json.loads, subprocess.check_output([cli, 'tag', '--json', path]).splitlines()))
+            self.assertEqual(records[2]['closing'], 6)
+            self.assertEqual([r['scope'] for r in records], [0, 1, 1, 3, 3, 3, 1, 1])
+            stats = json.loads(subprocess.check_output([cli, 'index', '--extended', '--json', path]))
+            self.assertEqual((stats['dummy_arguments'], stats['variables']), (1, 1))
+            issues = subprocess.run([cli, 'format', '--only', 'real-addition-parentheses', path],
+                                    capture_output=True, text=True)
+            self.assertEqual(issues.returncode, 1)
+            self.assertIn(':5: real-addition-parentheses:', issues.stdout)
+            self.assertNotIn(':7:', issues.stdout)
+            docs = subprocess.run([cli, 'docs', 'check', '--arguments', path], capture_output=True, text=True)
+            self.assertEqual(docs.returncode, 1)
+            self.assertEqual(docs.stdout.count('argument work::arg'), 1)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_spacing_length_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'width.f90')
+            full = "x='!" + 'a'*127 + "'"
+            fits = "x='" + 'é'*126 + "' ! long comment"
+            comment = "x='a' !" + 'b'*505
+            data = f"program p\r\ncharacter(150) :: x\r\n{full}\r\n{fits}\r\n{comment}\r\nend program"
+            for cli in ([os.environ['FLINT_NATIVE']], [sys.executable, '-m', 'flint']):
+                path.write_bytes(data.encode())
+                cmd = [*cli, 'format', path, '--only', 'assignment-spacing,line-length']
+                for mode in ('--diff', '--write', '--write'):
+                    result = subprocess.run([*cmd, mode], cwd=HERE.parent, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1, result)
+                    self.assertIn(':3: statement-length: skipping spacing edits', result.stdout)
+                    self.assertIn(':5: line-length: skipping spacing edits', result.stdout)
+                    if mode == '--diff':
+                        self.assertIn('+x = ', result.stdout)
+                        self.assertNotIn("+x = '!", result.stdout)
+                        self.assertEqual(path.read_bytes(), data.encode())
+                    else:
+                        self.assertEqual(path.read_bytes(), data.replace(fits, fits.replace('x=', 'x = ')).encode())
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_outline_tree(self):

@@ -66,8 +66,11 @@ Each physical line is counted once: blank, comment-only, preprocessor
 or code (including code with a trailing comment).
 
 These are structural counts. Procedure headers include interface bodies.
+Submodules and separate ``module procedure`` implementations have their
+own counts. A list of specifics in a generic interface is not an implementation.
 Dummy arguments are explicitly declared names matching the enclosing
-procedure's argument list. Parameters use the ``parameter`` attribute.
+procedure's argument list. A ``block`` declaration shadowing a dummy
+argument counts as a local variable. Parameters use the ``parameter`` attribute.
 Variables exclude these categories, type components and procedure
 declarations. Counts use the source as written, without expanding macros
 or adding declarations from included headers.
@@ -326,6 +329,12 @@ endings and unrelated bytes. ``--write`` replaces changed files individually
 and requires owned, writable regular files without symbolic or hard links.
 Exit status is 1 for diagnostic findings (even with ``--write``) or unapplied
 spacing changes, 0 for success, or 2 for errors.
+
+``--diff`` and ``--write`` skip all spacing edits on a physical line if
+they would increase its code length past 132 characters, even when only
+spacing rules are selected. With ``line-length`` enabled, the same guard
+applies to the 512-character limit including comments. Flint reports the
+skipped line, applies safe edits elsewhere and returns status 1.
 
 ``indentation`` checks block structure and physical continuation lines.
 ``real-addition-parentheses`` reports three or more ungrouped terms when

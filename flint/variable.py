@@ -7,6 +7,7 @@ from flint.document import Document
 from flint.declarations import declared_entities
 from flint.documentation import _declaration_documentation, entity_comments
 from flint.locations import statement_locations
+from flint.token import semantic_tokens
 
 
 class Variable(object):
@@ -39,6 +40,14 @@ class Variable(object):
         variable.dimension = dimension
         variable.stmt = stmt
         return variable
+
+    @staticmethod
+    def declared_type(tokens):
+        """Return the type name used for variable and component lookup."""
+        spec = tuple(semantic_tokens(tokens))
+        if spec[0] in ('type', 'class'):
+            return spec[2]
+        return 'real' if spec[0] == 'double' else spec[0]
 
     @staticmethod
     def dimension_from_tokens(tokens):

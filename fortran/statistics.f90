@@ -10,6 +10,7 @@ module index_statistics
     type metrics
         integer(int64) :: bytes=0, lines=0, statements=0
         integer(int64) :: programs=0, modules=0, functions=0, subroutines=0, types=0, interfaces=0
+        integer(int64) :: submodules=0, separate_procedures=0
         integer(int64) :: code=0, comments=0, blank=0, directives=0
         integer(int64) :: variables=0, parameters=0, arguments=0, components=0
     end type
@@ -38,6 +39,10 @@ contains
                 m%programs = m%programs+1
             case ('module')
                 m%modules = m%modules+1
+            case ('submodule')
+                m%submodules = m%submodules+1
+            case ('procedure')
+                m%separate_procedures = m%separate_procedures+1
             case ('function')
                 m%functions = m%functions+1
             case ('subroutine')
@@ -158,6 +163,8 @@ contains
         heading = 'Structure'
         call row('Programs','programs',sum(files%programs))
         call row('Modules','modules',sum(files%modules))
+        call row('Submodules','submodules',sum(files%submodules))
+        call row('Separate procedures','separate_procedures',sum(files%separate_procedures))
         call row('Functions','functions',sum(files%functions))
         call row('Subroutines','subroutines',sum(files%subroutines))
         if (extended) then

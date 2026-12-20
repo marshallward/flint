@@ -27,6 +27,8 @@ UNARY_SIGN_CONTEXT = {
 
 
 class Statement(list):
+    block_variables = None
+
     def __init__(self, *args, **kwds):
         # XXX: 'tag' is a dumb name, "type" or "class" is better but namespace
         #   issues ofc...

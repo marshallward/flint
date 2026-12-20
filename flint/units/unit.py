@@ -531,12 +531,7 @@ class Unit(object):
     def parse_standard_declaration(self, stmt, declaration):
         """Extract variables from grammar spans without scanning initializers."""
         type_start, type_end = declaration.type_spec
-        type_tokens = tuple(semantic_tokens(stmt[type_start:type_end]))
-        vtype = type_tokens[0]
-        if vtype in ('type', 'class'):
-            vtype = type_tokens[2]
-        elif vtype == 'double':
-            vtype = 'real'
+        vtype = Variable.declared_type(stmt[type_start:type_end])
         attributes = [tuple(semantic_tokens(stmt[start:end])) for start, end in declaration.attributes]
         intent = None
         dimension = None

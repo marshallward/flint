@@ -263,8 +263,10 @@ class Source:
         for event in events:
             if event > 0:
                 kind = self.data[self.lo[event-1]:self.hi[event-1]].decode().lower()
-                name = self.data[self.lo[event]:self.hi[event]].decode()
-                stack.append((kind, name, bisect_right(self.statements, event)-1))
+                first = bisect_right(self.statements, event)-1
+                name_index = self.statements[first+1]-1 if kind == 'submodule' else event
+                name = self.data[self.lo[name_index]:self.hi[name_index]].decode()
+                stack.append((kind, name, first))
             elif stack:
                 units.append(Unit(self, *stack.pop(), -event-1))
         self.units = sorted(units, key=lambda unit: unit.first)

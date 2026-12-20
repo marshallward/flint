@@ -162,8 +162,9 @@ contains
         character(kind=c_char), intent(in) :: text(:)
         integer, intent(in) :: lo(:), hi(:), stmt(:)
         integer, intent(out) :: event(:), candidate(:), ne
-        integer :: s, first, last, j, depth
+        integer :: s, first, last, j, depth, interfaces
         ne = 0
+        interfaces = 0
         do s = 1, size(stmt)-1
             first = stmt(s)+1
             last = stmt(s+1)
@@ -174,19 +175,51 @@ contains
             if (word(first,'integer') .or. word(first,'real') .or. word(first,'complex') .or. &
                 word(first,'double') .or. word(first,'logical') .or. word(first,'character') .or. &
                 word(first,'type') .or. word(first,'class') .or. word(first,'procedure')) candidate(s) = 1
+            if (word(first,'interface').or.word(first,'abstract')) then
+                if (first==last) then
+                    interfaces=interfaces+1
+                else if (word(first,'abstract')) then
+                    if (word(first+1,'interface')) interfaces=interfaces+1
+                else if (.not.word(first+1,'=').and..not.word(first+1,'=>').and..not.word(first+1,'%') &
+                         .and..not.word(first+1,'(')) then
+                    interfaces=interfaces+1
+                end if
+                cycle
+            end if
+            if (word(first,'endinterface')) then
+                if (first<last) then
+                    if (.not.name_start(first+1)) cycle
+                end if
+                interfaces=max(0,interfaces-1)
+                cycle
+            end if
             if (word(first,'end')) then
                 if (first < last) then
-                    if (.not. unit_keyword(first+1)) cycle
+                    if (word(first+1,'interface')) interfaces=max(0,interfaces-1)
+                    if (.not.unit_keyword(first+1).and..not.word(first+1,'submodule').and. &
+                        .not.word(first+1,'procedure')) cycle
                 end if
                 ne = ne+1
                 event(ne) = -s
                 cycle
             end if
             if (word(first,'endsubroutine') .or. word(first,'endfunction') .or. &
-                word(first,'endmodule') .or. word(first,'endprogram')) then
+                word(first,'endmodule') .or. word(first,'endprogram').or. &
+                word(first,'endsubmodule').or.word(first,'endprocedure')) then
+                if (last>first+1.or..not.name_start(last)) cycle
                 ne = ne+1
                 event(ne) = -s
                 cycle
+            end if
+            ! SUBMODULE (ancestor[:parent]) child. Keep the event on the
+            ! keyword, as for other units, despite the intervening parent id.
+            if (word(first,'submodule').and.(last-first==4.or.last-first==6)) then
+                if (last-first==6.and..not.word(first+3,':')) cycle
+                if (word(first+1,'(').and.word(last-1,')').and.name_start(last)) then
+                    ne=ne+1
+                    event(ne)=first
+                    cycle
+                end if
             end if
             depth = 0
             do j = first, last-1
@@ -195,19 +228,35 @@ contains
                 if (depth /= 0) cycle
                 if (word(j,'=') .or. word(j,'::') .or. word(j,'%') .or. word(j,',')) exit
                 if (.not. unit_keyword(j)) cycle
-                if (word(j,'module')) then
-                    if (word(j+1,'procedure')) exit
-                    if (unit_keyword(j+1)) cycle
+                ! A module statement has exactly two tokens. MODULE may
+                ! otherwise occur anywhere in a procedure's prefix list.
+                if (word(j,'module').and.(j/=first.or.last/=first+1)) then
+                    if (.not.word(j+1,'procedure')) cycle
+                    ! In a generic interface this is a list of specifics,
+                    ! not the start of a separate procedure implementation.
+                    if (interfaces>0.or.j/=first.or.last/=j+2.or..not.name_start(last)) exit
+                    ne=ne+1
+                    event(ne)=j+1
+                    exit
                 end if
-                select case (text(lo(j+1)+1))
-                case ('a':'z','A':'Z','_')
+                if (name_start(j+1)) then
                     ne = ne+1
                     event(ne) = j
-                end select
+                end if
                 exit
             end do
         end do
     contains
+        logical function name_start(k)
+            integer, intent(in) :: k
+            select case (text(lo(k)+1))
+            case ('a':'z','A':'Z','_')
+                name_start=.true.
+            case default
+                name_start=.false.
+            end select
+        end function
+
         logical function unit_keyword(k)
             integer, intent(in) :: k
             unit_keyword = word(k,'subroutine') .or. word(k,'function') .or. &

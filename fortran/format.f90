@@ -1,11 +1,11 @@
 module formatting
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: fold_span
-    use syntax, only: intrinsic_name
+    use syntax, only: intrinsic_name, block_boundary
     use source_edits
     implicit none
     private
-    public :: policy, rules, select_rules, format_source
+    public :: policy, rules, select_rules, propose_spacing
     public :: assignment, operators, commas, indentation, addition
     public :: trailing, statement_length, line_length, mixed_indent, statement_tabs
     integer, parameter :: assignment=1, operators=2, commas=3
@@ -46,31 +46,31 @@ contains
         end do
     end subroutine
 
-    subroutine format_source(opts,path,text,lo,hi,hash,stmt,decl,events,changed,ok)
+    subroutine propose_spacing(opts,path,text,lo,hi,hash,stmt,decl,events,changes,n,ok)
         type(policy), intent(in) :: opts
         character(*), intent(in) :: path
         character, contiguous, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),decl(:),events(:)
-        logical, intent(out) :: changed,ok
+        logical, intent(out) :: ok
+        integer, intent(out) :: n
         logical :: enabled(size(rules)),loop,call_stmt,prefix,unary,arithmetic,op,argument,compact,callable
         type(group), allocatable :: stack(:)
-        type(edit), allocatable :: changes(:)
+        type(edit), allocatable, intent(out) :: changes(:)
         character(:), allocatable :: word,prior,before
-        integer :: s,first,last,j,depth,n,code,scope,ev,variables
+        integer :: s,first,last,j,depth,code,scope,ev,variables
         integer, allocatable :: variable(:),base(:)
         logical :: header
 
         ok = .true.
-        changed = .false.
+        n = 0
         enabled = opts%enabled
         if (.not. any(enabled(:commas)) .or. size(stmt) <= 1) return
         allocate(stack(0:maxval(stmt(2:)-stmt(:size(stmt)-1))))
         allocate(changes(stmt(size(stmt))))
-        allocate(variable(size(changes)),base(size(events)))
+        allocate(variable(size(changes)),base(size(stmt)))
         ev = 1
         variables = 0
         scope = 0
-        n = 0
         do s = 1,size(stmt)-1
             first = stmt(s)+1
             last = stmt(s+1)
@@ -96,6 +96,16 @@ contains
             end if
             if (code > last) cycle
             word = token(code)
+            select case(block_boundary(text,lo,hi,code,last))
+            case (1)
+                scope=scope+1
+                base(scope)=variables
+            case (-1)
+                if (scope>0) then
+                    variables=base(scope)
+                    scope=scope-1
+                end if
+            end select
             if (word == 'format' .or. word == 'data') cycle
             loop = word == 'do'
             prefix = decl(s) /= 0
@@ -192,9 +202,6 @@ contains
                 prior = word
             end do
         end do
-        if (n == 0 .or. .not. ok) return
-        changed = .true.
-        call apply_edits(path,text,changes(:n),rules,opts%diff,opts%write_file,ok)
     contains
         ! A continuation can split 1.0Q-2 immediately before the Q or
         ! immediately after it. Never space that sign as a binary operator.

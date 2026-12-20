@@ -38,6 +38,18 @@ class AdditionParentheses(unittest.TestCase):
             with self.subTest(expression=expression):
                 self.assertEqual(len(self.check('s = ' + expression)), expected)
 
+    def test_nested_block_shadowing(self):
+        issues = self.check('''local: block
+real :: i
+block
+integer :: i
+i = i+i+i
+end block
+i = i+i+i
+end block local
+i = i+i+i''', declarations='integer :: i')
+        self.assertEqual([issue.line_number for issue in issues], [9])
+
     def test_nested_arguments_and_multiple_chains(self):
         issues = self.check('call consume(a+b+c, (a+b+c), i+j+k)')
         self.assertEqual(len(issues), 2)

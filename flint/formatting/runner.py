@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import flint
+from flint.formatting.physical import validate_spacing
 from flint.formatting.spacing import format_spacing
 
 
@@ -28,9 +29,10 @@ class FileChange(NamedTuple):
     original: str
     formatted: str
     changes: tuple[Change, ...]
+    blocked: tuple[tuple[int, str], ...] = ()
 
 
-def check_spacing(project, checks):
+def check_spacing(project, checks, *, check_line_length=True):
     """Yield changed files for checks sharing an already parsed project.
 
     Each ``check(source)`` returns ``collect_edits(statement)``. Identical edits
@@ -55,17 +57,24 @@ def check_spacing(project, checks):
             leading_liminals=getattr(source, 'leading_liminals', None),
         )
         if formatted != original:
+            formatted, blocked = validate_spacing(source, original, formatted, check_line_length=check_line_length)
             yield FileChange(path, original, formatted, tuple(
                 Change(path, change.line_number, change.original)
                 for change in changes
-            ))
+            ), blocked)
 
 
 def report_spacing(results, *, write=False, report=False, diff=False):
     """Report/apply proposed file changes; return the existing CLI exit status."""
     changed = []
     all_changes = []
+    blocked = False
     for result in results:
+        for number, reason in result.blocked:
+            print(f'{result.path}:{number}: {reason}')
+            blocked = True
+        if result.original == result.formatted:
+            continue
         changed.append(result.path)
         all_changes.extend(result.changes)
         if diff:
@@ -86,7 +95,7 @@ def report_spacing(results, *, write=False, report=False, diff=False):
     elif not diff:
         for path in changed:
             print(path)
-    return int(bool(changed) and not write)
+    return int(blocked or (bool(changed) and not write))
 
 
 def run_spacing(paths=(), *, checks, project=None, excludes=(),

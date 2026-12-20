@@ -109,6 +109,7 @@ contains
                     if (stack(top)%kind/='subroutine'.and.stack(top)%kind/='function') expected=stack(top)%header
                 else
                     if (key=='enum') kind='enum'
+                    if (kind=='procedure'.and.st(s)%name>0) opening=.true.
                     select case(kind)
                     case ('module','program','submodule','function','subroutine','interface','type', &
                           'if','do','select','associate','critical','enum','block','where','forall')

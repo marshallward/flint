@@ -11,7 +11,8 @@ program fast_flint_cli
     use documentation, only: document, extract, check_docs
     use rst, only: generate, doc_options
     use graphs, only: graph_options
-    use formatting, only: policy, rules, select_rules, format_source, indentation, addition
+    use formatting, only: policy, rules, select_rules, propose_spacing, indentation, addition
+    use source_edits, only: edit, apply_edits
     use format_config, only: configure
     use omp_lib, only: omp_set_num_threads
     use format_diagnostics, only: diagnose
@@ -577,6 +578,8 @@ contains
         type(result), intent(inout) :: info
         type(macro_history) :: history
         type(semantic_source) :: view
+        type(edit), allocatable :: changes(:)
+        integer :: edits
         character, allocatable :: text(:), mask(:)
         integer, allocatable :: lo(:), hi(:), stmt(:), hash(:), event(:), candidate(:), ends(:)
         integer(int8), allocatable :: kinds(:)
@@ -630,9 +633,15 @@ contains
             if (.not.ok) write(error_unit,'(a)') info%path//': incomplete documentation scope'
         else if (formatting_mode) then
             if (diagnostics) call diagnose(style,info%path,text,lo,hi,stmt(:counts(2)+1),view,info%issues)
-            call check_lines(style,info%path,text,ends(:counts(4)),kinds(:counts(4)),color,info%issues)
-            call format_source(style,info%path,text,lo,hi,hash,stmt(:counts(2)+1),candidate, &
-                               event(:counts(3)),info%changed,ok)
+            call propose_spacing(style,info%path,text,lo,hi,hash,stmt(:counts(2)+1),candidate, &
+                                 event(:counts(3)),changes,edits,ok)
+            if (.not.ok) then
+                info%failed=.true.
+                return
+            end if
+            call check_lines(style,info%path,text,ends(:counts(4)),kinds(:counts(4)),color,info%issues,changes,edits)
+            info%changed=edits>0
+            if (info%changed) call apply_edits(info%path,text,changes(:edits),rules,style%diff,style%write_file,ok)
             info%failed = .not. ok
         else if (command == 'index') then
             call measure(info%stats,text,kinds(:counts(4)),lo,hi,hash,stmt(:counts(2)+1),event(:counts(3)),extended)
@@ -649,9 +658,16 @@ contains
         else if (show_units .and. modern .and. .not. flat) then
             call outline_tree(info%path,text,lo,hi,hash,stmt(:counts(2)+1),event(:counts(3)))
         else if (show_units) then
+            s=1
             do k = 1, counts(3)
                 j = event(k)
-                if (j > 0) call display(info%path, text, lo(j)+1, hi(j+1), cursor, line, start)
+                if (j<=0) cycle
+                do while (stmt(s+1)<j)
+                    s=s+1
+                end do
+                t=j+1
+                if (matches_key(text,lo(j),hi(j),'submodule')) t=stmt(s+1)
+                call display(info%path,text,lo(j)+1,hi(t),cursor,line,start)
             end do
         else if (len(query) > 0) then
             ! One hit of lookahead keeps context from swallowing the next match.
@@ -705,6 +721,12 @@ contains
         start = 1
         do s = 1, size(lines)
             if (items(s)%name == 0 .and. items(s)%kind /= 'interface') cycle
+            ! Anonymous BLOCK scopes have no node in the outline.
+            p=items(s)%scope
+            do while(items(p)%kind=='block')
+                p=items(p)%scope
+            end do
+            items(s)%scope=p
             last_child(items(s)%scope) = s
             call advance_line(text,lo(items(s)%code)+1,cursor,line,start)
             lines(s) = line

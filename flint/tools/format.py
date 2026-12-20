@@ -56,7 +56,8 @@ def format_statements(srcdirs=(), includes=None, excludes=None, *, only=None,
         print(f'{issue.path}:{issue.line_number}: {name}: {issue.message}')
         print(f'  {issue.original}')
     if write or diff:
-        status = report_spacing(check_spacing(project, checks.values()), write=write, diff=diff)
+        proposals = check_spacing(project, checks.values(), check_line_length='line-length' in line_rules)
+        status = report_spacing(proposals, write=write, diff=diff)
         return int(found or status)
     # Named reports use the same project. Per-rule results identify precisely
     # which policy proposed a change; fixing combines all rules before writing.

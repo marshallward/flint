@@ -143,6 +143,32 @@ excluded-functions = ["max"]
             settings = load_config(self.config)
         self.assertEqual(settings['exclude'], [str((self.root / 'ignored').resolve())])
 
+    def test_write_respects_excluded_files_trees_and_explicit_inputs(self):
+        vendor = self.root / 'vendor'
+        nested = vendor / 'nested' / 'copy.f90'
+        nested.parent.mkdir(parents=True)
+        keep = self.root / 'vendor_local.f90'
+        data = 'program p\nx=1\nend program\n'
+        for path in (nested, keep, self.source):
+            path.write_text(data)
+        self.config.write_text('[format]\nexclude = ["vendor", "demo.F90"]\n')
+        with contextlib.redirect_stdout(io.StringIO()):
+            for path in (self.root, nested, self.source, nested.parent):
+                self.assertEqual(format_statements([path], config=self.config, write=True), 0)
+        self.assertEqual(keep.read_text(), data.replace('x=1', 'x = 1'))
+        self.assertEqual(nested.read_text(), data)
+        self.assertEqual(self.source.read_text(), data)
+
+    def test_excluded_file_alias(self):
+        self.source.write_text('program p\nx=1\nend program\n')
+        alias = self.root / 'alias.f90'
+        try:
+            alias.symlink_to(self.source)
+        except OSError:
+            self.skipTest('file symlinks unavailable')
+        self.assertEqual(flint.parse(self.root, excludes=[self.source]).sources, [])
+        self.assertEqual(flint.parse(self.source, excludes=[alias]).sources, [])
+
     def test_config_exclusions_with_symlinked_source_path(self):
         self.config.write_text('[format]\nexclude = ["ignored"]\n')
         ignored = self.root / 'ignored'

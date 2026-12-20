@@ -49,7 +49,10 @@ def collect_contexts(unit, contexts):
         callables={str(name).lower() for name in unit.callees},
     )
     for statement in unit.statements:
-        contexts.setdefault(id(statement), context)
+        visible = context
+        if statement.block_variables:
+            visible = Context(context.variable_names.union(statement.block_variables), context.callables)
+        contexts.setdefault(id(statement), visible)
 
 
 def statement_contexts(source):

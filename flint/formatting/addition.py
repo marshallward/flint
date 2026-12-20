@@ -159,7 +159,8 @@ def addition_issues(source):
             seen.add(id(statement))
             if not statement.source_visible or sum(tok == '+' for tok in statement) < 2:
                 continue
-            parser = _Expressions(statement, symbols, types)
+            visible = symbols | statement.block_variables if statement.block_variables else symbols
+            parser = _Expressions(statement, visible, types)
             parser.scan()
             locations = {loc.index: loc.line for loc in statement_locations(statement)}
             for start, count in parser.chains:

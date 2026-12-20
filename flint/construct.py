@@ -4,7 +4,9 @@
 :license: Apache License, Version 2.0, see LICENSE for details.
 """
 from flint.calls import get_callable_symbols
+from flint.declarations import declared_entities
 from flint.statement import Statement
+from flint.variable import Variable
 
 
 class Construct(object):
@@ -108,7 +110,7 @@ class Construct(object):
         self.depth = depth
         self.statements = []
 
-    def parse(self, statements):
+    def parse(self, statements, block_variables=None):
         stmt = statements.current_line
         self.name = stmt.construct_name
         words = stmt.code_tokens
@@ -118,15 +120,28 @@ class Construct(object):
 
         stmt.tag = 'C'
         self.statements.append(stmt)
+        if self.ctype == 'block':
+            # Nested constructs inherit this scope. A nested BLOCK gets
+            # its own bindings, discarded on return to its host.
+            block_variables = dict(block_variables or {})
 
         # Parse the contents of the construct
         for stmt in statements:
-            callables = get_callable_symbols(stmt, self.unit.variables)
+            if block_variables is not None:
+                stmt.block_variables = block_variables
+                if self.ctype == 'block' and stmt.kind == 'declaration':
+                    for entity in declared_entities(stmt) or ():
+                        vtype = Variable.declared_type(entity.type_tokens)
+                        block_variables[entity.name.lower()] = Variable.from_token(entity.name, vtype, stmt=stmt)
+            variables = self.unit.variables
+            if block_variables:
+                variables = [*variables, *block_variables.values()]
+            callables = get_callable_symbols(stmt, variables)
             self.unit.callees.update(callables)
 
             if Construct.construct_stmt(stmt):
                 cons = Construct(self.unit, depth=self.depth + 1)
-                cons.parse(statements)
+                cons.parse(statements, block_variables)
                 self.statements.extend(cons.statements)
                 # Legacy nested DOs may share one terminal statement. The
                 # child already recorded it, so close without appending again.

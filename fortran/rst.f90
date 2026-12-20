@@ -161,7 +161,7 @@ contains
                 entries(n)%unit=>docs(f)%units(i)
                 associate(e=>entries(n),d=>docs(f)%units(i))
                     e%key=lower(d%name)
-                    if (d%kind=='module') then
+                    if (d%kind=='module'.or.d%kind=='submodule') then
                         e%page=n
                         e%qualified=d%name
                         do j=1,n-1
@@ -190,6 +190,25 @@ contains
                     e%qualified=e%qualified//d%name
                     e%id=anchor(lower(e%qualified))
                 end associate
+            end do
+        end do
+        ! Host association crosses file boundaries. Link after collecting
+        ! all pages, since a child can precede its parent in traversal order.
+        do i=2,n
+            if (.not.allocated(entries(i)%unit%host)) cycle
+            do j=2,n
+                if (entries(j)%page/=j) cycle
+                if (entries(j)%key/=entries(i)%unit%host) cycle
+                k=j
+                do while(k>1)
+                    if (k==i) then
+                        write(error_unit,'(a)') 'Cyclic submodule ancestry: '//entries(i)%key
+                        return
+                    end if
+                    k=entries(k)%parent
+                end do
+                entries(i)%parent=j
+                exit
             end do
         end do
         if (allocated(options%index_file)) then
@@ -290,6 +309,7 @@ contains
             end if
             associate(d=>entries(page)%unit)
                 title=d%name//' module reference'
+                if (d%kind=='submodule') title=d%name//' submodule reference'
                 call emit(repeat('=',len(title))//lf//title//lf//repeat('=',len(title))//lf//prose(d%summary,'')//lf)
                 do section=1,4
                     found=.false.

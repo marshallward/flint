@@ -27,6 +27,7 @@ module documentation
     end type
     type unit_doc
         character(:), allocatable :: name, qualified, signature, summary, footer
+        character(:), allocatable :: host
         character(16) :: kind
         integer :: parent=0, line=0, count=0
         logical :: documented=.false., abstract=.false., default_public=.true., body=.false.
@@ -148,7 +149,11 @@ contains
         n=0
         do s=1,size(stmt)-1
             p=owner(st(s)%scope)
-            if (st(s)%name>0.or.st(s)%kind=='interface') then
+            if (st(s)%kind=='block') then
+                ! Calls still belong to the enclosing procedure. Block
+                ! declarations and imports do not belong to its API.
+                owner(s)=p
+            else if (st(s)%name>0.or.st(s)%kind=='interface') then
                 if (st(s)%closing==0) return
                 n=n+1
                 owner(s)=n
@@ -174,6 +179,10 @@ contains
             if (a>last) cycle
             l=before(first-1)+1
             r=before(first)
+            if (st(s)%kind=='block') cycle
+            if (st(st(s)%scope)%kind=='block') then
+                if (st(s)%kind=='declaration'.or.st(s)%kind=='use') cycle
+            end if
             if (owner(s)>0) then
                 group=''
                 u=owner(s)
@@ -185,6 +194,11 @@ contains
                     d%name=''
                     b=st(s)%name
                     if (b>0) d%name=token(b)
+                    if (d%kind=='submodule') then
+                        d%host=lower(token(a+2))
+                        d%name=token(a+2)//'@'//d%name
+                        if (last==a+6) d%host=d%host//'@'//lower(token(a+4))
+                    end if
                     d%abstract=spelling(text,lo,hi,a)=='abstract'
                     if (d%kind=='type') then
                         do j=a+1,b-1
@@ -337,6 +351,7 @@ contains
                     if (view%source_lo(stmt(s)+1)>=header%offset) exit
                 end do
                 if (s>=size(stmt)) cycle
+                if (st(st(s)%scope)%kind=='block') cycle
                 p=owner(st(s)%scope)
                 if (p==0) cycle
                 call include_variables(header%path,header%text,header%mask,header%macros,doc%units(p),ok)

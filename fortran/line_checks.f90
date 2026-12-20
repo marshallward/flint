@@ -2,6 +2,7 @@ module line_checks
     use iso_fortran_env, only: int8, output_unit
     use bulk_scanner, only: blank, comment, newline, space_gap, signature, inactive_bit
     use formatting, only: policy, rules, trailing, statement_length, line_length, mixed_indent, statement_tabs
+    use source_edits, only: edit
     implicit none
     private
     public :: check_lines
@@ -9,7 +10,7 @@ module line_checks
     character, parameter :: tab = achar(9)
     character(*), parameter :: red = achar(27)//'[31m', background = achar(27)//'[41m', reset = achar(27)//'[0m'
 contains
-    subroutine check_lines(opts,path,text,ends,kinds,color,issues)
+    subroutine check_lines(opts,path,text,ends,kinds,color,issues,changes,n)
         type(policy), intent(in) :: opts
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
@@ -17,10 +18,15 @@ contains
         integer(int8), intent(in) :: kinds(:)
         logical, intent(in) :: color
         logical, intent(inout) :: issues
-        integer :: i, first, prev, number, code_end, indent
-        logical :: mixed, tabs
+        type(edit), allocatable, intent(inout) :: changes(:)
+        integer, intent(inout) :: n
+        integer :: i, first, prev, number, code_end, indent, next, kept
+        logical :: mixed, tabs, validate
 
-        if (.not.any(opts%enabled(trailing:))) return
+        validate=n>0.and.(opts%diff.or.opts%write_file)
+        if (.not.any(opts%enabled(trailing:)).and..not.validate) return
+        next=1
+        kept=0
         number = 1
         first = 1
         prev = 0
@@ -49,6 +55,7 @@ contains
             prev = ends(i)
         end do
         if (first <= prev) call check_line(prev)
+        if (validate) n=kept
     contains
         subroutine reset_line()
             mixed = .false.
@@ -59,8 +66,10 @@ contains
 
         subroutine check_line(last)
             integer, intent(in) :: last
-            integer :: trimmed, cut
+            integer :: trimmed, cut, code
             trimmed = strip_end(last)
+            code = strip_end(min(code_end,trimmed))
+            if (validate) call validate_spacing(last,code)
             if (opts%enabled(trailing).and.trimmed < last) then
                 call message(trailing,'Trailing whitespace')
                 if (color) then
@@ -70,7 +79,7 @@ contains
                 end if
             end if
             if (opts%enabled(statement_length)) then
-                cut = overflow(strip_end(min(code_end,trimmed)),code_limit)
+                cut = overflow(code,code_limit)
                 if (cut <= last) call too_long(statement_length,'Code exceeds 132 characters',cut,last)
             end if
             if (opts%enabled(line_length)) then
@@ -88,6 +97,44 @@ contains
                 call show_tabs(indent+1,last)
                 print '(a)', ''
             end if
+        end subroutine
+
+        ! A spacing edit only changes ASCII gaps between tokens, never the
+        ! comment suffix or newline. Its byte delta is also its column delta.
+        ! Validate the combined change before exposing it to diff or write.
+        subroutine validate_spacing(last,code)
+            integer, intent(in) :: last,code
+            integer :: start,delta,j
+            start=next
+            delta=0
+            do while(next<=n)
+                associate(e=>changes(next))
+                    if (e%first>=last) exit
+                    delta=delta+len(e%replacement)-(e%last-e%first)
+                end associate
+                next=next+1
+            end do
+            if (delta>0) then
+                if (overflow(code,code_limit-delta)<=code) then
+                    call blocked(statement_length,'code would exceed 132 characters')
+                    return
+                end if
+                if (opts%enabled(line_length).and.overflow(last,line_limit-delta)<=last) then
+                    call blocked(line_length,'line would exceed 512 characters')
+                    return
+                end if
+            end if
+            do j=start,next-1
+                kept=kept+1
+                if (kept/=j) changes(kept)=changes(j)
+            end do
+        end subroutine
+
+        subroutine blocked(rule,reason)
+            integer, intent(in) :: rule
+            character(*), intent(in) :: reason
+            issues=.true.
+            print '(a,i0,a)',path//':',number,': '//trim(rules(rule))//': skipping spacing edits: '//reason
         end subroutine
 
         integer function strip_end(last) result(pos)

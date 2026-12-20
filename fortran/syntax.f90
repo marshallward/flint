@@ -3,7 +3,7 @@ module syntax
     use declarations
     implicit none
     private
-    public :: statement, classify, intrinsic_name
+    public :: statement, classify, intrinsic_name, block_boundary
 
     type statement
         integer :: code=0, scope=0, name=0, closing=0
@@ -12,6 +12,27 @@ module syntax
         type(declaration) :: decl
     end type
 contains
+    ! Called after skipping any statement label and construct name.
+    integer function block_boundary(text,lo,hi,p,last) result(delta)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: lo(:),hi(:),p,last
+        delta=0
+        select case(spelling(text,lo,hi,p))
+        case ('block')
+            if (p==last) delta=1
+        case ('endblock')
+            if (p==last) then
+                delta=-1
+            else if (last==p+1) then
+                if (index('=(%',text(lo(last)+1))==0) delta=-1
+            end if
+        case ('end')
+            if (p<last) then
+                if (spelling(text,lo,hi,p+1)=='block') delta=-1
+            end if
+        end select
+    end function
+
     logical function intrinsic_name(name)
         character(*), intent(in) :: name
         select case(name)
@@ -84,7 +105,7 @@ contains
             end if
             if (opening) then
                 t = events(ev-1)
-                call begin_scope(token(t),t+1)
+                call begin_scope(token(t),merge(last,t+1,token(t)=='submodule'))
                 cycle
             end if
             if (closing .or. word == 'endtype' .or. word == 'endinterface' .or. &
@@ -156,7 +177,9 @@ contains
                 items(s)%kind = 'call'
             case ('if','do','where','forall','select','associate','block','critical','change')
                 if (word == 'if' .and. token(last) /= 'then') cycle
-                if (word == 'block' .and. p /= last) cycle
+                if (word == 'block') then
+                    if (block_boundary(text,lo,hi,p,last)/=1) cycle
+                end if
                 if (word == 'where' .or. word == 'forall') then
                     if (next /= '(') cycle
                     if (group_end(text,lo,hi,p+1,last) /= last) cycle
@@ -168,7 +191,14 @@ contains
                 end if
                 items(s)%kind = word
                 items(s)%tag = 'C'
+                if (word=='block') scope=s
             case ('end','endif','enddo','endwhere','endforall','endselect','endassociate','endblock','endcritical','endteam')
+                if (block_boundary(text,lo,hi,p,last)==-1) then
+                    if (items(scope)%kind=='block') then
+                        items(scope)%closing=s
+                        scope=items(scope)%scope
+                    end if
+                end if
                 if (depth > 0) then
                     depth = depth-1
                     items(s)%tag = 'C'
