@@ -83,7 +83,12 @@ class FormatCLI(unittest.TestCase):
     def test_list_and_invalid_arguments_do_not_parse(self):
         with patch.object(flint, 'parse') as parsing:
             self.assertEqual(self.cli('--list-rules'), (0, '\n'.join(ALL_RULES) + '\n'))
-            for args in [(), (self.path, '--only', 'unknown'),
+            for name in ALL_RULES:
+                status, page = self.cli('--explain', name, '--config', 'missing.toml')
+                self.assertEqual(status, 0)
+                self.assertEqual(page.splitlines()[0], name)
+                self.assertIn('Fixable with --write' if name in RULES else 'Diagnostic only', page)
+            for args in [(), ('--explain', 'unknown'), (self.path, '--only', 'unknown'),
                          (self.path, '--skip', 'unknown')]:
                 with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
                     with self.assertRaises(SystemExit) as error:

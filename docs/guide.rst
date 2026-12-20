@@ -398,6 +398,10 @@ All selected rules share one project parse::
    flint-py format --only indentation src/
    flint-py format --only trailing-whitespace,statement-length,line-length src/
    flint-py format --list-rules
+   flint-py format --explain operator-spacing
+
+``--explain RULE`` shows examples, exceptions, available settings and
+whether ``--write`` can fix the issue. It requires no project or source files.
 
 ``python -m flint`` also invokes the CLI. Source paths may be files or
 directories. ``--only`` and ``--skip`` accept repeatable, comma-separated rule

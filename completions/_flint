@@ -1,0 +1,26 @@
+#compdef flint
+
+_flint() {
+    local -a replies
+    whence -p -- "$words[1]" >/dev/null || return 0
+    replies=("${(@f)$(command "$words[1]" completion -- "${(@)words[2,CURRENT-1]}" "$PREFIX")}")
+    case $replies[1] in
+        :files|:dirs)
+            compset -P '--*='
+            if [[ $replies[1] == :dirs ]]; then
+                _files -/
+            else
+                _files
+            fi
+            ;;
+        '') return 1 ;;
+        *) compadd -- "${replies[@]}" ;;
+    esac
+}
+
+# Support both manual sourcing and autoloading by compinit.
+if [[ $ZSH_EVAL_CONTEXT == *:file ]]; then
+    compdef _flint flint
+else
+    _flint "$@"
+fi

@@ -5,6 +5,7 @@
 """
 import os
 import sys
+from importlib.resources import files
 
 import flint
 from flint.formatting import physical
@@ -22,8 +23,16 @@ def _names(values):
 def format_statements(srcdirs=(), includes=None, excludes=None, *, only=None,
                       skip=(), list_rules=False, write=False, diff=False,
                       strict=None, do_controls=None, excluded_functions=None, indent=None,
-                      config=None, standard=True):
+                      config=None, standard=True, explain=None):
     """Report formatting issues; preview or write available spacing fixes."""
+    if explain is not None:
+        if explain not in ALL_RULES:
+            raise ValueError(f'Unknown rule: {explain}. Use --list-rules to see available rules.')
+        pages = files('flint.formatting').joinpath('explanations.txt').read_text(encoding='utf-8')
+        page = pages.split(f'# {explain}\n', 1)[1].split('\n# ', 1)[0]
+        print(explain)
+        print(page.rstrip())
+        return 0
     if list_rules:
         print('\n'.join(ALL_RULES))
         return 0

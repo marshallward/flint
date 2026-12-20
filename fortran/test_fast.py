@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,105 @@ from flint.tools.gendoc import generate_docs
 
 
 class SourceIndexTests(unittest.TestCase):
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_find_help(self):
+        cmd = [os.environ['FLINT_NATIVE'], 'find']
+        help_text = subprocess.check_output([*cmd, '--help'])
+        self.assertTrue(help_text.startswith(b'Usage: flint find NAME'))
+        self.assertIn(b'GV%ke', help_text)
+        self.assertIn(b'--context', help_text)
+        self.assertNotIn(b'--list-rules', help_text)
+        self.assertEqual(subprocess.check_output([*cmd, '-h']), help_text)
+        self.assertEqual(subprocess.check_output([*cmd, 'GV%ke', '--help']), help_text)
+        missing = subprocess.run(cmd, capture_output=True)
+        self.assertEqual(missing.returncode, 2)
+        self.assertEqual(missing.stderr, help_text)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_rule_explanations(self):
+        cli = os.environ['FLINT_NATIVE']
+        cmd = [cli, 'format']
+        for rule in subprocess.check_output([*cmd, '--list-rules'], text=True).splitlines():
+            expected = subprocess.check_output([sys.executable, '-m', 'flint', 'format', '--explain', rule],
+                                               cwd=HERE.parent)
+            actual = subprocess.check_output([*cmd, '--config', 'missing.toml', '--explain', rule])
+            self.assertEqual(actual, expected, rule)
+        result = subprocess.run([*cmd, '--explain=unknown'], capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b'--list-rules', result.stderr)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_completion(self):
+        cli = os.environ['FLINT_NATIVE']
+
+        def candidates(*words):
+            return subprocess.check_output([cli, 'completion', '--', *words], text=True).splitlines()
+
+        self.assertEqual(candidates('fo'), ['format'])
+        self.assertEqual(candidates('~/gfdl/mom6/sr'), [':files'])
+        self.assertEqual(candidates('src'), [':files'])
+        self.assertNotIn('completion', candidates(''))
+        self.assertEqual(candidates('format', '--on'), ['--only'])
+        self.assertEqual(candidates('format', '--explain', 'op'), ['operator-spacing'])
+        self.assertEqual(candidates('format', '--explain=ind'), ['--explain=indentation'])
+        self.assertEqual(candidates('format', '--only', ''),
+                         subprocess.check_output([cli, 'format', '--list-rules'], text=True).splitlines())
+        self.assertEqual(candidates('format', '--skip=indentation,ass'), ['--skip=indentation,assignment-spacing'])
+        self.assertEqual(candidates('gendoc', '--call-graphs', 'd'), ['dot', 'd2'])
+        self.assertEqual(candidates('gendoc', '--markup=do'), ['--markup=doxygen'])
+        self.assertEqual(candidates('find', 'x', '--j'), ['--json'])
+        self.assertEqual(candidates('index', '--j'), [])
+        self.assertEqual(candidates('format', '--', '--on'), [':files'])
+        self.assertEqual(candidates('gendoc', '-o', ''), [':dirs'])
+        self.assertEqual(subprocess.run([cli, 'completion', 'unknown'], capture_output=True).returncode, 2)
+        for shell, name in [('bash', 'flint.bash'), ('fish', 'flint.fish'), ('zsh', '_flint')]:
+            script = HERE.parent / 'completions' / name
+            if shutil.which(shell):
+                subprocess.run([shell, '-n', script], check=True)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE') and shutil.which('bash'), 'requires native CLI and bash')
+    def test_bash_completion(self):
+        env = dict(os.environ, PATH=str(Path(os.environ['FLINT_NATIVE']).parent) + os.pathsep + os.environ['PATH'])
+        script = '''
+source "$1"
+COMP_WORDS=(flint '~/gfdl/mom6/sr')
+COMP_CWORD=1
+_flint
+printf '%s\\n' "${COMPREPLY[@]}"
+COMP_WORDS=(flint format --only = ass)
+COMP_CWORD=4
+_flint
+printf '%s\\n' "${COMPREPLY[@]}"
+COMP_WORDS=(flint format --config "a f")
+COMP_CWORD=3
+_flint
+printf '%s\\n' "${COMPREPLY[@]}"
+PATH=/nonexistent
+_flint
+test "${#COMPREPLY[@]}" = 0
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            env['HOME'] = tmp
+            Path(tmp, 'gfdl/mom6/src').mkdir(parents=True)
+            Path(tmp, 'a file.toml').touch()
+            completion = HERE.parent / 'completions/flint.bash'
+            output = subprocess.check_output(['bash', '-c', script, 'bash', completion],
+                                             cwd=tmp, env=env, text=True, stderr=subprocess.STDOUT)
+            self.assertEqual(output.splitlines(), ['~/gfdl/mom6/src', 'assignment-spacing', 'a file.toml'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE') and shutil.which('tcsh'), 'requires native CLI and tcsh')
+    def test_tcsh_completion(self):
+        shell = shutil.which('tcsh')
+        script = 'source completions/flint.tcsh; complete flint'
+        for path in (str(Path(os.environ['FLINT_NATIVE']).parent), '/nonexistent'):
+            result = subprocess.run([shell, '-f', '-c', script], cwd=HERE.parent,
+                                    env=dict(os.environ, PATH=path), capture_output=True, text=True)
+            self.assertEqual(result.stderr, '')
+            if path == '/nonexistent':
+                self.assertEqual(result.stdout, '')
+            else:
+                self.assertIn('flint completion --', result.stdout)
+
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_native_language_extensions(self):
         cli = os.environ['FLINT_NATIVE']

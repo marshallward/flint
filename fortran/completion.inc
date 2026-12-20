@@ -1,0 +1,100 @@
+! Shells supply the words before the cursor followed by the current
+! prefix (possibly empty). Never dispatch or scan a partially typed command.
+! One candidate per line. File and directory completion stays with the
+! shell, which knows how to quote paths and continue through directories.
+subroutine candidates()
+    character(:), allocatable :: cmd,cur,prev,prefix,options
+    integer :: j,pos
+    cur=argument(n)
+    prefix=''
+    if (n==3) then
+        if (index(cur,'-')==1) then
+            call suggest(cur,prefix,'-h --help --version')
+        else
+            ! A bare path is also valid input for the default index command.
+            call suggest(cur,prefix,'find outline tag check-docs gendoc format index lexemes',fallback=':files')
+        end if
+        return
+    end if
+    cmd=argument(3)
+    if (cmd=='find'.and.n==4) then
+        if (index(cur,'-')==1) call suggest(cur,prefix,'-h --help')
+        return
+    end if
+    do j=4,n-1
+        if (argument(j)=='--') then
+            print '(a)',':files'
+            return
+        end if
+    end do
+    prev=argument(n-1)
+    pos=index(cur,'=')
+    if (pos>0.and.index(cur,'--')==1) then
+        prev=cur(:pos-1)
+        prefix=cur(:pos)
+        cur=cur(pos+1:)
+    end if
+    select case(prev)
+    case ('--only','--skip','--explain')
+        pos=0
+        if (prev/='--explain') pos=index(cur,',',back=.true.)
+        prefix=prefix//cur(:pos)
+        cur=cur(pos+1:)
+        do j=1,size(rules)
+            call suggest(cur,prefix,trim(rules(j)))
+        end do
+    case ('--markup')
+        call suggest(cur,prefix,'plain rst doxygen')
+    case ('--call-graphs')
+        call suggest(cur,prefix,'dot d2')
+    case ('--link-format')
+        call suggest(cur,prefix,'html')
+    case ('--include','-I','--output','-o','--reports')
+        print '(a)',':dirs'
+    case ('--config','--exclude','--defer-include')
+        print '(a)',':files'
+    case ('-D','-U','-C','--context','--jobs','-j','--graph-depth','--index','--index-title','--exclude-function')
+        return
+    case default
+        if (len(prefix)>0) return
+        if (index(cur,'-')/=1) then
+            print '(a)',':files'
+            return
+        end if
+        options='-h --help --version --standard --no-standard --exclude --include --cpp -I -D -U'
+        select case(cmd)
+        case ('format')
+            options=options//' --config --only --skip --list-rules --explain --diff --write --strict --no-strict'// &
+                ' --do-controls --no-do-controls --exclude-function'
+        case ('find')
+            options=options//' --json -C --context'
+        case ('tag')
+            options=options//' --json'
+        case ('check-docs')
+            options=options//' --arguments --strict --defer-include'
+        case ('gendoc')
+            options=options//' -o --output -j --jobs --markup --call-graphs --graph-depth --include-private'// &
+                ' --link-format --index --index-title --reports'
+        end select
+        call suggest(cur,prefix,options)
+    end select
+end subroutine
+
+subroutine suggest(cur,prefix,items,fallback)
+    character(*), intent(in) :: cur,prefix,items
+    character(*), optional, intent(in) :: fallback
+    integer :: start,finish
+    logical :: matched
+    matched=.false.
+    start=1
+    do while(start<=len(items))
+        finish=index(items(start:),' ')+start-2
+        if (finish<start) finish=len(items)
+        if (index(items(start:finish),cur)==1) then
+            print '(a)',prefix//items(start:finish)
+            matched=.true.
+        end if
+        start=finish+2
+    end do
+    if (.not.matched.and.present(fallback)) print '(a)',fallback
+end subroutine

@@ -1,6 +1,11 @@
 FC = gfortran
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
+DATADIR ?= $(PREFIX)/share
+BASH_COMPLETION = $(DATADIR)/bash-completion/completions/flint
+ZSH_COMPLETION = $(DATADIR)/zsh/site-functions/_flint
+FISH_COMPLETION = $(DATADIR)/fish/vendor_completions.d/flint.fish
+TCSH_COMPLETION = $(DATADIR)/tcsh/completions/flint.tcsh
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 PYTHON ?= python3
 OUT = ../build/fortran
@@ -18,9 +23,17 @@ cli: $(CLI)
 install: $(CLI)
 	install -d "$(DESTDIR)$(BINDIR)"
 	install -m 755 $(CLI) "$(DESTDIR)$(BINDIR)/flint"
+	install -d "$(DESTDIR)$(dir $(BASH_COMPLETION))" "$(DESTDIR)$(dir $(ZSH_COMPLETION))" \
+	           "$(DESTDIR)$(dir $(FISH_COMPLETION))" "$(DESTDIR)$(dir $(TCSH_COMPLETION))"
+	install -m 644 ../completions/flint.bash "$(DESTDIR)$(BASH_COMPLETION)"
+	install -m 644 ../completions/_flint "$(DESTDIR)$(ZSH_COMPLETION)"
+	install -m 644 ../completions/flint.fish "$(DESTDIR)$(FISH_COMPLETION)"
+	install -m 644 ../completions/flint.tcsh "$(DESTDIR)$(TCSH_COMPLETION)"
 
 uninstall:
 	rm -f "$(DESTDIR)$(BINDIR)/flint"
+	rm -f "$(DESTDIR)$(BASH_COMPLETION)" "$(DESTDIR)$(ZSH_COMPLETION)" \
+	      "$(DESTDIR)$(FISH_COMPLETION)" "$(DESTDIR)$(TCSH_COMPLETION)"
 
 $(LIB): bulk.f90 states.inc Makefile
 	mkdir -p $(OUT)/shared
@@ -40,7 +53,16 @@ $(OUT)/version.inc: FORCE
 	@cmp -s $@.tmp $@ || cp $@.tmp $@
 	@rm -f $@.tmp
 
-$(CLI): $(SOURCES) states.inc intrinsics.inc markup.inc toml.inc $(OBJECTS) $(OUT)/version.inc Makefile
+# Embed the same plain-text rule pages shipped with the Python package.
+$(OUT)/explanations.inc: ../flint/formatting/explanations.txt Makefile
+	mkdir -p $(OUT)
+	awk '/^# / { print "case (\"" $$2 "\")"; blank=0; $$0=$$2 } \
+	     /^$$/ { blank=1; next } \
+	     { if (blank) print "print \047(a)\047, \"\""; blank=0; \
+	       gsub(/"/,"\"\""); print "print \047(a)\047, \"" $$0 "\"" }' $< > $@
+
+$(CLI): $(SOURCES) states.inc intrinsics.inc markup.inc toml.inc completion.inc $(OBJECTS) $(OUT)/version.inc \
+        $(OUT)/explanations.inc Makefile
 	$(FC) -O3 -fopenmp $(FFLAGS) -J$(OUT) $(SOURCES) $(OBJECTS) -o $@
 
 $(OUT)/test_liminals: bulk.f90 states.inc tests/liminals.f90 Makefile

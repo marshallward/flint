@@ -34,12 +34,42 @@ From the repository root, build and install without Python::
     flint find area --json fortran/fixtures/
     flint lexemes fortran/fixtures/demo.f90
 
-``make install`` installs ``~/.local/bin/flint``.
+``make install`` installs ``~/.local/bin/flint`` and shell completions under
+``~/.local/share``.
 Use ``make uninstall`` to remove it. Override ``PREFIX`` for both
 commands to choose another installation prefix, or use ``DESTDIR`` for
 package staging. To run directly from the checkout, substitute
 ``build/fortran/flint`` for ``flint``. The original ``--find``,
 ``--outline`` and ``--lexemes`` forms retain their summary output.
+
+Tab completion
+--------------
+
+Press Tab after ``flint fo``, ``flint format --only ass`` or
+``flint gendoc --markup`` followed by a space. Completion covers commands,
+options, rule lists, enumerated values and paths. It never scans a project.
+
+The installer uses the standard Bash, Zsh and Fish completion directories
+under ``PREFIX/share``. It copies the scripts from ``completions/`` unchanged.
+If your shell does not search that prefix, load the installed script directly
+in your session or startup file (shown for the default prefix)::
+
+    # Bash
+    source ~/.local/share/bash-completion/completions/flint
+
+    # Zsh, after compinit
+    source ~/.local/share/zsh/site-functions/_flint
+
+    # Fish
+    source ~/.local/share/fish/vendor_completions.d/flint.fish
+
+For tcsh, add this line to ``~/.tcshrc`` after adding ``flint`` to your
+``path``. Adjust the prefix for a system installation::
+
+    source ~/.local/share/tcsh/completions/flint.tcsh
+
+Source selection
+----------------
 
 Paths default to the current directory. Directory searches visit files
 in name order, skipping hidden entries and symlinks. They select free-form
@@ -225,6 +255,7 @@ Native formatter
 without writing by default. Preview the combined edits before applying them::
 
     flint format --list-rules
+    flint format --explain operator-spacing
     flint format src/
     flint format --only assignment-spacing,operator-spacing --diff src/
     flint format --only assignment-spacing,operator-spacing,callable-comma-spacing --diff --write src/

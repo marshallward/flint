@@ -50,6 +50,14 @@ program fast_flint_cli
     include 'version.inc'
 
     n = command_argument_count()
+    if (n>0) then
+        if (argument(1)=='completion') then
+            if (n<3) call usage()
+            if (argument(2)/='--') call usage()
+            call candidates()
+            stop
+        end if
+    end if
     first = 1
     show_units = .false.
     show_lexemes = .false.
@@ -174,8 +182,13 @@ program fast_flint_cli
             formatting_mode = arg == 'format'
         case ('find','--find')
             if (modern .or. show_units .or. show_lexemes .or. len(query) > 0) exit
+            if (arg=='find'.and.first==n) call find_help(error_unit)
             if (first == n) call usage()
-            if (argument(first+1) == '--help') call usage(output_unit)
+            select case(argument(first+1))
+            case ('--help','-h')
+                if (arg=='find') call find_help(output_unit)
+                call usage(output_unit)
+            end select
             modern = arg == 'find'
             first = first+1
             query = lower(argument(first))
@@ -198,6 +211,7 @@ program fast_flint_cli
             first = first+1
             exit
         case ('--help','-h')
+            if (modern.and.len(query)>0) call find_help(output_unit)
             call usage(output_unit)
         case ('--version')
             print '(a)', 'flint '//version
@@ -322,6 +336,8 @@ program fast_flint_cli
         ' statements, ', sum(results%units), ' unit headers'
     if (len(query) > 0) print '(i0,a)', sum(results%matches), ' matches'
 contains
+    include 'completion.inc'
+
     ! Match documentation projects' include search order: explicit -I paths
     ! first, then selected directories (including header-only directories
     ! for gendoc). Only free-form sources enter the parallel parser.
@@ -361,7 +377,7 @@ contains
         key = option
         if (pos > 0) key = option(:pos-1)
         select case (key)
-        case ('--only','--skip','--exclude-function','--config')
+        case ('--only','--skip','--exclude-function','--config','--explain')
             if (pos > 0) then
                 item = option(pos+1:)
             else
@@ -370,6 +386,14 @@ contains
                 item = argument(first)
             end if
             select case (key)
+            case ('--explain')
+                select case(item)
+                include 'explanations.inc'
+                case default
+                    write(error_unit,'(a)') 'Unknown rule: '//item//'. Use --list-rules to see available rules.'
+                    stop 2,quiet=.true.
+                end select
+                stop
             case ('--config')
                 config_file=item
             case ('--only')
@@ -425,6 +449,33 @@ contains
         end do
     end subroutine
 
+    subroutine find_help(out)
+        integer, intent(in) :: out
+        write(out,'(a)') 'Usage: flint find NAME [OPTIONS] [PATH...]', '', &
+            'Find whole identifiers or component chains in Fortran source.', &
+            'Directories are searched recursively. PATH defaults to ".".', '', &
+            'Examples:', &
+            '  flint find temperature src/', &
+            '  flint find GV%ke -C 2 src/', &
+            '  flint find GV%ke -DDEBUG -I include --json src/', '', &
+            'Matching ignores case, comments and strings. GV%ke also matches', &
+            'gv % KE and chains split across continuation lines. Names match', &
+            'by spelling, even when they refer to different declarations.', '', &
+            'Output:', &
+            '  -C, --context N   Show N lines before and after each match', &
+            '  --json            One JSON object per match, without context', '', &
+            'Source selection:', &
+            '  --exclude PATH    Skip a file or directory (repeatable)', &
+            '  --cpp             Search active branches only (default: all branches)', &
+            '  -DNAME[=VALUE]    Define a macro and enable --cpp', &
+            '  -UNAME            Undefine a macro and enable --cpp', &
+            '  -I, --include DIR Search for headers in DIR and enable --cpp', &
+            '  --no-standard     Allow Q exponents (--standard is the default)', '', &
+            'Exit status: 0 = match, 1 = no matches, 2 = error.'
+        if (out==output_unit) stop
+        stop 2,quiet=.true.
+    end subroutine
+
     subroutine usage(unit)
         integer, optional, intent(in) :: unit
         integer :: out
@@ -451,6 +502,7 @@ contains
             '  -C N, --context N      Show N lines around each find match', &
             '  --json                 Emit one JSON object per find match or tagged statement', &
             '  --list-rules           List native format rules', &
+            '  --explain RULE         Explain a formatting rule and show examples', &
             '  --only LIST --skip LIST  Select comma-separated format rules', &
             '  --strict --do-controls   Require exact spacing or compact DO controls', &
             '  --exclude-function NAME  Skip comma spacing for this callable', &

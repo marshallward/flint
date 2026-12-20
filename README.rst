@@ -32,6 +32,9 @@ installation is required::
 
 The default destination is ``~/.local/bin``; add it to ``PATH`` if needed.
 See `installation and CLI options <fortran/README.rst>`_ for details.
+``make install`` includes tab completion for Bash, Zsh, Fish and tcsh. See
+`shell setup <fortran/README.rst#tab-completion>`_ for manual activation.
+
 The CLI indexes all branches by default. Use ``--cpp``, ``-D``, ``-U`` or
 ``-I`` to select active source for a build configuration.
 ``flint tag`` labels statements and ``flint tag --json`` exposes nested
@@ -80,8 +83,9 @@ Files are edited only with ``--write``. Physical line checks, indentation
 and real-addition grouping report issues without changing them. All modes
 return a nonzero exit status when issues remain.
 
-Use ``flint-py format --list-rules`` to see available rules.  Project settings can
-be stored in ``flint.toml``.
+Use ``flint-py format --list-rules`` to see available rules and
+``flint-py format --explain operator-spacing`` to explore one in detail.
+Project settings can be stored in ``flint.toml``.
 
 
 Check source documentation
