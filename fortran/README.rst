@@ -38,9 +38,16 @@ From the repository root, build and install without Python::
 
 Use ``make -j install`` to compile independent modules in parallel and
 install in one step. Subsequent builds recompile changed sources and
-their dependents. For example, editing ``help.inc`` rebuilds only
-``main.o`` before linking. Run ``make clean`` to remove native build
+their dependents. For example, editing ``help.inc`` rebuilds the CLI
+and its entry point before linking. Run ``make clean`` to remove native build
 products while keeping the installed executable and shell completions.
+
+``make frontend`` builds just the internal ``libflint_frontend.a`` archive
+and its Fortran modules. ``frontend.f90`` owns per-file analysis. A
+``source_file`` retains the original bytes, preprocessing history and
+index. Callers request physical units, a semantic view or captured include
+files as needed. ``tests/frontend.f90`` uses the archive directly.
+The optional Python scanner uses the separate ``libflint_scan.so``.
 
 ``make install`` installs ``~/.local/bin/flint`` and shell completions under
 ``~/.local/share``.

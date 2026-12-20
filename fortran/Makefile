@@ -11,14 +11,16 @@ PYTHON ?= python3
 OUT = ../build/fortran
 CLI = $(OUT)/flint
 LIB = $(OUT)/libflint_scan.so
+FRONTEND = $(OUT)/libflint_frontend.a
 MOM6 = ../samples/mom6
 MAX_MS ?= 100
 export OMP_NUM_THREADS ?= 6
 export OMP_DYNAMIC = FALSE
 
-.PHONY: all cli install uninstall check clean mom6 mom6-docs FORCE
+.PHONY: all cli frontend install uninstall check clean mom6 mom6-docs FORCE
 all: $(CLI) $(LIB)
 cli: $(CLI)
+frontend: $(FRONTEND)
 
 install: $(CLI)
 	install -d "$(DESTDIR)$(BINDIR)"
@@ -39,15 +41,17 @@ $(LIB): bulk.f90 states.inc Makefile
 	mkdir -p $(OUT)/shared
 	$(FC) -O3 -frecursive -fPIC -shared -J$(OUT)/shared bulk.f90 -o $@
 
-SOURCES = bulk.f90 conditions.f90 preprocess.f90 expansion.f90 paths.f90 declarations.f90 syntax.f90 tag.f90 \
-          symbols.f90 documentation.f90 project.f90 graphs.f90 rst.f90 edits.f90 format.f90 line_checks.f90 \
-          config.f90 diagnostics.f90 statistics.f90 main.f90
-F_OBJECTS = $(addprefix $(OUT)/,$(SOURCES:.f90=.o))
+FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 syntax.f90 expansion.f90 symbols.f90 frontend.f90
+FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
+CLI_SOURCES = paths.f90 tag.f90 documentation.f90 project.f90 graphs.f90 rst.f90 edits.f90 format.f90 \
+              line_checks.f90 config.f90 diagnostics.f90 statistics.f90 cli.f90 main.f90
+CLI_OBJECTS = $(addprefix $(OUT)/,$(CLI_SOURCES:.f90=.o))
 # paths.c and paths.f90 both contribute to the executable.
 C_OBJECTS = $(OUT)/paths_c.o $(OUT)/replace_c.o
 
 clean:
-	$(RM) $(F_OBJECTS) $(C_OBJECTS) $(OUT)/replace.o $(OUT)/*.mod
+	$(RM) $(FRONTEND_OBJECTS) $(CLI_OBJECTS) $(C_OBJECTS) $(OUT)/replace.o $(OUT)/*.mod
+	$(RM) $(FRONTEND) $(OUT)/test_frontend
 	$(RM) $(CLI) $(LIB) $(OUT)/test_liminals $(OUT)/shared/bulk_scanner.mod $(OUT)/tests/bulk_scanner.mod
 	$(RM) $(OUT)/version.inc $(OUT)/version.inc.tmp $(OUT)/explanations.inc
 
@@ -64,6 +68,7 @@ $(OUT)/%.o: %.f90 Makefile
 $(OUT)/bulk.o: states.inc
 $(OUT)/preprocess.o: $(OUT)/bulk.o $(OUT)/conditions.o
 $(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o $(OUT)/syntax.o
+$(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/syntax.o
 $(OUT)/paths.o: $(OUT)/preprocess.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/syntax.o: intrinsics.inc $(OUT)/declarations.o
@@ -71,15 +76,16 @@ $(OUT)/symbols.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/syntax.o
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
 $(OUT)/tag.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o
 $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
-                        $(OUT)/paths.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
+                        $(OUT)/paths.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o $(OUT)/frontend.o
 $(OUT)/project.o: $(OUT)/documentation.o $(OUT)/paths.o
 $(OUT)/rst.o: markup.inc $(OUT)/documentation.o $(OUT)/project.o $(OUT)/graphs.o $(OUT)/paths.o
 $(OUT)/format.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/syntax.o $(OUT)/symbols.o $(OUT)/edits.o
 $(OUT)/line_checks.o: $(OUT)/bulk.o $(OUT)/format.o $(OUT)/edits.o
 $(OUT)/config.o: toml.inc $(OUT)/preprocess.o $(OUT)/paths.o $(OUT)/format.o
 $(OUT)/diagnostics.o: $(OUT)/format.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
-$(OUT)/main.o: completion.inc help.inc $(OUT)/version.inc $(OUT)/explanations.inc \
-               $(filter-out $(OUT)/main.o,$(F_OBJECTS))
+$(OUT)/cli.o: completion.inc help.inc $(OUT)/version.inc $(OUT)/explanations.inc \
+              $(filter-out $(OUT)/main.o $(OUT)/cli.o,$(CLI_OBJECTS)) $(OUT)/frontend.o
+$(OUT)/main.o: $(OUT)/cli.o
 
 $(OUT)/version.inc: FORCE
 	mkdir -p $(OUT)
@@ -95,15 +101,23 @@ $(OUT)/explanations.inc: ../flint/formatting/explanations.txt Makefile
 	     { if (blank) print "print \047(a)\047, \"\""; blank=0; \
 	       gsub(/"/,"\"\""); print "print \047(a)\047, \"" $$0 "\"" }' $< > $@
 
-$(CLI): $(F_OBJECTS) $(C_OBJECTS)
+$(FRONTEND): $(FRONTEND_OBJECTS)
+	$(RM) $@
+	$(AR) rcs $@ $^
+
+$(CLI): $(CLI_OBJECTS) $(C_OBJECTS) $(FRONTEND)
 	$(FC) -O3 -fopenmp $(FFLAGS) $^ -o $@
 
 $(OUT)/test_liminals: bulk.f90 states.inc tests/liminals.f90 Makefile
 	mkdir -p $(OUT)/tests
 	$(FC) -g -fcheck=all -J$(OUT)/tests bulk.f90 tests/liminals.f90 -o $@
 
-check: all $(OUT)/test_liminals
+$(OUT)/test_frontend: tests/frontend.f90 $(FRONTEND)
+	$(FC) -g -fcheck=all -fopenmp $(FFLAGS) -I$(OUT) $^ -o $@
+
+check: all $(OUT)/test_liminals $(OUT)/test_frontend
 	$(OUT)/test_liminals
+	$(OUT)/test_frontend
 	FLINT_NATIVE=$(abspath $(CLI)) $(PYTHON) test_fast.py
 	$(PYTHON) bulk.py fixtures --check
 	$(PYTHON) project.py fixtures --verify --verify-cli $(CLI)

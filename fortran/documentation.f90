@@ -2,9 +2,10 @@
 ! one source file; slot zero represents the external program-unit group.
 module documentation
     use iso_fortran_env, only: int8
-    use bulk_scanner, only: comment, newline, inactive_bit, index_source
+    use bulk_scanner, only: comment, newline, inactive_bit
     use preprocessing, only: string, macro_history, macro_table
-    use expansion, only: semantic_source, expand_source
+    use expansion, only: semantic_source
+    use frontend, only: source_index, index_buffer
     use paths, only: lower
     use syntax
     use symbols, only: argument_lists, entity_role, component_role, parameter_role, dummy_role, procedure_role, local_names
@@ -554,23 +555,17 @@ contains
         character(*), intent(in) :: path
         character, contiguous, intent(in) :: text(:),mask(:)
         type(macro_table), intent(in) :: macros
-        type(semantic_source) :: view
+        type(source_index) :: idx
         type(unit_doc), intent(inout) :: parent
         logical, intent(out) :: ok
         type(document) :: header
         type(macro_history) :: history
         type(variable), allocatable :: merged(:)
-        integer, allocatable :: lo(:),hi(:),hash(:),stmt(:),event(:),candidate(:),ends(:)
-        integer(int8), allocatable :: kinds(:)
-        integer :: m,counts(4),k,n
-        m=size(text)
-        allocate(lo(m),hi(m),hash(m),stmt(m+1),event(m),candidate(m),ends(2*m+1),kinds(2*m+1))
-        call index_source(text,lo,hi,stmt,hash,event,candidate,ends,kinds,counts,mask)
-        ok=counts(1)>=0
-        if (.not.ok.or.counts(2)==0) return
-        call expand_source(path,text,lo,hi,hash,stmt(:counts(2)+1),macros,view,ok)
-        if (.not.ok) return
-        call extract(view,history,ends(:counts(4)),kinds(:counts(4)),header,ok)
+        integer :: k,n
+        ! Extension checks already ran when the preprocessor read the header.
+        call index_buffer(path,text,idx,ok,standard=.false.,physical_units=.false.,mask=mask,macros=macros)
+        if (.not.ok.or.idx%statements==0) return
+        call extract(idx%view,history,idx%ends(:idx%lexemes),idx%kinds(:idx%lexemes),header,ok)
         if (.not.ok) return
         n=header%units(0)%count
         if (n==0) return
