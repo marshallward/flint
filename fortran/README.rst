@@ -54,9 +54,11 @@ Project statistics
 ------------------
 
 ``flint index src/`` summarizes physical size, statement counts and
-program unit headers. ``flint index --extended src/`` also classifies
+program units, including main programs without a ``program`` statement.
+``flint index --extended src/`` also classifies
 statements to count types, interfaces and declared entities. The original
 ``flint PATH`` shorthand keeps its one-line summary with token counts.
+Its ``unit headers`` count includes only explicit headers.
 
 Use ``--json`` with either index report for a single object with exact
 byte counts and zero categories included. ``active`` is true when
@@ -91,6 +93,11 @@ original ``path:line:column: header`` listing for scripts, with one-based
 line and byte column numbers. Only the tree includes derived types and
 interface headings. Use ``--cpp`` to select active branches when conditional
 compilation changes the nesting.
+
+Both forms show ``program (unnamed)`` at the first statement of a main
+program with no header. Flint requires a matching ``end`` or ``end program``
+before inferring a main program, so a declaration fragment alone does not
+create one. Even a file consisting of just ``end`` is a main program.
 
 Tab completion
 --------------
@@ -166,7 +173,11 @@ compiler diagnostics.
 
 JSON output contains one record per indexed statement. ``statement`` and
 ``line`` are one-based within each file. ``scope`` points to the enclosing
-unit, interface or type's opening statement, or zero outside those scopes.
+unit, interface, type or ``block`` opening statement, or zero outside those scopes.
+For a main program without a header, ``scope`` is the negative of its first
+statement number. That record carries ``implicit_program`` with the
+``closing`` statement number. It retains its own tag, kind and span, even
+when it opens another scope (such as an interface) with its own ``closing``.
 An opening statement's ``closing`` points to its end when known.
 ``span`` is a zero-based half-open byte range into the original file.
 For declarations, ``type`` and ``attributes`` are ranges, and each entry

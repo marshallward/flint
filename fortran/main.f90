@@ -17,6 +17,7 @@ program fast_flint_cli
     use omp_lib, only: omp_set_num_threads
     use format_diagnostics, only: diagnose
     use index_statistics, only: metrics, measure, report_index
+    use syntax, only: unit, collect_units
     use iso_c_binding, only: c_int
     implicit none
     interface
@@ -578,6 +579,7 @@ contains
         type(result), intent(inout) :: info
         type(macro_history) :: history
         type(semantic_source) :: view
+        type(unit), allocatable :: units(:)
         type(edit), allocatable :: changes(:)
         integer :: edits
         character, allocatable :: text(:), mask(:)
@@ -619,6 +621,9 @@ contains
         info%tokens = counts(1)
         info%statements = counts(2)
         info%units = count(event(:counts(3)) > 0)
+        if (command=='index'.or.show_units.or.formatting_mode) then
+            call collect_units(text,lo,hi,stmt(:counts(2)+1),event(:counts(3)),units)
+        end if
         cursor = 1
         line = 1
         start = 1
@@ -634,7 +639,7 @@ contains
         else if (formatting_mode) then
             if (diagnostics) call diagnose(style,info%path,text,lo,hi,stmt(:counts(2)+1),view,info%issues)
             call propose_spacing(style,info%path,text,lo,hi,hash,stmt(:counts(2)+1),candidate, &
-                                 event(:counts(3)),changes,edits,ok)
+                                 units,changes,edits,ok)
             if (.not.ok) then
                 info%failed=.true.
                 return
@@ -644,7 +649,7 @@ contains
             if (info%changed) call apply_edits(info%path,text,changes(:edits),rules,style%diff,style%write_file,ok)
             info%failed = .not. ok
         else if (command == 'index') then
-            call measure(info%stats,text,kinds(:counts(4)),lo,hi,hash,stmt(:counts(2)+1),event(:counts(3)),extended)
+            call measure(info%stats,text,kinds(:counts(4)),lo,hi,hash,stmt(:counts(2)+1),units,extended)
         else if (show_tags) then
             call tag_source(json,quoted(info%path),text,lo,hi,stmt(:counts(2)+1),view)
         else if (show_lexemes) then
@@ -656,18 +661,17 @@ contains
                 start = ends(j)
             end do
         else if (show_units .and. modern .and. .not. flat) then
-            call outline_tree(info%path,text,lo,hi,hash,stmt(:counts(2)+1),event(:counts(3)))
+            call outline_tree(info%path,text,lo,hi,hash,stmt(:counts(2)+1),units)
         else if (show_units) then
-            s=1
-            do k = 1, counts(3)
-                j = event(k)
-                if (j<=0) cycle
-                do while (stmt(s+1)<j)
-                    s=s+1
-                end do
-                t=j+1
-                if (matches_key(text,lo(j),hi(j),'submodule')) t=stmt(s+1)
-                call display(info%path,text,lo(j)+1,hi(t),cursor,line,start)
+            do k = 1,size(units)
+                j=units(k)%keyword
+                if (j==0) then
+                    t=lo(stmt(units(k)%first)+1)+1
+                    call advance_line(text,t,cursor,line,start)
+                    print '(a,i0,a,i0,a)',info%path//':',line,':',t-start+1,': program (unnamed)'
+                else
+                    call display(info%path,text,lo(j)+1,hi(units(k)%name),cursor,line,start)
+                end if
             end do
         else if (len(query) > 0) then
             ! One hit of lookahead keeps context from swallowing the next match.
@@ -702,36 +706,48 @@ contains
         end if
     end subroutine
 
-    subroutine outline_tree(path,text,lo,hi,hash,stmt,events)
+    subroutine outline_tree(path,text,lo,hi,hash,stmt,units)
         use syntax, only: classify, statement
         use declarations, only: spelling
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),events(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)
+        type(unit), intent(in) :: units(:)
         type(statement), allocatable :: items(:)
-        integer, allocatable :: last_child(:), lines(:)
-        integer :: s, p, t, cursor, line, start, width, j
+        integer, allocatable :: last_child(:), lines(:), order(:)
+        integer :: s, p, t, cursor, line, start, width, j, nodes, pos
         character(16) :: number
         character(:), allocatable :: branch, elbow, bar, prefix, label
 
-        call classify(text,lo,hi,hash,stmt,events,items)
-        allocate(last_child(0:size(stmt)-1),lines(size(stmt)-1),source=0)
+        call classify(text,lo,hi,hash,stmt,units,items)
+        allocate(last_child(0:ubound(items,1)),lines(ubound(items,1)),order(ubound(items,1)),source=0)
+        nodes=0
         cursor = 1
         line = 1
         start = 1
-        do s = 1, size(lines)
+        do s = 1, size(stmt)-1
+            p=items(s)%scope
+            if (p>=size(stmt)) then
+                if (lines(p)==0) then
+                    nodes=nodes+1
+                    order(nodes)=p
+                    call advance_line(text,lo(items(p)%code)+1,cursor,line,start)
+                    lines(p)=line
+                end if
+            end if
             if (items(s)%name == 0 .and. items(s)%kind /= 'interface') cycle
             ! Anonymous BLOCK scopes have no node in the outline.
-            p=items(s)%scope
             do while(items(p)%kind=='block')
                 p=items(p)%scope
             end do
             items(s)%scope=p
             last_child(items(s)%scope) = s
+            nodes=nodes+1
+            order(nodes)=s
             call advance_line(text,lo(items(s)%code)+1,cursor,line,start)
             lines(s) = line
         end do
-        if (last_child(0) == 0) return
+        if (nodes==0) return
         write(number,'(i0)') line
         width = len_trim(number)
         branch = '├── '
@@ -745,8 +761,8 @@ contains
         if (printed_tree) print '(a)', ''
         print '(a)', path
         printed_tree = .true.
-        do s = 1, size(lines)
-            if (lines(s) == 0) cycle
+        do pos=1,nodes
+            s=order(pos)
             p = items(s)%scope
             prefix = ''
             if (p > 0) prefix = merge(elbow,branch,last_child(p) == s)
@@ -761,7 +777,9 @@ contains
             end do
             label = trim(items(s)%kind)
             t = items(s)%name
-            if (t > 0) then
+            if (s>=size(stmt)) then
+                label='program (unnamed)'
+            else if (t > 0) then
                 label = label//' '
                 do j = t, stmt(s+1)
                     label = label//transfer(text(lo(j)+1:hi(j)),repeat(' ',hi(j)-lo(j)))

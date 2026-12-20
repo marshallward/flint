@@ -2,7 +2,7 @@ module index_statistics
     use iso_fortran_env, only: int8, int64, real64, output_unit
     use bulk_scanner, only: inactive_bit, newline, space_gap, comment, directive, signature, folded_code
     use declarations, only: spelling, group_end
-    use syntax, only: classify, statement
+    use syntax, only: classify, statement, unit
     implicit none
     private
     public :: metrics, measure, report_index
@@ -15,11 +15,12 @@ module index_statistics
         integer(int64) :: variables=0, parameters=0, arguments=0, components=0
     end type
 contains
-    subroutine measure(m,text,kinds,lo,hi,hash,stmt,events,extended)
+    subroutine measure(m,text,kinds,lo,hi,hash,stmt,units,extended)
         type(metrics), intent(out) :: m
         character, intent(in) :: text(:)
         integer(int8), intent(in) :: kinds(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),events(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)
+        type(unit), intent(in) :: units(:)
         logical, intent(in) :: extended
         type(statement), allocatable :: items(:)
         integer :: j,t,s,p,n,last
@@ -31,10 +32,8 @@ contains
         if (size(text) > 0) then
             if (text(size(text)) /= achar(10) .and. text(size(text)) /= achar(13)) m%lines = m%lines+1
         end if
-        do j = 1, size(events)
-            t = events(j)
-            if (t <= 0) cycle
-            select case (spelling(text,lo,hi,t))
+        do j = 1, size(units)
+            select case (units(j)%kind)
             case ('program')
                 m%programs = m%programs+1
             case ('module')
@@ -51,7 +50,7 @@ contains
         end do
         if (.not. extended) return
         call line_categories(m,kinds)
-        call classify(text,lo,hi,hash,stmt,events,items)
+        call classify(text,lo,hi,hash,stmt,units,items)
         do s = 1, size(stmt)-1
             select case (items(s)%kind)
             case ('type')

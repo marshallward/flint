@@ -47,6 +47,81 @@ class SourceIndexTests(unittest.TestCase):
             self.assertIn('1,019', run())
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_unnamed_main(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'main.f90')
+
+            def run(*args):
+                return subprocess.check_output([cli, *args, path], text=True)
+
+            for body, tag, count in [('end', 'P', 1), ('print *, "hello"\nend', 'E', 2),
+                                     ('integer i; end program', 'D', 2), ('100 endprogram', 'P', 1)]:
+                with self.subTest(body=body):
+                    path.write_bytes(b'! comment\r\n  ' + body.encode())
+                    self.assertEqual(run('outline'), f'{path}\n2  program (unnamed)\n')
+                    self.assertEqual(run('outline', '--flat'), f'{path}:2:3: program (unnamed)\n')
+                    self.assertEqual(json.loads(run('index', '--json'))['programs'], 1)
+                    rows = list(map(json.loads, run('tag', '--json').splitlines()))
+                    self.assertEqual(len(rows), count)
+                    self.assertEqual(rows[0]['tag'], tag)
+                    self.assertEqual(rows[0]['implicit_program'], {'closing': count})
+                    self.assertEqual([r['scope'] for r in rows], [-1]*count)
+                    self.assertEqual(rows[-1]['kind'], 'end')
+                    self.assertEqual(rows[0]['span'][0], len(b'! comment\r\n  '))
+                    self.assertNotIn('name', rows[0])
+
+            for fragment in ('! empty', 'integer :: i', 'block data init\nend', 'subroutine s\nend'):
+                path.write_text(fragment)
+                self.assertEqual(json.loads(run('index', '--json'))['programs'], 0)
+            for closing in ('end', 'end block data init', 'endblockdata'):
+                path.write_text(f'block data init\n{closing}\nprint *, 1\nend\n')
+                self.assertEqual(run('outline'), f'{path}\n3  program (unnamed)\n')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_unnamed_main_between_external_procedures(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'main.f90')
+            path.write_text('''subroutine before
+end
+interface
+    subroutine after
+    end
+end interface
+real :: x
+call inner
+contains
+subroutine inner
+    x = x + x + x
+end
+end
+subroutine after
+    integer :: x
+    x = x + x + x
+end
+''')
+
+            def run(*args):
+                return subprocess.check_output([cli, *args, path], text=True)
+
+            self.assertEqual(run('outline'), f'{path}\n 1  subroutine before\n 3  program (unnamed)\n'
+                             ' 3  ├── interface\n 4  │   └── subroutine after\n'
+                             '10  └── subroutine inner\n14  subroutine after\n')
+            stats = json.loads(run('index', '--extended', '--json'))
+            self.assertEqual((stats['programs'], stats['subroutines'], stats['variables']), (1, 4, 2))
+            rows = list(map(json.loads, run('tag', '--json').splitlines()))
+            self.assertEqual(rows[2]['implicit_program'], {'closing': 13})
+            self.assertEqual(rows[2]['closing'], 6)
+            self.assertEqual([r['scope'] for r in rows],
+                             [0, 1, -3, 3, 4, 3, -3, -3, -3, -3, 10, 10, -3, 0, 14, 14, 14])
+            report = subprocess.run([cli, 'format', '--only', 'real-addition-parentheses', path],
+                                    capture_output=True, text=True)
+            self.assertEqual(report.returncode, 1, report)
+            self.assertIn(':11: real-addition-parentheses:', report.stdout)
+            self.assertNotIn(':16:', report.stdout)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_prefixed_and_separate_procedures(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'units.f90')

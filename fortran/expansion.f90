@@ -6,6 +6,7 @@ module expansion
     use bulk_scanner, only: index_source, outline, directive, separator
     use preprocessing, only: macro_table
     use conditions, only: argument, arguments, identifier
+    use syntax, only: unit, collect_units
     implicit none
     private
     public :: semantic_source, expand_source
@@ -16,7 +17,8 @@ module expansion
     type semantic_source
         ! The original file is the prefix of text; macro bodies follow it.
         character, allocatable :: text(:)
-        integer, allocatable :: lo(:),hi(:),hash(:),stmt(:),events(:)
+        integer, allocatable :: lo(:),hi(:),hash(:),stmt(:)
+        type(unit), allocatable :: units(:)
         integer, allocatable :: source_lo(:),source_hi(:)
         type(invocation), allocatable :: expansions(:)
         integer :: count=0
@@ -116,7 +118,7 @@ contains
         end do
         allocate(events(ns),candidate(ns))
         call outline(view%text,view%lo,view%hi,view%stmt,events,candidate,ne)
-        view%events=events(:ne)
+        call collect_units(view%text,view%lo,view%hi,view%stmt,events(:ne),view%units)
     contains
         subroutine fail(message)
             character(*), intent(in) :: message

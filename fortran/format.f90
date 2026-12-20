@@ -1,7 +1,7 @@
 module formatting
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: fold_span
-    use syntax, only: intrinsic_name, block_boundary
+    use syntax, only: intrinsic_name, block_boundary, unit
     use source_edits
     implicit none
     private
@@ -46,18 +46,19 @@ contains
         end do
     end subroutine
 
-    subroutine propose_spacing(opts,path,text,lo,hi,hash,stmt,decl,events,changes,n,ok)
+    subroutine propose_spacing(opts,path,text,lo,hi,hash,stmt,decl,units,changes,n,ok)
         type(policy), intent(in) :: opts
         character(*), intent(in) :: path
         character, contiguous, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),decl(:),events(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),decl(:)
+        type(unit), intent(in) :: units(:)
         logical, intent(out) :: ok
         integer, intent(out) :: n
         logical :: enabled(size(rules)),loop,call_stmt,prefix,unary,arithmetic,op,argument,compact,callable
         type(group), allocatable :: stack(:)
         type(edit), allocatable, intent(out) :: changes(:)
         character(:), allocatable :: word,prior,before
-        integer :: s,first,last,j,depth,code,scope,ev,variables
+        integer :: s,first,last,j,depth,code,scope,u,current,variables
         integer, allocatable :: variable(:),base(:)
         logical :: header
 
@@ -68,25 +69,30 @@ contains
         allocate(stack(0:maxval(stmt(2:)-stmt(:size(stmt)-1))))
         allocate(changes(stmt(size(stmt))))
         allocate(variable(size(changes)),base(size(stmt)))
-        ev = 1
+        u = 1
+        current = 0
         variables = 0
         scope = 0
         do s = 1,size(stmt)-1
             first = stmt(s)+1
             last = stmt(s+1)
             header = .false.
-            if (ev <= size(events)) then
-                if (events(ev) == -s) then
+            if (u<=size(units)) then
+                if (units(u)%first==s) then
+                    scope=scope+1
+                    base(scope)=variables
+                    header=units(u)%keyword/=0
+                    current=u
+                    u=u+1
+                end if
+            end if
+            if (current>0) then
+                if (units(current)%closing==s) then
                     if (scope > 0) then
                         variables = base(scope)
                         scope = scope-1
                     end if
-                    ev = ev+1
-                else if (events(ev) >= first .and. events(ev) <= last) then
-                    scope = scope+1
-                    base(scope) = variables
-                    header = .true.
-                    ev = ev+1
+                    current=units(current)%parent
                 end if
             end if
             code = first

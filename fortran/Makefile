@@ -63,7 +63,7 @@ $(OUT)/%.o: %.f90 Makefile
 # List USE dependencies so independent modules can compile in parallel.
 $(OUT)/bulk.o: states.inc
 $(OUT)/preprocess.o: $(OUT)/bulk.o $(OUT)/conditions.o
-$(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o
+$(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o $(OUT)/syntax.o
 $(OUT)/paths.o: $(OUT)/preprocess.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/syntax.o: intrinsics.inc $(OUT)/declarations.o

@@ -37,11 +37,13 @@ contains
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),stmt(:)
         type(statement), allocatable :: items(:)
-        integer :: s,i,j,line,left,right,first,last,used,exp
+        integer :: s,i,j,line,left,right,first,last,used,exp,u,scope,main
         character(65536) :: buffer
         character :: marker
 
-        call classify(view%text,view%lo,view%hi,view%hash,view%stmt,view%events,items)
+        call classify(view%text,view%lo,view%hi,view%hash,view%stmt,view%units,items)
+        u=1
+        main=0
         exp=1
         line = 1
         used = 0
@@ -148,10 +150,22 @@ contains
         subroutine record()
             integer :: t,k,start
             associate(item => items(s), d => items(s)%decl)
+                ! Negative scope ids point to the first statement of a
+                ! headerless main, even if that statement opens a scope.
+                if (u<=size(view%units)) then
+                    if (view%units(u)%first==s) then
+                        if (view%units(u)%keyword==0) main=s
+                        u=u+1
+                    end if
+                end if
+                scope=item%scope
+                if (scope>=size(stmt)) scope=-main
                 write(output_unit,'(a,i0,a,i0,a,i0,a)',advance='no') &
-                    '{"path":'//path//',"statement":',s,',"line":',line,',"scope":',item%scope, &
+                    '{"path":'//path//',"statement":',s,',"line":',line,',"scope":',scope, &
                     ',"tag":"'//item%tag//'","kind":"'//trim(item%kind)//'","span":'
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') '[',lo(first),',',hi(last),']'
+                if (main==s) write(output_unit,'(a,i0,a)',advance='no') &
+                    ',"implicit_program":{"closing":',items(item%scope)%closing,'}'
                 start=exp
                 do while(exp<=view%count)
                     associate(site=>view%expansions(exp))

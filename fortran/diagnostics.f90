@@ -29,7 +29,7 @@ contains
         issues=.false.
         ns=size(stmt)-1
         if (ns==0) return
-        call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%events,st)
+        call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,st)
         allocate(start(count(text==achar(10))+count(text==achar(13))+1))
         allocate(finish(size(start)),lines(size(v%lo)))
         line=1
@@ -194,7 +194,7 @@ contains
         ! a derived-type scope, never an inferred type of an unknown call.
         subroutine check_additions()
             integer :: k,t,scope,pluses,result,number
-            allocate(head(0:ns),next(ns),types(0:ns))
+            allocate(head(0:ubound(st,1)),next(ns),types(0:ubound(st,1)))
             head=0
             types=0
             do k=1,ns

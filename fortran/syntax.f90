@@ -4,6 +4,14 @@ module syntax
     implicit none
     private
     public :: statement, classify, intrinsic_name, block_boundary
+    public :: unit, collect_units
+
+    ! Statement bounds are inclusive. Parent indexes this table, not the
+    ! statement array. Keyword and name are token indices, zero if absent.
+    type unit
+        character(keyword_length) :: kind
+        integer :: first, last, parent, keyword, name, closing
+    end type
 
     type statement
         integer :: code=0, scope=0, name=0, closing=0
@@ -12,6 +20,129 @@ module syntax
         type(declaration) :: decl
     end type
 contains
+    ! Pair the scanner's sparse header/end events. A gap at file scope
+    ! may be an unnamed main (R1401), including interface bodies and
+    ! internal procedures. Require an actual END so include fragments
+    ! and unfinished snippets do not acquire an invented program.
+    subroutine collect_units(text,lo,hi,stmt,events,units)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: lo(:),hi(:),stmt(:),events(:)
+        type(unit), allocatable, intent(out) :: units(:)
+        type(unit), allocatable :: work(:)
+        integer :: e,t,s,n,parent,first,last,ns,name,checked,a
+        character(keyword_length) :: kind
+
+        ns=size(stmt)-1
+        allocate(work(size(events)))
+        parent=0
+        checked=0
+        n=0
+        first=1
+        s=1
+        do e=1,size(events)
+            t=events(e)
+            if (t>0) then
+                do while(stmt(s+1)<t)
+                    s=s+1
+                end do
+            else
+                s=-t
+            end if
+            if (parent==0) then
+                ! Skip empty macro expansions and BLOCK DATA units. The
+                ! scanner emits only their bare END, not their headers
+                ! or explicit END BLOCK DATA statements.
+                do while(first<s)
+                    a=code(first)
+                    if (a>stmt(first+1)) then
+                        first=first+1
+                    else if (block_data(a,stmt(first+1))) then
+                        do while(first<s)
+                            first=first+1
+                            a=code(first)
+                            if (a>stmt(first+1)) cycle
+                            if (spelling(text,lo,hi,a)=='endblockdata') exit
+                            if (spelling(text,lo,hi,a)=='end'.and.block_data(a+1,stmt(first+1))) exit
+                        end do
+                        first=first+1
+                    else
+                        exit
+                    end if
+                end do
+                if ((first<s.or.(first==s.and.t<0)).and.e>checked) then
+                    last=main_end(e)
+                    if (last>0) then
+                        n=n+1
+                        work(n)=unit('program',first,last,0,0,0,last)
+                        parent=n
+                    end if
+                end if
+            end if
+            if (t>0) then
+                kind=spelling(text,lo,hi,t)
+                name=merge(stmt(s+1),t+1,kind=='submodule')
+                n=n+1
+                work(n)=unit(kind,s,ns,parent,t,name,0)
+                parent=n
+            else
+                if (parent>0) then
+                    work(parent)%last=s
+                    work(parent)%closing=s
+                    parent=work(parent)%parent
+                end if
+                if (parent==0) first=s+1
+            end if
+        end do
+        units=work(:n)
+    contains
+        integer function code(j) result(p)
+            integer, intent(in) :: j
+            p=stmt(j)+1
+            if (p>stmt(j+1)) return
+            if (text(lo(p)+1)>='0'.and.text(lo(p)+1)<='9') p=p+1
+        end function
+
+        logical function block_data(p,b)
+            integer, intent(in) :: p,b
+            block_data=.false.
+            if (p>b) return
+            if (spelling(text,lo,hi,p)=='blockdata'.and.b-p<=1) block_data=.true.
+            if (p<b.and.b-p<=2) then
+                if (spelling(text,lo,hi,p)=='block'.and.spelling(text,lo,hi,p+1)=='data') block_data=.true.
+            end if
+        end function
+
+        integer function main_end(start) result(finish)
+            integer, intent(in) :: start
+            integer :: j,depth,p,b
+            finish=0
+            depth=0
+            do j=start,size(events)
+                checked=j
+                if (events(j)>0) then
+                    depth=depth+1
+                else if (depth>0) then
+                    depth=depth-1
+                else
+                    p=code(-events(j))
+                    b=stmt(-events(j)+1)
+                    select case(spelling(text,lo,hi,p))
+                    case ('end')
+                        if (p<b) then
+                            if (p+1/=b.or.spelling(text,lo,hi,p+1)/='program') return
+                        end if
+                    case ('endprogram')
+                        if (p/=b) return
+                    case default
+                        return
+                    end select
+                    finish=-events(j)
+                    return
+                end if
+            end do
+        end function
+    end subroutine
+
     ! Called after skipping any statement label and construct name.
     integer function block_boundary(text,lo,hi,p,last) result(delta)
         character, intent(in) :: text(:)
@@ -42,23 +173,43 @@ contains
         end select
     end function
 
-    subroutine classify(text,lo,hi,hash,stmt,events,items)
+    subroutine classify(text,lo,hi,hash,stmt,units,items)
         character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),events(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)
+        type(unit), intent(in) :: units(:)
         type(statement), allocatable, intent(out) :: items(:)
-        integer :: s,first,last,p,t,ev,scope,depth,terminal(size(stmt)),label
+        integer :: s,first,last,p,t,u,scope,depth,terminal(size(stmt)),label,extra
         character(keyword_length) :: word,next
         character :: parent
-        logical :: opening,closing
+        logical :: opening
 
-        allocate(items(0:size(stmt)-1))
+        ! Scopes without headers live after the physical statements. No
+        ! token, statement number or source span is synthesized for them.
+        extra=size(stmt)-1
+        allocate(items(0:extra+count(units%keyword==0)))
         items(0)%tag = 'P'
         scope = 0
         depth = 0
-        ev = 1
+        u = 1
         do s = 1,size(stmt)-1
             first = stmt(s)+1
             last = stmt(s+1)
+            opening=.false.
+            if (u<=size(units)) then
+                if (units(u)%first==s) then
+                    if (units(u)%keyword==0) then
+                        extra=extra+1
+                        scope=extra
+                        items(scope)%kind='program'
+                        items(scope)%tag='P'
+                        items(scope)%code=first
+                        items(scope)%closing=units(u)%closing
+                    else
+                        opening=.true.
+                    end if
+                    u=u+1
+                end if
+            end if
             if (first>last) then
                 items(s)%scope=scope
                 items(s)%code=first
@@ -83,13 +234,6 @@ contains
             word = token(p)
             next = ''
             if (p < last) next = token(p+1)
-            opening = .false.
-            closing = .false.
-            if (ev <= size(events)) then
-                opening = events(ev) >= first .and. events(ev) <= last
-                closing = events(ev) == -s
-                if (opening .or. closing) ev = ev+1
-            end if
             if (label /= 0) then
                 do while (depth > 0)
                     if (terminal(depth) == 0) exit
@@ -104,11 +248,11 @@ contains
                 cycle
             end if
             if (opening) then
-                t = events(ev-1)
-                call begin_scope(token(t),merge(last,t+1,token(t)=='submodule'))
+                call begin_scope(units(u-1)%kind,units(u-1)%name)
+                items(s)%closing=units(u-1)%closing
                 cycle
             end if
-            if (closing .or. word == 'endtype' .or. word == 'endinterface' .or. &
+            if (items(scope)%closing==s .or. word == 'endtype' .or. word == 'endinterface' .or. &
                 (word == 'end' .and. (next == 'type' .or. next == 'interface'))) then
                 items(s)%kind = 'end'
                 items(s)%tag = parent

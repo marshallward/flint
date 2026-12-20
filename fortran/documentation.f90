@@ -95,7 +95,7 @@ contains
         hi=>view%hi
         hash=>view%hash
         stmt=>view%stmt
-        call classify(text,lo,hi,hash,stmt,view%events,st)
+        call classify(text,lo,hi,hash,stmt,view%units,st)
         nt=stmt(size(stmt))
         allocate(lines(0:nt),before(0:nt+1),notes(count(kinds==comment)))
         ! before(t) counts comments before token t. Gap t is shared by
@@ -143,7 +143,7 @@ contains
         end do
         before(nt+1)=n
         ok=.false.
-        allocate(owner(0:size(stmt)-1),capacity(0:size(stmt)-1))
+        allocate(owner(0:ubound(st,1)),capacity(0:size(stmt)-1))
         owner=0
         capacity=0
         n=0
