@@ -303,6 +303,37 @@ end module
             self.assertIn('variable roles::n', strict.stdout)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_block_subscripts_are_not_call_edges(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'demo.f90'
+            path.write_text('''module demo
+contains
+integer function sample(i,j)
+    integer :: i,j
+    sample = i+j
+end function
+subroutine run()
+    block
+        real :: SAMPLE(2,2), buffer(2,2)
+        block
+            print *, sample(1,2), Buffer(1,2)
+        end block
+    end block
+end subroutine
+end module
+''')
+            cmd = [cli, 'docs', 'generate', path, '-o', root / 'docs']
+            result = subprocess.run(cmd, check=True, capture_output=True, text=True)
+            self.assertNotIn('unresolved reference', result.stderr)
+            page = root / 'docs/demo.rst'
+            self.assertNotIn('Calls into', page.read_text())
+            path.write_text(path.read_text().replace('end subroutine', '    print *, sample(1,2)\nend subroutine'))
+            subprocess.run(cmd, check=True, capture_output=True)
+            self.assertIn('Calls into\n     `sample <flint-demo-1sample_>`__', page.read_text())
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_block_shadowing(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'shadow.f90')
@@ -614,6 +645,46 @@ end module
 
                 self.assertTrue(pages(expected))
                 self.assertEqual(pages(expected), pages(actual))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_project_import_resolution(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'project.f90'
+            source.write_text('''module api
+contains
+subroutine step()
+end subroutine
+end module
+module facade
+use api, only: advance => step
+end module
+module other
+contains
+subroutine step()
+end subroutine
+end module
+module client
+contains
+subroutine run()
+use facade, only: go => advance
+use api
+use other
+call go()
+call step()
+end subroutine
+end module
+''')
+            cmd = [cli, 'docs', 'generate', source, '-o', root / 'docs', '--link-format', 'html',
+                   '--reports', root / 'reports']
+            result = subprocess.run(cmd, check=True, capture_output=True, text=True)
+            self.assertIn('client::run: step: ambiguous reference', result.stderr)
+            self.assertIn('`go <api.html#flint-api-1step>`__', (root / 'docs/client.rst').read_text())
+            source.write_text(source.read_text().replace('use other\n', 'use api, only: step\n'))
+            result = subprocess.run(cmd, check=True, capture_output=True, text=True)
+            self.assertEqual(result.stderr, '')
+            self.assertIn('`step <api.html#flint-api-1step>`__', (root / 'docs/client.rst').read_text())
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_native_doc_options(self):

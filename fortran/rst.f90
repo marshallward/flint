@@ -4,6 +4,7 @@ module rst
     use iso_c_binding, only: c_int,c_char,c_null_char
     use iso_fortran_env, only: error_unit
     use documentation
+    use project, only: project_unit, collect_project, child, published, resolve
     use graphs, only: graph_options, graph_node, connect, export_graphs
     use paths, only: lower, open_output
     implicit none
@@ -13,10 +14,9 @@ module rst
         character(:), allocatable :: title,index_file,reports
     end type
     character(*), parameter :: lf=achar(10), slash=achar(92)
-    type entry
-        type(unit_doc), pointer :: unit=>null()
-        integer :: parent=0,page=0,section=0
-        character(:), allocatable :: key,qualified,id
+    type, extends(project_unit) :: entry
+        integer :: page=0,section=0
+        character(:), allocatable :: qualified,id
         type(names) :: calls,callers,specifics,external
     end type
     interface
@@ -130,7 +130,7 @@ contains
         type(unit_doc), target :: external
         type(names) :: ordered
         logical, allocatable :: visiting(:)
-        integer :: f,i,j,k,n,base,page,out,status,section,target
+        integer :: f,i,j,k,n,page,out,status,section,target
         character(:), allocatable :: title,file,label,origin,remote,key
         character(40), parameter :: headings(4)=[character(40) :: 'Data Types','Generic Interfaces', &
             'Procedure Interfaces','Functions/Subroutines']
@@ -146,70 +146,25 @@ contains
         end do
         allocate(entries(n),visiting(n))
         visiting=.false.
-        external%name='External'
-        external%kind='external'
-        external%summary=''
-        external%footer=''
-        entries(1)%unit=>external
-        entries(1)%key='External'
-        entries(1)%qualified='External'
-        n=1
-        do f=1,size(docs)
-            base=n
-            do i=1,ubound(docs(f)%units,1)
-                n=n+1
-                entries(n)%unit=>docs(f)%units(i)
-                associate(e=>entries(n),d=>docs(f)%units(i))
-                    e%key=lower(d%name)
-                    if (d%kind=='module'.or.d%kind=='submodule') then
-                        e%page=n
-                        e%qualified=d%name
-                        do j=1,n-1
-                            if (entries(j)%page/=j) cycle
-                            if (entries(j)%key==e%key) then
-                                write(error_unit,'(a)') 'Duplicate module: '//d%name
-                                return
-                            end if
-                        end do
-                        cycle
-                    end if
-                    if (d%abstract.and.d%kind/='type') cycle
-                    if (d%kind=='interface'.and.(len(d%name)==0.or.d%specifics%n==0)) cycle
-                    e%parent=base+d%parent
-                    if (d%parent==0) then
-                        e%parent=1
-                        entries(1)%page=1
-                    end if
-                    e%page=entries(e%parent)%page
-                    if (e%page==0) cycle
-                    e%section=merge(3,4,d%body)
-                    if (d%kind=='type') e%section=1
-                    if (d%kind=='interface') e%section=2
-                    e%qualified=entries(e%parent)%qualified//'::'
-                    if (e%section==2) e%qualified=e%qualified//'interface::'
-                    e%qualified=e%qualified//d%name
-                    e%id=anchor(lower(e%qualified))
-                end associate
-            end do
-        end do
-        ! Host association crosses file boundaries. Link after collecting
-        ! all pages, since a child can precede its parent in traversal order.
-        do i=2,n
-            if (.not.allocated(entries(i)%unit%host)) cycle
-            do j=2,n
-                if (entries(j)%page/=j) cycle
-                if (entries(j)%key/=entries(i)%unit%host) cycle
-                k=j
-                do while(k>1)
-                    if (k==i) then
-                        write(error_unit,'(a)') 'Cyclic submodule ancestry: '//entries(i)%key
-                        return
-                    end if
-                    k=entries(k)%parent
-                end do
-                entries(i)%parent=j
-                exit
-            end do
+        call collect_project(docs,external,entries,ok)
+        if (.not.ok) return
+        ok=.false.
+        do i=1,n
+            associate(e=>entries(i),d=>entries(i)%unit)
+                e%page=e%root
+                if (e%page==0) cycle
+                if (e%page==i) then
+                    e%qualified=d%name
+                    cycle
+                end if
+                e%section=merge(3,4,d%body)
+                if (d%kind=='type') e%section=1
+                if (d%kind=='interface') e%section=2
+                e%qualified=entries(e%parent)%qualified//'::'
+                if (e%section==2) e%qualified=e%qualified//'interface::'
+                e%qualified=e%qualified//d%name
+                e%id=anchor(lower(e%qualified))
+            end associate
         end do
         if (allocated(options%index_file)) then
             key=lower(options%index_file(:len(options%index_file)-4))
@@ -240,8 +195,8 @@ contains
                         v%label=key(len(v%page)+3:)//achar(92)//'n'//v%label
                     end if
                     if (e%section==2) v%label=v%label//' (interface)'
-                    if (.not.published(i)) v%label=v%label//' [private/internal]'
-                    v%root=e%unit%kind/='program'.and.(published(i).or.graph%include_private)
+                    if (.not.published(entries,i)) v%label=v%label//' [private/internal]'
+                    v%root=e%unit%kind/='program'.and.(published(entries,i).or.graph%include_private)
                 end associate
             end do
         end if
@@ -250,9 +205,9 @@ contains
             associate(e=>entries(i),d=>entries(i)%unit)
                 do j=1,d%specifics%n
                     key=d%specifics%list(j)%value
-                    target=child(e%parent,key,.true.)
+                    target=child(entries,e%parent,key,.true.)
                     if (target==0) cycle
-                    if (published(target)) call e%specifics%add(link(i,target,entries(target)%unit%name))
+                    if (published(entries,target)) call e%specifics%add(link(i,target,entries(target)%unit%name))
                 end do
                 ordered=d%calls
                 call sort_names(ordered)
@@ -261,9 +216,7 @@ contains
                 do j=1,ordered%n
                     label=ordered%list(j)%value
                     key=lower(label)
-                    origin=''
-                    remote=''
-                    target=resolve(i,key,origin,remote,data,ambiguous)
+                    target=resolve(entries,visiting,i,key,origin,remote,data,ambiguous)
                     if (target==0) then
                         if (data) cycle
                         if (len(origin)>0) then
@@ -284,7 +237,7 @@ contains
                     end if
                     if (key==entries(target)%key) label=entries(target)%unit%name
                     if (allocated(nodes)) call connect(nodes,i,target)
-                    if (published(target)) call e%calls%add(link(i,target,label))
+                    if (published(entries,target)) call e%calls%add(link(i,target,label))
                     call entries(target)%callers%add(lower(e%qualified)//' '//link(target,i,e%qualified))
                 end do
             end associate
@@ -410,120 +363,6 @@ contains
                 stop 2,quiet=.true.
             end if
         end subroutine
-
-        integer function child(parent,name,specific) result(idx)
-            integer, intent(in) :: parent
-            character(*), intent(in) :: name
-            logical, intent(in) :: specific
-            integer :: h
-            idx=0
-            do h=parent+1,n
-                if (entries(h)%page==h.and.parent/=1) exit
-                if (entries(h)%parent/=parent.or.entries(h)%section<2) cycle
-                if (entries(h)%key/=name) cycle
-                if (entries(h)%section==2) then
-                    if (specific) cycle
-                    idx=h
-                    return
-                end if
-                idx=h
-            end do
-        end function
-
-        logical function published(idx)
-            integer, intent(in) :: idx
-            integer :: parent
-            parent=entries(idx)%parent
-            published=entries(parent)%section==0.and.visible(entries(parent)%unit,entries(idx)%key)
-        end function
-
-        recursive integer function resolve(idx,name,source,symbol,is_data,unclear) result(match)
-            logical, intent(out) :: is_data,unclear
-            logical :: imported_data,conflict
-            integer, intent(in) :: idx
-            character(*), intent(in) :: name
-            character(:), allocatable, intent(inout) :: source,symbol
-            integer :: scope,h,m,q,b,c,candidate
-            character(:), allocatable :: module_name,via,remote_name
-            match=0
-            is_data=.false.
-            unclear=.false.
-            scope=idx
-            do while(scope>1)
-                associate(d=>entries(scope)%unit)
-                    if (d%args%has(name)) then
-                        is_data=.true.
-                        return
-                    end if
-                    do h=1,d%count
-                        if (lower(d%vars(h)%name)==name) then
-                            is_data=.true.
-                            return
-                        end if
-                    end do
-                    match=child(scope,name,.false.)
-                    if (match/=0) return
-                    if (entries(scope)%key==name.and.entries(scope)%section>=3) then
-                        match=scope
-                        return
-                    end if
-                    do h=1,d%imports%n+d%uses%n
-                        if (h<=d%imports%n) then
-                            associate(item=>d%imports%list(h)%value)
-                                b=index(item,':')
-                                if (item(:b-1)/=name) cycle
-                                c=index(item,':',back=.true.)
-                                module_name=item(b+1:c-1)
-                                symbol=item(c+1:)
-                            end associate
-                        else
-                            module_name=d%uses%list(h-d%imports%n)%value
-                            symbol=name
-                        end if
-                        m=0
-                        do q=2,n
-                            if (entries(q)%page/=q) cycle
-                            if (entries(q)%key==module_name) then
-                                m=q
-                                exit
-                            end if
-                        end do
-                        if (m==0) then
-                            if (h<=d%imports%n) source=module_name
-                            return
-                        end if
-                        if (visiting(m).or..not.visible(entries(m)%unit,symbol)) cycle
-                        visiting(m)=.true.
-                        via=''
-                        remote_name=''
-                        candidate=resolve(m,symbol,via,remote_name,imported_data,conflict)
-                        visiting(m)=.false.
-                        if (imported_data.or.conflict) then
-                            is_data=imported_data
-                            unclear=conflict
-                            match=0
-                            return
-                        end if
-                        if (len(via)>0) then
-                            source=via
-                            symbol=remote_name
-                            return
-                        end if
-                        if (candidate==0) cycle
-                        if (.not.published(candidate)) cycle
-                        if (match/=0.and.match/=candidate) then
-                            unclear=.true.
-                            match=0
-                            return
-                        end if
-                        match=candidate
-                    end do
-                    if (match/=0) return
-                end associate
-                scope=entries(scope)%parent
-            end do
-            if (entries(idx)%section/=0) match=child(1,name,.false.)
-        end function
 
         function link(current,dest,text) result(value)
             integer, intent(in) :: current,dest

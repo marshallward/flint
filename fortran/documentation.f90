@@ -7,7 +7,7 @@ module documentation
     use expansion, only: semantic_source, expand_source
     use paths, only: lower
     use syntax
-    use symbols, only: argument_lists, entity_role, component_role, parameter_role, dummy_role, procedure_role
+    use symbols, only: argument_lists, entity_role, component_role, parameter_role, dummy_role, procedure_role, local_names
     use declarations, only: spelling,group_end,span
     implicit none
     private
@@ -86,6 +86,7 @@ contains
         character, contiguous, pointer :: text(:)
         integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:)
         type(statement), allocatable :: st(:)
+        type(local_names) :: locals
         type(span), allocatable :: args(:)
         type(remark), allocatable :: notes(:)
         integer, allocatable :: lines(:),before(:),owner(:),capacity(:)
@@ -100,6 +101,7 @@ contains
         stmt=>view%stmt
         call classify(text,lo,hi,hash,stmt,view%units,st)
         call argument_lists(text,lo,hi,stmt,st,args)
+        call locals%build(st)
         nt=stmt(size(stmt))
         allocate(lines(0:nt),before(0:nt+1),notes(count(kinds==comment)))
         ! before(t) counts comments before token t. Gap t is shared by
@@ -331,6 +333,14 @@ contains
                         if (hash(j)==0) cycle
                         if (text(lo(j+1)+1)/='(') cycle
                         if (text(lo(j-1)+1)=='%') cycle
+                        ! BLOCK names disappear when calls are collected on
+                        ! the enclosing procedure. Reject subscripts first.
+                        if (st(st(s)%scope)%kind=='block') then
+                            k=locals%find(text,lo,hi,hash,st,j,st(s)%scope,host=.true.)
+                            if (k/=0) then
+                                if (st(st(k)%scope)%kind=='block'.and..not.st(k)%decl%is_procedure) cycle
+                            end if
+                        end if
                         key=lower(token(j))
                         if (keyword_group(j,key,word)) cycle
                         if (intrinsic_name(key).or.d%called_keys%has(key)) cycle
