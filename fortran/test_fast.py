@@ -309,6 +309,14 @@ end module
         actual = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--cpp', fixtures])
         self.assertEqual(actual, expected)
         with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'middle').mkdir()
+            for file in ('z.f90', 'middle/b.f90', 'a.f90'):
+                (root / file).write_text(f'module {Path(file).stem}\nend module\n')
+            for cli in ([sys.executable, '-m', 'flint'], [os.environ['FLINT_NATIVE']]):
+                result = subprocess.check_output([*cli, 'tag', root], cwd=HERE.parent, text=True)
+                self.assertEqual([line for line in result.splitlines() if line.startswith('M│ module ')],
+                                 ['M│ module a', 'M│ module b', 'M│ module z'])
             path = Path(tmp, 'continued.f90')
             path.write_text('x = 1 + &\n  2; y = x\n')
             actual = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', path], text=True)
@@ -493,6 +501,51 @@ end module
             self.assertEqual([r['tag'] for r in records], ['D', 'D', 'X', 'X', 'X'])
             self.assertEqual(path.read_bytes()[slice(*records[0]['attributes'][0])], b'ATTR')
             self.assertEqual(records[1]['attributes'], [])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_format_toml(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / 'flint.toml'
+            source = root / 'demo.f90'
+            ignored = root / 'café🌊.f90'
+            data = 'subroutine demo\n  x  =  max(a,b)\nend subroutine\n'
+            ignored.write_text(data)
+            cmd = [os.environ['FLINT_NATIVE'], 'format', '.', '--write']
+            for settings in (
+                r''' "for\u006Dat" = { 'assignment-spacing'.strict = true, indentation = {width = 0b1_0}, '''
+                r'''callable-comma-spacing = {excluded-functions = ["MAX"]}, exclude = ["caf\u00E9\U0001F30A.f90"] }''',
+                '''[format.'indentation']
+width = +2
+continuation-width = 0xA_B
+declaration-continuation-width = 0o10
+[format]
+rules = ["""assignment-\\
+           spacing""", 'indentation',]
+exclude = [\'\'\'
+café🌊.f90\'\'\']
+"assignment-spacing".strict = true''',
+            ):
+                source.write_text(data)
+                config.write_bytes(settings.replace('\n', '\r\n').encode())
+                result = subprocess.run(cmd, cwd=root, capture_output=True)
+                self.assertEqual(result.returncode, 0, result)
+                self.assertEqual(source.read_text(), data.replace('  =  ', ' = '))
+                self.assertEqual(ignored.read_text(), data)
+            for invalid in (
+                'format = { rules = [], }', 'format = {}\n[format.indentation]',
+                'format.indentation = {}\nformat.indentation.width = 2',
+                'format.rules = []\n[format]', 'format.rules = []\nformat."rules" = []',
+                '"format.rules" = []', 'format."rules " = []',
+                r'format.exclude = ["\uD800"]', r'format.exclude = ["\U00110000"]',
+                'format.exclude = ["""unterminated"]', 'format.exclude = ["a\rb"]',
+                *('format.indentation.width = ' + v for v in ('+01', '0x', '0b2', '1__2', '2_', '1.0')),
+                b'# invalid UTF-8: \xed\xa0\x80',
+            ):
+                config.write_bytes(invalid if isinstance(invalid, bytes) else invalid.encode())
+                result = subprocess.run(cmd, cwd=root, capture_output=True)
+                self.assertEqual(result.returncode, 2, (invalid, result))
+                self.assertEqual(ignored.read_text(), data)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_format_project_policy(self):

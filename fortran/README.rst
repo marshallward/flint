@@ -221,9 +221,6 @@ remaining CLI differences separately from source-analysis limitations.
 
    * - Area
      - Missing behavior or different interface
-   * - Format configuration
-     - All five rules are supported. The native reader accepts the documented
-       formatting schema, not arbitrary TOML syntax.
    * - Graph rendering
      - ``--call-graphs svg`` and ``--graph-fontsize``. Native Flint exports
        DOT or D2 for a separate renderer.
@@ -288,8 +285,11 @@ Omitting ``format.rules`` selects all rules; ``rules = []`` selects none.
 ``--no-strict`` overrides per-rule settings, and ``--do-controls`` or
 ``--no-do-controls`` overrides the loop policy. CLI exclusions replace their
 respective configured lists. Configured paths are relative to the file,
-CLI paths to the working directory. Use bare keys, tables, booleans,
-positive decimal integers and arrays of single-line strings. See the
+CLI paths to the working directory. The native reader supports TOML 1.0
+syntax for the formatting schema, including quoted and dotted keys,
+inline tables, multiline strings, Unicode escapes and decimal, binary,
+octal or hexadecimal widths. Unknown settings, duplicate definitions
+and invalid values are rejected before edits. See the
 `format configuration example <../docs/guide.rst>`_ for continuation widths.
 
 By default searches cover all conditional branches. To select a build

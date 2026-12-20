@@ -1,5 +1,4 @@
-! The formatter schema uses TOML tables, booleans, positive widths and
-! arrays of strings. Reject unsupported syntax before applying any edits.
+! Parse TOML directly into the formatter schema before applying any edits.
 module format_config
     use iso_fortran_env, only: error_unit
     use preprocessing, only: read_source
@@ -38,7 +37,7 @@ contains
         if (allocated(path)) then
             call read_source(path,bytes)
             if (.not.allocated(bytes)) stop 2,quiet=.true.
-            call parse(path,transfer(bytes,repeat(' ',size(bytes)))//achar(10),opts,omit)
+            call parse(path,transfer(bytes,repeat(' ',size(bytes))),opts,omit)
         end if
         if (any(opts%only)) opts%enabled=opts%only
         opts%enabled=opts%enabled.and..not.opts%skip
@@ -51,94 +50,125 @@ contains
         end if
     end subroutine
 
-    subroutine parse(path,src,opts,omit)
-        character(*), intent(in) :: path,src
+    subroutine parse(path,input,opts,omit)
+        character(*), intent(in) :: path,input
         type(policy), intent(inout) :: opts
         type(exclusions), intent(inout) :: omit
-        character(*), parameter :: lf=achar(10),ws=' '//achar(9)//achar(13)
-        character(:), allocatable :: table,key,name,value,seen,excluded,dir
-        integer :: p,n,line,i,r,num,status
-        logical :: header,flag
-        n=len(src)
+        character, parameter :: lf=achar(10),tab=achar(9),slash=achar(92)
+        character(:), allocatable :: src,seen,dir
+        integer, parameter :: root=-1,format_table=0,unused=0,implicit_parent=1,dotted=2,declared=3,inline=4
+        integer :: state(0:size(rules)),scope,p,n,line
+        state=unused
         p=1
         line=1
-        table=''
+        call normalize()
+        scope=root
         seen=lf
         dir=path(:index(path,'/',back=.true.))
         do
             call spaces(.true.)
             if (p>n) exit
-            header=src(p:p)=='['
-            if (header) p=p+1
-            key=''
-            do
-                call spaces(.false.)
-                i=p
-                do while(p<=n)
-                    if (index('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-',src(p:p))==0) exit
-                    p=p+1
-                end do
-                if (p==i) call fail('expected a key')
-                key=key//src(i:p-1)
-                call spaces(.false.)
-                if (src(p:p)/='.') exit
-                key=key//'.'
+            if (src(p:p)=='[') then
                 p=p+1
-            end do
-            if (.not.header.and.len(table)>0) key=table//'.'//key
-            if (index(seen,lf//key//lf)>0) call fail('duplicate key: '//key)
-            seen=seen//key//lf
-            if (header) then
-                call expect(']')
-                if (key/='format'.and..not.any('format.'//rules==key)) call fail('unknown table: '//key)
-                table=key
-            else
-                call expect('=')
-                call spaces(.false.)
-                if (index(key,'format.')/=1) call fail('expected format table')
-                name=key(8:)
-                r=0
-                i=index(name,'.')
-                if (i>0) then
-                    r=findloc(rules,name(:i-1),dim=1)
-                    if (r==0) call fail('unknown rule: '//name(:i-1))
-                    name=name(i+1:)
+                scope=child(root,key_part())
+                if (state(scope)==inline) call fail('cannot extend inline table')
+                if (src(p:p)=='.') then
+                    if (state(scope)==unused) state(scope)=implicit_parent
+                    p=p+1
+                    scope=child(scope,key_part())
                 end if
-                select case(name)
-                case ('rules','exclude','excluded-functions')
-                    if (r/=merge(commas,0,name=='excluded-functions')) call fail('invalid option: '//key)
-                    call list()
-                case ('strict','do-controls','module-contents')
-                    if (name=='strict'.and.(r<assignment.or.r>indentation)) call fail('invalid option: '//key)
-                    if (name=='do-controls'.and.r/=assignment) call fail('invalid option: '//key)
-                    if (name=='module-contents'.and.r/=indentation) call fail('invalid option: '//key)
-                    flag=index(src(p:),'true')==1
-                    if (.not.flag.and.index(src(p:),'false')/=1) call fail('expected boolean: '//key)
-                    p=p+merge(4,5,flag)
-                    if (name=='strict'.and..not.opts%strict_set) opts%strict(r)=flag
-                    if (name=='do-controls'.and..not.opts%controls_set) opts%controls=flag
-                    if (name=='module-contents') opts%module_contents=flag
-                case ('width','continuation-width','declaration-continuation-width')
-                    if (r/=indentation) call fail('invalid option: '//key)
-                    i=p
-                    do while(index('0123456789',src(p:p))>0)
-                        p=p+1
-                    end do
-                    if (i==p.or.src(i:i)=='0') call fail('expected positive integer: '//key)
-                    read(src(i:p-1),*,iostat=status) num
-                    if (status/=0) call fail('invalid width: '//key)
-                    if (num>shiftr(huge(num),1)) call fail('width too large: '//key)
-                    if (name=='width') opts%width=num
-                    if (name=='continuation-width') opts%continuation=num
-                    if (name=='declaration-continuation-width') opts%declaration=num
-                case default
-                    call fail('unknown option: '//key)
-                end select
+                if (state(scope)>implicit_parent) call fail('duplicate table')
+                state(scope)=declared
+                call expect(']')
+            else
+                call pair(scope)
             end if
             call spaces(.false.)
-            if (src(p:p)/=lf) call fail('unexpected text after '//key)
+            if (src(p:p)/=lf) call fail('unexpected text after statement')
         end do
     contains
+        include 'toml.inc'
+
+        integer function child(parent,name) result(r)
+            integer, intent(in) :: parent
+            character(*), intent(in) :: name
+            if (parent==root) then
+                if (name/='format'.or.len(name)/=6) call fail('expected format table')
+                r=format_table
+            else
+                r=findloc(rules,name,dim=1)
+                if (r==0.or.len_trim(name)/=len(name)) call fail('unknown rule: '//name)
+            end if
+        end function
+
+        ! A dotted key may share a prefix with another dotted key, but
+        ! cannot reopen an explicit or inline table. Only [format.rule]
+        ! permits a later explicit declaration of its parent [format].
+        recursive subroutine pair(parent)
+            integer, intent(in) :: parent
+            integer :: r,num
+            logical :: flag
+            character(:), allocatable :: name,key
+            name=key_part()
+            if (parent==root.or.(parent==format_table.and.name/='rules'.and.name/='exclude')) then
+                r=child(parent,name)
+                if (src(p:p)=='.') then
+                    if (state(r)>=declared) call fail('cannot redefine table: '//name)
+                    state(r)=dotted
+                    p=p+1
+                    call pair(r)
+                    return
+                end if
+                if (state(r)/=unused) call fail('duplicate table: '//name)
+                state(r)=inline
+                call expect('=')
+                call spaces(.false.)
+                call expect('{')
+                call spaces(.false.)
+                if (src(p:p)/='}') then
+                    do
+                        call pair(r)
+                        call spaces(.false.)
+                        if (src(p:p)=='}') exit
+                        call expect(',')
+                    end do
+                end if
+                call expect('}')
+                return
+            end if
+            r=parent
+            if (len_trim(name)/=len(name)) call fail('unknown option: '//name)
+            key='format.'//name
+            if (r>0) key='format.'//trim(rules(r))//'.'//name
+            if (index(seen,lf//key//lf)>0) call fail('duplicate key: '//key)
+            seen=seen//key//lf
+            call expect('=')
+            call spaces(.false.)
+            select case(name)
+            case ('rules','exclude','excluded-functions')
+                if (r/=merge(commas,0,name=='excluded-functions')) call fail('invalid option: '//key)
+                call list(name)
+            case ('strict','do-controls','module-contents')
+                if (name=='strict'.and.(r<assignment.or.r>indentation)) call fail('invalid option: '//key)
+                if (name=='do-controls'.and.r/=assignment) call fail('invalid option: '//key)
+                if (name=='module-contents'.and.r/=indentation) call fail('invalid option: '//key)
+                flag=index(src(p:),'true')==1
+                if (.not.flag.and.index(src(p:),'false')/=1) call fail('expected boolean: '//key)
+                p=p+merge(4,5,flag)
+                if (name=='strict'.and..not.opts%strict_set) opts%strict(r)=flag
+                if (name=='do-controls'.and..not.opts%controls_set) opts%controls=flag
+                if (name=='module-contents') opts%module_contents=flag
+            case ('width','continuation-width','declaration-continuation-width')
+                if (r/=indentation) call fail('invalid option: '//key)
+                num=positive_integer()
+                if (name=='width') opts%width=num
+                if (name=='continuation-width') opts%continuation=num
+                if (name=='declaration-continuation-width') opts%declaration=num
+            case default
+                call fail('unknown option: '//key)
+            end select
+        end subroutine
+
         subroutine fail(message)
             character(*), intent(in) :: message
             write(error_unit,'(a,i0,a)') path//':',line,': '//message
@@ -156,14 +186,15 @@ contains
                 if (src(p:p)=='#') p=p+index(src(p:),lf)-1
                 if (src(p:p)==lf.and.multiline) then
                     line=line+1
-                else if (index(ws,src(p:p))==0) then
+                else if (src(p:p)/=' '.and.src(p:p)/=tab) then
                     exit
                 end if
                 p=p+1
             end do
         end subroutine
-        subroutine list()
-            character :: quote,c
+        subroutine list(name)
+            character(*), intent(in) :: name
+            character(:), allocatable :: value,excluded
             call expect('[')
             if (name=='rules') opts%enabled=.false.
             excluded=','
@@ -171,38 +202,18 @@ contains
                 call spaces(.true.)
                 if (p>n) call fail('unterminated list')
                 if (src(p:p)==']') exit
-                quote=src(p:p)
-                if (quote/='"'.and.quote/="'") call fail('expected string in '//key)
-                p=p+1
-                value=''
-                do while(src(p:p)/=quote)
-                    c=src(p:p)
-                    if (c==lf.or.c==achar(0)) call fail('invalid string')
-                    if (quote=='"'.and.c==achar(92)) then
-                        p=p+1
-                        c=src(p:p)
-                        select case(c)
-                        case ('"',achar(92))
-                        case ('t')
-                            c=achar(9)
-                        case default
-                            call fail('unsupported string escape')
-                        end select
-                    end if
-                    value=value//c
-                    p=p+1
-                end do
-                if (len(value)==0) call fail('empty string in '//key)
-                p=p+1
+                value=quoted(.true.)
+                if (len(value)==0) call fail('empty string in '//name)
                 select case(name)
                 case ('rules')
                     if (len_trim(value)/=len(value).or..not.any(rules==value)) call fail('unknown rule: '//value)
                     opts%enabled=opts%enabled.or.rules==value
                 case ('exclude')
+                    if (index(value,achar(0))/=0) call fail('NUL in path')
                     if (value(1:1)/='/') value=dir//value
                     call omit%add(value)
                 case ('excluded-functions')
-                    excluded=excluded//lower(value)//','
+                    if (index(value,',')==0) excluded=excluded//lower(value)//','
                 end select
                 call spaces(.true.)
                 if (p>n) call fail('unterminated list')

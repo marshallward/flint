@@ -4,6 +4,7 @@
 :license: Apache License, Version 2.0, see LICENSE for details.
 """
 import os
+from pathlib import Path
 import sys
 
 from flint.source import Source
@@ -51,7 +52,9 @@ class Project(object):
             assert os.path.isdir(path)
             self.path = path
 
+            discovered = []
             for root, dirs, files in os.walk(self.path, followlinks=followlinks):
+                dirs.sort()
                 self.directories.append(root)
 
                 # Skip any excluded directories
@@ -62,7 +65,11 @@ class Project(object):
                     fpath = os.path.join(root, fname)
 
                     if os.path.splitext(fname)[1] in Project.extensions:
-                        filepaths.append(fpath)
+                        discovered.append(fpath)
+
+            # Match native depth-first traversal, interleaving directories
+            # and files by entry name while preserving explicit input order.
+            filepaths.extend(sorted(discovered, key=lambda p: Path(p).parts))
 
         for fpath in filepaths:
             f90file = Source(standard=self.standard)
