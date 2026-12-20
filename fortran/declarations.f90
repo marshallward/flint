@@ -4,7 +4,7 @@ module declarations
     use bulk_scanner, only: matches_key, fold_span
     implicit none
     private
-    public :: span, entity, declaration, parse_declaration, spelling, group_end, keyword_length
+    public :: span, entity, declaration, parse_declaration, declared_names, spelling, group_end, keyword_length
     integer, parameter :: keyword_length = 16
 
     type span
@@ -15,6 +15,7 @@ module declarations
     end type
     type declaration
         type(span) :: spec
+        logical :: is_procedure=.false.
         type(span), allocatable :: attributes(:)
         type(entity), allocatable :: entities(:)
     end type
@@ -65,13 +66,38 @@ contains
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),first,last
         type(declaration), intent(out) :: decl
-        type(span) :: attrs(last-first+1)
-        type(entity) :: objects(last-first+1)
+        integer :: count
+        logical :: callable
+        call scan_declaration(text,lo,hi,hash,first,last,count,callable,decl=decl)
+    end subroutine
+
+    ! The same grammar without materializing the span arrays. Supply space
+    ! for up to last-first+1 token indices. Only the first count entries
+    ! are valid; a failed match always returns count zero.
+    subroutine declared_names(text,lo,hi,hash,first,last,names,count,callable)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:),first,last
+        integer, intent(out) :: names(:),count
+        logical, intent(out) :: callable
+        call scan_declaration(text,lo,hi,hash,first,last,count,callable,names=names)
+    end subroutine
+
+    subroutine scan_declaration(text,lo,hi,hash,first,last,count,callable,decl,names)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:),first,last
+        integer, intent(out) :: count
+        logical, intent(out) :: callable
+        type(declaration), optional, intent(out) :: decl
+        integer, optional, intent(out) :: names(:)
+        type(span), allocatable :: attrs(:)
+        type(entity), allocatable :: objects(:)
         integer :: p,start,spec_end,na,ne,init
         logical :: proc,separator,pointer_attr
 
+        count=0
         p = first
         proc = at('procedure')
+        callable = proc
         if (proc) then
             p = p+1
             if (.not. at('(')) return
@@ -88,6 +114,7 @@ contains
             if (.not. type_spec()) return
         end if
         spec_end = p-1
+        if (present(decl)) allocate(attrs(last-first+1),objects(last-first+1))
         na = 0
         pointer_attr = .false.
         do while (at(','))
@@ -98,7 +125,11 @@ contains
             case ('pointer','private','public','optional','protected','save')
                 if (at('pointer')) pointer_attr = .true.
                 p = p+1
-            case ('allocatable','asynchronous','contiguous','external','intrinsic','parameter','target','value','volatile')
+            case ('external','intrinsic')
+                if (proc) return
+                callable = .true.
+                p = p+1
+            case ('allocatable','asynchronous','contiguous','parameter','target','value','volatile')
                 if (proc) return
                 p = p+1
             case ('dimension','intent','bind','rank','codimension')
@@ -121,7 +152,7 @@ contains
                 return
             end select
             na = na+1
-            attrs(na) = span(start,p-1)
+            if (present(decl)) attrs(na) = span(start,p-1)
         end do
         separator = at('::')
         if (na > 0 .and. .not. separator) return
@@ -163,17 +194,22 @@ contains
                     end select
                 end do
                 if (p == init+1) return
-                objects(ne)%initialization = span(init,p-1)
+                if (present(decl)) objects(ne)%initialization = span(init,p-1)
             end if
-            objects(ne)%tokens = span(start,p-1)
+            if (present(decl)) objects(ne)%tokens = span(start,p-1)
+            if (present(names)) names(ne)=start
             if (p > last) exit
             if (.not. at(',')) return
             p = p+1
         end do
         ! Publish only complete matches, never a partial declaration.
-        decl%spec = span(first,spec_end)
-        decl%attributes = attrs(:na)
-        decl%entities = objects(:ne)
+        count=ne
+        if (present(decl)) then
+            decl%spec = span(first,spec_end)
+            decl%is_procedure = callable
+            decl%attributes = attrs(:na)
+            decl%entities = objects(:ne)
+        end if
     contains
         logical function at(literal)
             character(*), intent(in) :: literal

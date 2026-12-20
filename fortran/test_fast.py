@@ -220,6 +220,34 @@ end subroutine
             self.assertEqual(result.stdout.count('indentation:'), 1)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_declared_arrays_and_procedures_in_expressions(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'objects.f90')
+            source = '''subroutine demo(a, b, f, g)
+    double precision A(2,2), b(2,2)
+    procedure(real) :: f
+    real, external :: g
+    real, intrinsic :: max
+    print *, a(1,2), b(2,1), f(1,2), g(1,2), max(1.,2.)
+contains
+    subroutine inner(a, f)
+        procedure(real) :: a
+        real :: f(2,2)
+        print *, a(2,1), f(2,1)
+    end subroutine
+end subroutine
+'''
+            path.write_text(source)
+            rows = list(map(json.loads, subprocess.check_output([cli, 'tag', '--json', path]).splitlines()))
+            self.assertEqual([e['name'] for e in rows[1]['entities']], ['A', 'b'])
+            cmd = [cli, 'format', '--only', 'callable-comma-spacing', path]
+            subprocess.run([*cmd, '--write'], check=True, capture_output=True)
+            expected = source.replace('f(1,2), g(1,2), max(1.,2.)', 'f(1, 2), g(1, 2), max(1., 2.)')
+            self.assertEqual(path.read_text(), expected.replace('a(2,1)', 'a(2, 1)'))
+            subprocess.run(cmd, check=True, capture_output=True)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_component_names_do_not_hide_host_calls(self):
         cli = os.environ['FLINT_NATIVE']
         with tempfile.TemporaryDirectory() as tmp:

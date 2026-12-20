@@ -1,7 +1,7 @@
 module formatting
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: fold_span, matches_key
-    use declarations, only: spelling
+    use declarations, only: declared_names
     use syntax, only: intrinsic_name, unit, unit_cursor, statement_head, classify_head
     use source_edits
     implicit none
@@ -47,11 +47,11 @@ contains
         end do
     end subroutine
 
-    subroutine propose_spacing(opts,path,text,lo,hi,hash,stmt,decl,units,changes,n,ok)
+    subroutine propose_spacing(opts,path,text,lo,hi,hash,stmt,candidate,units,changes,n,ok)
         type(policy), intent(in) :: opts
         character(*), intent(in) :: path
         character, contiguous, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),decl(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),candidate(:)
         type(unit), intent(in) :: units(:)
         logical, intent(out) :: ok
         integer, intent(out) :: n
@@ -60,8 +60,10 @@ contains
         type(edit), allocatable, intent(out) :: changes(:)
         character(:), allocatable, target :: window(:)
         character(:), pointer :: word,prior,before
-        integer :: s,first,last,j,depth,code,scope,variables,nt
-        integer, allocatable :: variable(:),base(:)
+        integer :: s,first,last,j,depth,code,scope,visible,nt,count
+        ! Positive token indices denote data objects, negative ones procedures.
+        ! Both can shadow an outer declaration of the same name.
+        integer, allocatable :: names(:),base(:)
         type(statement_head) :: head
         type(unit_cursor) :: cursor
         logical :: header,decl_candidate
@@ -76,8 +78,8 @@ contains
         ! Keep exact-length views of three successive folded spellings.
         ! Rotating the slots avoids reallocating strings for each token.
         allocate(character(maxval(hi(:nt)-lo(:nt))) :: window(3))
-        allocate(variable(size(changes)),base(size(stmt)))
-        variables = 0
+        allocate(names(nt),base(size(stmt)))
+        visible = 0
         scope = 0
         do s = 1,size(stmt)-1
             first = stmt(s)+1
@@ -98,9 +100,15 @@ contains
             if (code > last) cycle
             if (head%keyword=='format'.or.head%keyword=='data') cycle
             loop = head%keyword == 'do'
-            decl_candidate = decl(s) /= 0 .and. .not.head%assignment
+            decl_candidate = candidate(s) /= 0 .and. .not.head%assignment
             prefix = decl_candidate
-            if (prefix.and..not.header.and.head%scope_delta==0.and.enabled(commas)) call remember_variables()
+            if (decl_candidate.and..not.header.and.head%scope_delta==0.and.enabled(commas)) then
+                ! Use physical spans for spacing, even when diagnostics use
+                ! expanded tokens. Only complete declarations publish names.
+                call declared_names(text,lo,hi,hash,code,last,names(visible+1:),count,callable)
+                if (callable) names(visible+1:visible+count)=-names(visible+1:visible+count)
+                visible=visible+count
+            end if
             call_stmt = head%keyword=='call'
             unary = .true.
             depth = 0
@@ -196,15 +204,15 @@ contains
             end do
         end do
     contains
-        ! Only the visible prefix of the variable list is formatter state.
+        ! Only the visible prefix of the name list is formatter state.
         subroutine enter_scope()
             scope=scope+1
-            base(scope)=variables
+            base(scope)=visible
         end subroutine
 
         subroutine leave_scope()
             if (scope==0) return
-            variables=base(scope)
+            visible=base(scope)
             scope=scope-1
         end subroutine
 
@@ -223,49 +231,21 @@ contains
             found=text(hi(t)+1)=='&'.and.text(lo(t+1))=='&'
         end function
 
-        ! Track declared objects in this scope and its hosts. A name followed
-        ! by parentheses in an expression may be a subscript, not a call.
-        subroutine remember_variables()
-            integer :: t,start,level
-            logical :: expect_name
-            start = code+1
-            do t = code+1,last
-                if (matches_key(text,lo(t),hi(t),'::')) then
-                    start = t+1
-                    exit
-                end if
-            end do
-            level = 0
-            expect_name = .true.
-            do t = start,last
-                select case(spelling(text,lo,hi,t))
-                case ('(','[','(/')
-                    level = level+1
-                case (')',']','/)')
-                    level = max(level-1,0)
-                case (',')
-                    if (level == 0) expect_name = .true.
-                case default
-                    if (level /= 0 .or. .not. expect_name .or. hash(t) == 0) cycle
-                    variables = variables+1
-                    variable(variables) = t
-                    expect_name = .false.
-                end select
-            end do
-        end subroutine
-
         logical function function_group(t) result(found)
             integer, intent(in) :: t
-            integer :: v
+            integer :: v,k
             found = .false.
             select case(prior)
             case ('read','write','open','close','inquire','backspace','rewind','endfile','flush','wait', &
                   'nullify','case','type','operator','assignment','result','bind')
                 return
             end select
-            do v = variables,1,-1
-                if (hash(variable(v)) /= hash(t)) cycle
-                if (matches_key(text,lo(variable(v)),hi(variable(v)),prior)) return
+            do v = visible,1,-1
+                k=abs(names(v))
+                if (hash(k) /= hash(t)) cycle
+                if (.not.matches_key(text,lo(k),hi(k),prior)) cycle
+                found=names(v)<0
+                return
             end do
             found = t > code .or. intrinsic_name(prior)
         end function

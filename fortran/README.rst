@@ -335,8 +335,11 @@ The editable rules are ``assignment-spacing``, ``operator-spacing`` and
 comma-separated names. Existing alignment spaces are normally preserved.
 ``--strict`` requests exact spacing, ``--do-controls`` compacts loop
 controls, and ``--exclude-function NAME`` skips comma spacing for a
-callable. The latter can be repeated. Call recognition uses local and
-host declarations; imported arrays can be mistaken for functions.
+callable. The latter can be repeated. Call recognition uses the shared
+declaration parser on physical tokens. It distinguishes local and host
+objects from ``procedure`` declarations and type declarations with the
+``external`` or ``intrinsic`` attribute. Imported arrays can be mistaken
+for functions.
 
 By default all branches are checked. Use ``--cpp`` or ``-D``, ``-U``,
 ``-I`` to restrict semantic checks and spacing edits to active code. Spacing edits operate on
