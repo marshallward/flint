@@ -14,6 +14,31 @@ from flint.tools.gendoc import generate_docs
 
 class SourceIndexTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_outline_tree(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'demo.F90'
+            path.write_bytes(b'module Demo\r\ntype :: State\r\nend type\r\n'
+                             b'interface operator(+)\r\nend interface\r\ncontains\r\n'
+                             b'subroutine outer\r\ncontains\r\nsubroutine inner\r\nend\r\nend\r\n'
+                             b'#ifdef EXTRA\r\nreal function extra()\r\nend\r\n#endif\r\n'
+                             b'end module\r\nprogram driver\r\nend\r\n')
+
+            def run(*args):
+                return subprocess.check_output([cli, 'outline', *args, path], text=True)
+
+            tree = (f'{path}\n 1  module Demo\n 2  ├── type State\n 4  ├── interface operator(+)\n'
+                    ' 7  ├── subroutine outer\n 9  │   └── subroutine inner\n'
+                    '13  └── function extra\n17  program driver\n')
+            self.assertEqual(run(), tree)
+            self.assertEqual(run('--ascii'), tree.translate(str.maketrans('├│└─', '||`-')))
+            self.assertIn(' 7  └── subroutine outer\n 9      └── subroutine inner\n17  program driver', run('--cpp'))
+            flat = run('--flat')
+            self.assertIn(f'{path}:13:6: function extra\n', flat)
+            self.assertNotIn('interface', flat)
+            self.assertNotIn('type State', flat)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_command_help(self):
         cli = os.environ['FLINT_NATIVE']
         overview = subprocess.check_output([cli])
@@ -89,6 +114,8 @@ class SourceIndexTests(unittest.TestCase):
             return subprocess.check_output([cli, 'completion', '--', *words], text=True).splitlines()
 
         self.assertEqual(candidates('fo'), ['format'])
+        self.assertEqual(candidates('outline', '--as'), ['--ascii'])
+        self.assertEqual(candidates('outline', '--fl'), ['--flat'])
         self.assertEqual(candidates('do'), ['docs'])
         self.assertEqual(candidates('docs', ''), ['generate', 'check'])
         self.assertEqual(candidates('docs', 'check', '--arg'), ['--arguments'])

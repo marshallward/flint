@@ -86,6 +86,8 @@ subroutine candidates()
                 ' --do-controls --no-do-controls --exclude-function'
         case ('find')
             options=options//' --json -C --context'
+        case ('outline')
+            options=options//' --ascii --flat'
         case ('tag')
             options=options//' --json'
         case ('check-docs')

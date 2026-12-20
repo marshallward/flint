@@ -50,6 +50,23 @@ package staging. To run directly from the checkout, substitute
 ``build/fortran/flint`` for ``flint``. The original ``--find``,
 ``--outline`` and ``--lexemes`` forms retain their summary output.
 
+Reading an outline
+------------------
+
+``flint outline`` shows each file once, with line numbers and nested
+scopes in source order. For example, ``flint outline fortran/fixtures/geometry.F90``
+prints::
+
+    fortran/fixtures/geometry.F90
+    1  module geometry
+    5  └── function area
+
+Use ``--ascii`` for terminals without Unicode. ``--flat`` preserves the
+original ``path:line:column: header`` listing for scripts, with one-based
+line and byte column numbers. Only the tree includes derived types and
+interface headings. Use ``--cpp`` to select active branches when conditional
+compilation changes the nesting.
+
 Tab completion
 --------------
 

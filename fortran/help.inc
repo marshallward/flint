@@ -8,7 +8,7 @@ subroutine usage(unit)
         write(out,'(a)') 'Usage: flint COMMAND [OPTIONS] [PATH...]', '', &
             'Explore source', &
             '  find NAME    Search identifiers and component chains', &
-            '  outline      List program unit headers', &
+            '  outline      Show the structure of each file as a tree', &
             '  index        Summarize a source tree', '', &
             'Maintain source', &
             '  format       Check formatting and apply fixes', &
@@ -88,11 +88,16 @@ subroutine usage(unit)
             '  flint index -DDEBUG -I include src/'
     case ('outline')
         write(out,'(a)') 'Usage: flint outline [OPTIONS] [PATH...]', '', &
-            'List program unit headers in source order with their locations.', &
-            'Use this to locate modules, subroutines and functions in a file.', '', &
+            'Show a tree per file with source line numbers. Modules, programs,', &
+            'procedures, derived types and interfaces appear in source order.', '', &
             'Examples:', &
             '  flint outline src/', &
-            '  flint outline --cpp src/step.F90'
+            '  flint outline --cpp src/step.F90', &
+            '  flint outline --flat src/', '', &
+            'Options:', &
+            '  --ascii   Draw the tree with ASCII instead of Unicode', &
+            '  --flat    List program unit headers as path:line:column: header', &
+            '            (omits derived types and interface headings)'
     case ('tag')
         write(out,'(a)') 'Usage: flint tag [OPTIONS] [PATH...]', '', &
             'Label each Fortran statement. Continuation lines have a blank label.', '', &

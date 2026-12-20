@@ -47,6 +47,7 @@ program fast_flint_cli
     character(16) :: command=''
     integer :: first, n, i, k
     logical :: show_units, show_lexemes, show_tags, modern, failed, color, json, formatting_mode, paths_given
+    logical :: flat = .false., ascii = .false., printed_tree = .false.
     integer :: context, status
     include 'version.inc'
 
@@ -212,6 +213,11 @@ program fast_flint_cli
             first = first+1
             query = lower(argument(first))
             call parse_query()
+        case ('--flat','--ascii')
+            if (command /= 'outline') call usage()
+            if (arg == '--flat') flat = .true.
+            if (arg == '--ascii') ascii = .true.
+            if (flat .and. ascii) call usage()
         case ('--json')
             if (.not. show_tags .and. (.not. modern .or. len(query) == 0)) call usage()
             json = .true.
@@ -628,6 +634,8 @@ contains
                     trim(kind_names(iand(k,inactive_bit-1))),trim(merge(' inactive','         ',k >= inactive_bit))
                 start = ends(j)
             end do
+        else if (show_units .and. modern .and. .not. flat) then
+            call outline_tree(info%path,text,lo,hi,hash,stmt(:counts(2)+1),event(:counts(3)))
         else if (show_units) then
             do k = 1, counts(3)
                 j = event(k)
@@ -666,14 +674,77 @@ contains
         end if
     end subroutine
 
-    subroutine display(path, text, a, b, cursor, line, start, next_match, shown, name)
+    subroutine outline_tree(path,text,lo,hi,hash,stmt,events)
+        use syntax, only: classify, statement
+        use declarations, only: spelling
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
-        integer, intent(in) :: a, b
+        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),events(:)
+        type(statement), allocatable :: items(:)
+        integer, allocatable :: last_child(:), lines(:)
+        integer :: s, p, t, cursor, line, start, width, j
+        character(16) :: number
+        character(:), allocatable :: branch, elbow, bar, prefix, label
+
+        call classify(text,lo,hi,hash,stmt,events,items)
+        allocate(last_child(0:size(stmt)-1),lines(size(stmt)-1),source=0)
+        cursor = 1
+        line = 1
+        start = 1
+        do s = 1, size(lines)
+            if (items(s)%name == 0 .and. items(s)%kind /= 'interface') cycle
+            last_child(items(s)%scope) = s
+            call advance_line(text,lo(items(s)%code)+1,cursor,line,start)
+            lines(s) = line
+        end do
+        if (last_child(0) == 0) return
+        write(number,'(i0)') line
+        width = len_trim(number)
+        branch = '├── '
+        elbow = '└── '
+        bar = '│   '
+        if (ascii) then
+            branch = '|-- '
+            elbow = '`-- '
+            bar = '|   '
+        end if
+        if (printed_tree) print '(a)', ''
+        print '(a)', path
+        printed_tree = .true.
+        do s = 1, size(lines)
+            if (lines(s) == 0) cycle
+            p = items(s)%scope
+            prefix = ''
+            if (p > 0) prefix = merge(elbow,branch,last_child(p) == s)
+            do while (p > 0)
+                if (items(p)%scope == 0) exit
+                if (last_child(items(p)%scope) == p) then
+                    prefix = '    '//prefix
+                else
+                    prefix = bar//prefix
+                end if
+                p = items(p)%scope
+            end do
+            label = trim(items(s)%kind)
+            t = items(s)%name
+            if (t > 0) then
+                label = label//' '
+                do j = t, stmt(s+1)
+                    label = label//transfer(text(lo(j)+1:hi(j)),repeat(' ',hi(j)-lo(j)))
+                    if (items(s)%kind /= 'interface') exit
+                end do
+            else if (spelling(text,lo,hi,items(s)%code) == 'abstract') then
+                label = 'abstract interface'
+            end if
+            write(number,'(i0)') lines(s)
+            print '(4a)', adjustr(number(:width)), '  ', prefix, label
+        end do
+    end subroutine
+
+    subroutine advance_line(text,a,cursor,line,start)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: a
         integer, intent(inout) :: cursor, line, start
-        integer, optional, intent(in) :: next_match
-        integer, optional, intent(inout) :: shown
-        character(*), optional, intent(in) :: name
         do while (cursor < a)
             if (text(cursor) == achar(10) .or. text(cursor) == achar(13)) then
                 if (text(cursor) == achar(13) .and. cursor+1 < a) then
@@ -684,6 +755,17 @@ contains
             end if
             cursor = cursor+1
         end do
+    end subroutine
+
+    subroutine display(path, text, a, b, cursor, line, start, next_match, shown, name)
+        character(*), intent(in) :: path
+        character, intent(in) :: text(:)
+        integer, intent(in) :: a, b
+        integer, intent(inout) :: cursor, line, start
+        integer, optional, intent(in) :: next_match
+        integer, optional, intent(inout) :: shown
+        character(*), optional, intent(in) :: name
+        call advance_line(text,a,cursor,line,start)
         if (modern .and. len(query) > 0) then
             call show_match(path,text,a,b,line,start,next_match,shown,name)
         else
