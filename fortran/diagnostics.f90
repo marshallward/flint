@@ -6,7 +6,7 @@ module format_diagnostics
     use expansion, only: semantic_source
     use syntax, only: statement, classify
     use declarations, only: spelling
-    use bulk_scanner, only: fold_span, matches_key
+    use symbols, only: local_names
     implicit none
     private
     public :: diagnose
@@ -23,7 +23,8 @@ contains
         type(semantic_source), intent(in) :: v
         logical, intent(out) :: issues
         type(statement), allocatable :: st(:)
-        integer, allocatable :: start(:),finish(:),lines(:),head(:),next(:),types(:)
+        integer, allocatable :: start(:),finish(:),lines(:)
+        type(local_names) :: names
         integer :: i,j,line,ns,s,pos,last,level
         issues=.false.
         ns=size(stmt)-1
@@ -151,23 +152,9 @@ contains
             print '(a)','  '//transfer(text(start(row):finish(row)),repeat(' ',finish(row)-start(row)+1))
         end subroutine
 
-        ! Index declarations by lexical owner. Positive type codes refer to
-        ! a derived-type scope, never an inferred type of an unknown call.
         subroutine check_additions()
-            integer :: k,t,scope,pluses,result,number
-            allocate(head(0:ubound(st,1)),next(ns),types(0:ubound(st,1)))
-            head=0
-            types=0
-            do k=1,ns
-                scope=st(k)%scope
-                if (st(k)%kind=='type') then
-                    next(k)=types(scope)
-                    types(scope)=k
-                else if (allocated(st(k)%decl%entities)) then
-                    next(k)=head(scope)
-                    head(scope)=k
-                end if
-            end do
+            integer :: t,pluses,result,number
+            call names%build(st)
             do s=1,ns
                 last=v%stmt(s+1)
                 pos=v%stmt(s)+1
@@ -181,59 +168,27 @@ contains
             end do
         end subroutine
 
-        logical function same(a,b)
-            integer, intent(in) :: a,b
-            character(v%hi(a)-v%lo(a)) :: key
-            same=.false.
-            if (b==0) return
-            if (v%hash(a)/=v%hash(b)) return
-            call fold_span(v%text,v%lo(a),v%hi(a),key)
-            same=matches_key(v%text,v%lo(b),v%hi(b),key)
-        end function
-
+        ! Positive type codes refer to derived-type scopes. Resolve a type
+        ! name at the declaration, not at the use of the object.
         integer function lookup(t,owner,host,found) result(ty)
             integer, intent(in) :: t,owner
             logical, intent(in) :: host
             logical, intent(out) :: found
-            integer :: scope,k,h,a,d,m
-            scope=owner
+            integer :: k,a
             ty=unknown
-            found=.false.
-            do
-                k=head(scope)
-                do while(k/=0)
-                    do h=1,size(st(k)%decl%entities)
-                        if (.not.same(t,st(k)%decl%entities(h)%tokens%first)) cycle
-                        found=.true.
-                        a=st(k)%decl%spec%first
-                        select case(spelling(v%text,v%lo,v%hi,a))
-                        case ('integer')
-                            ty=integer_type
-                        case ('real','double')
-                            ty=real_type
-                        case ('type','class')
-                            if (a+2>st(k)%decl%spec%last) return
-                            m=scope
-                            do
-                                d=types(m)
-                                do while(d/=0)
-                                    if (same(a+2,st(d)%name)) then
-                                        ty=d
-                                        return
-                                    end if
-                                    d=next(d)
-                                end do
-                                if (m==0) exit
-                                m=st(m)%scope
-                            end do
-                        end select
-                        return
-                    end do
-                    k=next(k)
-                end do
-                if (.not.host.or.scope==0) return
-                scope=st(scope)%scope
-            end do
+            k=names%find(v%text,v%lo,v%hi,v%hash,st,t,owner,host)
+            found=k/=0
+            if (.not.found) return
+            a=st(k)%decl%spec%first
+            select case(spelling(v%text,v%lo,v%hi,a))
+            case ('integer')
+                ty=integer_type
+            case ('real','double')
+                ty=real_type
+            case ('type','class')
+                if (a+2>st(k)%decl%spec%last) return
+                ty=names%find(v%text,v%lo,v%hi,v%hash,st,a+2,st(k)%scope,host=.true.,derived=.true.)
+            end select
         end function
 
         integer function numeric(a,b)

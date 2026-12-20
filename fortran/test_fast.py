@@ -269,6 +269,40 @@ end
             self.assertEqual(path.read_text(), source.replace('max(3,4)', 'max(3, 4)'))
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_entity_roles_in_index_and_documentation(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'roles.f90')
+            path.write_text('''module roles
+    integer, private, parameter :: n = 2
+    real, external :: callback
+    procedure(real), pointer :: hook => null()
+    type :: box
+        procedure(real), pointer, nopass :: method => null()
+    end type
+contains
+    function work(F, x) result(y)
+        real, external :: f
+        real, intrinsic :: sin
+        real :: X, y
+        y = f(sin(x))
+    end function
+end module
+''')
+            stats = json.loads(subprocess.check_output([cli, 'index', '--extended', '--json', path]))
+            self.assertEqual((stats['variables'], stats['parameters'], stats['dummy_arguments'],
+                              stats['type_components']), (1, 1, 2, 1))
+            cmd = [cli, 'docs', 'check', '--arguments', path]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual([line.split('missing-documentation: ')[1] for line in result.stdout.splitlines()],
+                             ['variable roles::hook', 'type roles::box', 'component roles::box::method',
+                              'argument roles::work::f', 'argument roles::work::X'])
+            strict = subprocess.run([*cmd, '--strict'], capture_output=True, text=True)
+            self.assertIn('procedure roles::callback', strict.stdout)
+            self.assertIn('variable roles::n', strict.stdout)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_block_shadowing(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'shadow.f90')

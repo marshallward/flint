@@ -1,6 +1,7 @@
 module formatting
     use iso_fortran_env, only: error_unit
-    use bulk_scanner, only: fold_span, matches_key
+    use bulk_scanner, only: fold_span
+    use symbols, only: visible_name
     use declarations, only: declared_names
     use syntax, only: intrinsic_name, unit, unit_cursor, statement_head, classify_head
     use source_edits
@@ -233,20 +234,18 @@ contains
 
         logical function function_group(t) result(found)
             integer, intent(in) :: t
-            integer :: v,k
+            integer :: k
             found = .false.
             select case(prior)
             case ('read','write','open','close','inquire','backspace','rewind','endfile','flush','wait', &
                   'nullify','case','type','operator','assignment','result','bind')
                 return
             end select
-            do v = visible,1,-1
-                k=abs(names(v))
-                if (hash(k) /= hash(t)) cycle
-                if (.not.matches_key(text,lo(k),hi(k),prior)) cycle
-                found=names(v)<0
+            k=visible_name(text,lo,hi,hash,names(:visible),t)
+            if (k/=0) then
+                found=k<0
                 return
-            end do
+            end if
             found = t > code .or. intrinsic_name(prior)
         end function
 

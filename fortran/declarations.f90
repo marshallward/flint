@@ -1,6 +1,7 @@
 ! Structural declarations. Spans are inclusive indices into the caller's
 ! semantic token arrays. Zero means absent. Expressions remain opaque.
 module declarations
+    use iso_c_binding, only: c_bool
     use bulk_scanner, only: matches_key, fold_span
     implicit none
     private
@@ -15,7 +16,7 @@ module declarations
     end type
     type declaration
         type(span) :: spec
-        logical :: is_procedure=.false.
+        logical(c_bool) :: is_procedure=.false., is_parameter=.false., is_pointer=.false.
         type(span), allocatable :: attributes(:)
         type(entity), allocatable :: entities(:)
     end type
@@ -92,7 +93,7 @@ contains
         type(span), allocatable :: attrs(:)
         type(entity), allocatable :: objects(:)
         integer :: p,start,spec_end,na,ne,init
-        logical :: proc,separator,pointer_attr
+        logical :: proc,separator,pointer_attr,parameter_attr
 
         count=0
         p = first
@@ -117,6 +118,7 @@ contains
         if (present(decl)) allocate(attrs(last-first+1),objects(last-first+1))
         na = 0
         pointer_attr = .false.
+        parameter_attr = .false.
         do while (at(','))
             p = p+1
             if (p > last) return
@@ -131,6 +133,7 @@ contains
                 p = p+1
             case ('allocatable','asynchronous','contiguous','parameter','target','value','volatile')
                 if (proc) return
+                if (at('parameter')) parameter_attr = .true.
                 p = p+1
             case ('dimension','intent','bind','rank','codimension')
                 if (proc .and. .not. (at('intent') .or. at('bind'))) return
@@ -207,6 +210,8 @@ contains
         if (present(decl)) then
             decl%spec = span(first,spec_end)
             decl%is_procedure = callable
+            decl%is_parameter = parameter_attr
+            decl%is_pointer = pointer_attr
             decl%attributes = attrs(:na)
             decl%entities = objects(:ne)
         end if

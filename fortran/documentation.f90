@@ -7,7 +7,8 @@ module documentation
     use expansion, only: semantic_source, expand_source
     use paths, only: lower
     use syntax
-    use declarations, only: spelling,group_end
+    use symbols, only: argument_lists, entity_role, component_role, parameter_role, dummy_role, procedure_role
+    use declarations, only: spelling,group_end,span
     implicit none
     private
     public :: document, unit_doc, extract, check_docs, names, visible
@@ -23,7 +24,8 @@ module documentation
         character(:), allocatable :: name, description, intent, origin
         character(16) :: category
         integer :: line
-        logical :: documented, parameter
+        integer :: role=0
+        logical :: documented, is_pointer=.false.
     end type
     type unit_doc
         character(:), allocatable :: name, qualified, signature, summary, footer
@@ -84,6 +86,7 @@ contains
         character, contiguous, pointer :: text(:)
         integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:)
         type(statement), allocatable :: st(:)
+        type(span), allocatable :: args(:)
         type(remark), allocatable :: notes(:)
         integer, allocatable :: lines(:),before(:),owner(:),capacity(:)
         integer :: i,j,k,t,n,s,u,p,a,b,l,r,nt,line,offset,first,last,closing,site,after_line
@@ -96,6 +99,7 @@ contains
         hash=>view%hash
         stmt=>view%stmt
         call classify(text,lo,hi,hash,stmt,view%units,st)
+        call argument_lists(text,lo,hi,stmt,st,args)
         nt=stmt(size(stmt))
         allocate(lines(0:nt),before(0:nt+1),notes(count(kinds==comment)))
         ! before(t) counts comments before token t. Gap t is shared by
@@ -227,15 +231,10 @@ contains
                         d%signature=d%signature//word
                         previous=word
                     end do
-                    if (d%kind=='subroutine'.or.d%kind=='function') then
-                        if (b<last) then
-                            if (token(b+1)=='(') then
-                                do j=b+2,last
-                                    if (token(j)==')') exit
-                                    if (hash(j)/=0) call d%args%add(lower(token(j)))
-                                end do
-                            end if
-                        end if
+                    if (args(s)%first>0) then
+                        do j=args(s)%first,args(s)%last
+                            if (hash(j)/=0) call d%args%add(lower(token(j)))
+                        end do
                     end if
                     call strip(l,r,d%summary)
                     call strip(before(closing)+1,before(closing+1),d%footer)
@@ -316,7 +315,6 @@ contains
                                 v%line=lines(k)
                                 v%description=''
                                 v%intent=''
-                                v%parameter=.false.
                                 call strip(before(last)+1,before(last+1),word)
                                 v%documented=leading(l,r,.false.).or.len_trim(word)>0
                             end associate
@@ -458,7 +456,7 @@ contains
         subroutine variables(d)
             type(unit_doc), intent(inout) :: d
             integer :: h,q,x,y,z,base,start,finish
-            logical :: param,ptr,shared
+            logical :: shared
             character(:), allocatable :: intent,access
             associate(decl=>st(s)%decl)
                 do h=l,r
@@ -472,8 +470,6 @@ contains
                 shared=leading(l,r,.false.).or.len_trim(group)>0
                 intent=''
                 access=''
-                param=.false.
-                ptr=.false.
                 do h=1,size(decl%attributes)
                     x=decl%attributes(h)%first
                     select case(spelling(text,lo,hi,x))
@@ -483,10 +479,6 @@ contains
                         end do
                     case ('public','private')
                         access=lower(token(x))
-                    case ('parameter')
-                        param=.true.
-                    case ('pointer')
-                        ptr=.true.
                     end select
                 end do
                 base=d%count
@@ -497,15 +489,10 @@ contains
                     associate(v=>d%vars(d%count))
                         v%name=token(x)
                         v%line=lines(x)
-                        v%parameter=param
+                        v%role=entity_role(text,lo,hi,hash,st,args,s,h)
+                        v%is_pointer=decl%is_pointer
                         v%intent=intent
-                        v%category='local'
-                        if (d%args%has(lower(v%name))) v%category='argument'
-                        if (d%kind=='type') v%category='component'
-                        if (d%kind=='module') then
-                            v%category='variable'
-                            if (spelling(text,lo,hi,a)=='procedure'.and..not.ptr) v%category='procedure'
-                        end if
+                        call categorize(v,d%kind)
                         if (access=='public') call d%exports%add(lower(v%name))
                         if (access=='private') call d%hidden%add(lower(v%name))
                         start=before(x)+1
@@ -534,6 +521,23 @@ contains
                 end do
             end associate
         end subroutine
+    end subroutine
+
+    subroutine categorize(v,owner)
+        type(variable), intent(inout) :: v
+        character(*), intent(in) :: owner
+        v%category='local'
+        select case(v%role)
+        case (dummy_role)
+            v%category='argument'
+        case (component_role)
+            v%category='component'
+        case default
+            if (owner/='module') return
+            ! Module procedure pointers are documented as data.
+            v%category='variable'
+            if (v%role==procedure_role.and..not.v%is_pointer) v%category='procedure'
+        end select
     end subroutine
 
     recursive subroutine include_variables(path,text,mask,macros,parent,ok)
@@ -566,9 +570,9 @@ contains
         do k=parent%count+1,size(merged)
             associate(v=>merged(k))
                 v%origin=path
-                if (parent%kind=='module') v%category='variable'
-                if (parent%kind=='type') v%category='component'
-                if (parent%args%has(lower(v%name))) v%category='argument'
+                if (parent%kind=='type') v%role=component_role
+                if (parent%args%has(lower(v%name))) v%role=dummy_role
+                call categorize(v,parent%kind)
             end associate
         end do
         call move_alloc(merged,parent%vars)
@@ -606,7 +610,7 @@ contains
                         if (v%category=='argument'.and..not.arguments) cycle
                         if (.not.strict) then
                             if (v%category=='procedure'.or.v%category=='binding'.or.v%category=='final-binding') cycle
-                            if (v%parameter.and.d%kind=='module'.and..not.visible(d,lower(v%name))) cycle
+                            if (v%role==parameter_role.and.d%kind=='module'.and..not.visible(d,lower(v%name))) cycle
                         end if
                         call missing(v%line,trim(v%category),d%qualified//'::'//v%name,v%origin)
                     end associate

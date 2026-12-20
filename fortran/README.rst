@@ -74,7 +74,9 @@ Dummy arguments are explicitly declared names matching the enclosing
 procedure's argument list. A ``block`` declaration shadowing a dummy
 argument counts as a local variable. Parameters use the ``parameter`` attribute.
 Variables exclude these categories, type components and procedure
-declarations. Counts use the source as written, without expanding macros
+declarations, including typed ``external`` and ``intrinsic`` procedures.
+Dummy procedures and procedure pointer components count as arguments
+and components respectively. Counts use the source as written, without expanding macros
 or adding declarations from included headers.
 
 Reading an outline

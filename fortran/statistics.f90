@@ -1,7 +1,8 @@
 module index_statistics
     use iso_fortran_env, only: int8, int64, real64, output_unit
-    use bulk_scanner, only: inactive_bit, newline, space_gap, comment, directive, signature, folded_code
-    use declarations, only: spelling, group_end
+    use bulk_scanner, only: inactive_bit, newline, space_gap, comment, directive, signature
+    use declarations, only: span
+    use symbols, only: argument_lists, entity_role, component_role, parameter_role, dummy_role, object_role
     use syntax, only: classify, statement, unit
     implicit none
     private
@@ -23,8 +24,8 @@ contains
         type(unit), intent(in) :: units(:)
         logical, intent(in) :: extended
         type(statement), allocatable :: items(:)
-        integer :: j,t,s,p,n,last
-        logical :: constant
+        type(span), allocatable :: args(:)
+        integer :: j,s
 
         m%bytes = size(text)
         m%statements = size(stmt)-1
@@ -51,6 +52,7 @@ contains
         if (.not. extended) return
         call line_categories(m,kinds)
         call classify(text,lo,hi,hash,stmt,units,items)
+        call argument_lists(text,lo,hi,stmt,items,args)
         do s = 1, size(stmt)-1
             select case (items(s)%kind)
             case ('type')
@@ -58,53 +60,20 @@ contains
             case ('interface')
                 m%interfaces = m%interfaces+1
             case ('declaration')
-                p = items(s)%scope
-                associate (decl => items(s)%decl)
-                    n = size(decl%entities)
-                    if (items(p)%kind == 'type') then
-                        m%components = m%components+n
-                        cycle
-                    end if
-                    constant = .false.
-                    do j = 1, size(decl%attributes)
-                        t = decl%attributes(j)%first
-                        if (spelling(text,lo,hi,t) == 'parameter') constant = .true.
-                    end do
-                    if (constant) then
-                        m%parameters = m%parameters+n
-                        cycle
-                    end if
-                    last = 0
-                    if (items(p)%kind == 'subroutine' .or. items(p)%kind == 'function') then
-                        t = items(p)%name+1
-                        if (t <= stmt(p+1)) then
-                            if (spelling(text,lo,hi,t) == '(') last = group_end(text,lo,hi,t,stmt(p+1))
-                        end if
-                    end if
-                    do j = 1, n
-                        if (dummy(decl%entities(j)%tokens%first,items(p)%name+2,last-1)) then
-                            m%arguments = m%arguments+1
-                        else if (spelling(text,lo,hi,decl%spec%first) /= 'procedure') then
-                            m%variables = m%variables+1
-                        end if
-                    end do
-                end associate
+                do j=1,size(items(s)%decl%entities)
+                    select case(entity_role(text,lo,hi,hash,items,args,s,j))
+                    case (component_role)
+                        m%components=m%components+1
+                    case (parameter_role)
+                        m%parameters=m%parameters+1
+                    case (dummy_role)
+                        m%arguments=m%arguments+1
+                    case (object_role)
+                        m%variables=m%variables+1
+                    end select
+                end do
             end select
         end do
-    contains
-        logical function dummy(name,first,finish)
-            integer, intent(in) :: name,first,finish
-            integer :: a,k
-            dummy = .false.
-            args: do a = first, finish
-                if (hash(a) /= hash(name) .or. hi(a)-lo(a) /= hi(name)-lo(name)) cycle
-                do k = 1, hi(a)-lo(a)
-                    if (folded_code(text(lo(a)+k)) /= folded_code(text(lo(name)+k))) cycle args
-                end do
-                dummy = .true.
-                return
-            end do args
-        end function
     end subroutine
 
     subroutine line_categories(m,kinds)
