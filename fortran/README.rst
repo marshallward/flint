@@ -36,6 +36,12 @@ From the repository root, build and install without Python::
     flint find area --json fortran/fixtures/
     flint lexemes fortran/fixtures/demo.f90
 
+Use ``make -j install`` to compile independent modules in parallel and
+install in one step. Subsequent builds recompile changed sources and
+their dependents. For example, editing ``help.inc`` rebuilds only
+``main.o`` before linking. Run ``make clean`` to remove native build
+products while keeping the installed executable and shell completions.
+
 ``make install`` installs ``~/.local/bin/flint`` and shell completions under
 ``~/.local/share``.
 Use ``make uninstall`` to remove it. Override ``PREFIX`` for both

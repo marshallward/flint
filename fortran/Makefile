@@ -16,7 +16,7 @@ MAX_MS ?= 100
 export OMP_NUM_THREADS ?= 6
 export OMP_DYNAMIC = FALSE
 
-.PHONY: all cli install uninstall check mom6 mom6-docs FORCE
+.PHONY: all cli install uninstall check clean mom6 mom6-docs FORCE
 all: $(CLI) $(LIB)
 cli: $(CLI)
 
@@ -41,11 +41,41 @@ $(LIB): bulk.f90 states.inc Makefile
 
 SOURCES = bulk.f90 conditions.f90 preprocess.f90 expansion.f90 paths.f90 declarations.f90 syntax.f90 tag.f90 \
           documentation.f90 graphs.f90 rst.f90 edits.f90 format.f90 line_checks.f90 config.f90 diagnostics.f90 main.f90
-OBJECTS = $(OUT)/paths.o $(OUT)/replace.o
+F_OBJECTS = $(addprefix $(OUT)/,$(SOURCES:.f90=.o))
+# paths.c and paths.f90 both contribute to the executable.
+C_OBJECTS = $(OUT)/paths_c.o $(OUT)/replace_c.o
 
-$(OUT)/%.o: %.c Makefile
+clean:
+	$(RM) $(F_OBJECTS) $(C_OBJECTS) $(OUT)/replace.o $(OUT)/*.mod
+	$(RM) $(CLI) $(LIB) $(OUT)/test_liminals $(OUT)/shared/bulk_scanner.mod $(OUT)/tests/bulk_scanner.mod
+	$(RM) $(OUT)/version.inc $(OUT)/version.inc.tmp $(OUT)/explanations.inc
+
+$(OUT)/%_c.o: %.c Makefile
 	mkdir -p $(OUT)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+$(OUT)/%.o: %.f90 Makefile
+	mkdir -p $(OUT)
+	$(FC) -O3 -fopenmp $(FFLAGS) -J$(OUT) -c $< -o $@
+
+# Each module's object is built in the same invocation as its .mod file.
+# List USE dependencies so independent modules can compile in parallel.
+$(OUT)/bulk.o: states.inc
+$(OUT)/preprocess.o: $(OUT)/bulk.o $(OUT)/conditions.o
+$(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o
+$(OUT)/paths.o: $(OUT)/preprocess.o
+$(OUT)/declarations.o: $(OUT)/bulk.o
+$(OUT)/syntax.o: intrinsics.inc $(OUT)/declarations.o
+$(OUT)/tag.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o
+$(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
+                        $(OUT)/paths.o $(OUT)/syntax.o $(OUT)/declarations.o
+$(OUT)/rst.o: markup.inc $(OUT)/documentation.o $(OUT)/graphs.o $(OUT)/paths.o
+$(OUT)/format.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/edits.o
+$(OUT)/line_checks.o: $(OUT)/bulk.o $(OUT)/format.o
+$(OUT)/config.o: toml.inc $(OUT)/preprocess.o $(OUT)/paths.o $(OUT)/format.o
+$(OUT)/diagnostics.o: $(OUT)/format.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/bulk.o
+$(OUT)/main.o: completion.inc help.inc $(OUT)/version.inc $(OUT)/explanations.inc \
+               $(filter-out $(OUT)/main.o,$(F_OBJECTS))
 
 $(OUT)/version.inc: FORCE
 	mkdir -p $(OUT)
@@ -61,9 +91,8 @@ $(OUT)/explanations.inc: ../flint/formatting/explanations.txt Makefile
 	     { if (blank) print "print \047(a)\047, \"\""; blank=0; \
 	       gsub(/"/,"\"\""); print "print \047(a)\047, \"" $$0 "\"" }' $< > $@
 
-$(CLI): $(SOURCES) states.inc intrinsics.inc markup.inc toml.inc completion.inc help.inc $(OBJECTS) $(OUT)/version.inc \
-        $(OUT)/explanations.inc Makefile
-	$(FC) -O3 -fopenmp $(FFLAGS) -J$(OUT) $(SOURCES) $(OBJECTS) -o $@
+$(CLI): $(F_OBJECTS) $(C_OBJECTS)
+	$(FC) -O3 -fopenmp $(FFLAGS) $^ -o $@
 
 $(OUT)/test_liminals: bulk.f90 states.inc tests/liminals.f90 Makefile
 	mkdir -p $(OUT)/tests
