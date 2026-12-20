@@ -82,7 +82,7 @@ contains
                 key=word(p)
                 second=word(p+1)
                 kind=st(s)%kind
-                if (kind=='assignment'.or.second=='='.or.second=='=>'.or.second=='%') key=''
+                if (kind=='assignment') key=''
                 expected=stack(top)%body
                 closing=key=='end'.or.kind=='end'.or.kind=='end-construct'.or.key=='endenum'
                 branch=key=='else'.or.key=='elseif'.or.key=='elsewhere'

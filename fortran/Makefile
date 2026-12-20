@@ -72,7 +72,7 @@ $(OUT)/tag.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o
 $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
                         $(OUT)/paths.o $(OUT)/syntax.o $(OUT)/declarations.o
 $(OUT)/rst.o: markup.inc $(OUT)/documentation.o $(OUT)/graphs.o $(OUT)/paths.o
-$(OUT)/format.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/edits.o
+$(OUT)/format.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/syntax.o $(OUT)/edits.o
 $(OUT)/line_checks.o: $(OUT)/bulk.o $(OUT)/format.o $(OUT)/edits.o
 $(OUT)/config.o: toml.inc $(OUT)/preprocess.o $(OUT)/paths.o $(OUT)/format.o
 $(OUT)/diagnostics.o: $(OUT)/format.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/bulk.o

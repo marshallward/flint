@@ -327,8 +327,8 @@ contains
                     end do
                 case default
                     if (index('EeC',st(s)%tag)==0) cycle
+                    if (st(s)%kind=='format') cycle
                     word=spelling(text,lo,hi,a)
-                    if (word=='format'.and.a>first.and.st(s)%kind/='assignment') cycle
                     do j=a+1,last-1
                         if (hash(j)==0) cycle
                         if (text(lo(j+1)+1)/='(') cycle

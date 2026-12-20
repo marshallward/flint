@@ -1,7 +1,8 @@
 module formatting
     use iso_fortran_env, only: error_unit
-    use bulk_scanner, only: fold_span
-    use syntax, only: intrinsic_name, block_boundary, unit
+    use bulk_scanner, only: fold_span, matches_key
+    use declarations, only: spelling
+    use syntax, only: intrinsic_name, block_boundary, unit, statement_head, classify_head
     use source_edits
     implicit none
     private
@@ -57,17 +58,23 @@ contains
         logical :: enabled(size(rules)),loop,call_stmt,prefix,unary,arithmetic,op,argument,compact,callable
         type(group), allocatable :: stack(:)
         type(edit), allocatable, intent(out) :: changes(:)
-        character(:), allocatable :: word,prior,before
-        integer :: s,first,last,j,depth,code,scope,u,current,variables
+        character(:), allocatable, target :: window(:)
+        character(:), pointer :: word,prior,before
+        integer :: s,first,last,j,depth,code,scope,u,current,variables,nt
         integer, allocatable :: variable(:),base(:)
-        logical :: header
+        type(statement_head) :: head
+        logical :: header,decl_candidate
 
         ok = .true.
         n = 0
         enabled = opts%enabled
         if (.not. any(enabled(:commas)) .or. size(stmt) <= 1) return
         allocate(stack(0:maxval(stmt(2:)-stmt(:size(stmt)-1))))
-        allocate(changes(stmt(size(stmt))))
+        nt=stmt(size(stmt))
+        allocate(changes(nt))
+        ! Keep exact-length views of three successive folded spellings.
+        ! Rotating the slots avoids reallocating strings for each token.
+        allocate(character(maxval(hi(:nt)-lo(:nt))) :: window(3))
         allocate(variable(size(changes)),base(size(stmt)))
         u = 1
         current = 0
@@ -95,14 +102,10 @@ contains
                     current=units(current)%parent
                 end if
             end if
-            code = first
-            if (verify(token(code),'0123456789') == 0) code = code+1
-            if (code+2 <= last) then
-                if (token(code+1) == ':') code = code+2
-            end if
+            head=classify_head(text,lo,hi,hash,first,last)
+            code=head%code
             if (code > last) cycle
-            word = token(code)
-            select case(block_boundary(text,lo,hi,code,last))
+            select case(block_boundary(text,lo,hi,head,last))
             case (1)
                 scope=scope+1
                 base(scope)=variables
@@ -112,20 +115,22 @@ contains
                     scope=scope-1
                 end if
             end select
-            if (word == 'format' .or. word == 'data') cycle
-            loop = word == 'do'
-            prefix = decl(s) /= 0
+            if (head%keyword=='format'.or.head%keyword=='data') cycle
+            loop = head%keyword == 'do'
+            decl_candidate = decl(s) /= 0 .and. .not.head%assignment
+            prefix = decl_candidate
             if (prefix .and. .not. header .and. enabled(commas)) call remember_variables()
-            call_stmt = .false.
+            call_stmt = head%keyword=='call'
             unary = .true.
             depth = 0
             stack(0) = group(.false.,.false.,.false.,.false.)
-            prior = ''
-            before = ''
+            prior => window(1)(:0)
+            before => window(1)(:0)
             do j = code,last
-                word = token(j)
+                word => window(mod(j,3)+1)(:hi(j)-lo(j))
+                call fold_span(text,lo(j),hi(j),word)
                 op = .false.
-                if (depth == 0 .and. word == 'call') call_stmt = .true.
+                if (depth==0.and.head%keyword=='if'.and.prior==')'.and.word=='call') call_stmt=.true.
                 select case(word)
                 case ('::')
                     prefix = .false.
@@ -138,7 +143,7 @@ contains
                         case ('associate','do','else','elseif','forall','if','select','where','while')
                             argument = .false.
                         end select
-                        if (argument .and. decl(s) == 0 .and. .not. header .and. enabled(commas)) then
+                        if (argument .and. .not.decl_candidate .and. .not. header .and. enabled(commas)) then
                             if (call_stmt .and. depth == 0) then
                                 callable = .true.
                                 call_stmt = .false.
@@ -156,8 +161,9 @@ contains
                 case (')',']','/)', '}')
                     depth = max(0,depth-1)
                 case ('=')
-                    if (stack(depth)%generic) cycle
-                    if ((loop .and. depth == 0) .or. &
+                    if (stack(depth)%generic) then
+                        ! The equals sign in ASSIGNMENT(=) is part of its name.
+                    else if ((loop .and. depth == 0) .or. &
                         (depth > 0 .and. before == ',' .and. .not. stack(depth)%arguments)) then
                         if (opts%controls) call around(assignment,'')
                     else if (depth > 0 .and. j > code) then
@@ -204,8 +210,8 @@ contains
                 case default
                     unary = op
                 end select
-                before = prior
-                prior = word
+                before => prior
+                prior => word
             end do
         end do
     contains
@@ -231,16 +237,15 @@ contains
             logical :: expect_name
             start = code+1
             do t = code+1,last
-                select case(token(t))
-                case ('::')
+                if (matches_key(text,lo(t),hi(t),'::')) then
                     start = t+1
                     exit
-                end select
+                end if
             end do
             level = 0
             expect_name = .true.
             do t = start,last
-                select case(token(t))
+                select case(spelling(text,lo,hi,t))
                 case ('(','[','(/')
                     level = level+1
                 case (')',']','/)')
@@ -267,15 +272,9 @@ contains
             end select
             do v = variables,1,-1
                 if (hash(variable(v)) /= hash(t)) cycle
-                if (token(variable(v)) == prior) return
+                if (matches_key(text,lo(variable(v)),hi(variable(v)),prior)) return
             end do
             found = t > code .or. intrinsic_name(prior)
-        end function
-
-        function token(t) result(spelling)
-            integer, intent(in) :: t
-            character(hi(t)-lo(t)) :: spelling
-            call fold_span(text,lo(t),hi(t),spelling)
         end function
 
         subroutine around(rule,replacement)

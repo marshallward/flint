@@ -1042,6 +1042,34 @@ end module
             self.assertEqual(source.read_bytes(), data.replace(b'print *, a+b+c', b'print *, a + b + c'))
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_keyword_assignments_share_statement_classification(self):
+        source = '''program demo
+integer :: data, format(2), do, real, i
+data i /1/
+100 format(i3)
+data=1
+200 format(i)=data+2
+do=3
+real=do+1
+outer: do i=1,2
+    print 100, format(i)
+end do outer
+end
+'''
+        expected = source.replace('data=1', 'data = 1').replace('format(i)=data+2', 'format(i) = data + 2')
+        expected = expected.replace('do=3', 'do = 3').replace('real=do+1', 'real = do + 1')
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = os.environ['FLINT_NATIVE']
+            path = Path(tmp, 'demo.f90')
+            path.write_text(source)
+            rows = list(map(json.loads, subprocess.check_output([cli, 'tag', '--json', path]).splitlines()))
+            self.assertEqual([r['kind'] for r in rows[2:9]], ['data', 'format'] + ['assignment']*4 + ['do'])
+            cmd = [cli, 'format', '--only', 'assignment-spacing,operator-spacing', path]
+            subprocess.run([*cmd, '--write'], check=True, capture_output=True)
+            self.assertEqual(path.read_text(), expected)
+            subprocess.run(cmd, check=True, capture_output=True)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_format_spacing(self):
         source = (b'\xef\xbb\xbfsubroutine demo(a, b)\r\n#if 0\r\n  hidden=a+b\r\n#endif\r\n'
                   b'  x=a+b; y=- a**2 ! keep\r\n  call f(a,b,& ! note\r\n'

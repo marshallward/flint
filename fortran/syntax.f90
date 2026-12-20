@@ -5,6 +5,15 @@ module syntax
     private
     public :: statement, classify, intrinsic_name, block_boundary
     public :: unit, collect_units
+    public :: statement_head, classify_head
+
+    ! Common to physical spacing edits and expanded statement analysis.
+    ! A designator on the left of an assignment is never a keyword.
+    type statement_head
+        integer :: label=0, code=0
+        character(keyword_length) :: keyword=''
+        logical :: assignment=.false.
+    end type
 
     ! Statement bounds are inclusive. Parent indexes this table, not the
     ! statement array. Keyword and name are token indices, zero if absent.
@@ -144,11 +153,14 @@ contains
     end subroutine
 
     ! Called after skipping any statement label and construct name.
-    integer function block_boundary(text,lo,hi,p,last) result(delta)
+    integer function block_boundary(text,lo,hi,head,last) result(delta)
         character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),p,last
+        integer, intent(in) :: lo(:),hi(:),last
+        type(statement_head), intent(in) :: head
+        integer :: p
+        p=head%code
         delta=0
-        select case(spelling(text,lo,hi,p))
+        select case(head%keyword)
         case ('block')
             if (p==last) delta=1
         case ('endblock')
@@ -173,11 +185,51 @@ contains
         end select
     end function
 
+    function classify_head(text,lo,hi,hash,first,last) result(head)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:),first,last
+        type(statement_head) :: head
+        integer :: p,i
+
+        head%code=first
+        if (first>last) return
+        p=first
+        if (all(text(lo(p)+1:hi(p))>='0'.and.text(lo(p)+1:hi(p))<='9')) then
+            head%label=p
+            p=p+1
+        end if
+        if (p+2<=last) then
+            if (spelling(text,lo,hi,p+1)==':') p=p+2
+        end if
+        head%code=p
+        if (p>last) return
+        head%keyword=spelling(text,lo,hi,p)
+        if (hash(p)==0) return
+        i=p+1
+        do while(i<last)
+            select case(spelling(text,lo,hi,i))
+            case ('=','=>')
+                head%assignment=.true.
+                head%keyword=''
+                return
+            case ('%')
+                if (hash(i+1)==0) return
+                i=i+2
+            case ('(','[')
+                i=group_end(text,lo,hi,i,last)+1
+                if (i==1) return
+            case default
+                return
+            end select
+        end do
+    end function
+
     subroutine classify(text,lo,hi,hash,stmt,units,items)
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)
         type(unit), intent(in) :: units(:)
         type(statement), allocatable, intent(out) :: items(:)
+        type(statement_head) :: head
         integer :: s,first,last,p,t,u,scope,depth,terminal(size(stmt)),label,extra
         character(keyword_length) :: word,next
         character :: parent
@@ -217,21 +269,15 @@ contains
                 items(s)%tag=' '
                 cycle
             end if
-            p = first
-            label = 0
-            if (digits(p)) then
-                label = p
-                p = p+1
-            end if
-            if (p+2 <= last) then
-                if (token(p+1) == ':') p = p+2
-            end if
+            head=classify_head(text,lo,hi,hash,first,last)
+            p=head%code
+            label=head%label
             items(s)%code = p
             items(s)%scope = scope
             parent = items(scope)%tag
             if (depth > 0) items(s)%tag = 'e'
             if (p > last) cycle
-            word = token(p)
+            word = head%keyword
             next = ''
             if (p < last) next = token(p+1)
             if (label /= 0) then
@@ -243,7 +289,7 @@ contains
                 end do
             end if
             ! Keywords are legal names, even with subscripts or components.
-            if (designator_assignment()) then
+            if (head%assignment) then
                 items(s)%kind = 'assignment'
                 cycle
             end if
@@ -317,12 +363,12 @@ contains
                 items(s)%kind = word
             case ('optional','external','dimension','save','intrinsic')
                 items(s)%tag = 'X'
-            case ('call')
-                items(s)%kind = 'call'
+            case ('call','format')
+                items(s)%kind = word
             case ('if','do','where','forall','select','associate','block','critical','change')
                 if (word == 'if' .and. token(last) /= 'then') cycle
                 if (word == 'block') then
-                    if (block_boundary(text,lo,hi,p,last)/=1) cycle
+                    if (block_boundary(text,lo,hi,head,last)/=1) cycle
                 end if
                 if (word == 'where' .or. word == 'forall') then
                     if (next /= '(') cycle
@@ -337,7 +383,7 @@ contains
                 items(s)%tag = 'C'
                 if (word=='block') scope=s
             case ('end','endif','enddo','endwhere','endforall','endselect','endassociate','endblock','endcritical','endteam')
-                if (block_boundary(text,lo,hi,p,last)==-1) then
+                if (block_boundary(text,lo,hi,head,last)==-1) then
                     if (items(scope)%kind=='block') then
                         items(scope)%closing=s
                         scope=items(scope)%scope
@@ -371,26 +417,5 @@ contains
             scope = s
         end subroutine
 
-        logical function designator_assignment() result(found)
-            integer :: i
-            found = .false.
-            if (hash(p) == 0) return
-            i = p+1
-            do while (i < last)
-                select case(token(i))
-                case ('=','=>')
-                    found = .true.
-                    return
-                case ('%')
-                    if (hash(i+1) == 0) return
-                    i = i+2
-                case ('(','[')
-                    i = group_end(text,lo,hi,i,last)+1
-                    if (i == 1) return
-                case default
-                    return
-                end select
-            end do
-        end function
     end subroutine
 end module
