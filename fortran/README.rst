@@ -49,6 +49,13 @@ index. Callers request physical units, a semantic view or captured include
 files as needed. ``tests/frontend.f90`` uses the archive directly.
 The optional Python scanner uses the separate ``libflint_scan.so``.
 
+The physical index keeps every lexeme, including fragments separated by
+continuations. ``logical_tokens`` borrows this storage unless rescanning a
+continued statement changes its token boundaries. The returned view must
+not outlive its source. Use ``lo`` and ``hi`` for spelling in the view,
+and ``lo`` and ``source_hi`` for the covering range in the original file.
+That range can contain continuation markers, comments and line breaks.
+
 ``make install`` installs ``~/.local/bin/flint`` and shell completions under
 ``~/.local/share``.
 Use ``make uninstall`` to remove it. Override ``PREFIX`` for both
@@ -154,8 +161,10 @@ tokens and byte offsets.
 ``find`` matches identifiers and ``%``-separated component chains
 case-insensitively. For example, ``GV%ke`` matches ``gv % KE`` and
 ``state%GV%ke`` but not ``GV%keep``. Spaces and Fortran line continuations
-between tokens are ignored. The location points to the first matched
-identifier; JSON names preserve case and omit intervening whitespace.
+between tokens are ignored. A continuation inside a name, such as
+``ar&`` followed by ``&ray``, matches ``array``. The location points to
+the first fragment of the match; JSON names preserve case and omit the
+continuation and intervening whitespace.
 Matches are highlighted on terminals
 unless ``NO_COLOR`` is set. Use ``-C N`` for context or ``--json`` for
 one JSON object per occurrence (path, line, column and original name).
@@ -221,8 +230,8 @@ targets. An empty expansion has an empty token list; a statement that
 vanishes keeps its original statement number and has kind ``empty``.
 
 The original lexemes, inactive branches and gaps remain the source of
-truth for display, search and formatting. ``index`` and ``outline`` also
-report physical tokens and headers. Token pasting, stringification,
+truth for display and formatting edits. ``index`` and ``outline`` use
+logical tokens before macro expansion. Token pasting, stringification,
 variadic macros and replacements generating multiple statements are
 outside the supported source macro subset.
 

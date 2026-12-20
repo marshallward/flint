@@ -146,13 +146,14 @@ contains
     end subroutine
 
     ! Consumers may inspect the original fragment boundaries before assembly.
-    subroutine index_lexemes(text,lo,hi,stmt,hash,event,candidate,ends,kinds,counts)
+    subroutine index_lexemes(text,lo,hi,stmt,hash,event,candidate,ends,kinds,counts,continued)
         character(kind=c_char), intent(in) :: text(:)
         integer, intent(out) :: lo(:),hi(:),stmt(:),hash(:),event(:),candidate(:),counts(4)
         integer, intent(inout) :: ends(:)
         integer(c_int8_t), intent(inout) :: kinds(:)
+        logical, optional, intent(out) :: continued
         counts(4) = size(ends)
-        call assemble(text, ends, kinds, lo, hi, stmt, hash, counts(:2))
+        call assemble(text, ends, kinds, lo, hi, stmt, hash, counts(:2),continued)
         call outline(text, lo, hi, stmt(:counts(2)+1), event, candidate, counts(3))
     end subroutine
 
@@ -278,11 +279,12 @@ contains
         end function
     end subroutine
 
-    subroutine assemble(text, raw, kinds, lo, hi, stmt, hash, counts)
+    subroutine assemble(text, raw, kinds, lo, hi, stmt, hash, counts,continued)
         character(kind=c_char), intent(in) :: text(:)
         integer, intent(inout) :: raw(:)
         integer(c_int8_t), intent(inout) :: kinds(:)
         integer, intent(out) :: lo(:), hi(:), stmt(:), hash(:), counts(2)
+        logical, optional, intent(out) :: continued
         integer :: i, j, a, b, nt, ns, code, h
         logical :: continuation, leading, new_statement, fragment
 
@@ -292,6 +294,7 @@ contains
         continuation = .false.
         leading = .true.
         new_statement = .true.
+        if (present(continued)) continued=.false.
         do i = 1, size(raw)
             a = b+1
             fragment = raw(i) < 0
@@ -327,6 +330,9 @@ contains
                 continuation = .false.
                 cycle
             case (continuation_mark)
+                if (leading.and.continuation.and.nt>0.and.present(continued)) then
+                    if (text(hi(nt)+1)=='&') continued=.true.
+                end if
                 continuation = .not. leading
                 leading = .false.
                 cycle
@@ -524,6 +530,27 @@ contains
                         state = s_num_op_kw
                     end if
                 case default
+                    ! A physical fragment of a dotted operator can look
+                    ! incomplete on either side of a continuation. Defer
+                    ! its token boundary to the logical statement scan.
+                    if (i>left) then
+                        if (any(text(left:i-1)=='.')) then
+                            j=first
+                            do while(j<left)
+                                if (index(blank,text(j))==0) exit
+                                j=j+1
+                            end do
+                            if (text(i)=='&'.or.text(j)=='&') then
+                                call emit(i-1)
+                                state=transit(ch,s_start)
+                                if (state==s_cmt) then
+                                    if (eol) call emit(last-1)
+                                    exit
+                                end if
+                                if (state>0) cycle
+                            end if
+                        end if
+                    end if
                     failed = .true.
                     exit
                 end select

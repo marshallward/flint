@@ -41,7 +41,8 @@ $(LIB): bulk.f90 states.inc Makefile
 	mkdir -p $(OUT)/shared
 	$(FC) -O3 -frecursive -fPIC -shared -J$(OUT)/shared bulk.f90 -o $@
 
-FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 syntax.f90 expansion.f90 symbols.f90 frontend.f90
+FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 syntax.f90 expansion.f90 \
+                   symbols.f90 continuations.f90 frontend.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
 CLI_SOURCES = paths.f90 tag.f90 documentation.f90 project.f90 graphs.f90 rst.f90 edits.f90 format.f90 \
               line_checks.f90 config.f90 diagnostics.f90 statistics.f90 cli.f90 main.f90
@@ -68,7 +69,8 @@ $(OUT)/%.o: %.f90 Makefile
 $(OUT)/bulk.o: states.inc
 $(OUT)/preprocess.o: $(OUT)/bulk.o $(OUT)/conditions.o
 $(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o $(OUT)/syntax.o
-$(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/syntax.o
+$(OUT)/continuations.o: $(OUT)/bulk.o
+$(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/continuations.o
 $(OUT)/paths.o: $(OUT)/preprocess.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/syntax.o: intrinsics.inc $(OUT)/declarations.o

@@ -127,6 +127,13 @@ contains
                 if (view%source_hi(t)==ends(i)) after_line=line
             end if
             if (kinds(i)==comment) then
+                ! A comment inside a split token is not an outer remark.
+                if (t>0) then
+                    if (view%source_hi(t)>offset) then
+                        offset=ends(i)
+                        cycle
+                    end if
+                end if
                 ! Internal comments remain in the physical invocation. Only
                 ! its outer gaps supply documentation for generated entities.
                 do while(site<=view%count)

@@ -15,7 +15,8 @@ module expansion
         integer :: statement, left, right, first, last
     end type
     type semantic_source
-        ! The original file is the prefix of text; macro bodies follow it.
+        ! Logical spellings precede macro bodies. source_lo/source_hi
+        ! always address the original file, including continuation gaps.
         character, allocatable :: text(:)
         integer, allocatable :: lo(:),hi(:),hash(:),stmt(:)
         type(unit), allocatable :: units(:)
@@ -37,10 +38,11 @@ module expansion
         integer :: next=0
     end type
 contains
-    subroutine expand_source(path,text,lo,hi,hash,stmt,history,view,ok)
+    subroutine expand_source(path,text,lo,hi,hash,stmt,history,view,ok,physical_hi)
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)
+        integer, optional, intent(in) :: physical_hi(:)
         class(macro_table), intent(in) :: history
         type(semantic_source), intent(out) :: view
         logical, intent(out) :: ok
@@ -116,6 +118,24 @@ contains
                 view%source_hi(callsite%first:callsite%last)=callsite%right
             end associate
         end do
+        ! After projecting replacements onto their outer invocation, both
+        ! lists are in source order, including repeated and empty expansions.
+        if (present(physical_hi)) then
+            j=1
+            do i=1,nt
+                do while(hi(j)<view%source_hi(i))
+                    j=j+1
+                end do
+                view%source_hi(i)=physical_hi(j)
+            end do
+            j=1
+            do i=1,view%count
+                do while(hi(j)<view%expansions(i)%right)
+                    j=j+1
+                end do
+                view%expansions(i)%right=physical_hi(j)
+            end do
+        end if
         allocate(events(ns),candidate(ns))
         call outline(view%text,view%lo,view%hi,view%stmt,events,candidate,ne)
         call collect_units(view%text,view%lo,view%hi,view%stmt,events(:ne),view%units)

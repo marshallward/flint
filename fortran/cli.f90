@@ -3,7 +3,7 @@ module flint_cli
     use iso_fortran_env, only: error_unit, output_unit, int64
     use bulk_scanner, only: kind_names, inactive_bit, matches_key
     use preprocessing, only: options, string, validate_macro
-    use frontend, only: source_file, analysis_request, analyze_file
+    use frontend, only: source_file, analysis_request, analyze_file, token_view, logical_tokens
     use conditions, only: identifier
     use paths, is_source_file => source_file
     use line_checks, only: check_lines
@@ -585,7 +585,8 @@ contains
     subroutine inspect(info,file_index)
         integer, intent(in) :: file_index
         type(result), intent(inout) :: info
-        type(source_file) :: source
+        type(source_file), target :: source
+        type(token_view) :: tokens
         type(edit), allocatable :: changes(:)
         integer :: edits
         integer :: k, j, cursor, line, start, pending, shown, s, last, t, width
@@ -598,9 +599,9 @@ contains
         info%tokens=source%index%tokens
         info%statements=source%index%statements
         info%units=source%index%unit_headers
-        associate(text=>source%text, idx=>source%index, view=>source%index%view, &
-                  lo=>source%index%lo(:info%tokens), hi=>source%index%hi(:info%tokens), &
-                  hash=>source%index%hash(:info%tokens), stmt=>source%index%stmt(:info%statements+1), &
+        call logical_tokens(source%text,source%index,tokens)
+        associate(text=>tokens%text, idx=>source%index, view=>source%index%view, raw=>source%text, &
+                  lo=>tokens%lo, hi=>tokens%hi, hash=>tokens%hash, stmt=>tokens%stmt, finish=>tokens%source_hi, &
                   ends=>source%index%ends(:source%index%lexemes), kinds=>source%index%kinds(:source%index%lexemes))
         cursor = 1
         line = 1
@@ -610,20 +611,20 @@ contains
             info%failed=.not.ok
             if (.not.ok) write(error_unit,'(a)') info%path//': incomplete documentation scope'
         else if (formatting_mode) then
-            if (diagnostics) call diagnose(style,info%path,text,lo,hi,stmt,view,info%issues)
-            call propose_spacing(style,info%path,text,lo,hi,hash,stmt,idx%candidate,idx%units,changes,edits,ok)
+            if (diagnostics) call diagnose(style,info%path,raw,idx%lo,idx%hi,idx%stmt(:idx%statements+1),view,info%issues)
+            call propose_spacing(style,info%path,text,lo,hi,hash,stmt,idx%candidate,idx%units,changes,edits,ok,finish)
             if (.not.ok) then
                 info%failed=.true.
                 return
             end if
-            call check_lines(style,info%path,text,ends,kinds,color,info%issues,changes,edits)
+            call check_lines(style,info%path,raw,ends,kinds,color,info%issues,changes,edits)
             info%changed=edits>0
-            if (info%changed) call apply_edits(info%path,text,changes(:edits),rules,style%diff,style%write_file,ok)
+            if (info%changed) call apply_edits(info%path,raw,changes(:edits),rules,style%diff,style%write_file,ok)
             info%failed = .not. ok
         else if (command == 'index') then
             call measure(info%stats,text,kinds,lo,hi,hash,stmt,idx%units,extended)
         else if (show_tags) then
-            call tag_source(json,quoted(info%path),text,lo,hi,stmt,view)
+            call tag_source(json,quoted(info%path),raw,lo,finish,stmt,view)
         else if (show_lexemes) then
             start = 0
             do j = 1, size(kinds)
@@ -633,16 +634,16 @@ contains
                 start = ends(j)
             end do
         else if (show_units .and. modern .and. .not. flat) then
-            call outline_tree(info%path,text,lo,hi,hash,stmt,idx%units)
+            call outline_tree(info%path,raw,text,lo,hi,hash,stmt,idx%units)
         else if (show_units) then
             do k = 1,size(idx%units)
                 j=idx%units(k)%keyword
                 if (j==0) then
                     t=lo(stmt(idx%units(k)%first)+1)+1
-                    call advance_line(text,t,cursor,line,start)
+                    call advance_line(raw,t,cursor,line,start)
                     print '(a,i0,a,i0,a)',info%path//':',line,':',t-start+1,': program (unnamed)'
                 else
-                    call display(info%path,text,lo(j)+1,hi(idx%units(k)%name),cursor,line,start)
+                    call display(info%path,raw,lo(j)+1,finish(idx%units(k)%name),cursor,line,start)
                 end if
             end do
         else if (len(query) > 0) then
@@ -662,7 +663,7 @@ contains
                         if (t == last) exit
                         if (hi(t+1)-lo(t+1) /= 1 .or. text(hi(t+1)) /= '%') cycle hits
                     end do
-                    if (pending > 0) call display(info%path,text,lo(pending)+1,hi(pending+width-1), &
+                    if (pending > 0) call display(info%path,raw,lo(pending)+1,finish(pending+width-1), &
                         cursor,line,start,lo(j)+1,shown,name)
                     pending = j
                     name = transfer(text(lo(j)+1:hi(j)),components(1)%value)
@@ -673,17 +674,17 @@ contains
                     info%matches = info%matches+1
                 end do hits
             end do
-            if (pending > 0) call display(info%path,text,lo(pending)+1,hi(pending+width-1), &
+            if (pending > 0) call display(info%path,raw,lo(pending)+1,finish(pending+width-1), &
                 cursor,line,start,size(text)+1,shown,name)
         end if
         end associate
     end subroutine
 
-    subroutine outline_tree(path,text,lo,hi,hash,stmt,units)
+    subroutine outline_tree(path,raw,text,lo,hi,hash,stmt,units)
         use syntax, only: classify, statement
         use declarations, only: spelling
         character(*), intent(in) :: path
-        character, intent(in) :: text(:)
+        character, intent(in) :: raw(:),text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)
         type(unit), intent(in) :: units(:)
         type(statement), allocatable :: items(:)
@@ -704,7 +705,7 @@ contains
                 if (lines(p)==0) then
                     nodes=nodes+1
                     order(nodes)=p
-                    call advance_line(text,lo(items(p)%code)+1,cursor,line,start)
+                    call advance_line(raw,lo(items(p)%code)+1,cursor,line,start)
                     lines(p)=line
                 end if
             end if
@@ -717,7 +718,7 @@ contains
             last_child(items(s)%scope) = s
             nodes=nodes+1
             order(nodes)=s
-            call advance_line(text,lo(items(s)%code)+1,cursor,line,start)
+            call advance_line(raw,lo(items(s)%code)+1,cursor,line,start)
             lines(s) = line
         end do
         if (nodes==0) return

@@ -1263,6 +1263,60 @@ end
             subprocess.run(cmd, check=True, capture_output=True)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_split_tokens_keep_physical_locations(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'split.f90')
+            source = (b'subrou&\n&tine de&\n&mo()\n'
+                      b're&\n&al :: A& ! keep\n! between fragments\n\n  &rr&\n&ay(2,2)\n'
+                      b'integer &\n  &i\n'
+                      b'i=1\n'
+                      b'Ar&\n&ray(i,2)=1.0&\n&e-3\n'
+                      b'if (i.e&\n&q.1) pr&\n&i&\n&nt *, array(1,2),max(1,2)\n'
+                      b'end subroutine\n')
+            for eol in (b'\n', b'\r\n'):
+                original = source.replace(b'\n', eol)
+                path.write_bytes(original)
+                rows = list(map(json.loads, subprocess.check_output([cli, 'tag', '--json', path]).splitlines()))
+                self.assertEqual(rows[0]['name'], 'demo')
+                self.assertEqual(original[slice(*rows[1]['type'])], b're&' + eol + b'&al')
+                entity, = rows[1]['entities']
+                self.assertEqual(entity['name'], 'Array')
+                self.assertEqual(original[slice(*entity['span'])],
+                                 b'A& ! keep\n! between fragments\n\n  &rr&\n&ay(2,2)'.replace(b'\n', eol))
+                self.assertEqual(rows[2]['entities'][0]['name'], 'i')
+                self.assertIn(b'subroutine demo', subprocess.check_output([cli, 'outline', path]))
+                hits = subprocess.check_output([cli, 'find', 'array', '--json', path]).splitlines()
+                self.assertEqual([(h['name'], h['line']) for h in map(json.loads, hits)],
+                                 [('Array', 5), ('Array', 13), ('array', 19)])
+                self.assertEqual(subprocess.run([cli, 'find', 'rr', path], capture_output=True).returncode, 1)
+                cmd = [cli, 'format', '--only', 'assignment-spacing,operator-spacing,callable-comma-spacing', path]
+                subprocess.run([*cmd, '--write'], check=True, capture_output=True)
+                expected = original.replace(b'i=1', b'i = 1').replace(b')=1.', b') = 1.')
+                expected = expected.replace(b'i.e&', b'i .e&').replace(b'&q.1', b'&q. 1')
+                self.assertEqual(path.read_bytes(), expected.replace(b'max(1,2)', b'max(1, 2)'))
+                subprocess.run(cmd, check=True, capture_output=True)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_split_tokens_with_expansion(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'split.F90')
+            data = (b'#define DECL(x) real :: x\n#define VALUE 2\n#define ID(x) x\n'
+                    b'DECL(va&\n&lue1)\nreal :: va&\n&lue2\n'
+                    b'val&\n&ue2=VALUE\nprint *, ID(1.0&\n&e-3), ID("ab&\n& cd")\nend\n')
+            path.write_bytes(data)
+            cmd = [cli, 'tag', '--json', '--cpp', path]
+            rows = list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+            self.assertEqual(rows[0]['entities'][0]['name'], 'value1')
+            self.assertEqual(data[slice(*rows[0]['entities'][0]['span'])], b'DECL(va&\n&lue1)')
+            self.assertEqual(data[slice(*rows[1]['entities'][0]['span'])], b'va&\n&lue2')
+            self.assertEqual(data[slice(*rows[2]['expansions'][0]['span'])], b'VALUE')
+            self.assertEqual(rows[2]['kind'], 'assignment')
+            self.assertEqual([e['tokens'] for e in rows[3]['expansions']], [['1.0e-3'], ['"ab cd"']])
+            self.assertEqual(path.read_bytes(), data)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_format_spacing(self):
         source = (b'\xef\xbb\xbfsubroutine demo(a, b)\r\n#if 0\r\n  hidden=a+b\r\n#endif\r\n'
                   b'  x=a+b; y=- a**2 ! keep\r\n  call f(a,b,& ! note\r\n'

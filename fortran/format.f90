@@ -48,11 +48,12 @@ contains
         end do
     end subroutine
 
-    subroutine propose_spacing(opts,path,text,lo,hi,hash,stmt,candidate,units,changes,n,ok)
+    subroutine propose_spacing(opts,path,text,lo,hi,hash,stmt,candidate,units,changes,n,ok,source_hi)
         type(policy), intent(in) :: opts
         character(*), intent(in) :: path
         character, contiguous, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),candidate(:)
+        integer, intent(in) :: source_hi(:)
         type(unit), intent(in) :: units(:)
         logical, intent(out) :: ok
         integer, intent(out) :: n
@@ -261,7 +262,7 @@ contains
             character(*), intent(in) :: replacement
             integer :: a,b,p
             if (.not. enabled(rule) .or. t < first .or. t >= last) return
-            a = hi(t)
+            a = source_hi(t)
             b = lo(t+1)
             if (len(replacement) > 0 .and. b > a .and. .not. opts%strict(rule)) return
             ! Never replace comments, directive lines or continuation markers.

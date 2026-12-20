@@ -2,13 +2,15 @@
 ! of how the results will be displayed or edited.
 module frontend
     use iso_fortran_env, only: int8, error_unit
-    use bulk_scanner, only: scan_file, index_lexemes
+    use bulk_scanner, only: scan_file, index_lexemes, outline
+    use continuations, only: joined_tokens, reconstruct
     use preprocessing, only: options, read_source, preprocess, validate_extensions, macro_history, macro_table
     use expansion, only: semantic_source, expand_source
     use syntax, only: unit, collect_units
     implicit none
     private
     public :: source_file, source_index, analysis_request, analyze_file, index_buffer
+    public :: token_view, logical_tokens
 
     type analysis_request
         logical :: physical_units=.false., semantic=.false., capture_headers=.false.
@@ -20,6 +22,7 @@ module frontend
         integer :: tokens=0, statements=0, lexemes=0, unit_headers=0
         integer, allocatable :: lo(:), hi(:), hash(:), stmt(:), candidate(:), ends(:)
         integer(int8), allocatable :: kinds(:)
+        type(joined_tokens) :: joined
         type(unit), allocatable :: units(:)
         type(semantic_source) :: view
     end type
@@ -29,7 +32,37 @@ module frontend
         type(macro_history) :: history
         type(source_index) :: index
     end type
+
+    ! Borrowed until the source is released. The common case aliases the
+    ! physical index. Use source_hi, not hi, for locations and edit bounds.
+    type token_view
+        character, contiguous, pointer :: text(:)
+        integer, contiguous, pointer :: lo(:),hi(:),source_hi(:),hash(:),stmt(:)
+    end type
 contains
+    subroutine logical_tokens(text,idx,tokens)
+        character, contiguous, target, intent(in) :: text(:)
+        type(source_index), target, intent(in) :: idx
+        type(token_view), intent(out) :: tokens
+        integer :: n
+        if (allocated(idx%joined%text)) then
+            tokens%text=>idx%joined%text
+            tokens%stmt=>idx%joined%stmt
+            n=tokens%stmt(idx%statements+1)
+            tokens%lo=>idx%joined%lo(:n)
+            tokens%hi=>idx%joined%hi(:n)
+            tokens%source_hi=>idx%joined%source_hi(:n)
+            tokens%hash=>idx%joined%hash(:n)
+        else
+            tokens%text=>text
+            tokens%stmt=>idx%stmt(:idx%statements+1)
+            tokens%lo=>idx%lo(:idx%tokens)
+            tokens%hi=>idx%hi(:idx%tokens)
+            tokens%source_hi=>tokens%hi
+            tokens%hash=>idx%hash(:idx%tokens)
+        end if
+    end subroutine
+
     subroutine analyze_file(path,config,request,source,ok)
         character(*), intent(in) :: path
         type(options), intent(in) :: config
@@ -66,14 +99,16 @@ contains
     ! Supplying a macro table (even an empty one) requests a semantic view.
     subroutine index_buffer(path,text,idx,ok,standard,physical_units,mask,macros)
         character(*), intent(in) :: path
-        character, contiguous, intent(in) :: text(:)
-        type(source_index), intent(out) :: idx
+        character, contiguous, target, intent(in) :: text(:)
+        type(source_index), target, intent(out) :: idx
         logical, intent(out) :: ok
         logical, intent(in) :: standard,physical_units
         character, optional, intent(in) :: mask(:)
         class(macro_table), optional, intent(in) :: macros
         integer, allocatable :: events(:)
         integer :: m,k,counts(4)
+        logical :: continued
+        type(token_view) :: tokens
 
         ok=.false.
         m=size(text)
@@ -90,13 +125,19 @@ contains
         ! Each active token consumes a lexeme, each statement a token and
         ! each outline event a statement. No extra counting pass is needed.
         allocate(idx%lo(k),idx%hi(k),idx%stmt(k+1),idx%hash(k),events(k),idx%candidate(k))
-        call index_lexemes(text,idx%lo,idx%hi,idx%stmt,idx%hash,events,idx%candidate,idx%ends(:k),idx%kinds(:k),counts)
+        call index_lexemes(text,idx%lo,idx%hi,idx%stmt,idx%hash,events,idx%candidate,idx%ends(:k),idx%kinds(:k),counts,continued)
         idx%tokens=counts(1)
         idx%statements=counts(2)
-        idx%unit_headers=count(events(:counts(3))>0)
         idx%lexemes=counts(4)
-        if (physical_units) call collect_units(text,idx%lo,idx%hi,idx%stmt(:idx%statements+1),events(:counts(3)),idx%units)
+        if (continued) call reconstruct(text,idx%lo,idx%hi,idx%hash,idx%stmt(:idx%statements+1),k,idx%joined)
+        call logical_tokens(text,idx,tokens)
+        if (allocated(idx%joined%text)) then
+            call outline(tokens%text,tokens%lo,tokens%hi,tokens%stmt,events,idx%candidate,counts(3))
+        end if
+        idx%unit_headers=count(events(:counts(3))>0)
+        if (physical_units) call collect_units(tokens%text,tokens%lo,tokens%hi,tokens%stmt,events(:counts(3)),idx%units)
         ok=.true.
-        if (present(macros)) call expand_source(path,text,idx%lo,idx%hi,idx%hash,idx%stmt(:idx%statements+1),macros,idx%view,ok)
+        if (present(macros)) call expand_source(path,tokens%text,tokens%lo,tokens%hi,tokens%hash,tokens%stmt, &
+                                                macros,idx%view,ok,idx%joined%source_hi)
     end subroutine
 end module
