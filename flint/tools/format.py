@@ -3,7 +3,11 @@
 :copyright: Copyright 2021 Marshall Ward, see AUTHORS for details.
 :license: Apache License, Version 2.0, see LICENSE for details.
 """
+import os
+import sys
+
 import flint
+from flint.formatting import physical
 from flint.formatting.rules import ALL_RULES
 from flint.formatting.config import configured_rules, load_config
 from flint.formatting.runner import check_spacing, report_spacing
@@ -37,12 +41,11 @@ def format_statements(srcdirs=(), includes=None, excludes=None, *, only=None,
     project = flint.parse(*srcdirs, includes=includes, excludes=excludes, standard=standard)
     found = False
     # Diagnose before writing: source locations belong to the parsed snapshot.
-    for name, check in diagnostics.items():
-        for source in project.sources:
-            for issue in check(source):
-                found = True
-                print(f'{issue.path}:{issue.line_number}: {name}: {issue.message}')
-                print(f'  {issue.original}')
+    line_rules = diagnostics.keys() & physical.RULES.keys()
+    for name, issue in _issues(project, diagnostics, line_rules):
+        found = True
+        print(f'{issue.path}:{issue.line_number}: {name}: {issue.message}')
+        print(f'  {issue.original}')
     if write or diff:
         status = report_spacing(check_spacing(project, checks.values()), write=write, diff=diff)
         return int(found or status)
@@ -57,3 +60,15 @@ def format_statements(srcdirs=(), includes=None, excludes=None, *, only=None,
                     seen.add(change.line_number)
                     print(f'{change.path}:{change.line_number}: {name}: {change.original}')
     return int(found)
+
+
+def _issues(project, diagnostics, line_rules):
+    for name, check in diagnostics.items():
+        if name not in line_rules:
+            for source in project.sources:
+                for issue in check(source):
+                    yield name, issue
+    if line_rules:
+        color = sys.stdout.isatty() and 'NO_COLOR' not in os.environ
+        for source in project.sources:
+            yield from physical.issues(source, line_rules, color=color)

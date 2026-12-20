@@ -5,13 +5,13 @@ program fast_flint_cli
     use preprocessing, only: options, preprocess, read_source, string, macro_history, validate_extensions, validate_macro
     use conditions, only: identifier
     use paths
-    use reporting, only: report_source
+    use line_checks, only: check_lines
     use tagging, only: tag_source, quoted
     use expansion, only: semantic_source, expand_source
     use documentation, only: document, extract, check_docs
     use rst, only: generate, doc_options
     use graphs, only: graph_options
-    use formatting, only: policy, rules, select_rules, format_source, indentation
+    use formatting, only: policy, rules, select_rules, format_source, indentation, addition
     use format_config, only: configure
     use omp_lib, only: omp_set_num_threads
     use format_diagnostics, only: diagnose
@@ -45,7 +45,7 @@ program fast_flint_cli
     type(string), allocatable :: components(:)
     character(:), allocatable :: query, arg, value, label
     integer :: first, n, i, k
-    logical :: show_units, show_lexemes, show_report, show_tags, modern, failed, color, json, formatting_mode, paths_given
+    logical :: show_units, show_lexemes, show_tags, modern, failed, color, json, formatting_mode, paths_given
     integer :: context, status
     include 'version.inc'
 
@@ -53,7 +53,6 @@ program fast_flint_cli
     first = 1
     show_units = .false.
     show_lexemes = .false.
-    show_report = .false.
     show_tags = .false.
     formatting_mode = .false.
     paths_given = .false.
@@ -166,12 +165,11 @@ program fast_flint_cli
                 write(error_unit,'(a)') 'Unknown documentation markup: '//markup
                 stop 2,quiet=.true.
             end select
-        case ('index','outline','lexemes','report','format','tag','--outline','--lexemes')
+        case ('index','outline','lexemes','format','tag','--outline','--lexemes')
             if (modern .or. len(query) > 0 .or. show_units .or. show_lexemes) exit
             modern = arg(1:1) /= '-'
             show_units = arg == 'outline' .or. arg == '--outline'
             show_lexemes = arg == 'lexemes' .or. arg == '--lexemes'
-            show_report = arg == 'report'
             show_tags = arg == 'tag'
             formatting_mode = arg == 'format'
         case ('find','--find')
@@ -260,7 +258,7 @@ program fast_flint_cli
     if (formatting_mode) then
         call configure(style,config_file,omit)
         if (.not.any(style%enabled)) stop
-        diagnostics=any(style%enabled(indentation:))
+        diagnostics=any(style%enabled(indentation:addition))
     else if (allocated(output%reports)) then
         call open_output(output%reports,'excluded-dependencies.txt',log_unit)
         call filter(omit,log_unit)
@@ -283,7 +281,7 @@ program fast_flint_cli
         call move_alloc(files(i)%value,results(i)%path)
     end do
     ! Keep printed locations in input order; summary mode parallelizes files.
-    !$omp parallel do schedule(dynamic) if(.not. (show_units .or. show_lexemes .or. show_report &
+    !$omp parallel do schedule(dynamic) if(.not. (show_units .or. show_lexemes &
     !$omp     .or. formatting_mode .or. show_tags .or. len(query) > 0))
     do i = 1, nfiles
         call inspect(results(i),i)
@@ -316,7 +314,7 @@ program fast_flint_cli
         stop
     end if
     if (modern .and. len(query) > 0 .and. sum(results%matches) == 0) stop 1, quiet=.true.
-    if (modern .and. (len(query) > 0 .or. show_units .or. show_lexemes .or. show_report .or. show_tags)) stop
+    if (modern .and. (len(query) > 0 .or. show_units .or. show_lexemes .or. show_tags)) stop
     label = 'Raw source: '
     if (config%enabled) label = 'Active source: '
     print '(4(a,i0),a)', label, size(results), ' files, ', &
@@ -440,7 +438,6 @@ contains
             '  gendoc -o DIR [--markup plain|rst|doxygen]   Generate reStructuredText module references', &
             '         [--call-graphs dot|d2] [--graph-depth N] [--include-private]', &
             '         [-j N] [--link-format html] [--index FILE.rst] [--index-title TITLE] [--reports DIR]', &
-            '  report     Check whitespace, indentation and line lengths', &
             '  format     Check formatting; --diff previews spacing edits, --write applies them', &
             '  --config FILE   Override flint.toml for format', &
             '  --exclude PATH  Omit a source file or directory (repeatable)', &
@@ -580,13 +577,12 @@ contains
             if (.not.ok) write(error_unit,'(a)') info%path//': incomplete documentation scope'
         else if (formatting_mode) then
             if (diagnostics) call diagnose(style,info%path,text,lo,hi,stmt(:counts(2)+1),view,info%issues)
+            call check_lines(style,info%path,text,ends(:counts(4)),kinds(:counts(4)),color,info%issues)
             call format_source(style,info%path,text,lo,hi,hash,stmt(:counts(2)+1),candidate, &
                                event(:counts(3)),info%changed,ok)
             info%failed = .not. ok
         else if (show_tags) then
             call tag_source(json,quoted(info%path),text,lo,hi,stmt(:counts(2)+1),view)
-        else if (show_report) then
-            call report_source(info%path,text,ends(:counts(4)),kinds(:counts(4)),color)
         else if (show_lexemes) then
             start = 0
             do j = 1, counts(4)

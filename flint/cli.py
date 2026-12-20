@@ -10,7 +10,6 @@ import flint
 import flint.tools.format
 import flint.tools.gendoc
 import flint.tools.tag
-import flint.tools.report
 import flint.tools.checkdocs
 
 
@@ -145,14 +144,7 @@ def parse():
     tag_cmd.add_argument(*arg_incdirs['flags'], **arg_incdirs['parameters'])
     tag_cmd.add_argument(*arg_exclude['flags'], **arg_exclude['parameters'])
 
-    # report
-    report_cmd = subparsers.add_parser('report')
-    report_cmd.set_defaults(run_cmd=flint.tools.report.report_issues)
-    report_cmd.add_argument(*arg_srcdirs['flags'], **arg_srcdirs['parameters'])
-    report_cmd.add_argument(*arg_incdirs['flags'], **arg_incdirs['parameters'])
-    report_cmd.add_argument(*arg_exclude['flags'], **arg_exclude['parameters'])
-
-    for command in (format_cmd, gendoc_cmd, checkdocs_cmd, tag_cmd, report_cmd):
+    for command in (format_cmd, gendoc_cmd, checkdocs_cmd, tag_cmd):
         command.add_argument(
             '--standard', action=argparse.BooleanOptionalAction, default=True,
             help='Reject Q-exponent literals (not yet full standards validation)',
@@ -172,8 +164,7 @@ def parse():
     commands = {flint.tools.format.format_statements: format_cmd,
                 flint.tools.gendoc.generate_docs: gendoc_cmd,
                 flint.tools.checkdocs.check_docs: checkdocs_cmd,
-                flint.tools.tag.tag_statements: tag_cmd,
-                flint.tools.report.report_issues: report_cmd}
+                flint.tools.tag.tag_statements: tag_cmd}
     if run_cmd in commands:
         try:
             result = run_cmd(**run_args)

@@ -27,7 +27,7 @@ $(LIB): bulk.f90 states.inc Makefile
 	$(FC) -O3 -frecursive -fPIC -shared -J$(OUT)/shared bulk.f90 -o $@
 
 SOURCES = bulk.f90 conditions.f90 preprocess.f90 expansion.f90 paths.f90 declarations.f90 syntax.f90 tag.f90 \
-          documentation.f90 graphs.f90 rst.f90 report.f90 edits.f90 format.f90 config.f90 diagnostics.f90 main.f90
+          documentation.f90 graphs.f90 rst.f90 edits.f90 format.f90 line_checks.f90 config.f90 diagnostics.f90 main.f90
 OBJECTS = $(OUT)/paths.o $(OUT)/replace.o
 
 $(OUT)/%.o: %.c Makefile

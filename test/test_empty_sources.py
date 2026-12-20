@@ -44,9 +44,14 @@ class TestEmptySources(unittest.TestCase):
                         [''.join(map(str, line)) for line in source.lines], text.splitlines())
                     self.assertEqual(source.source_text(), text)
                     self.assertEqual(list(check_spacing(project, select_rules().values())), [])
-                    with contextlib.redirect_stdout(io.StringIO()):
+                    with contextlib.redirect_stdout(io.StringIO()) as output:
                         status = format_statements([str(path)], write=True)
-                    self.assertEqual(status, 0)
+                    if '\t' in text:
+                        self.assertEqual(status, 1)
+                        self.assertIn('trailing-whitespace:', output.getvalue())
+                        self.assertIn('mixed-indentation:', output.getvalue())
+                    else:
+                        self.assertEqual(status, 0)
                     self.assertEqual(path.read_bytes(), text.encode())
 
     def test_leading_comments_emitted_once_for_normal_source(self):

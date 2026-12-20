@@ -694,21 +694,39 @@ end module
             self.assertEqual(path.read_text(), 'real :: h(n,n)\ndo i=1,n\n  x = h(i+1,j)+max(a, b)\n  call f(a,b)\nenddo\n')
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
-    def test_native_report(self):
+    def test_format_physical_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'sample.F90')
-            data = ('program p\r\n \tinteger :: x   \r\nx\t= 1\n'
+            data = ('\ufeffprogram p\r\n \tinteger :: X   \r\n#if 0\nX\t= 1\n#endif\n'
                     'print *, "!\t" ! \tcomment\n'
                     'print *, "' + 'é'*121 + '"\n'
                     'print *, "' + 'é'*122 + '"\n'
                     '!' + 'a'*511 + '\n!' + 'a'*512 + '\nend program p  ').encode()
             path.write_bytes(data)
-            expected = subprocess.check_output(
-                [sys.executable, '-m', 'flint', 'report', path], cwd=HERE.parent)
-            actual = subprocess.check_output([os.environ['FLINT_NATIVE'], 'report', tmp])
-            self.assertEqual(actual, expected)
-            self.assertEqual(actual.count(b'sample.F90('), 6)
-            self.assertEqual(path.read_bytes(), data)
+            names = ['trailing-whitespace', 'statement-length', 'line-length',
+                     'mixed-indentation', 'statement-tabs']
+            config = Path(tmp, 'flint.toml')
+            config.write_text(f'[format]\nrules = {names!r}\n')
+            outputs = []
+            for cli in ([sys.executable, '-m', 'flint'], [os.environ['FLINT_NATIVE']]):
+                cmd = [*cli, 'format', path, '--config', config, '--write']
+                if len(cli) == 1:
+                    cmd.append('--cpp')
+                result = subprocess.run(cmd, cwd=HERE.parent, capture_output=True)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                outputs.append(result.stdout)
+                self.assertEqual(result.stdout.count(b'sample.F90:'), 6)
+                for name in names:
+                    self.assertIn(f': {name}:'.encode(), result.stdout)
+                self.assertIn(b':4: statement-tabs:', result.stdout)
+                self.assertIn(b'X\\t= 1', result.stdout)
+                self.assertEqual(path.read_bytes(), data)
+                result = subprocess.run([*cmd, '--only', 'line-length,statement-length',
+                                         '--skip', 'line-length'], cwd=HERE.parent, capture_output=True)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout.count(b'sample.F90:'), 1)
+                self.assertIn(b':8: statement-length:', result.stdout)
+            self.assertEqual(*outputs)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_component_search(self):

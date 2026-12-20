@@ -1,7 +1,7 @@
 """Named built-in formatting rules, usable from Python or the CLI."""
 from functools import partial
 
-from flint.formatting import addition, assignment, callables, indentation, operators
+from flint.formatting import addition, assignment, callables, indentation, operators, physical
 
 
 RULES = {
@@ -13,6 +13,7 @@ RULES = {
 DIAGNOSTIC_RULES = {
     'indentation': indentation.indentation_issues,
     'real-addition-parentheses': addition.addition_issues,
+    **physical.RULES,
 }
 
 ALL_RULES = {**RULES, **DIAGNOSTIC_RULES}

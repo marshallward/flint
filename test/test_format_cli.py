@@ -63,6 +63,14 @@ class FormatCLI(unittest.TestCase):
         self.assertEqual(self.cli(self.path), (0, ''))
         self.assertEqual(self.cli(self.path, '--write'), (0, ''))
 
+    def test_physical_diagnostics_with_spacing_fixes(self):
+        self.path.write_bytes(b'program p\r\nx=1  \r\nend program\r\n')
+        status, output = self.cli(self.path, '--write')
+        self.assertEqual(status, 1)
+        self.assertIn(':2: trailing-whitespace:', output)
+        self.assertEqual(self.path.read_bytes(), b'program p\r\nx = 1  \r\nend program\r\n')
+        self.assertEqual(self.cli(self.path, '--skip', 'trailing-whitespace'), (0, ''))
+
     def test_selectors(self):
         status, output = self.cli(
             self.path, '--only', 'assignment-spacing,operator-spacing',

@@ -2,10 +2,12 @@
 from functools import partial
 from pathlib import Path
 
+from flint.formatting import physical
 from flint.formatting.rules import ALL_RULES, RULES
 
 
 SCHEMA = {
+    **{name: {} for name in physical.RULES},
     'real-addition-parentheses': {},
     'assignment-spacing': {'strict': bool, 'do-controls': bool},
     'operator-spacing': {'strict': bool},

@@ -27,7 +27,7 @@ From the repository root, build and install without Python::
     flint index samples/mom6/src/
     flint outline fortran/
     flint tag --cpp fortran/fixtures/geometry.F90
-    flint report fortran/
+    flint format --only trailing-whitespace,statement-length fortran/
     flint format --diff fortran/
     flint find MOM_debugging_init -C 2 samples/mom6/src/
     flint find 'GV%ke' samples/mom6/src/
@@ -64,13 +64,6 @@ Matches are highlighted on terminals
 unless ``NO_COLOR`` is set. Use ``-C N`` for context or ``--json`` for
 one JSON object per occurrence (path, line, column and original name).
 The exit status is 0 for matches, 1 for no matches and 2 for errors.
-
-``report`` checks physical lines, including inactive branches, for trailing
-whitespace, mixed tabs and spaces in indentation, tabs between tokens,
-code over 132 characters (excluding trailing comments and whitespace),
-and lines over 512 characters including comments. Like ``flint-py report``,
-it prints findings without editing files or setting a failure status for
-findings.
 
 Statement tags and declaration spans
 ------------------------------------
@@ -213,7 +206,7 @@ argument diagnostics.
 Remaining differences from flint-py
 ------------------------------------
 
-All five Python commands have native counterparts. This table tracks
+All four Python commands have native counterparts. This table tracks
 remaining CLI differences separately from source-analysis limitations.
 
 .. list-table::
@@ -224,9 +217,6 @@ remaining CLI differences separately from source-analysis limitations.
    * - Graph rendering
      - ``--call-graphs svg`` and ``--graph-fontsize``. Native Flint exports
        DOT or D2 for a separate renderer.
-   * - Report
-     - Full diagnostic parity still needs verification. Keep ``report``
-       until its checks are available in ``format``.
 
 Native formatter
 ----------------
@@ -237,7 +227,7 @@ without writing by default. Preview the combined edits before applying them::
     flint format --list-rules
     flint format src/
     flint format --only assignment-spacing,operator-spacing --diff src/
-    flint format --skip indentation,real-addition-parentheses --diff --write src/
+    flint format --only assignment-spacing,operator-spacing,callable-comma-spacing --diff --write src/
     flint format --config project.toml --exclude vendor src/
 
 The editable rules are ``assignment-spacing``, ``operator-spacing`` and
@@ -249,7 +239,7 @@ callable. The latter can be repeated. Call recognition uses local and
 host declarations; imported arrays can be mistaken for functions.
 
 By default all branches are checked. Use ``--cpp`` or ``-D``, ``-U``,
-``-I`` to restrict checks and edits to active code. Spacing edits operate on
+``-I`` to restrict semantic checks and spacing edits to active code. Spacing edits operate on
 physical tokens. The formatter preserves comments, line
 endings and unrelated bytes. ``--write`` replaces changed files individually
 and requires owned, writable regular files without symbolic or hard links.
@@ -262,6 +252,14 @@ the expression is known to be real. It uses explicit local and host
 declarations, derived-type components and selected numeric intrinsics.
 Unresolved operands do not establish a real sum. Both checks use semantic
 tokens when preprocessing is enabled. Neither rewrites source.
+
+Five more diagnostic rules check physical lines, including inactive
+branches, before any edits. ``trailing-whitespace`` marks trailing blanks,
+``mixed-indentation`` flags tabs and spaces in the same indent, and
+``statement-tabs`` flags tabs between tokens. ``statement-length`` checks
+code over 132 characters excluding trailing comments and whitespace.
+``line-length`` checks lines over 512 characters including comments.
+Both count Unicode characters rather than UTF-8 bytes.
 
 The nearest ``flint.toml`` in the working directory or its ancestors supplies
 defaults. ``--config FILE`` selects a single file instead. For example::

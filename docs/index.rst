@@ -8,7 +8,7 @@ The `user and API guide <guide.rst>`_ contains the detailed reference.
 Command-line tools
 ==================
 
-* `Commands <guide.rst#commands>`_: report, format, check-docs, gendoc, and tag.
+* `Commands <guide.rst#commands>`_: format, check-docs, gendoc, and tag.
 * `Formatting rules <guide.rst#formatting-rules>`_: selection, diagnostics,
   previewing edits, and writing changes.
 * `Project configuration <guide.rst#project-formatting-configuration>`_:

@@ -38,9 +38,10 @@ The CLI indexes all branches by default. Use ``--cpp``, ``-D``, ``-U`` or
 scopes and the original byte ranges of declarations and their entities.
 Native ``check-docs`` and ``gendoc`` select active branches automatically
 and share a documentation model. Use ``-I`` and ``-D`` for your build.
-Native ``flint format`` reads ``flint.toml`` and checks all five formatting
+Native ``flint format`` reads ``flint.toml`` and checks all ten formatting
 rules. ``--write`` fixes assignment, operator and callable comma spacing.
-Indentation and unparenthesized real addition chains are diagnostic only.
+Whitespace, line length, indentation and real addition grouping checks
+are diagnostic only.
 The optional Python interface adds scoped reference searches and rename
 previews. See the
 `MOM6 benchmarks <fortran/performance.rst>`_ for indexing and parsing times.
@@ -75,9 +76,9 @@ Report spacing and indentation issues, preview spacing fixes, or apply them::
    flint-py format --diff src/
    flint-py format --write src/
 
-Files are edited only with ``--write``.  Indentation and real-addition grouping
-checks report issues without changing them.  Report and diff modes return a
-nonzero exit status when issues remain.
+Files are edited only with ``--write``. Physical line checks, indentation
+and real-addition grouping report issues without changing them. All modes
+return a nonzero exit status when issues remain.
 
 Use ``flint-py format --list-rules`` to see available rules.  Project settings can
 be stored in ``flint.toml``.
@@ -116,8 +117,8 @@ with a separate reST tool.  Cross-module HTML links, indexes, and call graphs
 are available through additional options.
 
 Run ``flint-py --help`` or ``flint-py COMMAND --help`` for Python command-line options.
-``python -m flint`` provides the same interface.  The ``report`` and ``tag``
-commands provide basic lint reports and statement tags.
+``python -m flint`` provides the same interface. Use ``format`` for lint
+diagnostics and ``tag`` for statement tags.
 
 
 Using Flint from Python

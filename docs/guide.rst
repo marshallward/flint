@@ -62,16 +62,6 @@ Commands
 Use ``flint-py`` or ``python -m flint`` to invoke the Python CLI.
 The separate `native CLI <../fortran/README.rst>`_ is installed as ``flint``.
 
-``flint-py report``
-   Apply a generic linter and static analysis to a Fortran project.
-
-   The following tests are included:
-
-   * Trailing whitespace
-   * Indents with mixed tabs and spaces
-   * Tabs within statements
-   * Excessive line length (both with and without comments)
-
 ``flint-py gendoc``
    Generate reST reference pages from source documentation, with plain, reST,
    or supported Doxygen markup.
@@ -80,7 +70,7 @@ The separate `native CLI <../fortran/README.rst>`_ is installed as ``flint``.
    Check for missing source documentation without generating reference pages.
 
 ``flint-py format``
-    Report spacing and indentation issues with file, line, and rule name.
+    Report formatting issues with file, line, and rule name.
     Use ``--diff`` to preview spacing fixes or ``--write`` to apply them.
 
     The diagnostic-only ``real-addition-parentheses`` rule reports three or
@@ -406,6 +396,7 @@ All selected rules share one project parse::
    flint-py format --only assignment-spacing,operator-spacing src/
    flint-py format --skip callable-comma-spacing src/
    flint-py format --only indentation src/
+   flint-py format --only trailing-whitespace,statement-length,line-length src/
    flint-py format --list-rules
 
 ``python -m flint`` also invokes the CLI. Source paths may be files or
@@ -432,6 +423,17 @@ Unknown names are errors.
   Legacy label-terminated DO loops are not supported.
   With a custom width, continuation minima scale to two levels, or one level
   for the declaration and IF-action exceptions.
+* ``real-addition-parentheses`` checks grouping of real addition chains.
+
+Five diagnostic rules check physical lines, including inactive branches:
+
+* ``trailing-whitespace`` marks whitespace before the line ending or EOF.
+* ``statement-length`` checks the 132-character limit on code, excluding
+  trailing whitespace and comments.
+* ``line-length`` checks the 512-character limit including comments.
+* ``mixed-indentation`` flags leading whitespace containing both spaces and tabs.
+* ``statement-tabs`` flags tabs separating tokens, ignoring indentation,
+  strings and comments.
 
 Default spacing is a minimum, preserving extra alignment spaces. ``--strict``
 requests exact spacing. These retain the policies of the original scripts;
@@ -439,8 +441,8 @@ indentation fixes are future work.
 
 Report and diff modes return 1 when changes are needed, otherwise 0. Successful
 writes return 0 unless selected diagnostic-only rules still find issues.
-Indentation is diagnostic-only: it reports issues in every mode, including
-``--diff`` and ``--write``, and returns 1 when they remain. Spacing fixes can
+Diagnostic rules report issues in every mode, including ``--diff`` and
+``--write``, using the source before edits. Spacing fixes can
 still be applied in the same invocation. ``--diff --write`` both previews and
 applies the spacing changes.
 The default never writes source files.
