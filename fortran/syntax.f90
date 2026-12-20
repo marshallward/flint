@@ -3,15 +3,15 @@ module syntax
     use declarations
     implicit none
     private
-    public :: statement, classify, intrinsic_name, block_boundary
+    public :: statement, classify, intrinsic_name
     public :: unit, collect_units
-    public :: statement_head, classify_head
+    public :: statement_head, classify_head, unit_cursor
 
     ! Common to physical spacing edits and expanded statement analysis.
     ! A designator on the left of an assignment is never a keyword.
     type statement_head
-        integer :: label=0, code=0
-        character(keyword_length) :: keyword=''
+        integer :: label=0, code=0, scope_delta=0, first_group_end=0
+        character(keyword_length) :: keyword='', second=''
         logical :: assignment=.false.
     end type
 
@@ -22,8 +22,20 @@ module syntax
         integer :: first, last, parent, keyword, name, closing
     end type
 
+    ! A headerless main may start on another scope's opening statement,
+    ! or even on its own END. Keep its transitions separate from the head.
+    type unit_cursor
+        integer :: next=1, current=0, opening=0
+        logical :: closing=.false.
+    contains
+        procedure :: advance
+    end type
+
     type statement
         integer :: code=0, scope=0, name=0, closing=0
+        ! Parent includes executable constructs; scope tracks name ownership.
+        integer :: parent=0, action=0
+        logical :: opens=.false.
         character :: tag='E'
         character(16) :: kind='other'
         type(declaration) :: decl
@@ -152,29 +164,26 @@ contains
         end function
     end subroutine
 
-    ! Called after skipping any statement label and construct name.
-    integer function block_boundary(text,lo,hi,head,last) result(delta)
-        character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),last
-        type(statement_head), intent(in) :: head
-        integer :: p
-        p=head%code
-        delta=0
-        select case(head%keyword)
-        case ('block')
-            if (p==last) delta=1
-        case ('endblock')
-            if (p==last) then
-                delta=-1
-            else if (last==p+1) then
-                if (index('=(%',text(lo(last)+1))==0) delta=-1
+    subroutine advance(self,units,s)
+        class(unit_cursor), intent(inout) :: self
+        type(unit), intent(in) :: units(:)
+        integer, intent(in) :: s
+        self%opening=0
+        self%closing=.false.
+        if (self%next<=size(units)) then
+            if (units(self%next)%first==s) then
+                self%current=self%next
+                self%opening=self%next
+                self%next=self%next+1
             end if
-        case ('end')
-            if (p<last) then
-                if (spelling(text,lo,hi,p+1)=='block') delta=-1
+        end if
+        if (self%current>0) then
+            if (units(self%current)%closing==s) then
+                self%closing=.true.
+                self%current=units(self%current)%parent
             end if
-        end select
-    end function
+        end if
+    end subroutine
 
     logical function intrinsic_name(name)
         character(*), intent(in) :: name
@@ -189,7 +198,8 @@ contains
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),first,last
         type(statement_head) :: head
-        integer :: p,i
+        integer :: p,i,finish
+        character(keyword_length) :: part
 
         head%code=first
         if (first>last) return
@@ -205,9 +215,12 @@ contains
         if (p>last) return
         head%keyword=spelling(text,lo,hi,p)
         if (hash(p)==0) return
+        if (p<last) head%second=spelling(text,lo,hi,p+1)
+        part=head%second
         i=p+1
         do while(i<last)
-            select case(spelling(text,lo,hi,i))
+            if (i>p+1) part=spelling(text,lo,hi,i)
+            select case(part)
             case ('=','=>')
                 head%assignment=.true.
                 head%keyword=''
@@ -216,12 +229,30 @@ contains
                 if (hash(i+1)==0) return
                 i=i+2
             case ('(','[')
-                i=group_end(text,lo,hi,i,last)+1
-                if (i==1) return
+                finish=group_end(text,lo,hi,i,last)
+                if (finish==0) return
+                if (i==p+1) head%first_group_end=finish
+                i=finish+1
             case default
-                return
+                exit
             end select
         end do
+        select case(head%keyword)
+        case ('type')
+            if (head%second/='('.and.head%second/='is') head%scope_delta=1
+        case ('interface')
+            head%scope_delta=1
+        case ('abstract')
+            if (head%second=='interface') head%scope_delta=1
+        case ('block')
+            if (p==last) head%scope_delta=1
+        case ('endtype','endinterface')
+            head%scope_delta=-1
+        case ('endblock')
+            if (p==last.or.last==p+1) head%scope_delta=-1
+        case ('end')
+            if (head%second=='type'.or.head%second=='interface'.or.head%second=='block') head%scope_delta=-1
+        end select
     end function
 
     subroutine classify(text,lo,hi,hash,stmt,units,items)
@@ -230,10 +261,10 @@ contains
         type(unit), intent(in) :: units(:)
         type(statement), allocatable, intent(out) :: items(:)
         type(statement_head) :: head
-        integer :: s,first,last,p,t,u,scope,depth,terminal(size(stmt)),label,extra
+        type(unit_cursor) :: cursor
+        integer :: s,first,last,p,t,u,scope,container,label,extra
         character(keyword_length) :: word,next
-        character :: parent
-        logical :: opening
+        logical :: opening,terminal
 
         ! Scopes without headers live after the physical statements. No
         ! token, statement number or source span is synthesized for them.
@@ -241,29 +272,28 @@ contains
         allocate(items(0:extra+count(units%keyword==0)))
         items(0)%tag = 'P'
         scope = 0
-        depth = 0
-        u = 1
+        container=0
         do s = 1,size(stmt)-1
             first = stmt(s)+1
             last = stmt(s+1)
-            opening=.false.
-            if (u<=size(units)) then
-                if (units(u)%first==s) then
-                    if (units(u)%keyword==0) then
-                        extra=extra+1
-                        scope=extra
-                        items(scope)%kind='program'
-                        items(scope)%tag='P'
-                        items(scope)%code=first
-                        items(scope)%closing=units(u)%closing
-                    else
-                        opening=.true.
-                    end if
-                    u=u+1
+            call cursor%advance(units,s)
+            u=cursor%opening
+            opening=u>0
+            if (opening) then
+                if (units(u)%keyword==0) then
+                    extra=extra+1
+                    scope=extra
+                    container=extra
+                    items(scope)%kind='program'
+                    items(scope)%tag='P'
+                    items(scope)%code=first
+                    items(scope)%closing=units(u)%closing
+                    opening=.false.
                 end if
             end if
+            items(s)%parent=container
+            items(s)%scope=scope
             if (first>last) then
-                items(s)%scope=scope
                 items(s)%code=first
                 items(s)%kind='empty'
                 items(s)%tag=' '
@@ -273,20 +303,27 @@ contains
             p=head%code
             label=head%label
             items(s)%code = p
-            items(s)%scope = scope
-            parent = items(scope)%tag
-            if (depth > 0) items(s)%tag = 'e'
+            if (container/=scope.or.items(scope)%kind=='block') items(s)%tag = 'e'
             if (p > last) cycle
             word = head%keyword
-            next = ''
-            if (p < last) next = token(p+1)
+            next = head%second
             if (label /= 0) then
-                do while (depth > 0)
-                    if (terminal(depth) == 0) exit
-                    if (token(terminal(depth)) /= token(label)) exit
+                ! Several legacy DO loops may share one terminal statement.
+                terminal=.false.
+                do while (items(container)%kind=='do')
+                    t=items(container)%code+1
+                    if (t>stmt(container+1)) exit
+                    if (token(t)/=token(label)) exit
+                    items(container)%closing=s
+                    items(s)%parent=container
                     items(s)%tag = 'C'
-                    depth = depth-1
+                    terminal=.true.
+                    container=items(container)%parent
                 end do
+                if (terminal.and.(word=='enddo'.or.(word=='end'.and.next=='do'))) then
+                    items(s)%kind='end-construct'
+                    cycle
+                end if
             end if
             ! Keywords are legal names, even with subscripts or components.
             if (head%assignment) then
@@ -294,25 +331,37 @@ contains
                 cycle
             end if
             if (opening) then
-                call begin_scope(units(u-1)%kind,units(u-1)%name)
-                items(s)%closing=units(u-1)%closing
+                call begin_scope(units(u)%kind,units(u)%name)
+                items(s)%closing=units(u)%closing
                 cycle
             end if
-            if (items(scope)%closing==s .or. word == 'endtype' .or. word == 'endinterface' .or. &
-                (word == 'end' .and. (next == 'type' .or. next == 'interface'))) then
+            if (cursor%closing.or.head%scope_delta<0) then
+                if (head%scope_delta<0) then
+                    if (word=='end') then
+                        if (items(scope)%kind/=next) cycle
+                    else if (items(scope)%kind/=word(4:)) then
+                        cycle
+                    end if
+                end if
                 items(s)%kind = 'end'
-                items(s)%tag = parent
+                if (items(scope)%kind=='block') items(s)%kind='end-construct'
+                items(s)%tag = items(scope)%tag
+                items(s)%parent=scope
                 if (scope > 0) then
                     items(scope)%closing = s
+                    container=items(scope)%parent
                     scope = items(scope)%scope
                 end if
                 cycle
             end if
-            if (word == 'interface' .or. (word == 'abstract' .and. next == 'interface')) then
+            if (head%scope_delta>0.and.word=='block') then
+                call begin_scope('block',0)
+                items(s)%tag='C'
+                cycle
+            else if (head%scope_delta>0.and.word/='type') then
                 call begin_scope('interface',merge(p+1,0,word == 'interface' .and. p < last))
                 cycle
-            end if
-            if (word == 'type' .and. next /= '(' .and. next /= 'is') then
+            else if (head%scope_delta>0) then
                 t = p+1
                 do while (t <= last)
                     if (token(t) == '::') exit
@@ -345,15 +394,15 @@ contains
                 items(s)%tag = 'i'
                 items(s)%kind = 'import'
             case ('contains')
-                items(s)%tag = merge('d',parent,parent == 'T')
+                items(s)%tag = merge('d',items(scope)%tag,items(scope)%kind=='type')
                 items(s)%kind = 'contains'
             case ('public','private','data','generic','final')
                 items(s)%tag = 'd'
                 items(s)%kind = word
             case ('module','procedure')
                 items(s)%tag = 'X'
-                if (parent == 'I') items(s)%tag = 'P'
-                if (parent == 'T') items(s)%tag = 'd'
+                if (items(scope)%kind=='interface') items(s)%tag = 'P'
+                if (items(scope)%kind=='type') items(s)%tag = 'd'
                 items(s)%kind = 'procedure'
             case ('parameter')
                 items(s)%tag = 'p'
@@ -365,43 +414,42 @@ contains
                 items(s)%tag = 'X'
             case ('call','format')
                 items(s)%kind = word
-            case ('if','do','where','forall','select','associate','block','critical','change')
-                if (word == 'if' .and. token(last) /= 'then') cycle
-                if (word == 'block') then
-                    if (block_boundary(text,lo,hi,head,last)/=1) cycle
-                end if
-                if (word == 'where' .or. word == 'forall') then
-                    if (next /= '(') cycle
-                    if (group_end(text,lo,hi,p+1,last) /= last) cycle
-                end if
-                depth = depth+1
-                terminal(depth) = 0
-                if (word == 'do' .and. p < last) then
-                    if (digits(p+1)) terminal(depth) = p+1
-                end if
-                items(s)%kind = word
-                items(s)%tag = 'C'
-                if (word=='block') scope=s
-            case ('end','endif','enddo','endwhere','endforall','endselect','endassociate','endblock','endcritical','endteam')
-                if (block_boundary(text,lo,hi,head,last)==-1) then
-                    if (items(scope)%kind=='block') then
-                        items(scope)%closing=s
-                        scope=items(scope)%scope
+            case ('if','do','where','forall','select','associate','critical','change','enum')
+                if (word=='if'.or.word=='where'.or.word=='forall') then
+                    if (next/='(') cycle
+                    t=head%first_group_end
+                    if (t==0) cycle
+                    if (word=='if') then
+                        if (t>=last) cycle
+                        if (t+1/=last.or.token(last)/='then') then
+                            items(s)%action=t+1
+                            cycle
+                        end if
+                    else if (t/=last) then
+                        cycle
                     end if
                 end if
-                if (depth > 0) then
-                    depth = depth-1
+                if (word=='change'.and.next/='team') cycle
+                items(s)%kind=word
+                items(s)%tag='C'
+                items(s)%opens=.true.
+                container=s
+            case ('else','elseif','elsewhere')
+                if (items(container)%kind=='if'.or.items(container)%kind=='where') items(s)%kind='branch'
+            case ('case','type','class','rank')
+                if (items(container)%kind=='select') items(s)%kind='guard'
+            case ('end','endif','enddo','endwhere','endforall','endselect','endassociate','endcritical','endteam','endenum')
+                if (word/='end') next=word(4:)
+                if (next=='team') next='change'
+                if (container/=scope.and.items(container)%kind==next) then
+                    items(container)%closing=s
+                    container=items(container)%parent
                     items(s)%tag = 'C'
                     items(s)%kind = 'end-construct'
                 end if
             end select
         end do
     contains
-        logical function digits(i)
-            integer, intent(in) :: i
-            digits = all(text(lo(i)+1:hi(i)) >= '0' .and. text(lo(i)+1:hi(i)) <= '9')
-        end function
-
         function token(i) result(value)
             integer, intent(in) :: i
             character(keyword_length) :: value
@@ -413,8 +461,10 @@ contains
             integer, intent(in) :: name
             items(s)%kind = kind
             items(s)%tag = achar(iachar(kind(:1))-32)
+            items(s)%opens=.true.
             if (name > 0 .and. name <= last) items(s)%name = name
             scope = s
+            container=s
         end subroutine
 
     end subroutine

@@ -2,7 +2,7 @@ module formatting
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: fold_span, matches_key
     use declarations, only: spelling
-    use syntax, only: intrinsic_name, block_boundary, unit, statement_head, classify_head
+    use syntax, only: intrinsic_name, unit, unit_cursor, statement_head, classify_head
     use source_edits
     implicit none
     private
@@ -60,9 +60,10 @@ contains
         type(edit), allocatable, intent(out) :: changes(:)
         character(:), allocatable, target :: window(:)
         character(:), pointer :: word,prior,before
-        integer :: s,first,last,j,depth,code,scope,u,current,variables,nt
+        integer :: s,first,last,j,depth,code,scope,variables,nt
         integer, allocatable :: variable(:),base(:)
         type(statement_head) :: head
+        type(unit_cursor) :: cursor
         logical :: header,decl_candidate
 
         ok = .true.
@@ -76,50 +77,30 @@ contains
         ! Rotating the slots avoids reallocating strings for each token.
         allocate(character(maxval(hi(:nt)-lo(:nt))) :: window(3))
         allocate(variable(size(changes)),base(size(stmt)))
-        u = 1
-        current = 0
         variables = 0
         scope = 0
         do s = 1,size(stmt)-1
             first = stmt(s)+1
             last = stmt(s+1)
-            header = .false.
-            if (u<=size(units)) then
-                if (units(u)%first==s) then
-                    scope=scope+1
-                    base(scope)=variables
-                    header=units(u)%keyword/=0
-                    current=u
-                    u=u+1
-                end if
-            end if
-            if (current>0) then
-                if (units(current)%closing==s) then
-                    if (scope > 0) then
-                        variables = base(scope)
-                        scope = scope-1
-                    end if
-                    current=units(current)%parent
-                end if
-            end if
             head=classify_head(text,lo,hi,hash,first,last)
+            call cursor%advance(units,s)
+            header=.false.
+            if (cursor%opening>0) then
+                header=units(cursor%opening)%keyword/=0
+                call enter_scope()
+            end if
+            if (cursor%closing) call leave_scope()
+            if (.not.header) then
+                if (head%scope_delta>0) call enter_scope()
+                if (head%scope_delta<0) call leave_scope()
+            end if
             code=head%code
             if (code > last) cycle
-            select case(block_boundary(text,lo,hi,head,last))
-            case (1)
-                scope=scope+1
-                base(scope)=variables
-            case (-1)
-                if (scope>0) then
-                    variables=base(scope)
-                    scope=scope-1
-                end if
-            end select
             if (head%keyword=='format'.or.head%keyword=='data') cycle
             loop = head%keyword == 'do'
             decl_candidate = decl(s) /= 0 .and. .not.head%assignment
             prefix = decl_candidate
-            if (prefix .and. .not. header .and. enabled(commas)) call remember_variables()
+            if (prefix.and..not.header.and.head%scope_delta==0.and.enabled(commas)) call remember_variables()
             call_stmt = head%keyword=='call'
             unary = .true.
             depth = 0
@@ -130,7 +111,7 @@ contains
                 word => window(mod(j,3)+1)(:hi(j)-lo(j))
                 call fold_span(text,lo(j),hi(j),word)
                 op = .false.
-                if (depth==0.and.head%keyword=='if'.and.prior==')'.and.word=='call') call_stmt=.true.
+                if (j==head%first_group_end+1.and.head%keyword=='if'.and.word=='call') call_stmt=.true.
                 select case(word)
                 case ('::')
                     prefix = .false.
@@ -215,6 +196,18 @@ contains
             end do
         end do
     contains
+        ! Only the visible prefix of the variable list is formatter state.
+        subroutine enter_scope()
+            scope=scope+1
+            base(scope)=variables
+        end subroutine
+
+        subroutine leave_scope()
+            if (scope==0) return
+            variables=base(scope)
+            scope=scope-1
+        end subroutine
+
         ! A continuation can split 1.0Q-2 immediately before the Q or
         ! immediately after it. Never space that sign as a binary operator.
         logical function exponent_sign() result(found)

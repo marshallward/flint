@@ -181,6 +181,66 @@ endsubmodule
             self.assertIn('demo.html#flint-demo-1square', Path(tmp, 'demo@grandchild.rst').read_text())
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_construct_and_scope_ownership(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'nested.f90')
+            source = '''subroutine work(x)
+    integer :: x, then
+    if (x > 0) then
+        select case (x)
+            case (1)
+                local: block
+                    integer :: x
+                    print *, x
+                end block local
+            case default
+                print *, x
+        end select
+    else
+        if (x < 0) x = then
+    end if
+end subroutine
+'''
+            path.write_text(source)
+            rows = list(map(json.loads, subprocess.check_output([cli, 'tag', '--json', path]).splitlines()))
+            self.assertEqual({r['statement']: r['closing'] for r in rows if 'closing' in r},
+                             {1: 16, 3: 15, 4: 12, 6: 9})
+            self.assertEqual([r['scope'] for r in rows[5:11]], [1, 6, 6, 6, 1, 1])
+            self.assertEqual([r.get('construct', r['scope']) for r in rows[3:]],
+                             [3, 4, 4, 6, 6, 6, 4, 4, 4, 3, 3, 3, 1])
+            self.assertEqual(rows[12]['kind'], 'branch')
+            self.assertEqual(rows[9]['kind'], 'guard')
+            cmd = [cli, 'format', '--only', 'indentation', path]
+            subprocess.run(cmd, check=True, capture_output=True)
+            path.write_text(source.replace('            case default', '        case default'))
+            result = subprocess.run(cmd, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(':10: indentation: expected 12 spaces', result.stdout)
+            self.assertEqual(result.stdout.count('indentation:'), 1)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_component_names_do_not_hide_host_calls(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'component.f90')
+            source = '''subroutine work
+    type :: t
+        integer :: max
+    end type
+    block
+        integer :: max(2,2)
+        print *, max(1,2)
+    end block
+    print *, max(3,4)
+end
+'''
+            path.write_text(source)
+            subprocess.run([cli, 'format', '--only', 'callable-comma-spacing', '--write', path],
+                           check=True, capture_output=True)
+            self.assertEqual(path.read_text(), source.replace('max(3,4)', 'max(3, 4)'))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_block_shadowing(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'shadow.f90')

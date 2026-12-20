@@ -5,14 +5,13 @@ module format_diagnostics
     use formatting, only: policy, indentation, addition
     use expansion, only: semantic_source
     use syntax, only: statement, classify
-    use declarations, only: spelling, group_end
+    use declarations, only: spelling
     use bulk_scanner, only: fold_span, matches_key
     implicit none
     private
     public :: diagnose
-    type block
-        character(16) :: kind
-        integer(int64) :: header,body
+    type indentation_levels
+        integer(int64) :: header=0,body=0
     end type
     integer, parameter :: unknown=0,integer_type=-1,real_type=-2
 contains
@@ -65,63 +64,30 @@ contains
         end function
 
         subroutine check_indent()
-            type(block), allocatable :: stack(:)
-            integer :: top,p,h,step,action,base,t,row,checked,first,prior
+            type(indentation_levels), allocatable :: layout(:)
+            integer :: parent,step,action,base,t,row,checked,first,prior
             integer(int64) :: expected,shared
-            character(16) :: key,second,kind
-            logical :: branch,closing,guard,opening
-            allocate(stack(0:ns))
-            stack(0)=block('',0,0)
-            top=0
+            allocate(layout(0:ubound(st,1)))
             row=1
             prior=0
             checked=0
             do s=1,ns
-                p=st(s)%code
-                last=v%stmt(s+1)
-                key=word(p)
-                second=word(p+1)
-                kind=st(s)%kind
-                if (kind=='assignment') key=''
-                expected=stack(top)%body
-                closing=key=='end'.or.kind=='end'.or.kind=='end-construct'.or.key=='endenum'
-                branch=key=='else'.or.key=='elseif'.or.key=='elsewhere'
-                guard=key=='case'.or.(key=='type'.and.second=='is').or. &
-                    (key=='class'.and.(second=='is'.or.second=='default'))
-                opening=.false.
-                if (closing.or.branch.or.guard) then
-                    if (closing) then
-                        kind=key(4:)
-                        if (key=='end') kind=second
-                    else if (branch) then
-                        kind='if'
-                        if (key=='elsewhere') kind='where'
-                    else
-                        kind='select'
-                    end if
-                    do h=top,1,-1
-                        if (kind/=''.and.stack(h)%kind/=kind) cycle
-                        expected=merge(stack(h)%body,stack(h)%header,guard)
-                        top=merge(h-1,h,closing)
-                        exit
-                    end do
-                else if (kind=='contains') then
-                    if (stack(top)%kind/='subroutine'.and.stack(top)%kind/='function') expected=stack(top)%header
-                else
-                    if (key=='enum') kind='enum'
-                    if (kind=='procedure'.and.st(s)%name>0) opening=.true.
-                    select case(kind)
-                    case ('module','program','submodule','function','subroutine','interface','type', &
-                          'if','do','select','associate','critical','enum','block','where','forall')
-                        opening=.true.
-                    end select
+                parent=st(s)%parent
+                expected=layout(parent)%body
+                if (st(parent)%closing==s.or.st(s)%kind=='branch') then
+                    expected=layout(parent)%header
+                else if (st(s)%kind=='guard') then
+                    expected=layout(parent)%header+opts%width
+                    layout(parent)%body=expected+opts%width
+                else if (st(s)%kind=='contains') then
+                    if (st(parent)%kind/='subroutine'.and.st(parent)%kind/='function') expected=layout(parent)%header
                 end if
                 do while(lo(stmt(s)+1)>=finish(row))
                     row=row+1
                 end do
                 first=row
                 if (first/=prior) shared=expected
-                if (first==prior.and.opening) expected=shared
+                if (first==prior.and.st(s)%opens) expected=shared
                 prior=first
                 base=0
                 do while(start(row)+base<=finish(row))
@@ -129,12 +95,9 @@ contains
                     base=base+1
                 end do
                 action=0
-                if (key=='if'.and.second=='(') then
-                    h=group_end(v%text,v%lo,v%hi,p+1,last)
-                    if (h>0.and.h<last.and.word(h+1)/='then') action=v%source_lo(h+1)+1
-                end if
+                if (st(s)%action>0) action=v%source_lo(st(s)%action)+1
                 step=opts%continuation
-                if (kind=='declaration'.and..not.opts%strict(indentation)) step=opts%declaration
+                if (st(s)%kind=='declaration'.and..not.opts%strict(indentation)) step=opts%declaration
                 do t=stmt(s)+1,stmt(s+1)
                     do while(lo(t)>=finish(row))
                         row=row+1
@@ -143,15 +106,13 @@ contains
                     checked=row
                     call check_line(row,first,expected,base,step,lo(t)+1==action)
                 end do
-                if (opening.or.guard) then
-                    if (guard) kind='case'
+                if (st(s)%opens) then
                     step=opts%width
-                    select case(kind)
+                    select case(st(s)%kind)
                     case ('module','submodule','program')
                         if (.not.opts%module_contents) step=0
                     end select
-                    top=top+1
-                    stack(top)=block(kind,expected,expected+step)
+                    layout(s)=indentation_levels(expected,expected+step)
                 end if
             end do
         end subroutine

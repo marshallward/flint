@@ -164,6 +164,7 @@ contains
                     '{"path":'//path//',"statement":',s,',"line":',line,',"scope":',scope, &
                     ',"tag":"'//item%tag//'","kind":"'//trim(item%kind)//'","span":'
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') '[',lo(first),',',hi(last),']'
+                if (item%parent/=item%scope) write(output_unit,'(a,i0)',advance='no') ',"construct":',item%parent
                 if (main==s) write(output_unit,'(a,i0,a)',advance='no') &
                     ',"implicit_program":{"closing":',items(item%scope)%closing,'}'
                 start=exp

@@ -179,6 +179,11 @@ statement number. That record carries ``implicit_program`` with the
 ``closing`` statement number. It retains its own tag, kind and span, even
 when it opens another scope (such as an interface) with its own ``closing``.
 An opening statement's ``closing`` points to its end when known.
+When an enclosing construct differs from the scope, ``construct`` points
+to its opening statement. For example, a statement inside an ``if`` in a
+subroutine names the ``if`` as its construct and the subroutine as its
+scope. A ``block`` introduces both. Branches and closing statements refer
+to the corresponding opener.
 ``span`` is a zero-based half-open byte range into the original file.
 For declarations, ``type`` and ``attributes`` are ranges, and each entry
 in ``entities`` has a ``name``, a range covering its entire declarator,
