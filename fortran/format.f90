@@ -6,11 +6,16 @@ module formatting
     implicit none
     private
     public :: policy, rules, select_rules, format_source
+    public :: assignment, operators, commas, indentation, addition
     integer, parameter :: assignment=1, operators=2, commas=3
-    character(24), parameter :: rules(*) = [character(24) :: &
-        'assignment-spacing','operator-spacing','callable-comma-spacing']
+    integer, parameter :: indentation=4, addition=5
+    character(25), parameter :: rules(*) = [character(25) :: &
+        'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses']
     type policy
-        logical :: strict=.false., controls=.false., diff=.false., write_file=.false.
+        logical :: strict(size(rules))=.false., controls=.false., diff=.false., write_file=.false.
+        logical :: module_contents=.false., strict_set=.false., controls_set=.false.
+        integer :: width=4, continuation=0, declaration=0
+        logical :: enabled(size(rules))=.true.
         logical :: only(size(rules))=.false., skip(size(rules))=.false.
         character(:), allocatable :: excluded
     end type
@@ -54,8 +59,8 @@ contains
 
         ok = .true.
         changed = .false.
-        enabled = (opts%only .or. .not. any(opts%only)) .and. .not. opts%skip
-        if (.not. any(enabled) .or. size(stmt) <= 1) return
+        enabled = opts%enabled
+        if (.not. any(enabled(:commas)) .or. size(stmt) <= 1) return
         allocate(stack(0:maxval(stmt(2:)-stmt(:size(stmt)-1))))
         allocate(changes(stmt(size(stmt))))
         allocate(variable(size(changes)),base(size(events)))
@@ -253,11 +258,11 @@ contains
             if (.not. enabled(rule) .or. t < first .or. t >= last) return
             a = hi(t)
             b = lo(t+1)
-            if (len(replacement) > 0 .and. b > a .and. .not. opts%strict) return
+            if (len(replacement) > 0 .and. b > a .and. .not. opts%strict(rule)) return
             ! Never replace comments, directive lines or continuation markers.
             do p = a+1,b
                 if (text(p) == ' ' .or. text(p) == achar(9)) cycle
-                if (rule /= commas .or. .not. opts%strict .or. text(p) /= '&') return
+                if (rule /= commas .or. .not. opts%strict(rule) .or. text(p) /= '&') return
                 if (p >= b) return
                 if (text(p+1) /= achar(10) .and. text(p+1) /= achar(13)) return
                 b = p-1

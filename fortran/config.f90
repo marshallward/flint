@@ -160,7 +160,7 @@ contains
                     if (i==p.or.src(i:i)=='0') call fail('expected positive integer: '//key)
                     read(src(i:p-1),*,iostat=status) num
                     if (status/=0) call fail('invalid width: '//key)
-                    if (num>huge(num)/2) call fail('width too large: '//key)
+                    if (num>shiftr(huge(num),1)) call fail('width too large: '//key)
                     if (name=='width') opts%width=num
                     if (name=='continuation-width') opts%continuation=num
                     if (name=='declaration-continuation-width') opts%declaration=num
@@ -229,7 +229,7 @@ contains
                 p=p+1
                 select case(name)
                 case ('rules')
-                    if (.not.any(rules==value)) call fail('unknown rule: '//value)
+                    if (len_trim(value)/=len(value).or..not.any(rules==value)) call fail('unknown rule: '//value)
                     opts%enabled=opts%enabled.or.rules==value
                 case ('exclude')
                     if (value(1:1)/='/') value=dir//value

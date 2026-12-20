@@ -197,14 +197,11 @@ remaining CLI differences separately from source-analysis limitations.
    * - Area
      - Missing behavior or different interface
    * - Source selection
-     - ``--exclude``, ``--standard`` / ``--no-standard`` and the long
-       ``--include`` spelling (use ``-I``).
+     - ``--exclude`` outside ``format``, ``--standard`` / ``--no-standard``
+       and the long ``--include`` spelling (use ``-I``).
    * - Format configuration
-     - ``flint.toml``, ``--config``, exclusions, ``--no-strict`` and
-       ``--no-do-controls``.
-   * - Format rules
-     - ``indentation`` and ``real-addition-parentheses`` (three of five
-       Python rules implemented).
+     - All five rules are supported. The native reader accepts the documented
+       formatting schema, not arbitrary TOML syntax.
    * - Documentation checks
      - ``--defer-include``.
    * - Documentation output
@@ -219,8 +216,8 @@ remaining CLI differences separately from source-analysis limitations.
      - Full diagnostic parity still needs verification. Keep ``report``
        until its checks are available in ``format``.
 
-Native spacing formatter
-------------------------
+Native formatter
+----------------
 
 ``flint format`` requires an explicit file or directory. It reports violations
 without writing by default. Preview the combined edits before applying them::
@@ -228,9 +225,10 @@ without writing by default. Preview the combined edits before applying them::
     flint format --list-rules
     flint format src/
     flint format --only assignment-spacing,operator-spacing --diff src/
-    flint format --diff --write src/
+    flint format --skip indentation,real-addition-parentheses --diff --write src/
+    flint format --config project.toml --exclude vendor src/
 
-The native rules are ``assignment-spacing``, ``operator-spacing`` and
+The editable rules are ``assignment-spacing``, ``operator-spacing`` and
 ``callable-comma-spacing``. Repeat ``--only`` and ``--skip`` or pass
 comma-separated names. Existing alignment spaces are normally preserved.
 ``--strict`` requests exact spacing, ``--do-controls`` compacts loop
@@ -239,16 +237,45 @@ callable. The latter can be repeated. Call recognition uses local and
 host declarations; imported arrays can be mistaken for functions.
 
 By default all branches are checked. Use ``--cpp`` or ``-D``, ``-U``,
-``-I`` to restrict edits to active code. Formatting operates on physical
-tokens, without expanding macros. The formatter preserves comments, line
+``-I`` to restrict checks and edits to active code. Spacing edits operate on
+physical tokens. The formatter preserves comments, line
 endings and unrelated bytes. ``--write`` replaces changed files individually
 and requires owned, writable regular files without symbolic or hard links.
-Exit status is 1 for proposed changes without ``--write``, 0 for success,
-or 2 for errors.
+Exit status is 1 for diagnostic findings (even with ``--write``) or unapplied
+spacing changes, 0 for success, or 2 for errors.
 
-Use ``flint-py format`` for ``flint.toml`` configuration, indentation
-diagnostics and real-addition parentheses checks. The native command
-does not read ``flint.toml`` or apply its exclusions.
+``indentation`` checks block structure and physical continuation lines.
+``real-addition-parentheses`` reports three or more ungrouped terms when
+the expression is known to be real. It uses explicit local and host
+declarations, derived-type components and selected numeric intrinsics.
+Unresolved operands do not establish a real sum. Both checks use semantic
+tokens when preprocessing is enabled. Neither rewrites source.
+
+The nearest ``flint.toml`` in the working directory or its ancestors supplies
+defaults. ``--config FILE`` selects a single file instead. For example::
+
+    [format]
+    exclude = ["vendor"]
+
+    [format.indentation]
+    width = 2
+    module-contents = false
+
+    [format.assignment-spacing]
+    strict = true
+    do-controls = false
+
+    [format.callable-comma-spacing]
+    excluded-functions = ["max", "min"]
+
+Omitting ``format.rules`` selects all rules; ``rules = []`` selects none.
+``--only`` replaces that list and ``--skip`` removes rules. ``--strict`` or
+``--no-strict`` overrides per-rule settings, and ``--do-controls`` or
+``--no-do-controls`` overrides the loop policy. CLI exclusions replace their
+respective configured lists. Configured paths are relative to the file,
+CLI paths to the working directory. Use bare keys, tables, booleans,
+positive decimal integers and arrays of single-line strings. See the
+`format configuration example <../docs/guide.rst>`_ for continuation widths.
 
 By default searches cover all conditional branches. To select a build
 configuration, use ``--cpp`` or supply ``-D``, ``-U`` or ``-I`` before

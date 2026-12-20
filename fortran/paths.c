@@ -6,6 +6,17 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <stdlib.h>
+#include <limits.h>
+
+int canonical_path(const char *path, char *result, size_t capacity)
+{
+    char full[PATH_MAX];
+    if (!realpath(path, full)) return -1;
+    size_t length = strlen(full);
+    if (length > capacity) return -1;
+    memcpy(result, full, length);
+    return (int)length;
+}
 
 int ensure_directory(const char *path)
 {

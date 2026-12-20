@@ -3,17 +3,32 @@ module paths
     use preprocessing, only: string
     implicit none
     private
-    public :: files, nfiles, collect, lower
+    public :: files, nfiles, collect, lower, canonical
     type(string), allocatable :: files(:)
     integer :: nfiles = 0
 
     interface
+        integer(c_int) function canonical_path(path,result,capacity) bind(c)
+            import c_int,c_char,c_size_t
+            character(c_char), intent(in) :: path(*)
+            character(c_char), intent(out) :: result(*)
+            integer(c_size_t), value :: capacity
+        end function
         integer(c_int) function walk_path(root) bind(c)
             import c_int, c_char
             character(c_char), intent(in) :: root(*)
         end function
     end interface
 contains
+    function canonical(path) result(full)
+        character(*), intent(in) :: path
+        character(:), allocatable :: full
+        character(4096) :: buffer
+        integer :: n
+        n=canonical_path(path//c_null_char,buffer,len(buffer,kind=c_size_t))
+        full=buffer(:max(0,n))
+    end function
+
     subroutine collect(root, failed)
         character(*), intent(in) :: root
         logical, intent(inout) :: failed

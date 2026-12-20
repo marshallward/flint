@@ -11,7 +11,9 @@ program fast_flint_cli
     use documentation, only: document, extract, check_docs
     use rst, only: generate
     use graphs, only: graph_options
-    use formatting, only: policy, rules, select_rules, format_source
+    use formatting, only: policy, rules, select_rules, format_source, indentation
+    use format_config, only: configure, exclusions
+    use format_diagnostics, only: diagnose
     use iso_c_binding, only: c_int
     implicit none
     interface
@@ -23,7 +25,7 @@ program fast_flint_cli
     type result
         character(:), allocatable :: path
         integer(int64) :: tokens = 0, statements = 0, units = 0, matches = 0
-        logical :: failed = .false., changed = .false.
+        logical :: failed = .false., changed = .false., issues=.false.
     end type
     type(result), allocatable :: results(:)
     type(document), allocatable :: docs(:)
@@ -34,6 +36,9 @@ program fast_flint_cli
     type(options) :: config
     type(graph_options) :: graph
     type(policy) :: style
+    type(exclusions) :: omit
+    character(:), allocatable :: config_file
+    logical :: diagnostics=.false.
     type(string), allocatable :: components(:)
     character(:), allocatable :: query, arg, value, label
     integer :: first, n, i, k
@@ -215,6 +220,11 @@ program fast_flint_cli
         call collect(argument(i),failed)
     end do
     if (failed .and. formatting_mode) stop 2, quiet=.true.
+    if (formatting_mode) then
+        call configure(style,config_file,omit)
+        if (.not.any(style%enabled)) stop
+        diagnostics=any(style%enabled(indentation:))
+    end if
     allocate(results(nfiles))
     if (checking.or.generating) then
         if (generating.and..not.allocated(destination)) call usage()
@@ -251,6 +261,7 @@ program fast_flint_cli
         stop
     end if
     if (formatting_mode) then
+        if (any(results%issues)) stop 1,quiet=.true.
         if (any(results%changed) .and. .not. style%write_file) stop 1, quiet=.true.
         stop
     end if
@@ -293,7 +304,7 @@ contains
         key = option
         if (pos > 0) key = option(:pos-1)
         select case (key)
-        case ('--only','--skip','--exclude-function')
+        case ('--only','--skip','--exclude-function','--config','--exclude')
             if (pos > 0) then
                 item = option(pos+1:)
             else
@@ -302,6 +313,10 @@ contains
                 item = argument(first)
             end if
             select case (key)
+            case ('--config')
+                config_file=item
+            case ('--exclude')
+                call omit%add(item)
             case ('--only')
                 call select_rules(item,style%only)
             case ('--skip')
@@ -324,8 +339,10 @@ contains
         case ('--write')
             style%write_file = .true.
         case ('--strict','--no-strict')
+            style%strict_set=.true.
             style%strict = option == '--strict'
         case ('--do-controls','--no-do-controls')
+            style%controls_set=.true.
             style%controls = option == '--do-controls'
         case default
             handled = .false.
@@ -366,7 +383,8 @@ contains
             '  gendoc -o DIR [--markup plain|rst|doxygen]   Generate reStructuredText module references', &
             '         [--call-graphs dot|d2] [--graph-depth N] [--include-private]', &
             '  report     Check whitespace, indentation and line lengths', &
-            '  format     Check spacing (requires a path); --diff previews, --write applies', &
+            '  format     Check formatting; --diff previews spacing edits, --write applies them', &
+            '  --config FILE --exclude PATH   Override flint.toml or its exclusions for format', &
             '  index      Summarize tokens, statements and units', &
             '  lexemes    List zero-based half-open byte ranges and kinds', '', &
             'Paths default to ".". Directories are searched recursively for free-form Fortran.', &
@@ -465,7 +483,7 @@ contains
         m = size(text)
         if (config%enabled) then
             allocate(mask(m))
-            if (show_tags.or.checking.or.generating) then
+            if (show_tags.or.checking.or.generating.or.diagnostics) then
                 call preprocess(config,info%path,text,ok,mask,history,checking.or.generating)
             else
                 call preprocess(config,info%path,text,ok,mask)
@@ -486,7 +504,7 @@ contains
         cursor = 1
         line = 1
         start = 1
-        if (checking.or.generating.or.show_tags) then
+        if (checking.or.generating.or.show_tags.or.diagnostics) then
             call expand_source(info%path,text,lo,hi,hash,stmt(:counts(2)+1),history,view,ok)
             info%failed=.not.ok
             if (.not.ok) return
@@ -496,6 +514,7 @@ contains
             info%failed=.not.ok
             if (.not.ok) write(error_unit,'(a)') info%path//': incomplete documentation scope'
         else if (formatting_mode) then
+            if (diagnostics) call diagnose(style,info%path,text,lo,hi,stmt(:counts(2)+1),view,info%issues)
             call format_source(style,info%path,text,lo,hi,hash,stmt(:counts(2)+1),candidate, &
                                event(:counts(3)),info%changed,ok)
             info%failed = .not. ok

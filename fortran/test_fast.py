@@ -391,6 +391,108 @@ end module
             self.assertEqual(records[1]['attributes'], [])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_format_project_policy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / 'src'
+            src.mkdir()
+            config = root / 'flint.toml'
+            config.write_text('''[format]
+rules = ["assignment-spacing", "operator-spacing",
+         'callable-comma-spacing', # keep the alignment of operators
+]
+exclude = ["src/ignored.f90"]
+[format.assignment-spacing]
+strict = true
+do-controls = true
+[format.callable-comma-spacing]
+excluded-functions = ["MAX"]
+''')
+            data = 'subroutine demo\n  x  =  a  +  max(b,c)\nend\n'
+            source = src / 'example.f90'
+            ignored = src / 'ignored.f90'
+            for f in (source, ignored):
+                f.write_text(data)
+            cmd = [os.environ['FLINT_NATIVE'], 'format', '.', '--write']
+            subprocess.run([*cmd, '--no-strict'], cwd=src, check=True, capture_output=True)
+            self.assertEqual(source.read_text(), data)
+            subprocess.run(cmd, cwd=src, check=True, capture_output=True)
+            self.assertEqual(source.read_text(), data.replace('  =  ', ' = '))
+            self.assertEqual(ignored.read_text(), data)
+            (src / 'flint.toml').write_text('[format]\nrules=[]\n')
+            subprocess.run(cmd, cwd=src, check=True, capture_output=True)
+            self.assertEqual(ignored.read_text(), data)
+            subprocess.run([*cmd, '--config', config, '--exclude', source, '--exclude-function', 'min',
+                            '--only', 'callable-comma-spacing'], cwd=src, check=True, capture_output=True)
+            self.assertEqual(ignored.read_text(), data.replace('b,c', 'b, c'))
+            for invalid in ('[bad]', '[format]\nrules=["missing"]', '[format]\nexclude=[1]',
+                            '[format.indentation]\nwidth=0', '[format.indentation]\nwidth=true',
+                            '[format]\nrules=[]\nrules=[]', '[format]\nexclude=["unfinished"'):
+                config.write_text(invalid)
+                result = subprocess.run([*cmd, '--config', config], cwd=src, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn(str(config), result.stderr)
+                self.assertEqual(ignored.read_text(), data.replace('b,c', 'b, c'))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_format_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / 'style.toml'
+            config.write_text('''[format]
+rules = ["indentation", "real-addition-parentheses"]
+[format.indentation]
+width = 2
+continuation-width = 5
+declaration-continuation-width = 3
+''')
+            source = root / 'demo.F90'
+            data = b'''module demo
+type :: item
+  real :: val
+end type
+real :: a, b, c
+contains
+subroutine work()
+  type(item) :: obj
+  integer :: &
+     j, k, n
+  if (j > 0) &
+    call consume(obj%val + a + b, j + k + n, (a + b) + c)
+  if (j > 0) then
+   n = 1
+    call consume( &
+      ! comment
+      a + b + c)
+  endif
+#if 0
+bad=a+b+c
+#endif
+end subroutine
+subroutine shadow()
+  integer :: a,b,c
+  print *, a+b+c
+end subroutine
+end module
+'''.replace(b'\n', b'\r\n')
+            source.write_bytes(data)
+            args = ['format', source, '--config', config, '--write']
+            for extra in ([], ['--strict']):
+                expected = subprocess.run([sys.executable, '-m', 'flint', *args, *extra], cwd=HERE.parent,
+                                          capture_output=True, text=True)
+                native = subprocess.run([os.environ['FLINT_NATIVE'], *args, '--cpp', *extra],
+                                        capture_output=True, text=True)
+                self.assertEqual(expected.returncode, 1, expected.stderr)
+                self.assertEqual(native.returncode, 1, native.stderr)
+                self.assertEqual(native.stdout, expected.stdout)
+                self.assertEqual(native.stdout.count('real-addition-parentheses:'), 2)
+                self.assertEqual(source.read_bytes(), data)
+            result = subprocess.run([os.environ['FLINT_NATIVE'], *args, '--cpp', '--only',
+                                     'real-addition-parentheses,operator-spacing'], capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(source.read_bytes(), data.replace(b'print *, a+b+c', b'print *, a + b + c'))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_format_spacing(self):
         source = (b'\xef\xbb\xbfsubroutine demo(a, b)\r\n#if 0\r\n  hidden=a+b\r\n#endif\r\n'
                   b'  x=a+b; y=- a**2 ! keep\r\n  call f(a,b,& ! note\r\n'
@@ -403,7 +505,7 @@ end module
             path.chmod(0o640)
 
             def run(*args, status=0):
-                p = subprocess.run([os.environ['FLINT_NATIVE'], 'format', path, '--cpp', *args],
+                p = subprocess.run([os.environ['FLINT_NATIVE'], 'format', path, '--cpp', '--skip', 'indentation', *args],
                                    capture_output=True)
                 self.assertEqual(p.returncode, status, p.stderr)
                 return p.stdout

@@ -38,9 +38,9 @@ The CLI indexes all branches by default. Use ``--cpp``, ``-D``, ``-U`` or
 scopes and the original byte ranges of declarations and their entities.
 Native ``check-docs`` and ``gendoc`` select active branches automatically
 and share a documentation model. Use ``-I`` and ``-D`` for your build.
-Native ``flint format`` checks assignment, operator and callable comma
-spacing. Use ``--write`` to apply fixes. For ``flint.toml`` settings and
-additional diagnostics, use ``flint-py format`` below.
+Native ``flint format`` reads ``flint.toml`` and checks all five formatting
+rules. ``--write`` fixes assignment, operator and callable comma spacing.
+Indentation and unparenthesized real addition chains are diagnostic only.
 The optional Python interface adds scoped reference searches and rename
 previews. See the
 `MOM6 benchmarks <fortran/performance.rst>`_ for indexing and parsing times.
