@@ -259,7 +259,7 @@ contains
                                 message=message//'unresolved reference'
                             end if
                             if (allocated(options%reports)) write(unresolved,'(a)') message
-                            write(error_unit,'(a)') 'gendoc: '//message
+                            write(error_unit,'(a)') 'docs generate: '//message
                         end if
                         cycle
                     end if

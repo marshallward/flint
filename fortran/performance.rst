@@ -97,7 +97,7 @@ semantic analysis and rendering. It does not use the structural index.
 
 To reproduce the last row, excluding the sample's broken CVmix symlink::
 
-    python -m flint gendoc --native -j 6 samples/mom6/src \
+    python -m flint docs generate --native -j 6 samples/mom6/src \
         --exclude samples/mom6/src/parameterizations/CVmix \
         -I samples/mom6/config_src/memory/dynamic_symmetric -o build/mom6-docs
 

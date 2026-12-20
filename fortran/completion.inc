@@ -12,11 +12,29 @@ subroutine candidates()
             call suggest(cur,prefix,'-h --help --version')
         else
             ! A bare path is also valid input for the default index command.
-            call suggest(cur,prefix,'find outline tag check-docs gendoc format index lexemes',fallback=':files')
+            call suggest(cur,prefix,'find outline index format docs tag lexemes',fallback=':files')
         end if
         return
     end if
     cmd=argument(3)
+    if (cmd=='docs') then
+        if (n==4) then
+            if (index(cur,'-')==1) then
+                call suggest(cur,prefix,'-h --help')
+            else
+                call suggest(cur,prefix,'generate check')
+            end if
+            return
+        end if
+        select case(argument(4))
+        case ('generate')
+            cmd='gendoc'
+        case ('check')
+            cmd='check-docs'
+        case default
+            return
+        end select
+    end if
     if (cmd=='find'.and.n==4) then
         if (index(cur,'-')==1) call suggest(cur,prefix,'-h --help')
         return

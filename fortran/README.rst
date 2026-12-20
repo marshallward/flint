@@ -24,6 +24,8 @@ From the repository root, build and install without Python::
     make install
     export PATH="$HOME/.local/bin:$PATH"
     flint --help
+    flint format --help
+    flint docs generate --help
     flint index samples/mom6/src/
     flint outline fortran/
     flint tag --cpp fortran/fixtures/geometry.F90
@@ -46,7 +48,7 @@ Tab completion
 --------------
 
 Press Tab after ``flint fo``, ``flint format --only ass`` or
-``flint gendoc --markup`` followed by a space. Completion covers commands,
+``flint docs generate --markup`` followed by a space. Completion covers commands,
 options, rule lists, enumerated values and paths. It never scans a project.
 
 The installer uses the standard Bash, Zsh and Fish completion directories
@@ -124,7 +126,7 @@ in ``entities`` has a ``name``, a range covering its entire declarator,
 and an optional ``initialization`` range including ``=`` or ``=>``.
 Nested selectors, shapes and initializers are balanced, not type-checked.
 
-Configured ``tag``, ``check-docs`` and ``gendoc`` analyze a second token
+Configured ``tag``, ``docs check`` and ``docs generate`` analyze a second token
 stream with object and named-parameter function macros expanded. Definitions
 are case-sensitive and apply at the invocation site, including definitions
 from nested headers. Calls can span continuations and contain nested
@@ -154,24 +156,27 @@ outside the supported source macro subset.
 Native documentation
 --------------------
 
-``check-docs`` and ``gendoc`` select active branches by default. They use
+Run ``flint docs`` to see the documentation commands. The original
+``check-docs`` and ``gendoc`` spellings still work in scripts.
+
+``docs check`` and ``docs generate`` select active branches by default. They use
 the same statement and declaration parser as ``tag``, extract per-file
 documentation in parallel, then check or link the results in source order.
-Set ``OMP_NUM_THREADS`` to control parallelism or use ``gendoc -j N``.
+Set ``OMP_NUM_THREADS`` to control parallelism or use ``docs generate -j N``.
 The include search checks selected source directories after explicit
-``-I`` / ``--include`` paths. ``gendoc`` also checks header-only directories.
+``-I`` / ``--include`` paths. ``docs generate`` also checks header-only directories.
 Repeat ``--exclude PATH`` to omit files or directory trees from discovery.
 For example, from the repository root::
 
-    flint check-docs --strict --arguments fortran/fixtures/
-    flint gendoc fortran/fixtures/ -o reference/
-    flint gendoc samples/mom6/src -o reference/mom6 \
+    flint docs check --strict --arguments fortran/fixtures/
+    flint docs generate fortran/fixtures/ -o reference/
+    flint docs generate samples/mom6/src -o reference/mom6 \
         -I samples/mom6/config_src/memory/dynamic_symmetric \
         --exclude samples/mom6/src/parameterizations/CVmix \
         --index index.rst --index-title "MOM6 API" --link-format html \
         --reports build/doc-reports -j 6
 
-``check-docs`` reports missing descriptions with physical file and line
+``docs check`` reports missing descriptions with physical file and line
 locations, including declarations in active headers. It recognizes ``!>``,
 ``!<``, ``!!`` and declaration groups delimited by ``!>@{`` and ``!>@}``.
 It checks concrete types, components, generic interfaces and module data
@@ -182,7 +187,7 @@ omit findings from specific included headers in relaxed mode. Strict mode
 still checks them. Exit statuses are 0 for no omissions,
 1 for missing documentation and 2 for input or processing errors.
 
-``gendoc`` writes reStructuredText pages named after lowercase module
+``docs generate`` writes reStructuredText pages named after lowercase module
 names, with a separate ``External.rst`` for standalone program units.
 It creates the output directory, replacing the pages it generates. Reference
 resolution uses lexical scope, visibility, imports, renames and re-exports.
@@ -213,8 +218,8 @@ Call graph sources
 Export Graphviz DOT or D2 alongside the pages, then render selected diagrams
 in the documentation build. Flint requires neither renderer::
 
-    flint gendoc src/ -o reference/ --call-graphs dot
-    flint gendoc src/ -o reference/ --call-graphs d2 --graph-depth 2
+    flint docs generate src/ -o reference/ --call-graphs dot
+    flint docs generate src/ -o reference/ --call-graphs d2 --graph-depth 2
 
 For a public ``run`` procedure in module ``demo``, for example::
 
@@ -236,7 +241,7 @@ argument diagnostics.
 Remaining differences from flint-py
 ------------------------------------
 
-All four Python commands have native counterparts. This table tracks
+All Python commands have native counterparts. This table tracks
 remaining CLI differences separately from source-analysis limitations.
 
 .. list-table::

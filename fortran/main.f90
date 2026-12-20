@@ -44,12 +44,14 @@ program fast_flint_cli
     logical :: diagnostics=.false., valid
     type(string), allocatable :: components(:)
     character(:), allocatable :: query, arg, value, label
+    character(16) :: command=''
     integer :: first, n, i, k
     logical :: show_units, show_lexemes, show_tags, modern, failed, color, json, formatting_mode, paths_given
     integer :: context, status
     include 'version.inc'
 
     n = command_argument_count()
+    if (n==0) call usage(output_unit)
     if (n>0) then
         if (argument(1)=='completion') then
             if (n<3) call usage()
@@ -110,12 +112,29 @@ program fast_flint_cli
                 cycle
             end if
         end if
+        if (arg == 'docs') then
+            command='docs'
+            if (first==n) call usage(output_unit)
+            first=first+1
+            select case(argument(first))
+            case ('-h','--help')
+                call usage(output_unit)
+            case ('generate')
+                arg='gendoc'
+            case ('check')
+                arg='check-docs'
+            case default
+                write(error_unit,'(a)') 'flint docs: expected generate or check'
+                call usage()
+            end select
+        end if
         select case (arg)
         case ('check-docs','gendoc')
-            if (modern) call usage()
             modern=.true.
             checking=arg=='check-docs'
             generating=arg=='gendoc'
+            if (checking) command='docs check'
+            if (generating) command='docs generate'
             doc_discovery=generating
             config%enabled=.true.
         case ('--arguments','--strict')
@@ -176,17 +195,17 @@ program fast_flint_cli
         case ('index','outline','lexemes','format','tag','--outline','--lexemes')
             if (modern .or. len(query) > 0 .or. show_units .or. show_lexemes) exit
             modern = arg(1:1) /= '-'
+            if (modern) command=arg
             show_units = arg == 'outline' .or. arg == '--outline'
             show_lexemes = arg == 'lexemes' .or. arg == '--lexemes'
             show_tags = arg == 'tag'
             formatting_mode = arg == 'format'
         case ('find','--find')
             if (modern .or. show_units .or. show_lexemes .or. len(query) > 0) exit
-            if (arg=='find'.and.first==n) call find_help(error_unit)
+            if (arg=='find') command='find'
             if (first == n) call usage()
             select case(argument(first+1))
             case ('--help','-h')
-                if (arg=='find') call find_help(output_unit)
                 call usage(output_unit)
             end select
             modern = arg == 'find'
@@ -211,7 +230,6 @@ program fast_flint_cli
             first = first+1
             exit
         case ('--help','-h')
-            if (modern.and.len(query)>0) call find_help(output_unit)
             call usage(output_unit)
         case ('--version')
             print '(a)', 'flint '//version
@@ -256,7 +274,10 @@ program fast_flint_cli
             if (.not.valid) stop 2,quiet=.true.
         end do
     end if
-    if (generating.and..not.allocated(destination)) call usage()
+    if (generating.and..not.allocated(destination)) then
+        write(error_unit,'(a)') 'flint docs generate: specify an output directory with -o DIR'
+        call usage()
+    end if
     if (first > n .and. .not. paths_given) then
         if (formatting_mode) then
             write(error_unit,'(a)') 'flint format: provide a file or directory, or use --list-rules'
@@ -472,45 +493,9 @@ contains
             '  -I, --include DIR Search for headers in DIR and enable --cpp', &
             '  --no-standard     Allow Q exponents (--standard is the default)', '', &
             'Exit status: 0 = match, 1 = no matches, 2 = error.'
-        if (out==output_unit) stop
-        stop 2,quiet=.true.
     end subroutine
 
-    subroutine usage(unit)
-        integer, optional, intent(in) :: unit
-        integer :: out
-        out = error_unit
-        if (present(unit)) out = unit
-        write(out,'(a)') 'Usage: flint COMMAND [OPTIONS] [PATH...]', '', &
-            '  find NAME  Find identifiers or component chains (GV%ke), ignoring case, strings and comments', &
-            '  outline    List program unit headers', &
-            '  tag        Classify statements and parse declarations', &
-            '  check-docs [--strict] [--arguments] [--defer-include FILE]   Report missing documentation', &
-            '  gendoc -o DIR [--markup plain|rst|doxygen]   Generate reStructuredText module references', &
-            '         [--call-graphs dot|d2] [--graph-depth N] [--include-private]', &
-            '         [-j N] [--link-format html] [--index FILE.rst] [--index-title TITLE] [--reports DIR]', &
-            '  format     Check formatting; --diff previews spacing edits, --write applies them', &
-            '  --config FILE   Override flint.toml for format', &
-            '  --exclude PATH  Omit a source file or directory (repeatable)', &
-            '  index      Summarize tokens, statements and units', &
-            '  lexemes    List zero-based half-open byte ranges and kinds', '', &
-            'Paths default to ".". Directories are searched recursively for free-form Fortran.', &
-            '  --cpp                  Select active branches (default: all branches)', &
-            '  --standard / --no-standard   Reject language extensions (default) or allow them', &
-            '  -DNAME[=N] -UNAME      Define or undefine a macro; enables --cpp', &
-            '  -I DIR, --include DIR  Search for headers; enables --cpp', &
-            '  -C N, --context N      Show N lines around each find match', &
-            '  --json                 Emit one JSON object per find match or tagged statement', &
-            '  --list-rules           List native format rules', &
-            '  --explain RULE         Explain a formatting rule and show examples', &
-            '  --only LIST --skip LIST  Select comma-separated format rules', &
-            '  --strict --do-controls   Require exact spacing or compact DO controls', &
-            '  --exclude-function NAME  Skip comma spacing for this callable', &
-            '  -h, --help  --version  Show help or version', '', &
-            'Example: flint find temperature -DDEBUG src/'
-        if (present(unit)) stop
-        stop 2, quiet=.true.
-    end subroutine
+    include 'help.inc'
 
     subroutine show_match(path,text,a,b,line,start,next_match,shown,name)
         character(*), intent(in) :: path,name

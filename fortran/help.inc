@@ -1,0 +1,137 @@
+subroutine usage(unit)
+    integer, optional, intent(in) :: unit
+    integer :: out
+    out=error_unit
+    if (present(unit)) out=unit
+    select case(command)
+    case ('')
+        write(out,'(a)') 'Usage: flint COMMAND [OPTIONS] [PATH...]', '', &
+            'Explore source', &
+            '  find NAME    Search identifiers and component chains', &
+            '  outline      List program unit headers', &
+            '  index        Summarize a source tree', '', &
+            'Maintain source', &
+            '  format       Check formatting and apply fixes', &
+            '  docs         Generate and check documentation', '', &
+            'Inspect source', &
+            '  tag          Annotate statements with their classification', &
+            '  lexemes      Display lexical tokens and source ranges', '', &
+            "Run 'flint COMMAND --help' for details."
+    case ('find')
+        call find_help(out)
+    case ('docs')
+        write(out,'(a)') 'Usage: flint docs COMMAND [OPTIONS] [PATH...]', '', &
+            '  generate     Write reStructuredText reference pages', &
+            '  check        Report missing documentation', '', &
+            'Examples:', &
+            '  flint docs generate src/ -o reference/', &
+            '  flint docs check --arguments src/', '', &
+            "Run 'flint docs COMMAND --help' for details."
+    case ('docs generate')
+        write(out,'(a)') 'Usage: flint docs generate -o DIR [OPTIONS] [PATH...]', '', &
+            'Write a reStructuredText page for each module. Existing pages with', &
+            'the same names are replaced. Graphs are exported for external rendering.', '', &
+            'Examples:', &
+            '  flint docs generate src/ -o reference/', &
+            '  flint docs generate src/ -o api/ --markup doxygen --call-graphs dot', '', &
+            'Options:', &
+            '  -o, --output DIR        Output directory (required)', &
+            '  --markup MODE           Read comments as plain (default), rst or doxygen', &
+            '  --index FILE.rst        Add a module listing in the output directory', &
+            '  --index-title TITLE     Set the listing title (default: API reference)', &
+            '  --link-format html      Link to HTML pages and anchors', &
+            '  --call-graphs FORMAT    Export caller and callee graphs as dot or d2', &
+            '  --graph-depth N         Follow N calls in each direction (default: 1)', &
+            '  --include-private       Generate graphs for private procedures too', &
+            '  --reports DIR           Write parse, exclusion and reference reports', &
+            '  -j, --jobs N            Use up to N workers'
+    case ('docs check')
+        write(out,'(a)') 'Usage: flint docs check [OPTIONS] [PATH...]', '', &
+            'Report missing descriptions for types, components, generic interfaces', &
+            'and module data. Each finding includes the source file and line.', '', &
+            'Examples:', &
+            '  flint docs check src/', &
+            '  flint docs check --strict --arguments -I include src/', '', &
+            'Options:', &
+            '  --arguments            Also check dummy arguments', &
+            '  --strict               Check unit headers, abstract types, private', &
+            '                         parameters, bindings and deferred headers', &
+            '  --defer-include FILE   Skip findings from this header unless strict', '', &
+            'Exit status: 0 = complete, 1 = missing documentation, 2 = error.'
+    case ('format')
+        write(out,'(a)') 'Usage: flint format [OPTIONS] PATH...', '', &
+            'Check formatting without changing files. Only spacing rules can apply', &
+            'fixes. Other rules report findings even with --write.', '', &
+            'Examples:', &
+            '  flint format --diff src/', &
+            '  flint format --only operator-spacing --write step.F90', &
+            '  flint format --explain indentation', '', &
+            'Rules:', &
+            '  --list-rules            List available rules', &
+            '  --explain RULE          Show examples, exceptions and settings', &
+            '  --only LIST             Select comma-separated rules (repeatable)', &
+            '  --skip LIST             Skip rules, overriding --only (repeatable)', &
+            '  --config FILE           Use FILE instead of the nearest flint.toml', '', &
+            'Options:', &
+            '  --diff                  Preview spacing fixes as a unified diff', &
+            '  --write                 Apply spacing fixes in place', &
+            '  --[no-]strict           Require exact spacing and stricter continuations', &
+            '  --[no-]do-controls      Compact DO loop controls', &
+            '  --exclude-function NAME Skip comma spacing for this callable', '', &
+            'Exit status: 0 = clean or fixed, 1 = findings remain, 2 = error.'
+    case ('index')
+        write(out,'(a)') 'Usage: flint index [OPTIONS] [PATH...]', '', &
+            'Count files, token fragments, statements and program unit headers.', &
+            'This is a structural summary, not a compiler validation pass.', '', &
+            'Examples:', &
+            '  flint index src/', &
+            '  flint index -DDEBUG -I include src/'
+    case ('outline')
+        write(out,'(a)') 'Usage: flint outline [OPTIONS] [PATH...]', '', &
+            'List program unit headers in source order with their locations.', &
+            'Use this to locate modules, subroutines and functions in a file.', '', &
+            'Examples:', &
+            '  flint outline src/', &
+            '  flint outline --cpp src/step.F90'
+    case ('tag')
+        write(out,'(a)') 'Usage: flint tag [OPTIONS] [PATH...]', '', &
+            'Label each Fortran statement. Continuation lines have a blank label.', '', &
+            'Common tags:', &
+            '  M module       S subroutine   F function      T derived type', &
+            '  U use          D declaration  C construct     E executable', '', &
+            'Examples:', &
+            '  flint tag step.F90', &
+            '  flint tag --json -I include src/', '', &
+            '  --json   Emit one JSON object per statement with scope, declaration', &
+            '           details and zero-based byte ranges (end excluded).'
+    case ('lexemes')
+        write(out,'(a)') 'Usage: flint lexemes [OPTIONS] [PATH...]', '', &
+            'Show how the scanner divides a file into tokens, whitespace, comments,', &
+            'directives and other source fragments. Each line gives the file, start', &
+            'byte, end byte and kind. Offsets start at zero; the end is excluded.', '', &
+            'Examples:', &
+            '  flint lexemes step.F90', &
+            '  flint lexemes --cpp step.F90', '', &
+            'With preprocessing enabled, inactive fragments are marked and retained.'
+    end select
+    select case(command)
+    case ('','docs','find')
+        ! These pages already contain all their options.
+    case default
+        write(out,'(a)') '', 'Source selection:'
+        if (command/='format') write(out,'(a)') '  PATH defaults to the current directory.'
+        if (command=='docs generate'.or.command=='docs check') then
+            write(out,'(a)') '  Documentation uses active preprocessor branches.'
+        else
+            write(out,'(a)') '  --cpp              Select active branches (default: all branches)'
+            if (command=='format') write(out,'(a)') '                     Physical line checks still cover all branches.'
+        end if
+        write(out,'(a)') '  --exclude PATH     Skip a file or directory (repeatable)', &
+            '  -DNAME[=VALUE]     Define a macro and enable preprocessing', &
+            '  -UNAME             Undefine a macro and enable preprocessing', &
+            '  -I, --include DIR  Search DIR for headers and enable preprocessing', &
+            '  --no-standard      Allow Q exponents (--standard is the default)'
+    end select
+    if (present(unit)) stop
+    stop 2,quiet=.true.
+end subroutine

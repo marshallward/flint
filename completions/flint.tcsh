@@ -8,11 +8,12 @@ if ( $status == 0 ) then
         'C@*/@f@' \
         'C/-/`set words = ($COMMAND_LINE:x); flint completion -- $words[2-]:q`/' \
         'p/1/`flint completion -- ""`/' \
+        'n/docs/`flint completion -- docs ""`/' \
         'C/*,/`set words = ($COMMAND_LINE:x); flint completion -- $words[2-]:q`/' \
         'n/--{only,skip,explain}/`flint format --list-rules`/' \
-        'n/--markup/`flint completion -- gendoc --markup ""`/' \
-        'n/--call-graphs/`flint completion -- gendoc --call-graphs ""`/' \
-        'n/--link-format/`flint completion -- gendoc --link-format ""`/' \
+        'n/--markup/`flint completion -- docs generate --markup ""`/' \
+        'n/--call-graphs/`flint completion -- docs generate --call-graphs ""`/' \
+        'n/--link-format/`flint completion -- docs generate --link-format ""`/' \
         'n/{-I,-o,--include,--output,--reports}/d/' \
         'p/*/f/'
 endif

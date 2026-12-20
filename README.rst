@@ -27,8 +27,8 @@ installation is required::
    flint tag --cpp fortran/fixtures/geometry.F90
    flint find scan_file fortran/
    flint format --diff fortran/
-   flint check-docs fortran/fixtures/
-   flint gendoc fortran/fixtures/ -o reference/
+   flint docs check fortran/fixtures/
+   flint docs generate fortran/fixtures/ -o reference/
 
 The default destination is ``~/.local/bin``; add it to ``PATH`` if needed.
 See `installation and CLI options <fortran/README.rst>`_ for details.
@@ -39,7 +39,7 @@ The CLI indexes all branches by default. Use ``--cpp``, ``-D``, ``-U`` or
 ``-I`` to select active source for a build configuration.
 ``flint tag`` labels statements and ``flint tag --json`` exposes nested
 scopes and the original byte ranges of declarations and their entities.
-Native ``check-docs`` and ``gendoc`` select active branches automatically
+Native ``docs check`` and ``docs generate`` select active branches automatically
 and share a documentation model. Use ``-I`` and ``-D`` for your build.
 Native ``flint format`` reads ``flint.toml`` and checks all ten formatting
 rules. ``--write`` fixes assignment, operator and callable comma spacing.
@@ -93,7 +93,7 @@ Check source documentation
 
 Find declarations with missing documentation::
 
-   flint-py check-docs src/
+   flint-py docs check src/
 
 The default policy checks concrete derived types, named interfaces and generic
 bindings, module variables, and type components, with some exclusions.  Add
@@ -108,11 +108,11 @@ Generate reference documentation
 
 Generate reStructuredText reference pages from source comments::
 
-   flint-py gendoc src/ -o reference/
+   flint-py docs generate src/ -o reference/
 
 For large projects, use ``-j 6`` to extract documentation in six worker
 processes. From a Linux checkout, ``make -C fortran`` also enables the
-Fortran scanner with ``python -m flint gendoc --native -j 6 src/ -o reference/``.
+Fortran scanner with ``python -m flint docs generate --native -j 6 src/ -o reference/``.
 
 Comments are treated as plain prose by default.  Use ``--markup rst`` for
 native reStructuredText or ``--markup doxygen`` for supported Doxygen markup.

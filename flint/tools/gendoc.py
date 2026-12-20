@@ -250,7 +250,7 @@ def generate_docs(srcdirs, docdir, includes=None, excludes=None, link_format=Non
                     f'{ref.external.module}::{ref.external.name}\n' for scope, ref in external_calls),
             encoding='utf-8')
     for diagnostic in references.diagnostics:
-        print('gendoc: ' + diagnostic, file=sys.stderr)
+        print('docs generate: ' + diagnostic, file=sys.stderr)
     return GenerationResult(
         pages=pages,
         summary={'source_files': len(files), 'module_pages': len(modules),

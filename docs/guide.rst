@@ -62,11 +62,14 @@ Commands
 Use ``flint-py`` or ``python -m flint`` to invoke the Python CLI.
 The separate `native CLI <../fortran/README.rst>`_ is installed as ``flint``.
 
-``flint-py gendoc``
+Both CLIs accept ``gendoc`` and ``check-docs`` as aliases for
+``docs generate`` and ``docs check`` in existing scripts.
+
+``flint-py docs generate``
    Generate reST reference pages from source documentation, with plain, reST,
    or supported Doxygen markup.
 
-``flint-py check-docs``
+``flint-py docs check``
    Check for missing source documentation without generating reference pages.
 
 ``flint-py format``
@@ -118,7 +121,7 @@ Documentation generation
 Documentation presence checks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``flint-py check-docs src -I include`` checks documentation without rendering a
+``flint-py docs check src -I include`` checks documentation without rendering a
 site. It reports ``path:line: missing-documentation: kind qualified_name`` and
 returns a nonzero exit status when required documentation is absent. Explicit
 ``!>``, ``!<``, and ``!!`` descriptions and declaration-group descriptions count;
@@ -166,7 +169,7 @@ Generating the reference
 
 To generate linked reST, SVG call graphs, and diagnostic reports::
 
-   flint-py gendoc src -o reference --markup doxygen --link-format html \
+   flint-py docs generate src -o reference --markup doxygen --link-format html \
        --call-graphs svg --include-private --reports reports --index api-index.rst
 
 Source selection follows resolved symlink targets when applying ``--exclude``.
@@ -195,7 +198,7 @@ accepts a mapping from diagnostic labels to paths. Optional ``reports`` output
 contains ``parse.log``, ``excluded-dependencies.txt``, ``external.txt``, and
 ``unresolved.txt``. HTML rendering and site navigation belong to the caller.
 
-``flint-py gendoc`` separates source extraction from reStructuredText rendering:
+``flint-py docs generate`` separates source extraction from reStructuredText rendering:
 
 * ``flint.docgen.model.iter_module_documentation(project)`` yields immutable
   module snapshots, one at a time. Each record contains plain strings and
@@ -230,7 +233,7 @@ the parent resolves links and writes the pages. More workers use more memory.
 On Linux, build the optional Fortran scanner from a checkout::
 
     make -C fortran
-    python -m flint gendoc --native -j 6 src/ -o reference/
+    python -m flint docs generate --native -j 6 src/ -o reference/
 
 ``--native`` scans top-level source files in Fortran. Python handles
 preprocessing, statement and unit analysis, and rendering. Included files
@@ -253,7 +256,7 @@ Select the source comment format explicitly with ``--markup`` (or the
 
 For example::
 
-    flint-py gendoc src --output reference --markup doxygen --link-format html
+    flint-py docs generate src --output reference --markup doxygen --link-format html
 
 All modes use the existing ``!>``, ``!<``, and ``!!`` comment markers. Extraction
 retains indentation and paragraph boundaries in both unit and variable comments.
@@ -280,7 +283,7 @@ Cross-module documentation links
 
 To prepare independently rendered HTML pages::
 
-    flint-py gendoc src --output reference --link-format html
+    flint-py docs generate src --output reference --link-format html
 
 Render each resulting ``.rst`` file with Docutils, Pandoc, or another reST
 renderer, using the same basename and an ``.html`` extension in one directory.
@@ -352,7 +355,7 @@ Call graph diagrams
 To add caller/callee diagrams to the generated reference, install Graphviz
 (providing the ``dot`` executable) and run::
 
-    flint-py gendoc src --output reference --link-format html --call-graphs svg
+    flint-py docs generate src --output reference --link-format html --call-graphs svg
 
 Flint writes DOT and SVG files beside the reST pages, which reference the SVG
 images. Render the reST to HTML in that same directory and retain the SVG files
@@ -375,7 +378,7 @@ produce large diagrams, so start with the default depth.
 
 For DOT export without installing Graphviz::
 
-    flint-py gendoc src --output reference --call-graphs dot
+    flint-py docs generate src --output reference --call-graphs dot
 
 The Python API separates graph extraction from rendering:
 ``flint.docgen.graphs.call_graph(references, qualified_name, depth=1,

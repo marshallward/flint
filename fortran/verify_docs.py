@@ -16,7 +16,7 @@ def verify(cli, root):
     def compare_pages(tmp, markup):
         expected = Path(tmp, 'python-' + markup)
         actual = Path(tmp, 'native-' + markup)
-        command = ['gendoc', *args, *exclude, '-j', '6', '--markup', markup]
+        command = ['docs', 'generate', *args, *exclude, '-j', '6', '--markup', markup]
         py_reports = Path(tmp, 'py-reports')
         native_reports = Path(tmp, 'native-reports')
         py_args, native_args = [], []
@@ -54,14 +54,14 @@ def verify(cli, root):
             compare_pages(tmp, markup)
 
     for options in ([], ['--strict', '--arguments']):
-        command = ['check-docs', *args, *options]
+        command = ['docs', 'check', *args, *options]
         reference = subprocess.run([*python, *command, *exclude], cwd=checkout, capture_output=True)
         result = subprocess.run([cli, *command, *exclude], capture_output=True)
         if reference.returncode not in (0, 1):
             raise RuntimeError(reference.stderr.decode())
         if (reference.returncode, reference.stdout, reference.stderr) != (
                 result.returncode, result.stdout, result.stderr):
-            raise AssertionError(f'Different diagnostics for check-docs {options}')
+            raise AssertionError(f'Different diagnostics for docs check {options}')
         print(result.stderr.decode().strip())
 
 

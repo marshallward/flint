@@ -61,7 +61,7 @@ $(OUT)/explanations.inc: ../flint/formatting/explanations.txt Makefile
 	     { if (blank) print "print \047(a)\047, \"\""; blank=0; \
 	       gsub(/"/,"\"\""); print "print \047(a)\047, \"" $$0 "\"" }' $< > $@
 
-$(CLI): $(SOURCES) states.inc intrinsics.inc markup.inc toml.inc completion.inc $(OBJECTS) $(OUT)/version.inc \
+$(CLI): $(SOURCES) states.inc intrinsics.inc markup.inc toml.inc completion.inc help.inc $(OBJECTS) $(OUT)/version.inc \
         $(OUT)/explanations.inc Makefile
 	$(FC) -O3 -fopenmp $(FFLAGS) -J$(OUT) $(SOURCES) $(OBJECTS) -o $@
 

@@ -14,6 +14,47 @@ from flint.tools.gendoc import generate_docs
 
 class SourceIndexTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_command_help(self):
+        cli = os.environ['FLINT_NATIVE']
+        overview = subprocess.check_output([cli])
+        self.assertEqual(overview, subprocess.check_output([cli, '--help']))
+        for heading in (b'Explore source', b'Maintain source', b'Inspect source'):
+            self.assertIn(heading, overview)
+        for detail in (b'--markup', b'--only', b'gendoc', b'check-docs'):
+            self.assertNotIn(detail, overview)
+        for command in ('index', 'outline', 'tag', 'lexemes', 'format', 'docs', 'docs generate', 'docs check'):
+            cmd = [cli, *command.split()]
+            page = subprocess.check_output([*cmd, '--help'], text=True)
+            self.assertTrue(page.startswith(f'Usage: flint {command} '))
+            self.assertEqual(page, subprocess.check_output([*cmd, '-h'], text=True))
+            self.assertIn('Examples:', page)
+        self.assertEqual(subprocess.check_output([cli, 'docs']), subprocess.check_output([cli, 'docs', '--help']))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_docs_commands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'demo.f90'
+            source.write_text('module demo\nreal :: missing\nend module\n')
+            for cli in ([os.environ['FLINT_NATIVE']], [sys.executable, '-m', 'flint']):
+                def run(*args):
+                    return subprocess.run([*cli, *args], capture_output=True, cwd=HERE.parent)
+
+                self.assertEqual(run('docs', 'unknown').returncode, 2)
+                self.assertEqual(run('docs', '--help').stdout, run('docs').stdout)
+                check = run('docs', 'check', source)
+                self.assertEqual(check.returncode, 1)
+                self.assertIn(b'missing-documentation', check.stdout)
+                self.assertEqual(check.stdout, run('check-docs', source).stdout)
+                for name, args in [('new', ['docs', 'generate']), ('old', ['gendoc'])]:
+                    result = run(*args, source, '-o', root / name, '--index', 'index.rst')
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                for page in ('demo.rst', 'index.rst'):
+                    self.assertEqual((root / 'new' / page).read_bytes(), (root / 'old' / page).read_bytes())
+                    for name in ('new', 'old'):
+                        (root / name / page).unlink()
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_find_help(self):
         cmd = [os.environ['FLINT_NATIVE'], 'find']
         help_text = subprocess.check_output([*cmd, '--help'])
@@ -48,6 +89,11 @@ class SourceIndexTests(unittest.TestCase):
             return subprocess.check_output([cli, 'completion', '--', *words], text=True).splitlines()
 
         self.assertEqual(candidates('fo'), ['format'])
+        self.assertEqual(candidates('do'), ['docs'])
+        self.assertEqual(candidates('docs', ''), ['generate', 'check'])
+        self.assertEqual(candidates('docs', 'check', '--arg'), ['--arguments'])
+        self.assertEqual(candidates('docs', 'check', '--mark'), [])
+        self.assertEqual(candidates('docs', 'generate', '--markup', 'do'), ['doxygen'])
         self.assertEqual(candidates('~/gfdl/mom6/sr'), [':files'])
         self.assertEqual(candidates('src'), [':files'])
         self.assertNotIn('completion', candidates(''))
