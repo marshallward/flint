@@ -1,6 +1,6 @@
-! Project navigation needs the statement order of a compilation unit, even
+! Semantic analysis needs the statement order of a compilation unit, even
 ! when a procedure starts in one file and its executable part is in another.
-! Build this view only for summaries. No joined offset is an edit location.
+! No joined offset is an edit location.
 module inclusion
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: matches_key, outline, inactive_bit, newline
@@ -12,6 +12,21 @@ module inclusion
     implicit none
     private
     public :: source_locations, summarize_includes, include_policy
+    public :: compose_includes, primary_map
+
+    ! Whole statements are copied verbatim in token order. Each run has
+    ! a constant statement shift and a (possibly different) token shift.
+    type primary_run
+        integer :: first,last,statement_shift,begin_token,end_token,token_shift
+    end type
+    type primary_map
+        private
+        type(primary_run), allocatable :: runs(:)
+        integer :: count=0
+    contains
+        procedure :: translate
+        procedure :: original_token
+    end type
 
     type, abstract :: include_policy
     contains
@@ -38,6 +53,54 @@ module inclusion
         procedure :: locate
     end type
 contains
+    subroutine translate(self,s,joined_statement,shift)
+        class(primary_map), intent(in) :: self
+        integer, intent(in) :: s
+        integer, intent(out) :: joined_statement,shift
+        integer :: lo,hi,k
+        joined_statement=0
+        shift=0
+        lo=1
+        hi=self%count
+        do while(lo<=hi)
+            k=(lo+hi)/2
+            associate(r=>self%runs(k))
+                if (s<r%first) then
+                    hi=k-1
+                else if (s>r%last) then
+                    lo=k+1
+                else
+                    joined_statement=s+r%statement_shift
+                    shift=r%token_shift
+                    return
+                end if
+            end associate
+        end do
+    end subroutine
+
+    ! A name introduced in an include has no primary-file token ID.
+    integer function original_token(self,t) result(original)
+        class(primary_map), intent(in) :: self
+        integer, intent(in) :: t
+        integer :: lo,hi,k
+        original=0
+        lo=1
+        hi=self%count
+        do while(lo<=hi)
+            k=(lo+hi)/2
+            associate(r=>self%runs(k))
+                if (t<r%begin_token) then
+                    hi=k-1
+                else if (t>r%end_token) then
+                    lo=k+1
+                else
+                    original=t-r%token_shift
+                    return
+                end if
+            end associate
+        end do
+    end function
+
     subroutine locate(self,offset,path,line)
         class(source_locations), intent(in) :: self
         integer, intent(in) :: offset
@@ -92,6 +155,25 @@ contains
         type(source_locations), intent(out) :: locations
         logical, intent(out) :: ok
         type(semantic_source) :: joined
+        call compose_includes(path,source,config,policy,joined,ok,locations)
+        if (.not.ok) return
+        if (allocated(joined%stmt)) then
+            call summarize(joined,file,ok,navigation=.true.)
+        else
+            call summarize(source%index%view,file,ok,history=source%history,navigation=.true.)
+        end if
+    end subroutine
+
+    ! Leave joined unallocated when the primary view alone suffices.
+    subroutine compose_includes(path,source,config,policy,joined,ok,locations,mapping)
+        character(*), intent(in) :: path
+        type(source_file), intent(in) :: source
+        type(options), intent(in) :: config
+        class(include_policy), intent(in) :: policy
+        type(semantic_source), intent(out) :: joined
+        logical, intent(out) :: ok
+        type(source_locations), optional, intent(out) :: locations
+        type(primary_map), optional, intent(out) :: mapping
         type(expansion_workspace) :: scratch
         integer, allocatable :: child(:),sibling(:),events(:),tokens(:,:),starts(:)
         character, allocatable :: text(:)
@@ -99,7 +181,8 @@ contains
         logical :: compose
 
         n=source%history%included
-        allocate(locations%files(max(4,n+1)))
+        ok=.true.
+        if (present(locations)) allocate(locations%files(max(4,n+1)))
         physical=0
         call add_origin(path,source%index,size(source%text))
         compose=.false.
@@ -116,10 +199,8 @@ contains
                 exit
             end do
         end if
-        if (.not.compose) then
-            call summarize(source%index%view,file,ok,history=source%history,navigation=.true.)
-            return
-        end if
+        if (.not.compose) return
+        if (present(mapping)) allocate(mapping%runs(4))
 
         ! The preprocessor finishes children before their parents. Recover
         ! direct siblings in lexical order without sorting physical offsets.
@@ -156,7 +237,6 @@ contains
         call move_alloc(text,joined%text)
         call outline(joined%text,joined%lo,joined%hi,joined%stmt,events,joined%candidate,ne)
         call collect_units(joined%text,joined%lo,joined%hi,joined%stmt,events(:ne),joined%units)
-        call summarize(joined,file,ok,navigation=.true.)
     contains
         subroutine add_origin(name,idx,bytes)
             character(*), intent(in) :: name
@@ -164,6 +244,10 @@ contains
             integer, intent(in) :: bytes
             type(origin), allocatable :: more(:)
             integer :: k
+            if (.not.present(locations)) then
+                physical=physical+bytes
+                return
+            end if
             if (locations%count==size(locations%files)) then
                 allocate(more(2*locations%count))
                 do k=1,locations%count
@@ -205,7 +289,7 @@ contains
                     if (s<size(v%stmt)) then
                         if (source%history%includes(h)%local_offset>v%source_lo(t)) exit
                     end if
-                    call append(v,first,s-1,base)
+                    call append(v,first,s-1,base,id)
                     first=s
                     call cpp_include(h,depth+1)
                     if (.not.ok) return
@@ -213,13 +297,13 @@ contains
                 end do
                 if (s==size(v%stmt)) exit
                 if (.not.include_line(v,s)) cycle
-                call append(v,first,s-1,base)
+                call append(v,first,s-1,base,id)
                 first=s+1
                 call fortran_include(name,transfer(v%text(v%lo(t+1)+2:v%hi(t+1)-1), &
                     repeat(' ',v%hi(t+1)-v%lo(t+1)-2)),depth+1)
                 if (.not.ok) return
             end do
-            call append(v,first,size(v%stmt)-1,base)
+            call append(v,first,size(v%stmt)-1,base,id)
         end subroutine
 
         recursive subroutine cpp_include(h,depth)
@@ -275,15 +359,25 @@ contains
             end do
         end subroutine
 
-        subroutine append(v,first,last,base)
+        subroutine append(v,first,last,base,id)
             type(semantic_source), intent(in) :: v
-            integer, intent(in) :: first,last,base
+            integer, intent(in) :: first,last,base,id
+            type(primary_run), allocatable :: runs(:)
             integer, allocatable :: more(:,:),lines(:)
             character, allocatable :: buffer(:)
             integer :: a,b,k,w,needed
             if (last<first) return
             a=v%stmt(first)+1
             b=v%stmt(last+1)
+            if (id==0.and.present(mapping)) then
+                if (mapping%count==size(mapping%runs)) then
+                    allocate(runs(2*mapping%count))
+                    runs(:mapping%count)=mapping%runs
+                    call move_alloc(runs,mapping%runs)
+                end if
+                mapping%count=mapping%count+1
+                mapping%runs(mapping%count)=primary_run(first,last,ns+1-first,nt+1,nt+b-a+1,nt+1-a)
+            end if
             if (nt+b-a+1>size(tokens,2)) then
                 allocate(more(4,max(64,nt+b-a+1,2*size(tokens,2))))
                 more(:,:nt)=tokens(:,:nt)

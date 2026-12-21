@@ -650,6 +650,15 @@ category, kind and rank through common intrinsic operators, sections and
 array constructors. Supply the same CPP options used to build the file
 when macros contribute to declarations.
 
+``tag --types`` uses the same `project include rules <#included-procedures>`_
+as navigation. A declaration included inside a subroutine is local to
+that subroutine. For example, if the module declares ``integer :: x``
+and the subroutine includes ``real :: x``, ``x+1`` is real there. A
+sibling subroutine can still see the module integer. Only statements
+from the selected file are printed. Token numbers and byte ranges remain
+relative to that file; an associate name declared in an include has no
+``associate_token`` in the primary file.
+
 In ``associate (x => a, y => x)``, both selectors see the enclosing
 scope. Inside the body, ``x`` takes its type from ``a`` and ``y`` from
 the outer ``x``. Even an unknown selector hides the outer name.

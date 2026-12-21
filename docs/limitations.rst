@@ -42,9 +42,9 @@ evaluating conditions or following includes.
 from project includes. It cannot splice an include into a continued
 statement. Missing Fortran INCLUDE files are skipped, so results can be
 incomplete when search paths are missing. A missing active CPP include
-is a preprocessing error. The combined view is currently confined to
-navigation; ``index``, ``tag`` and formatting still operate on individually
-selected files.
+is a preprocessing error. Navigation and ``tag --types`` use the combined
+view. Structural indexing, untyped trees and formatting still operate on
+individually selected files.
 
 Formatting
 ==========

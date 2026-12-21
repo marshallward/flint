@@ -3,6 +3,7 @@ module paths
     use iso_c_binding
     use preprocessing, only: string
     use bulk_scanner, only: lower
+    use inclusion, only: include_policy
     implicit none
     private
     public :: files, nfiles, collect, lower, canonical
@@ -17,6 +18,11 @@ module paths
         procedure :: add
         procedure :: matches
         procedure :: covers
+    end type
+    type, public, extends(include_policy) :: selection
+        type(exclusions) :: roots,omit
+    contains
+        procedure :: owned
     end type
     type(string), allocatable :: files(:)
     integer :: nfiles = 0
@@ -40,6 +46,14 @@ module paths
         end function
     end interface
 contains
+    logical function owned(self,name)
+        class(selection), intent(in) :: self
+        character(*), intent(in) :: name
+        character(:), allocatable :: full
+        full=canonical(name)
+        owned=self%roots%covers(full).and..not.self%omit%covers(full)
+    end function
+
     subroutine open_output(dir,name,unit)
         use iso_fortran_env, only: error_unit
         character(*), intent(in) :: dir,name

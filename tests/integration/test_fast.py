@@ -1487,6 +1487,81 @@ print *, (i,i=1,n)
             self.assertIn('I : integer(8) [index]', output)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_included_declaration_shadowing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / 'm.F90'
+            src.write_text('''module m
+integer :: x
+contains
+subroutine run
+#define DECL real(8)
+#include "wrapper.h"
+print *, x+1
+associate (y => x)
+#include "body.inc"
+print *, y, [(x+i,i=1,3)]
+end associate
+end subroutine
+subroutine sibling
+print *, x+1
+end subroutine
+subroutine another
+#undef DECL
+#define DECL logical
+#include "wrapper.h"
+print *, x
+end subroutine
+end module
+''')
+            (root / 'wrapper.h').write_text('#include "local.inc"\n')
+            local = root / 'local.inc'
+            local.write_text('DECL :: x\ninteger :: i\n')
+            (root / 'body.inc').write_text('print *, y\n')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--cpp', '--json', src]
+
+            def rows(*args):
+                return {r['line']: r['expressions'] for r in
+                        map(json.loads, subprocess.check_output([*cmd, *args]).splitlines())}
+
+            def node(e):
+                return e['tree']['nodes'][e['tree']['root']-1]
+
+            typed = rows('--types')
+            self.assertEqual(node(typed[7][0])['type'], {'category': 'real', 'kind': '8', 'rank': 0})
+            self.assertEqual(node(typed[14][0])['type']['category'], 'integer')
+            self.assertEqual(node(typed[20][0])['type']['category'], 'logical')
+            self.assertEqual(node(typed[10][0])['associate_token'], typed[8][0]['associate_token'])
+            self.assertEqual(node(typed[10][0])['type']['kind'], '8')
+            self.assertEqual(rows('--types', '-L', '10')[10], typed[10])
+            self.assertEqual(node(rows('--types', '--exclude', local)[7][0])['type']['category'], 'integer')
+            plain = rows('--tree')
+            for line, regions in typed.items():
+                for e in regions:
+                    for n in e['tree']['nodes']:
+                        n.pop('type', None)
+                        n.pop('associate_token', None)
+                        if 'index_token' in n:
+                            self.assertEqual(e['tokens'][n.pop('index_token')-e['first']], 'i')
+                self.assertEqual(regions, plain[line])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_fortran_include_types(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / 'main.f90'
+            src.write_text("program main\ninclude 'local.inc'\nprint *, obj, obj%a(1), v(2)\nend\n")
+            (root / 'local.inc').write_text(
+                'type :: Box\nreal :: a(3)\nend type\ntype(Box) :: obj\ninteger :: v(2)\n')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '-L', '3', src]
+            text = subprocess.check_output(cmd, text=True)
+            self.assertIn('obj : type(Box)', text)
+            self.assertIn('component : real', text)
+            self.assertIn('reference[data] : integer', text)
+            output = json.loads(subprocess.check_output([*cmd, '--json']))
+            self.assertEqual(output['expressions'][0]['tree']['nodes'][0]['type']['name'], 'Box')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_associate_scopes(self):
         source = '''program example
 integer :: x, i

@@ -9,6 +9,8 @@ module flint_cli
     use paths, is_source_file => source_file
     use line_checks, only: check_lines
     use tagging, only: tag_source, tag_options, quoted
+    use inclusion, only: compose_includes, primary_map
+    use expansion, only: semantic_source
     use documentation, only: document, extract, check_docs
     use rst, only: generate, doc_options
     use graphs, only: graph_options
@@ -60,6 +62,7 @@ subroutine run_cli()
     type(doc_options) :: output
     type(policy) :: style
     type(exclusions) :: omit,deferred,roots
+    type(selection) :: policy_includes
     integer :: jobs=0,log_unit,workers
     character(:), allocatable :: config_file
     logical :: diagnostics=.false., valid
@@ -422,7 +425,11 @@ subroutine run_cli()
     bind_names=formatting_mode.and.(style%enabled(commas).or.style%enabled(addition))
     request%semantic=show_tags.or.diagnostics.or.bind_names.or.(formatting_mode.and.config%enabled.and.any(style%enabled(1:commas)))
     request%physical_units=command=='index'.or.show_units.or.(formatting_mode.and..not.request%semantic)
-    request%capture_headers=checking.or.generating.or.bind_names
+    request%capture_headers=checking.or.generating.or.bind_names.or.tags%types
+    if (tags%types) then
+        policy_includes%roots=roots
+        policy_includes%omit=omit
+    end if
     linked_ok=.false.
     if (bind_names.and.nfiles>1) then
         ! Keep source bytes and include probes, not project-wide token tables.
@@ -497,7 +504,7 @@ contains
 
     subroutine select_source(path)
         character(*), intent(in) :: path
-        if (navigating) then
+        if (navigating.or.show_tags) then
             call collect(path,failed,roots)
         else
             call collect(path,failed)
@@ -788,6 +795,8 @@ contains
         integer, intent(in) :: file_index
         type(result), intent(inout) :: info
         type(source_file), target :: source
+        type(semantic_source) :: joined
+        type(primary_map) :: mapping
         type(token_view) :: tokens
         type(edit_batch) :: changes
         type(diagnostic_batch) :: report
@@ -823,7 +832,12 @@ contains
         else if (command == 'index') then
             call measure(info%stats,text,kinds,lo,hi,hash,stmt,idx%units,extended)
         else if (show_tags) then
-            call tag_source(json,tags,info%path,raw,lo,finish,stmt,view)
+            if (tags%types) then
+                call compose_includes(info%path,source,config,policy_includes,joined,ok,mapping=mapping)
+                info%failed=.not.ok
+                if (.not.ok) return
+            end if
+            call tag_source(json,tags,info%path,raw,lo,finish,stmt,view,joined,mapping)
         else if (show_lexemes) then
             start = 0
             do j = 1, size(kinds)

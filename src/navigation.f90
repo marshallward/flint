@@ -3,8 +3,8 @@ module navigation
     use iso_fortran_env, only: error_unit
     use omp_lib, only: omp_get_max_threads, omp_get_num_procs
     use bulk_scanner, only: lower
-    use inclusion, only: source_locations, summarize_includes, include_policy
-    use paths, only: canonical, exclusions
+    use inclusion, only: source_locations, summarize_includes
+    use paths, only: selection, exclusions
     use preprocessing, only: string, options
     use frontend, only: source_file, analysis_request, analyze_file
     use project, only: project_file, project_unit, unit_model, collect_project, names
@@ -17,20 +17,7 @@ module navigation
     type, extends(project_file) :: summary
         type(source_locations) :: locations
     end type
-    type, extends(include_policy) :: selection
-        type(exclusions) :: roots,omit
-    contains
-        procedure :: owned
-    end type
 contains
-    logical function owned(self,name)
-        class(selection), intent(in) :: self
-        character(*), intent(in) :: name
-        character(:), allocatable :: full
-        full=canonical(name)
-        owned=self%roots%covers(full).and..not.self%omit%covers(full)
-    end function
-
     subroutine scan(path,config,file,policy)
         type(selection), intent(in) :: policy
         character(*), intent(in) :: path

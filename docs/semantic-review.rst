@@ -173,3 +173,58 @@ unknowns and incorrect known answers. Compare configured MOM6 and the
 LFortran samples for output changes, peak memory and elapsed time.
 Keep structural indexing free of expression work and avoid retaining
 project-wide expression trees.
+
+Follow-up: declarations in included source
+------------------------------------------
+
+At ``fd74306``, project navigation follows included statements. This
+exposes another shadowing case. Put the following in ``m.F90`` and
+``real :: x`` in an adjacent ``local.inc``::
+
+    module m
+      integer :: x
+    contains
+      subroutine run
+    #include "local.inc"
+        print *, x+1
+      end subroutine
+    end module
+
+GNU Fortran accepts the example. At the review baseline ``fd74306``,
+``flint tag --types --cpp m.F90`` reported an integer sum. The local
+real declaration hides the module integer.
+
+Two boundaries matter for the next change:
+
+* ``inclusion::compose_includes`` builds a temporary statement stream
+  with its own snapshot. ``source_locations`` maps offsets to paths and
+  lines. ``file_bindings`` correctly rejects projection across snapshots.
+* ``local_names%lookup`` and the project resolver both return
+  ``binding_result``. For local data the owner and entity are a scope
+  statement and a name token. For linked data they are a project unit
+  and an object slot. A consumer needs to know which table owns the pair
+  before dereferencing it.
+
+``tag --types`` now builds its local name table in the same statement
+stream as navigation. Each contiguous run copied from the primary file
+has a statement shift and a token shift. ``primary_map`` uses these to
+locate the scope and expression, then translate links back to the original
+file. Repeated inclusions have distinct occurrences even when their paths
+and lines agree. The joined view and map live only for the current file.
+This fixes the example without projecting a project binding map across
+snapshots. Resolving imports across translation units remains separate.
+
+Refreshed measurements
+~~~~~~~~~~~~~~~~~~~~~~
+
+Using the same MOM6 options as above, revision ``a90e165cf`` has 247
+files and 225,572 expression regions. All parsed; 56,145 had unknown
+root categories, including 29,180 components. The earlier numeric member
+probe has not been repeated on this revision.
+
+LFortran ``b97b238a63`` has 8,545 ``.f90`` files. With ``--no-standard``
+and the two scanner failures ``lapack_02.f90`` and
+``fixed_form_empty_01.f90`` excluded, 220,960 of 221,221 regions parsed.
+Of these, 153,733 had a known root category. Both excluded files use
+fixed form. These counts describe the reader's output; they do not
+measure correctness of known answers.

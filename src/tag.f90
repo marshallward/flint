@@ -3,6 +3,7 @@ module tagging
     use syntax
     use declarations, only: span
     use expansion, only: semantic_source
+    use inclusion, only: primary_map
     use expression_regions, only: region_list, collect_regions
     use expressions, only: expression_tree, read_expression, bind_references, node_label, name_node, literal_node, &
                            reference_node, keyword_node, control_node, defined_unary, defined_binary
@@ -40,14 +41,18 @@ contains
         value = value(:pos-1)//'"'
     end function
 
-    subroutine tag_source(json,options,path,text,lo,hi,stmt,view)
+    subroutine tag_source(json,options,path,text,lo,hi,stmt,view,joined,mapping)
         logical, intent(in) :: json
         type(tag_options), intent(in) :: options
-        type(semantic_source), intent(in) :: view
+        type(semantic_source), target, intent(in) :: view,joined
+        type(primary_map), intent(in) :: mapping
+        type(semantic_source), pointer :: context
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),stmt(:)
-        type(statement), allocatable :: items(:)
+        type(statement), allocatable, target :: items(:),combined(:)
+        type(statement), pointer :: scopes(:)
+        integer :: current,shift
         type(region_list) :: regions
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
@@ -63,8 +68,15 @@ contains
         call classify(view%text,view%lo,view%hi,view%hash,view%stmt,view%units,items)
         pretty=options%trees.and..not.options%compact.and..not.json
         if (options%trees) then
-            call names%build(items,view%hash)
-            call collect_associations(view,items,names,aliases)
+            context=>view
+            scopes=>items
+            if (allocated(joined%stmt)) then
+                context=>joined
+                call classify(joined%text,joined%lo,joined%hi,joined%hash,joined%stmt,joined%units,combined)
+                scopes=>combined
+            end if
+            call names%build(scopes,context%hash)
+            call collect_associations(context,scopes,names,aliases)
         end if
         if (json) json_path=quoted(path)
         u=1
@@ -215,22 +227,32 @@ contains
             word=transfer(view%text(view%lo(t)+1:view%hi(t)),word)
         end function
 
+        function type_spelling(t) result(word)
+            integer, intent(in) :: t
+            character(context%hi(t)-context%lo(t)) :: word
+            word=transfer(context%text(context%lo(t)+1:context%hi(t)),word)
+        end function
+
         subroutine show_regions()
             integer :: k,t,a
             character(:), allocatable :: title
+            current=s
+            shift=0
+            if (allocated(joined%stmt).and.regions%count>0) call mapping%translate(s,current,shift)
             if (json) write(output_unit,'(a)',advance='no') &
                 ',"expression_coverage":"'//trim(regions%coverage)//'","expressions":['
             do k=1,regions%count
                 associate(r=>regions%items(k)%tokens,role=>regions%items(k)%role)
                     a=regions%items(k)%associate_name
                     if (options%trees) then
-                        call read_expression(view,r,tree,argument=role=='argument')
+                        call read_expression(context,span(r%first+shift,r%last+shift),tree,argument=role=='argument')
                         if (aliases%count>0) then
-                            call bind_references(view,tree,items,items(s)%scope,names,aliases=aliases%names(:aliases%count))
+                            call bind_references(context,tree,scopes,scopes(current)%scope,names, &
+                                                 aliases=aliases%names(:aliases%count))
                         else
-                            call bind_references(view,tree,items,items(s)%scope,names)
+                            call bind_references(context,tree,scopes,scopes(current)%scope,names)
                         end if
-                        if (options%types) call infer_types(view,tree,items,items(s)%scope,names,facts,aliases)
+                        if (options%types) call infer_types(context,tree,scopes,scopes(current)%scope,names,facts,aliases)
                     end if
                     if (json) then
                         if (k>1) write(output_unit,'(a)',advance='no') ','
@@ -285,6 +307,7 @@ contains
 
         subroutine show_type(id)
             integer, intent(in) :: id
+            integer :: alias
             character(12) :: rank
             character(:), allocatable :: label
             if (tree%nodes(id)%kind==triplet_node.or.tree%nodes(id)%kind==absent_node) return
@@ -294,16 +317,18 @@ contains
             associate(f=>facts(id))
                 label=trim(type_label(f%category))
                 if (json) then
-                    if (f%index_token/=0) write(output_unit,'(a,i0)',advance='no') ',"index_token":',f%index_token
-                    if (f%associate_token/=0) write(output_unit,'(a,i0)',advance='no') ',"associate_token":',f%associate_token
+                    if (f%index_token/=0) write(output_unit,'(a,i0)',advance='no') ',"index_token":',f%index_token-shift
+                    alias=f%associate_token
+                    if (alias/=0.and.allocated(joined%stmt)) alias=mapping%original_token(alias)
+                    if (alias/=0) write(output_unit,'(a,i0)',advance='no') ',"associate_token":',alias
                     write(output_unit,'(a)',advance='no') ',"type":{"category":"'//label//'"'
-                    if (f%type_name/=0) write(output_unit,'(a)',advance='no') ',"name":'//quoted(token(f%type_name))
+                    if (f%type_name/=0) write(output_unit,'(a)',advance='no') ',"name":'//quoted(type_spelling(f%type_name))
                     if (f%kind/='') write(output_unit,'(a)',advance='no') ',"kind":'//quoted(trim(f%kind))
                     if (f%rank>=0) write(output_unit,'(a,i0)',advance='no') ',"rank":',f%rank
                     write(output_unit,'(a)',advance='no') '}'
                 else
                     if (f%category==derived) then
-                        label='type('//token(f%type_name)//')'
+                        label='type('//type_spelling(f%type_name)//')'
                     else if (f%category/=unknown.and.f%kind/='default') then
                         if (f%kind=='') then
                             label=label//'(?)'
@@ -351,14 +376,14 @@ contains
                     select case(n%kind)
                     case (name_node,literal_node,absent_node)
                         do t=n%first,n%last
-                            write(output_unit,'(a)',advance='no') token(t)
+                            write(output_unit,'(a)',advance='no') token(t-shift)
                         end do
                         if (options%types) call show_type(i)
                     case default
                         write(output_unit,'(a)',advance='no') trim(node_label(n%kind))
                         select case(n%kind)
                         case (keyword_node,control_node,defined_unary,defined_binary)
-                            write(output_unit,'(a)',advance='no') '['//token(n%token)//']'
+                            write(output_unit,'(a)',advance='no') '['//token(n%token-shift)//']'
                         case (reference_node)
                             if (n%binding/=0) write(output_unit,'(a)',advance='no') '['//trim(binding(i))//']'
                         end select
@@ -405,7 +430,7 @@ contains
                 associate(n=>tree%nodes(i))
                     if (i>1) write(output_unit,'(a)',advance='no') ','
                     write(output_unit,'(a,i0,a,i0,a,i0)',advance='no') '{"kind":"'//trim(node_label(n%kind))// &
-                        '","first":',n%first,',"last":',n%last,',"token":',n%token
+                        '","first":',n%first-shift,',"last":',n%last-shift,',"token":',n%token-shift
                     if (n%kind==reference_node) write(output_unit,'(a)',advance='no') ',"binding":"'//trim(binding(i))//'"'
                     if (options%types) call show_type(i)
                     if (n%slot/=0) write(output_unit,'(a)',advance='no') ',"slot":"'//trim(slots(n%slot))//'"'
