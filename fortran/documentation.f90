@@ -9,6 +9,7 @@ module documentation
     use paths, only: lower
     use syntax
     use symbols, only: argument_lists, entity_role, component_role, parameter_role, dummy_role, procedure_role, local_names
+    use symbols, only: entity_ref, declared_entity
     use declarations, only: spelling,group_end,span
     implicit none
     private
@@ -88,6 +89,7 @@ contains
         integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:)
         type(statement), allocatable :: st(:)
         type(local_names) :: locals
+        type(entity_ref) :: ref
         type(span), allocatable :: args(:)
         type(remark), allocatable :: notes(:)
         integer, allocatable :: lines(:),before(:),owner(:),capacity(:)
@@ -102,7 +104,7 @@ contains
         stmt=>view%stmt
         call classify(text,lo,hi,hash,stmt,view%units,st)
         call argument_lists(text,lo,hi,stmt,st,args)
-        call locals%build(st)
+        call locals%build(st,hash)
         nt=stmt(size(stmt))
         allocate(lines(0:nt),before(0:nt+1),notes(count(kinds==comment)))
         ! before(t) counts comments before token t. Gap t is shared by
@@ -344,10 +346,8 @@ contains
                         ! BLOCK names disappear when calls are collected on
                         ! the enclosing procedure. Reject subscripts first.
                         if (st(st(s)%scope)%kind=='block') then
-                            k=locals%find(text,lo,hi,hash,st,j,st(s)%scope,host=.true.)
-                            if (k/=0) then
-                                if (st(st(k)%scope)%kind=='block'.and..not.st(k)%decl%is_procedure) cycle
-                            end if
+                            ref=locals%find(text,lo,hi,hash,j,st(s)%scope,host=.true.)
+                            if (st(ref%scope)%kind=='block'.and..not.ref%callable) cycle
                         end if
                         key=lower(token(j))
                         if (keyword_group(j,key,word)) cycle
@@ -501,13 +501,14 @@ contains
                 end do
                 base=d%count
                 do h=1,size(decl%entities)
-                    x=decl%entities(h)%tokens%first
+                    ref=declared_entity(st,s,h)
+                    x=ref%name
                     y=min(last,decl%entities(h)%tokens%last+1)
                     d%count=d%count+1
                     associate(v=>d%vars(d%count))
                         v%name=token(x)
                         v%line=lines(x)
-                        v%role=entity_role(text,lo,hi,hash,st,args,s,h)
+                        v%role=entity_role(text,lo,hi,hash,st,args,ref)
                         v%is_pointer=decl%is_pointer
                         v%intent=intent
                         call categorize(v,d%kind)

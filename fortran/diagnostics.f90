@@ -6,7 +6,7 @@ module format_diagnostics
     use expansion, only: semantic_source
     use syntax, only: statement, classify
     use declarations, only: spelling
-    use symbols, only: local_names
+    use symbols, only: local_names, entity_ref
     implicit none
     private
     public :: diagnose
@@ -154,7 +154,7 @@ contains
 
         subroutine check_additions()
             integer :: t,pluses,result,number
-            call names%build(st)
+            call names%build(st,v%hash)
             do s=1,ns
                 last=v%stmt(s+1)
                 pos=v%stmt(s)+1
@@ -175,8 +175,10 @@ contains
             logical, intent(in) :: host
             logical, intent(out) :: found
             integer :: k,a
+            type(entity_ref) :: ref,definition
             ty=unknown
-            k=names%find(v%text,v%lo,v%hi,v%hash,st,t,owner,host)
+            ref=names%find(v%text,v%lo,v%hi,v%hash,t,owner,host)
+            k=ref%statement
             found=k/=0
             if (.not.found) return
             a=st(k)%decl%spec%first
@@ -187,7 +189,8 @@ contains
                 ty=real_type
             case ('type','class')
                 if (a+2>st(k)%decl%spec%last) return
-                ty=names%find(v%text,v%lo,v%hi,v%hash,st,a+2,st(k)%scope,host=.true.,derived=.true.)
+                definition=names%find(v%text,v%lo,v%hi,v%hash,a+2,ref%scope,host=.true.,derived=.true.)
+                ty=definition%statement
             end select
         end function
 

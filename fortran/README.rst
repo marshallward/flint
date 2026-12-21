@@ -56,6 +56,13 @@ not outlive its source. Use ``lo`` and ``hi`` for spelling in the view,
 and ``lo`` and ``source_hi`` for the covering range in the original file.
 That range can contain continuation markers, comments and line breaks.
 
+``symbols.f90`` looks up declared names in one token view. ``entity_ref``
+identifies the owning scope, declaring statement, declarator within that
+statement and name token. A zero statement indicates no match. The
+``callable`` flag is independent of whether a name is a dummy argument
+or component. References are local to their view; token numbers cannot
+be transferred between logical and macro-expanded views.
+
 ``make install`` installs ``~/.local/bin/flint`` and shell completions under
 ``~/.local/share``.
 Use ``make uninstall`` to remove it. Override ``PREFIX`` for both

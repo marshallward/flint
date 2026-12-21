@@ -1,8 +1,7 @@
 module formatting
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: fold_span
-    use symbols, only: visible_name
-    use declarations, only: declared_names
+    use symbols, only: local_names, entity_ref
     use syntax, only: intrinsic_name, unit, unit_cursor, statement_head, classify_head
     use source_edits
     implicit none
@@ -62,10 +61,9 @@ contains
         type(edit), allocatable, intent(out) :: changes(:)
         character(:), allocatable, target :: window(:)
         character(:), pointer :: word,prior,before
-        integer :: s,first,last,j,depth,code,scope,visible,nt,count
-        ! Positive token indices denote data objects, negative ones procedures.
-        ! Both can shadow an outer declaration of the same name.
-        integer, allocatable :: names(:),base(:)
+        integer :: s,first,last,j,depth,code,scope,nt,extra
+        integer, allocatable :: scratch(:)
+        type(local_names) :: names
         type(statement_head) :: head
         type(unit_cursor) :: cursor
         logical :: header,decl_candidate
@@ -80,23 +78,32 @@ contains
         ! Keep exact-length views of three successive folded spellings.
         ! Rotating the slots avoids reallocating strings for each token.
         allocate(character(maxval(hi(:nt)-lo(:nt))) :: window(3))
-        allocate(names(nt),base(size(stmt)))
-        visible = 0
-        scope = 0
+        extra=size(stmt)-1
+        scope=0
+        if (enabled(commas)) then
+            call names%init(extra+count(units%keyword==0))
+            allocate(scratch(ubound(stack,1)))
+        end if
         do s = 1,size(stmt)-1
             first = stmt(s)+1
             last = stmt(s+1)
             head=classify_head(text,lo,hi,hash,first,last)
             call cursor%advance(units,s)
             header=.false.
-            if (cursor%opening>0) then
-                header=units(cursor%opening)%keyword/=0
-                call enter_scope()
-            end if
-            if (cursor%closing) call leave_scope()
-            if (.not.header) then
-                if (head%scope_delta>0) call enter_scope()
-                if (head%scope_delta<0) call leave_scope()
+            if (cursor%opening>0) header=units(cursor%opening)%keyword/=0
+            if (enabled(commas)) then
+                if (header) then
+                    call names%enter(scope,s)
+                else if (cursor%opening>0) then
+                    ! Match classify's scope ids for headerless programs.
+                    extra=extra+1
+                    call names%enter(scope,extra)
+                end if
+                if (cursor%closing) call names%leave(scope)
+                if (.not.header) then
+                    if (head%scope_delta>0) call names%enter(scope,s)
+                    if (head%scope_delta<0) call names%leave(scope)
+                end if
             end if
             code=head%code
             if (code > last) cycle
@@ -107,9 +114,7 @@ contains
             if (decl_candidate.and..not.header.and.head%scope_delta==0.and.enabled(commas)) then
                 ! Use physical spans for spacing, even when diagnostics use
                 ! expanded tokens. Only complete declarations publish names.
-                call declared_names(text,lo,hi,hash,code,last,names(visible+1:),count,callable)
-                if (callable) names(visible+1:visible+count)=-names(visible+1:visible+count)
-                visible=visible+count
+                call names%declare(text,lo,hi,hash,code,last,scope,s,scratch)
             end if
             call_stmt = head%keyword=='call'
             unary = .true.
@@ -206,18 +211,6 @@ contains
             end do
         end do
     contains
-        ! Only the visible prefix of the name list is formatter state.
-        subroutine enter_scope()
-            scope=scope+1
-            base(scope)=visible
-        end subroutine
-
-        subroutine leave_scope()
-            if (scope==0) return
-            visible=base(scope)
-            scope=scope-1
-        end subroutine
-
         ! A continuation can split 1.0Q-2 immediately before the Q or
         ! immediately after it. Never space that sign as a binary operator.
         logical function exponent_sign() result(found)
@@ -235,16 +228,16 @@ contains
 
         logical function function_group(t) result(found)
             integer, intent(in) :: t
-            integer :: k
+            type(entity_ref) :: ref
             found = .false.
             select case(prior)
             case ('read','write','open','close','inquire','backspace','rewind','endfile','flush','wait', &
                   'nullify','case','type','operator','assignment','result','bind')
                 return
             end select
-            k=visible_name(text,lo,hi,hash,names(:visible),t)
-            if (k/=0) then
-                found=k<0
+            ref=names%find(text,lo,hi,hash,t,scope,host=.true.)
+            if (ref%statement/=0) then
+                found=ref%callable
                 return
             end if
             found = t > code .or. intrinsic_name(prior)

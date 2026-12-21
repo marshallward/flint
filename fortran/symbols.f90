@@ -1,23 +1,41 @@
 ! Entity roles depend on the declaring scope as well as the declaration.
 module symbols
     use bulk_scanner, only: folded_code
-    use declarations, only: span, spelling, group_end
+    use declarations, only: span, spelling, group_end, declared_names
     use syntax, only: statement
     implicit none
     private
     public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
     public :: argument_lists
-    public :: local_names, visible_name
+    public :: local_names, entity_ref, declared_entity
     integer, parameter :: object_role=1, parameter_role=2, component_role=3, dummy_role=4, procedure_role=5
 
-    ! Heads are indexed by lexical scope, links by declaring statement.
-    ! Keep type definitions separate from objects such as type(t) :: t.
+    ! References belong to one token stream. A zero statement is a miss;
+    ! entity is the one-based declarator, or zero for a type definition.
+    type entity_ref
+        integer :: scope=0, statement=0, entity=0, name=0
+        logical :: callable=.false.
+    end type
+    type binding
+        type(entity_ref) :: ref
+        integer :: next
+    end type
+
+    ! Both the streaming and classified paths use the same scope/name
+    ! buckets. Parent links are indexed by scope, never by nesting depth.
     type local_names
         private
-        integer, allocatable :: declarations(:), types(:), next(:)
+        integer, allocatable :: head(:), parent(:)
+        type(binding), allocatable :: entries(:)
+        integer :: used=0
     contains
+        procedure :: init
+        procedure :: enter
+        procedure :: leave
+        procedure :: declare
         procedure :: build
         procedure :: find
+        procedure, private :: add
     end type
 contains
     pure logical function same_name(text,lo,hi,hash,a,b) result(equal)
@@ -32,47 +50,93 @@ contains
         equal=.true.
     end function
 
-    ! Physical spacing streams declarations in source order. Search the
-    ! visible prefix backwards, preserving the sign denoting a procedure.
-    integer function visible_name(text,lo,hi,hash,names,t) result(name)
-        character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),names(:),t
-        integer :: j
-        do j=size(names),1,-1
-            name=names(j)
-            if (hash(abs(name))/=hash(t)) cycle
-            if (same_name(text,lo,hi,hash,abs(name),t)) return
-        end do
-        name=0
+    pure function declared_entity(items,s,j) result(ref)
+        type(statement), intent(in) :: items(0:)
+        integer, intent(in) :: s,j
+        type(entity_ref) :: ref
+        associate(decl=>items(s)%decl)
+            ref=entity_ref(items(s)%scope,s,j,decl%entities(j)%tokens%first,decl%is_procedure)
+        end associate
     end function
 
-    subroutine build(self,items)
+    subroutine init(self,n)
+        class(local_names), intent(out) :: self
+        integer, intent(in) :: n
+        allocate(self%head(0:n),self%parent(0:n),self%entries(max(8,n/2)))
+        self%head=0
+        self%parent=0
+    end subroutine
+
+    subroutine enter(self,scope,opening)
+        class(local_names), intent(inout) :: self
+        integer, intent(inout) :: scope
+        integer, intent(in) :: opening
+        self%parent(opening)=scope
+        scope=opening
+    end subroutine
+
+    subroutine leave(self,scope)
+        class(local_names), intent(in) :: self
+        integer, intent(inout) :: scope
+        scope=self%parent(scope)
+    end subroutine
+
+    subroutine add(self,hash,ref)
+        class(local_names), intent(inout) :: self
+        integer, intent(in) :: hash(:)
+        type(entity_ref), intent(in) :: ref
+        type(binding), allocatable :: more(:)
+        integer :: bucket
+        if (self%used==size(self%entries)) then
+            allocate(more(2*self%used))
+            more(:self%used)=self%entries
+            call move_alloc(more,self%entries)
+        end if
+        bucket=modulo(ieor(hash(ref%name),ref%scope),size(self%head))
+        self%used=self%used+1
+        self%entries(self%used)=binding(ref,self%head(bucket))
+        self%head(bucket)=self%used
+    end subroutine
+
+    ! A single-pass consumer can publish names without retaining all spans.
+    subroutine declare(self,text,lo,hi,hash,first,last,scope,s,scratch)
+        class(local_names), intent(inout) :: self
+        character, intent(in) :: text(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:),first,last,scope,s
+        integer, intent(out) :: scratch(:)
+        integer :: j,count
+        logical :: callable
+        call declared_names(text,lo,hi,hash,first,last,scratch,count,callable)
+        do j=1,count
+            call self%add(hash,entity_ref(scope,s,j,scratch(j),callable))
+        end do
+    end subroutine
+
+    subroutine build(self,items,hash)
         class(local_names), intent(out) :: self
         type(statement), intent(in) :: items(0:)
-        integer :: s,p,n
-        n=ubound(items,1)
-        allocate(self%declarations(0:n),self%types(0:n),self%next(n))
-        self%declarations=0
-        self%types=0
-        do s=1,n
-            p=items(s)%scope
+        integer, intent(in) :: hash(:)
+        integer :: s,j
+        call self%init(ubound(items,1))
+        do s=1,ubound(items,1)
+            self%parent(s)=items(s)%scope
             if (allocated(items(s)%decl%entities)) then
-                self%next(s)=self%declarations(p)
-                self%declarations(p)=s
+                do j=1,size(items(s)%decl%entities)
+                    call self%add(hash,declared_entity(items,s,j))
+                end do
             else if (items(s)%kind=='type'.and.items(s)%name>0) then
-                self%next(s)=self%types(p)
-                self%types(p)=s
+                call self%add(hash,entity_ref(items(s)%scope,s,0,items(s)%name))
             end if
         end do
     end subroutine
 
-    ! Return the declaring statement, or zero. Component lookup must
-    ! stay in its type; ordinary names may continue into host scopes.
-    integer function find(self,text,lo,hi,hash,items,t,owner,host,derived) result(s)
+    ! Component lookup stays in its type. Resolve type definitions
+    ! separately from objects (e.g. type(t) :: t).
+    function find(self,text,lo,hi,hash,t,owner,host,derived) result(ref)
         class(local_names), intent(in) :: self
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),t,owner
-        type(statement), intent(in) :: items(0:)
+        type(entity_ref) :: ref
         logical, intent(in) :: host
         logical, optional, intent(in) :: derived
         integer :: p,j
@@ -81,19 +145,20 @@ contains
         if (present(derived)) types=derived
         p=owner
         do
-            s=merge(self%types(p),self%declarations(p),types)
-            do while(s/=0)
-                if (types) then
-                    if (same_name(text,lo,hi,hash,t,items(s)%name)) return
-                else
-                    do j=1,size(items(s)%decl%entities)
-                        if (same_name(text,lo,hi,hash,t,items(s)%decl%entities(j)%tokens%first)) return
-                    end do
-                end if
-                s=self%next(s)
+            j=self%head(modulo(ieor(hash(t),p),size(self%head)))
+            do while(j/=0)
+                associate(candidate=>self%entries(j)%ref)
+                    if (candidate%scope==p.and.((candidate%entity==0).eqv.types)) then
+                        if (same_name(text,lo,hi,hash,t,candidate%name)) then
+                            ref=candidate
+                            return
+                        end if
+                    end if
+                end associate
+                j=self%entries(j)%next
             end do
             if (.not.host.or.p==0) return
-            p=items(p)%scope
+            p=self%parent(p)
         end do
     end function
 
@@ -117,23 +182,23 @@ contains
 
     ! A procedure can itself be a dummy or a component. Its callability
     ! remains available independently through decl%is_procedure.
-    integer function entity_role(text,lo,hi,hash,items,args,s,j) result(role)
+    integer function entity_role(text,lo,hi,hash,items,args,ref) result(role)
         character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),s,j
+        integer, intent(in) :: lo(:),hi(:),hash(:)
+        type(entity_ref), intent(in) :: ref
         type(statement), intent(in) :: items(0:)
         type(span), intent(in) :: args(0:)
-        integer :: name,a
-        associate(owner=>items(items(s)%scope), decl=>items(s)%decl, list=>args(items(s)%scope))
+        integer :: a
+        associate(owner=>items(ref%scope), decl=>items(ref%statement)%decl, list=>args(ref%scope))
             if (owner%kind=='type') then
                 role=component_role
             else if (decl%is_parameter) then
                 role=parameter_role
             else
-                role=merge(procedure_role,object_role,decl%is_procedure)
+                role=merge(procedure_role,object_role,ref%callable)
                 if (list%first==0) return
-                name=decl%entities(j)%tokens%first
                 do a=list%first,list%last
-                    if (.not.same_name(text,lo,hi,hash,a,name)) cycle
+                    if (.not.same_name(text,lo,hi,hash,a,ref%name)) cycle
                     role=dummy_role
                     return
                 end do

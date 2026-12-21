@@ -2,7 +2,7 @@ module index_statistics
     use iso_fortran_env, only: int8, int64, real64, output_unit
     use bulk_scanner, only: inactive_bit, newline, space_gap, comment, directive, signature
     use declarations, only: span
-    use symbols, only: argument_lists, entity_role, component_role, parameter_role, dummy_role, object_role
+    use symbols, only: argument_lists, declared_entity, entity_role, component_role, parameter_role, dummy_role, object_role
     use syntax, only: classify, statement, unit
     implicit none
     private
@@ -61,7 +61,7 @@ contains
                 m%interfaces = m%interfaces+1
             case ('declaration')
                 do j=1,size(items(s)%decl%entities)
-                    select case(entity_role(text,lo,hi,hash,items,args,s,j))
+                    select case(entity_role(text,lo,hi,hash,items,args,declared_entity(items,s,j)))
                     case (component_role)
                         m%components=m%components+1
                     case (parameter_role)
