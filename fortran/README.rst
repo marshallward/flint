@@ -433,8 +433,10 @@ callable. The latter can be repeated. Comma spacing and real addition
 checks share project bindings. For multiple files the formatter builds
 summaries and saves the original bytes and include probes before editing.
 It reconstructs token views from that snapshot and prepares spacing edits
-with up to six workers, subject to ``OMP_NUM_THREADS``. Diagnostics,
-patches and writes follow input order. Each replacement checks that the
+and semantic diagnostics with up to six workers, subject to
+``OMP_NUM_THREADS``. Workers retain diagnostic locations and values;
+the renderer reads excerpts from the original bytes in input order.
+Patches and writes also follow input order. Each replacement checks that the
 file still matches its captured bytes. This is a per-file check: the
 project is not locked, and earlier writes are not rolled back.
 Include the defining modules in the input to distinguish imported arrays

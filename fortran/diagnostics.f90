@@ -11,32 +11,59 @@ module format_diagnostics
                        numeric_type, integer_type, real_type
     implicit none
     private
-    public :: diagnose
+    public :: diagnose, diagnostic_batch
+    integer, parameter :: tabs=1, wrong_indent=2, continuation=3, if_action=4, real_sum=5
+    ! A finding borrows its excerpt from the immutable physical snapshot.
+    ! Keep numbers, not rendered messages, while waiting for ordered output.
+    type finding
+        integer(int64) :: expected=0
+        integer :: kind,row,first,last,actual=0,alternative=0
+    end type
+    type diagnostic_batch
+        private
+        type(finding), allocatable :: items(:)
+        integer :: n=0
+    contains
+        procedure, private :: append
+        procedure :: emit
+    end type
     type indentation_levels
         integer(int64) :: header=0,body=0
     end type
     integer, parameter :: unknown=0
 contains
-    subroutine diagnose(opts,path,text,lo,hi,stmt,ends,kinds,v,linked,issues)
+    subroutine append(self,item)
+        class(diagnostic_batch), intent(inout) :: self
+        type(finding), intent(in) :: item
+        type(finding), allocatable :: larger(:)
+        if (.not.allocated(self%items)) allocate(self%items(32))
+        if (self%n==size(self%items)) then
+            allocate(larger(2*self%n))
+            larger(:self%n)=self%items
+            call move_alloc(larger,self%items)
+        end if
+        self%n=self%n+1
+        self%items(self%n)=item
+    end subroutine
+
+    subroutine diagnose(opts,text,lo,hi,stmt,ends,kinds,v,linked,report)
         type(policy), intent(in) :: opts
-        character(*), intent(in) :: path
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),stmt(:)
         integer, intent(in) :: ends(:)
         integer(int8), intent(in) :: kinds(:)
         type(semantic_source), intent(in) :: v
         type(binding_map), intent(in) :: linked
-        logical, intent(out) :: issues
+        type(diagnostic_batch), intent(out) :: report
         type(statement), allocatable :: st(:)
-        integer, allocatable :: start(:),finish(:),lines(:)
+        integer, allocatable :: start(:),finish(:)
         type(local_names) :: names
-        integer :: i,j,line,ns,s,pos,last,level
-        issues=.false.
+        integer :: i,line,ns,s,pos,last,level
         ns=size(stmt)-1
         if (ns==0) return
         call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,st)
         allocate(start(count(text==achar(10))+count(text==achar(13))+1))
-        allocate(finish(size(start)),lines(size(v%lo)))
+        allocate(finish(size(start)))
         line=1
         start(1)=1
         i=1
@@ -52,13 +79,6 @@ contains
             i=i+1
         end do
         finish(line)=size(text)
-        j=1
-        do i=1,size(lines)
-            do while(v%source_lo(i)>=finish(j))
-                j=j+1
-            end do
-            lines(i)=j
-        end do
         if (opts%enabled(indentation)) call check_indent()
         if (opts%enabled(addition)) call check_additions()
     contains
@@ -138,31 +158,31 @@ contains
             integer :: k,actual
             integer(int64) :: minimum
             logical :: tab
-            character(160) :: msg
+            type(finding) :: item
             tab=.false.
             do k=start(row),finish(row)
                 if (text(k)/=' '.and.text(k)/=achar(9)) exit
                 if (text(k)==achar(9)) tab=.true.
             end do
             actual=k-start(row)
+            item%row=row
+            item%first=start(row)
+            item%last=finish(row)
+            item%actual=actual
             if (tab) then
-                msg='indentation must use spaces, not tabs'
+                item%kind=tabs
             else if (row==first) then
                 if (actual==expected) return
-                write(msg,'(a,i0,a,i0)') 'expected ',expected,' spaces, found ',actual
+                item%kind=wrong_indent
+                item%expected=expected
             else
                 minimum=int(base,int64)+step
                 if (actual>=minimum.or.(action.and.actual==base+opts%width)) return
-                if (action) then
-                    write(msg,'(3(a,i0))') 'continuation: expected at least ',minimum, &
-                        ' spaces (or ',base+opts%width,' for the IF action), found ',actual
-                else
-                    write(msg,'(2(a,i0))') 'continuation: expected at least ',minimum,' spaces, found ',actual
-                end if
+                item%kind=merge(if_action,continuation,action)
+                item%expected=minimum
+                item%alternative=base+opts%width
             end if
-            issues=.true.
-            write(opts%diagnostic_unit(),'(a,i0,a)') path//':',row,': indentation: '//trim(msg)
-            write(opts%diagnostic_unit(),'(a)') '  '//transfer(text(start(row):finish(row)),repeat(' ',finish(row)-start(row)+1))
+            call report%append(item)
         end subroutine
 
         subroutine check_additions()
@@ -362,11 +382,19 @@ contains
 
         subroutine record(begin,terms,ty)
             integer, intent(in) :: begin,terms,ty
-            integer :: a,b,k,m
-            character(:), allocatable :: original
-            logical :: space
+            integer :: a,b,k,left,right,mid
             if (terms<3.or.ty/=real_type) return
-            issues=.true.
+            ! Look up only reported sums, not every semantic token.
+            left=1
+            right=line
+            do while(left<right)
+                mid=left+(right-left)/2
+                if (v%source_lo(begin)>=finish(mid)) then
+                    left=mid+1
+                else
+                    right=mid
+                end if
+            end do
             a=lo(stmt(s)+1)+1
             b=hi(stmt(s+1))
             if (s>1) then
@@ -380,25 +408,107 @@ contains
                 b=b+1
                 if (text(b)==';') exit
             end do
-            allocate(character(b-a+1) :: original)
-            m=0
-            space=.false.
-            do k=a,b
-                if (iachar(text(k))<=32) then
-                    space=m>0
-                    cycle
-                end if
-                if (space) then
-                    m=m+1
-                    original(m:m)=' '
+            call report%append(finding(kind=real_sum,row=left,first=a,last=b,actual=terms))
+        end subroutine
+    end subroutine
+
+    ! Flush whole records in groups. In particular, error_unit can be
+    ! unbuffered, so avoid two separate writes per indentation finding.
+    subroutine emit(self,unit,path,text,issues)
+        class(diagnostic_batch), intent(in) :: self
+        integer, intent(in) :: unit
+        character(*), intent(in) :: path
+        character, intent(in) :: text(:)
+        logical, intent(out) :: issues
+        character(:), allocatable :: buffer
+        ! Longest message, four decimal integers and record separators.
+        integer, parameter :: overhead=192
+        integer :: i,k,n,first
+        logical :: space
+        issues=self%n>0
+        if (.not.issues) return
+        ! Allow even an oversized physical line in one record.
+        allocate(character(max(32768,len(path)+overhead+ &
+            maxval(self%items(:self%n)%last-self%items(:self%n)%first+1))) :: buffer)
+        n=0
+        do i=1,self%n
+            associate(item=>self%items(i))
+                if (len(buffer)-n<len(path)+overhead+item%last-item%first+1) call flush_records()
+                call put(path)
+                call put(':')
+                call number(int(item%row,int64))
+                if (item%kind==real_sum) then
+                    call put(': real-addition-parentheses: ')
+                    call number(int(item%actual,int64))
+                    call put(' terms in an unparenthesized real addition chain'//achar(10)//'  ')
+                    first=n
                     space=.false.
+                    do k=item%first,item%last
+                        if (iachar(text(k))<=32) then
+                            space=n>first
+                            cycle
+                        end if
+                        if (space) call put(' ')
+                        space=.false.
+                        call put(text(k))
+                    end do
+                else
+                    call put(': indentation: ')
+                    if (item%kind==tabs) then
+                        call put('indentation must use spaces, not tabs')
+                    else
+                        if (item%kind==wrong_indent) then
+                            call put('expected ')
+                        else
+                            call put('continuation: expected at least ')
+                        end if
+                        call number(item%expected)
+                        call put(' spaces')
+                        if (item%kind==if_action) then
+                            call put(' (or ')
+                            call number(int(item%alternative,int64))
+                            call put(' for the IF action)')
+                        end if
+                        call put(', found ')
+                        call number(int(item%actual,int64))
+                    end if
+                    call put(achar(10)//'  ')
+                    do k=item%first,item%last
+                        n=n+1
+                        buffer(n:n)=text(k)
+                    end do
                 end if
-                m=m+1
-                original(m:m)=text(k)
+                call put(achar(10))
+            end associate
+        end do
+        call flush_records()
+    contains
+        subroutine flush_records()
+            write(unit,'(a)') buffer(:n-1)
+            n=0
+        end subroutine
+
+        subroutine put(value)
+            character(*), intent(in) :: value
+            buffer(n+1:n+len(value))=value
+            n=n+len(value)
+        end subroutine
+
+        ! All source positions, widths and term counts are nonnegative.
+        subroutine number(value)
+            integer(int64), intent(in) :: value
+            integer(int64) :: rest
+            integer :: j
+            character(19) :: digits
+            rest=value
+            j=len(digits)
+            do
+                digits(j:j)=achar(48+int(mod(rest,10_int64)))
+                rest=rest/10
+                if (rest==0) exit
+                j=j-1
             end do
-            write(opts%diagnostic_unit(),'(a,i0,a,i0,a)') path//':',lines(begin),': real-addition-parentheses: ',terms, &
-                ' terms in an unparenthesized real addition chain'
-            write(opts%diagnostic_unit(),'(a)') '  '//original(:m)
+            call put(digits(j:))
         end subroutine
     end subroutine
 end module

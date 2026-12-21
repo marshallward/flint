@@ -1390,6 +1390,37 @@ excluded-functions = ["MAX"]
                 self.assertEqual(ignored.read_text(), data.replace('b,c', 'b, c'))
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_ordered_diagnostic_batches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = []
+            expected = bytearray()
+            for i in range(7):
+                path = root / f'unit{i}.f90'
+                paths.append(path)
+                # Exercise batch boundaries, a record larger than a batch,
+                # and workers that produce no findings.
+                lines = [f'subroutine s{i}', '    real a,b,c']
+                if i % 2 == 0:
+                    for j in range(320):
+                        code = ' a = b !' + ('x' * 40000 if j == 9 and i == 2 else ' note  ')
+                        lines.append(code)
+                        expected.extend(f'{path}:{len(lines)}: indentation: expected 4 spaces, found 1\n'
+                                        f'  {code}\n'.encode())
+                    lines.extend(['    a = a + &', '            b + c'])
+                    expected.extend(f'{path}:{len(lines)-1}: real-addition-parentheses: 3 terms in an '
+                                    'unparenthesized real addition chain\n  a = a + & b + c\n'.encode())
+                path.write_bytes(('\r\n'.join([*lines, 'end']) + '\r\n').encode())
+            args = [os.environ['FLINT_NATIVE'], 'format', '--only',
+                    'indentation,real-addition-parentheses', *paths]
+            for workers, extra in [('1', []), ('4', ['--diff'])]:
+                result = subprocess.run([*args, *extra], capture_output=True,
+                                        env={**os.environ, 'OMP_NUM_THREADS': workers})
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stderr if extra else result.stdout, bytes(expected))
+                self.assertEqual(result.stdout if extra else result.stderr, b'')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_format_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

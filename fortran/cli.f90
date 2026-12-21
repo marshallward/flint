@@ -16,7 +16,7 @@ module flint_cli
     use format_output, only: finish_spacing
     use format_config, only: configure
     use omp_lib, only: omp_set_num_threads, omp_get_max_threads, omp_get_num_procs
-    use format_diagnostics, only: diagnose
+    use format_diagnostics, only: diagnose, diagnostic_batch
     use index_statistics, only: metrics, measure, report_index
     use syntax, only: unit
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, file_bindings
@@ -369,15 +369,15 @@ subroutine run_cli()
         do i=1,nfiles
             block
                 type(source_file), target :: source
-                type(binding_map) :: linked
+                type(diagnostic_batch) :: report
                 type(edit_batch) :: changes
                 logical :: ok,analyzed
                 call move_alloc(results(i)%snapshot,source%text)
                 call analyze_buffer(results(i)%path,config,request,source,analyzed)
-                if (analyzed) call prepare_spacing(i,source,linked,changes,ok)
+                if (analyzed) call prepare_format(i,source,report,changes,ok)
                 !$omp ordered
                 results(i)%failed=.not.analyzed
-                if (analyzed) call emit_spacing(results(i),source,linked,changes,ok)
+                if (analyzed) call emit_format(results(i),source,report,changes,ok)
                 !$omp end ordered
             end block
         end do
@@ -640,36 +640,40 @@ contains
         call move_alloc(source%text,results(i)%snapshot)
     end subroutine
 
-    subroutine prepare_spacing(i,source,linked,changes,ok)
+    subroutine prepare_format(i,source,report,changes,ok)
         integer, intent(in) :: i
         type(source_file), target, intent(in) :: source
-        type(binding_map), intent(out) :: linked
+        type(diagnostic_batch), intent(out) :: report
+        type(binding_map) :: linked
         type(edit_batch), intent(out) :: changes
         logical, intent(out) :: ok
         type(token_view) :: tokens
         call logical_tokens(source%text,source%index,tokens)
         if (linked_ok) call file_bindings(linked_units,i,source%index%view,linked)
+        if (diagnostics) then
+            associate(idx=>source%index)
+                call diagnose(style,source%text,tokens%lo,tokens%source_hi,tokens%stmt,idx%ends(:idx%lexemes), &
+                              idx%kinds(:idx%lexemes),idx%view,linked,report)
+            end associate
+        end if
         call propose_spacing(style,tokens,source%index,linked,changes,ok)
     end subroutine
 
-    subroutine emit_spacing(info,source,linked,changes,prepared)
+    subroutine emit_format(info,source,report,changes,prepared)
         type(result), intent(inout) :: info
         type(source_file), target, intent(in) :: source
-        type(binding_map), intent(in) :: linked
+        type(diagnostic_batch), intent(in) :: report
         type(edit_batch), intent(inout) :: changes
         logical, intent(in) :: prepared
-        type(token_view) :: tokens
         logical :: ok
         if (.not.prepared) then
             info%failed=.true.
             write(error_unit,'(a)') info%path//': conflicting spacing edits'
             return
         end if
-        call logical_tokens(source%text,source%index,tokens)
-        associate(raw=>source%text,view=>source%index%view,ends=>source%index%ends(:source%index%lexemes), &
+        associate(raw=>source%text,ends=>source%index%ends(:source%index%lexemes), &
                   kinds=>source%index%kinds(:source%index%lexemes))
-            if (diagnostics) call diagnose(style,info%path,raw,tokens%lo,tokens%source_hi,tokens%stmt, &
-                                           ends,kinds,view,linked,info%issues)
+            call report%emit(style%diagnostic_unit(),info%path,raw,info%issues)
             call check_lines(style,info%path,raw,ends,kinds,color,info%issues,changes%items,changes%count)
             info%changed=changes%count>0
             if (.not.info%changed) return
@@ -684,7 +688,7 @@ contains
         type(source_file), target :: source
         type(token_view) :: tokens
         type(edit_batch) :: changes
-        type(binding_map) :: linked
+        type(diagnostic_batch) :: report
         integer :: k, j, cursor, line, start, pending, shown, s, last, t, width
         character(:), allocatable :: name
         logical :: ok
@@ -712,8 +716,8 @@ contains
                 call summarize(view,summaries(1),ok,history=source%history,operands=style%enabled(addition))
                 if (ok) call collect_project(summaries,external_group,linked_units,linked_ok,bindings_only=.true.)
             end if
-            call prepare_spacing(file_index,source,linked,changes,ok)
-            call emit_spacing(info,source,linked,changes,ok)
+            call prepare_format(file_index,source,report,changes,ok)
+            call emit_format(info,source,report,changes,ok)
         else if (command == 'index') then
             call measure(info%stats,text,kinds,lo,hi,hash,stmt,idx%units,extended)
         else if (show_tags) then
