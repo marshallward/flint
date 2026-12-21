@@ -3,7 +3,7 @@ module flint_cli
     use iso_fortran_env, only: error_unit, output_unit, int64
     use bulk_scanner, only: kind_names, inactive_bit, matches_key
     use preprocessing, only: options, string, validate_macro, header_cache
-    use frontend, only: source_file, analysis_request, analyze_file, token_view, logical_tokens
+    use frontend, only: source_file, analysis_request, analyze_file, analyze_buffer, token_view, logical_tokens
     use conditions, only: identifier
     use paths, is_source_file => source_file
     use line_checks, only: check_lines
@@ -32,6 +32,7 @@ module flint_cli
         end function
     end interface
     type result
+        character, allocatable :: snapshot(:)
         type(metrics) :: stats
         character(:), allocatable :: path
         integer(int64) :: tokens = 0, statements = 0, units = 0, matches = 0
@@ -56,7 +57,7 @@ subroutine run_cli()
     type(doc_options) :: output
     type(policy) :: style
     type(exclusions) :: omit,deferred
-    integer :: jobs=0,log_unit
+    integer :: jobs=0,log_unit,workers
     character(:), allocatable :: config_file
     logical :: diagnostics=.false., valid
     type(string), allocatable :: components(:)
@@ -349,10 +350,12 @@ subroutine run_cli()
     request%capture_headers=checking.or.generating.or.bind_names
     linked_ok=.false.
     if (bind_names.and.nfiles>1) then
-        ! Cross-file facts must be available before the first edit. Retain
-        ! summaries, not the token buffers for the entire project.
+        ! Keep source bytes and include probes, not project-wide token tables.
+        cache%pinned=.true.
+        config%cache=>cache
         allocate(summaries(nfiles))
-        !$omp parallel do schedule(dynamic) num_threads(min(nfiles,omp_get_max_threads(),omp_get_num_procs()))
+        workers=min(nfiles,omp_get_max_threads(),omp_get_num_procs(),6)
+        !$omp parallel do schedule(dynamic) num_threads(workers)
         do i=1,nfiles
             call summarize_path(i)
         end do
@@ -360,14 +363,34 @@ subroutine run_cli()
         if (any(results%failed)) stop 2,quiet=.true.
         request%capture_headers=.false.
         call collect_project(summaries,external_group,linked_units,linked_ok,bindings_only=.true.)
+        ! Each worker owns at most one reconstructed view. Retire all
+        ! iterations in input order, including failed preparations.
+        !$omp parallel do ordered schedule(dynamic,1) num_threads(workers)
+        do i=1,nfiles
+            block
+                type(source_file), target :: source
+                type(binding_map) :: linked
+                type(edit_batch) :: changes
+                logical :: ok,analyzed
+                call move_alloc(results(i)%snapshot,source%text)
+                call analyze_buffer(results(i)%path,config,request,source,analyzed)
+                if (analyzed) call prepare_spacing(i,source,linked,changes,ok)
+                !$omp ordered
+                results(i)%failed=.not.analyzed
+                if (analyzed) call emit_spacing(results(i),source,linked,changes,ok)
+                !$omp end ordered
+            end block
+        end do
+        !$omp end parallel do
+    else
+        ! Keep printed locations in input order; summary mode parallelizes files.
+        !$omp parallel do schedule(dynamic) if(.not. (show_units .or. show_lexemes &
+        !$omp     .or. formatting_mode .or. show_tags .or. len(query) > 0))
+        do i = 1, nfiles
+            call inspect(results(i),i)
+        end do
+        !$omp end parallel do
     end if
-    ! Keep printed locations in input order; summary mode parallelizes files.
-    !$omp parallel do schedule(dynamic) if(.not. (show_units .or. show_lexemes &
-    !$omp     .or. formatting_mode .or. show_tags .or. len(query) > 0))
-    do i = 1, nfiles
-        call inspect(results(i),i)
-    end do
-    !$omp end parallel do
     if (allocated(output%reports)) then
         do i=1,nfiles
             if (results(i)%failed) write(config%log_unit,'(a)') 'Incomplete parse of '//results(i)%path
@@ -614,10 +637,45 @@ contains
         results(i)%failed=.not.ok
         if (.not.ok) return
         call summarize(source%index%view,summaries(i),ok,history=source%history,operands=style%enabled(addition))
-        if (.not.ok) then
-            if (allocated(summaries(i)%units)) deallocate(summaries(i)%units)
-            allocate(summaries(i)%units(0:0))
+        call move_alloc(source%text,results(i)%snapshot)
+    end subroutine
+
+    subroutine prepare_spacing(i,source,linked,changes,ok)
+        integer, intent(in) :: i
+        type(source_file), target, intent(in) :: source
+        type(binding_map), intent(out) :: linked
+        type(edit_batch), intent(out) :: changes
+        logical, intent(out) :: ok
+        type(token_view) :: tokens
+        call logical_tokens(source%text,source%index,tokens)
+        if (linked_ok) call file_bindings(linked_units,i,source%index%view,linked)
+        call propose_spacing(style,tokens,source%index,linked,changes,ok)
+    end subroutine
+
+    subroutine emit_spacing(info,source,linked,changes,prepared)
+        type(result), intent(inout) :: info
+        type(source_file), target, intent(in) :: source
+        type(binding_map), intent(in) :: linked
+        type(edit_batch), intent(inout) :: changes
+        logical, intent(in) :: prepared
+        type(token_view) :: tokens
+        logical :: ok
+        if (.not.prepared) then
+            info%failed=.true.
+            write(error_unit,'(a)') info%path//': conflicting spacing edits'
+            return
         end if
+        call logical_tokens(source%text,source%index,tokens)
+        associate(raw=>source%text,view=>source%index%view,ends=>source%index%ends(:source%index%lexemes), &
+                  kinds=>source%index%kinds(:source%index%lexemes))
+            if (diagnostics) call diagnose(style,info%path,raw,tokens%lo,tokens%source_hi,tokens%stmt, &
+                                           ends,kinds,view,linked,info%issues)
+            call check_lines(style,info%path,raw,ends,kinds,color,info%issues,changes%items,changes%count)
+            info%changed=changes%count>0
+            if (.not.info%changed) return
+            call finish_spacing(style,info%path,raw,changes%items(:changes%count),ok)
+            info%failed=.not.ok
+        end associate
     end subroutine
 
     subroutine inspect(info,file_index)
@@ -654,17 +712,8 @@ contains
                 call summarize(view,summaries(1),ok,history=source%history,operands=style%enabled(addition))
                 if (ok) call collect_project(summaries,external_group,linked_units,linked_ok,bindings_only=.true.)
             end if
-            if (linked_ok) call file_bindings(linked_units,file_index,view,linked)
-            if (diagnostics) call diagnose(style,info%path,raw,lo,finish,stmt,ends,kinds,view,linked,info%issues)
-            call propose_spacing(style,info%path,tokens,idx,linked,changes,ok)
-            if (.not.ok) then
-                info%failed=.true.
-                return
-            end if
-            call check_lines(style,info%path,raw,ends,kinds,color,info%issues,changes%items,changes%count)
-            info%changed=changes%count>0
-            if (info%changed) call finish_spacing(style,info%path,raw,changes%items(:changes%count),ok)
-            info%failed = .not. ok
+            call prepare_spacing(file_index,source,linked,changes,ok)
+            call emit_spacing(info,source,linked,changes,ok)
         else if (command == 'index') then
             call measure(info%stats,text,kinds,lo,hi,hash,stmt,idx%units,extended)
         else if (show_tags) then

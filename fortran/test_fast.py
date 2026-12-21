@@ -692,6 +692,41 @@ end module
                 self.assertEqual(pages(expected), pages(actual))
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_isolated_binding_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = []
+            for name, code in (
+                ('api', 'module api; real field(2,2); end module'),
+                ('client', 'program demo; use api; print *, field(1,2),max(1,2); end'),
+                ('a', 'module aux; real f(2,2); end module'),
+                ('b', 'module aux; contains; real function f(i,j); end; end module'),
+                ('ambiguous', 'subroutine run; use aux, only: f; print *,f(1,2); end'),
+                ('broken', 'module unfinished'),
+            ):
+                files.append(root / (name + '.f90'))
+                files[-1].write_text(code + '\n')
+            cmd = [os.environ['FLINT_NATIVE'], 'format', '--only', 'callable-comma-spacing', '--diff']
+            for order in (files, files[::-1]):
+                result = subprocess.run([*cmd, *order], text=True, capture_output=True)
+                self.assertEqual(result.returncode, 1, result)
+                self.assertEqual(result.stdout.count('--- '), 1)
+                self.assertIn('+program demo; use api; print *, field(1,2),max(1, 2); end', result.stdout)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_equivalent_procedure_attributes_and_keyword_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, 'm.f90')
+            for decl in ('real f; external f', 'external f; real f', 'real, external :: f'):
+                text = ('module m\ncontains\nsubroutine run(f)\n' + decl +
+                        '\nprint *, f(1,2), open(1,2)\nopen(10,file="test")\nend\n'
+                        'integer function open(i,j)\ninteger i,j\nopen=i+j\nend\nend module\n')
+                src.write_text(text)
+                subprocess.run([os.environ['FLINT_NATIVE'], 'format', '--only', 'callable-comma-spacing',
+                                '--write', src], check=True, capture_output=True)
+                self.assertEqual(src.read_text(), text.replace('(1,2)', '(1, 2)'))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_indexed_imports_and_included_declarations(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

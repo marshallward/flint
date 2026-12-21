@@ -52,8 +52,12 @@ The optional Python scanner uses the separate ``libflint_scan.so``.
 By default ``analyze_file`` reads includes afresh on every call. To share
 header bytes and failed probes across workers, point ``options%cache`` at
 a ``header_cache`` target for one immutable set of inputs. Use a fresh
-cache after changing files or include search paths. The CLI shares a cache
-for read-only operations.
+cache after changing files or include search paths. The ordinary cache
+holds up to 32 small headers or misses. For multi-pass analysis set
+``cache%pinned=.true.`` before the first read to retain every successful
+and failed include probe. ``analyze_buffer`` rebuilds the index and macro
+history from ``source_file%text`` using that cache and the same options.
+Any views borrowed from the previous index expire at this point.
 
 The physical index keeps every lexeme, including fragments separated by
 continuations, in ``ends`` and ``kinds``. ``tokens`` counts physical token
@@ -91,7 +95,9 @@ references, opaque imports and unknown names. Project object identities use
 the owning unit and object slot. ``file_bindings`` maps these answers back
 to one semantic view, retaining statement indices only for declarations in
 that file. ``calls`` collapses repeated edges after lookup. Module export
-lookups are cached only during linking.
+lookups are cached only during linking. Large sibling lists are indexed
+by folded spelling. Edges are deduplicated by identity before a stable
+sort on the displayed label.
 
 ``summarize(..., operands=.true.)`` also collects potential operands for
 the addition check. This is a selective reference index, not a list of
@@ -424,12 +430,21 @@ comma-separated names. Existing alignment spaces are normally preserved.
 ``--strict`` requests exact spacing, ``--do-controls`` compacts loop
 controls, and ``--exclude-function NAME`` skips comma spacing for a
 callable. The latter can be repeated. Comma spacing and real addition
-checks share project bindings. For multiple files the formatter first
-builds summaries in parallel, then rereads files in input order for edits.
+checks share project bindings. For multiple files the formatter builds
+summaries and saves the original bytes and include probes before editing.
+It reconstructs token views from that snapshot and prepares spacing edits
+with up to six workers, subject to ``OMP_NUM_THREADS``. Diagnostics,
+patches and writes follow input order. Each replacement checks that the
+file still matches its captured bytes. This is a per-file check: the
+project is not locked, and earlier writes are not rolled back.
 Include the defining modules in the input to distinguish imported arrays
 from functions, including renamed imports. A type-only declaration can
 name an external function defined elsewhere in the input. Missing modules
-and incomplete scopes can still require local heuristics.
+and incomplete scopes can still require local heuristics. In bindings-only
+mode the linker skips incomplete summaries (``project_file%complete`` is
+false) and marks imports from duplicate module providers as ambiguous.
+Unrelated modules still participate in lookup. Documentation generation
+requires a complete project with unique module names.
 
 By default all branches are checked. Use ``--cpp`` or ``-D``, ``-U``,
 ``-I`` to restrict semantic checks and spacing edits to active code.

@@ -12,6 +12,21 @@ module bulk_scanner
         'comment', 'directive', 'newline', 'semicolon', 'continuation', 'bom', 'opaque', 'empty']
     character(*), parameter :: bom = char(239)//char(187)//char(191)
 contains
+    ! Hash already-normalized strings. As with Fortran equality, trailing
+    ! blanks do not participate. Callers check exact keys after hashing.
+    pure integer function bucket(name,capacity) result(i)
+        character(*), intent(in) :: name
+        integer, intent(in) :: capacity
+        integer :: h,j
+        h=0
+        do j=1,len_trim(name)
+            h=ieor(ishftc(h,5),iachar(name(j:j)))
+        end do
+        h=ieor(h,shiftr(h,16))
+        h=ieor(h,ishftc(h,9))
+        i=modulo(h,capacity)+1
+    end function
+
     ! Fortran identifiers are ASCII. Do not fold punctuation or UTF-8 bytes.
     pure integer function folded_code(ch) result(folded)
         character, intent(in) :: ch

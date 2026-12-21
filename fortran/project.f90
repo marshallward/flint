@@ -2,7 +2,7 @@
 ! buffers. The linked index borrows summaries and groups externals in slot 1.
 module project
     use iso_fortran_env, only: error_unit
-    use bulk_scanner, only: lower
+    use bulk_scanner, only: lower, bucket
     use preprocessing, only: string, macro_history
     use frontend, only: source_index, index_buffer
     use expansion, only: semantic_source
@@ -59,6 +59,7 @@ module project
     end type
     type project_file
         type(unit_model), allocatable :: units(:)
+        logical :: complete=.false.
     end type
     type header_map
         integer :: parent=0
@@ -105,6 +106,7 @@ module project
         ! Parent follows host association, including across module roots.
         integer :: parent=0,root=0
         integer :: first_child=0, next_sibling=0
+        type(name_index), allocatable :: children
     end type
 contains
     logical function has(self,name)
@@ -137,20 +139,6 @@ contains
             end if
         end do
         idx=0
-    end function
-
-    pure integer function bucket(name,capacity) result(i)
-        character(*), intent(in) :: name
-        integer, intent(in) :: capacity
-        integer :: h,j
-        h=0
-        do j=1,len_trim(name)
-            h=ieor(ishftc(h,5),iachar(name(j:j)))
-        end do
-        ! Mix the high bits as well, especially for numbered identifiers.
-        h=ieor(h,shiftr(h,16))
-        h=ieor(h,ishftc(h,9))
-        i=modulo(h,capacity)+1
     end function
 
     subroutine index_name(items,j)
@@ -274,6 +262,7 @@ contains
             call move_alloc(work%args,map%args)
             call move_alloc(work%owner,map%owner)
         end if
+        file%complete=.true.
     contains
         subroutine merge_names(dest,src)
             type(names), intent(inout) :: dest
@@ -634,6 +623,7 @@ contains
         logical, optional, intent(in) :: bindings_only
         logical :: edges
         integer :: f,i,j,k,n,base,slot
+        integer, allocatable :: counts(:)
         type(lookup_cache) :: cache
         edges=.true.
         if (present(bindings_only)) edges=.not.bindings_only
@@ -642,6 +632,10 @@ contains
         external%kind='external'
         n=1
         do f=1,size(files)
+            if (.not.files(f)%complete) then
+                if (edges) return
+                cycle
+            end if
             n=n+ubound(files(f)%units,1)
         end do
         allocate(entries(n),cache%module_id(n))
@@ -649,6 +643,7 @@ contains
         entries(1)%key='External'
         n=1
         do f=1,size(files)
+            if (.not.files(f)%complete) cycle
             base=n
             do i=1,ubound(files(f)%units,1)
                 n=n+1
@@ -665,10 +660,15 @@ contains
                         j=cache%modules%n
                         call cache%modules%add(e%key,slot)
                         if (slot<=j) then
-                            if (edges) write(error_unit,'(a)') 'Duplicate module: '//d%name
-                            return
+                            if (edges) then
+                                write(error_unit,'(a)') 'Duplicate module: '//d%name
+                                return
+                            end if
+                            ! Ambiguous provider, not a failure of unrelated scopes.
+                            cache%module_id(slot)=0
+                        else
+                            cache%module_id(slot)=n
                         end if
-                        cache%module_id(slot)=n
                         e%root=n
                         cycle
                     end if
@@ -692,20 +692,43 @@ contains
             k=j
             do while(k>1)
                 if (k==i) then
-                    if (edges) write(error_unit,'(a)') 'Cyclic submodule ancestry: '//entries(i)%key
-                    return
+                    if (edges) then
+                        write(error_unit,'(a)') 'Cyclic submodule ancestry: '//entries(i)%key
+                        return
+                    end if
+                    j=0
+                    exit
                 end if
                 k=entries(k)%parent
             end do
             entries(i)%parent=j
         end do
-        ! Keep source order, including for the noncontiguous external
-        ! group. Failed lookups need only visit the actual children.
+        ! Small scopes use one chain. Large scopes keep source order
+        ! within each bucket, including generic/specific overloads.
+        allocate(counts(n),source=0)
+        do i=2,n
+            j=entries(i)%parent
+            if (j==0.or.entries(i)%root==0.or.entries(i)%root==i) cycle
+            counts(j)=counts(j)+1
+        end do
+        do j=1,n
+            if (counts(j)<16) cycle
+            allocate(entries(j)%children)
+            allocate(entries(j)%children%slot(2*counts(j)+1),source=0)
+        end do
         do i=n,2,-1
             j=entries(i)%parent
             if (j==0.or.entries(i)%root==0.or.entries(i)%root==i) cycle
-            entries(i)%next_sibling=entries(j)%first_child
-            entries(j)%first_child=i
+            if (allocated(entries(j)%children)) then
+                associate(head=>entries(j)%children%slot)
+                    k=bucket(entries(i)%key,size(head))
+                    entries(i)%next_sibling=head(k)
+                    head(k)=i
+                end associate
+            else
+                entries(i)%next_sibling=entries(j)%first_child
+                entries(j)%first_child=i
+            end if
         end do
         call link_calls(entries,edges,cache)
         ok=.true.
@@ -758,8 +781,8 @@ contains
         type(lookup_cache), intent(inout) :: cache
         type(scope_queries), allocatable :: looked_up(:)
         type(binding_result) :: answer
-        integer :: i,j,n,k,scope,slot,prior
-        integer, allocatable :: more(:)
+        integer :: i,j,n,k,scope,slot,prior,h
+        integer, allocatable :: more(:),heads(:),next(:)
         type(call_ref) :: edge
         character(:), allocatable :: key
         type(call_ref), allocatable :: edges(:)
@@ -793,6 +816,7 @@ contains
                     entries(i)%specifics(j)=child(entries,entries(i)%parent,d%specifics%list(j)%value,.true.)
                 end do
                 allocate(edges(merge(d%count,0,emit_edges)),entries(i)%bindings(d%count))
+                if (emit_edges) allocate(heads(2*d%count+1),next(d%count),source=0)
                 n=0
                 sites: do j=1,d%count
                     associate(site=>d%sites(j))
@@ -832,25 +856,75 @@ contains
                             cycle
                         end select
                         ! Collapse repeated references only after lexical lookup.
-                        do k=1,n
-                            if (edges(k)%target/=edge%target) cycle
-                            if (lower(edges(k)%label)/=key) cycle
-                            if (edge%target/=0) cycle sites
-                            if (edges(k)%ambiguous.neqv.edge%ambiguous) cycle
-                            if (edges(k)%origin==edge%origin.and.edges(k)%remote==edge%remote) cycle sites
+                        h=modulo(ieor(bucket(key,size(heads)),edge%target),size(heads))+1
+                        k=heads(h)
+                        do while(k/=0)
+                            if (edges(k)%target==edge%target.and.lower(edges(k)%label)==key) then
+                                if (edge%target/=0) cycle sites
+                                if (edges(k)%ambiguous.eqv.edge%ambiguous) then
+                                    if (edges(k)%origin==edge%origin.and.edges(k)%remote==edge%remote) cycle sites
+                                end if
+                            end if
+                            k=next(k)
                         end do
-                        k=n+1
-                        do while(k>1)
-                            if (edges(k-1)%label<=edge%label) exit
-                            edges(k)=edges(k-1)
-                            k=k-1
-                        end do
-                        edges(k)=edge
                         n=n+1
+                        next(n)=heads(h)
+                        heads(h)=n
+                        edges(n)=edge
                     end associate
                 end do sites
-                entries(i)%calls=edges(:n)
+                if (emit_edges) deallocate(heads,next)
+                call ordered_calls(edges(:n),entries(i)%calls)
                 deallocate(edges)
+            end associate
+        end do
+    end subroutine
+
+    ! Stable merge of integer indices avoids repeatedly copying strings.
+    subroutine ordered_calls(edges,calls)
+        type(call_ref), intent(inout) :: edges(:)
+        type(call_ref), allocatable, intent(out) :: calls(:)
+        integer, allocatable :: order(:),work(:)
+        integer :: n,i,j,k,a,b,c,width
+        n=size(edges)
+        allocate(calls(n))
+        if (n==0) return
+        allocate(order(n),work(n))
+        order=[(i,i=1,n)]
+        width=1
+        do while(width<n)
+            do a=1,n,2*width
+                b=min(n+1,a+width)
+                c=min(n+1,b+width)
+                i=a
+                j=b
+                do k=a,c-1
+                    if (i<b.and.j<c) then
+                        if (edges(order(i))%label<=edges(order(j))%label) then
+                            work(k)=order(i)
+                            i=i+1
+                            cycle
+                        end if
+                    end if
+                    if (j<c) then
+                        work(k)=order(j)
+                        j=j+1
+                    else
+                        work(k)=order(i)
+                        i=i+1
+                    end if
+                end do
+            end do
+            order=work
+            width=2*width
+        end do
+        do i=1,n
+            associate(e=>edges(order(i)),out=>calls(i))
+                out%target=e%target
+                out%ambiguous=e%ambiguous
+                call move_alloc(e%label,out%label)
+                call move_alloc(e%origin,out%origin)
+                call move_alloc(e%remote,out%remote)
             end associate
         end do
     end subroutine
@@ -864,6 +938,11 @@ contains
         integer :: h,next
         idx=0
         next=entries(parent)%first_child
+        if (allocated(entries(parent)%children)) then
+            associate(head=>entries(parent)%children%slot)
+                next=head(bucket(name,size(head)))
+            end associate
+        end if
         do while(next/=0)
             h=next
             next=entries(h)%next_sibling
@@ -959,8 +1038,8 @@ contains
                     answer=binding_result(indirect_binding,scope)
                     if (slot>0) then
                         associate(facts=>d%facts(slot))
-                            if (.not.facts%indirect) &
-                                answer=binding_result(data_binding,scope,slot,facts%numeric,facts%declaration)
+                            answer=binding_result(data_binding,scope,slot,facts%numeric,facts%declaration)
+                            if (facts%indirect.or.d%externals%has(name)) answer%kind=indirect_binding
                         end associate
                     end if
                     return
@@ -1041,6 +1120,10 @@ contains
                         return
                     end if
                     m=cache%module_id(m)
+                    if (m==0) then
+                        answer=binding_result(ambiguous_binding)
+                        return
+                    end if
                     if (.not.visible(entries(m)%unit,symbol)) cycle
                     if (cache%visiting(m)) then
                         cache%cycles=cache%cycles+1

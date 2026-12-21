@@ -57,9 +57,8 @@ contains
         end do
     end subroutine
 
-    subroutine propose_spacing(opts,path,tokens,idx,linked,changes,ok)
+    subroutine propose_spacing(opts,tokens,idx,linked,changes,ok)
         type(policy), intent(in) :: opts
-        character(*), intent(in) :: path
         type(token_view), intent(in) :: tokens
         type(source_index), target, intent(in) :: idx
         type(binding_map), intent(in) :: linked
@@ -294,12 +293,13 @@ contains
             integer :: k
             type(binding_result) :: answer
             found = .false.
+            found = t > code .or. intrinsic_name(prior)
             select case(prior)
             case ('read','write','open','close','inquire','backspace','rewind','endfile','flush','wait', &
                   'nullify','case','type','operator','assignment','result','bind')
-                return
+                ! A keyword spelling can also be a resolved function in an expression.
+                found=.false.
             end select
-            found = t > code .or. intrinsic_name(prior)
             if (expanded) then
                 k=idx%view%token_at(s,lo(t),source_hi(t))
                 if (k==0) return
@@ -354,7 +354,6 @@ contains
                 if (changes%items(changes%count)%first==a) then
                     if (len(changes%items(changes%count)%replacement)/=len(replacement)) then
                         ok = .false.
-                        write(error_unit,'(a)') path//': conflicting spacing edits'
                     end if
                     return
                 end if

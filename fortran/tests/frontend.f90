@@ -1,7 +1,7 @@
 ! Exercise the analysis archive without the CLI, renderer or formatter.
 program test_frontend
-    use frontend, only: analysis_request, source_file, analyze_file, index_buffer, source_index
-    use preprocessing, only: options, macro_table
+    use frontend, only: analysis_request, source_file, analyze_file, analyze_buffer, index_buffer, source_index
+    use preprocessing, only: options, macro_table, header_cache
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names
     use bulk_scanner, only: inactive_bit, matches_key
     use syntax, only: statement, classify
@@ -44,7 +44,72 @@ program test_frontend
     call check_scopes()
     call check_bindings()
     call check_membership()
+    call check_snapshot()
+    call check_edges()
 contains
+    subroutine check_snapshot()
+        type(header_cache), target :: cache
+        type(options) :: opts
+        type(source_file) :: file
+        type(analysis_request) :: req
+        character(64) :: path,headers(35)
+        integer :: i,u,clock
+        call system_clock(clock)
+        cache%pinned=.true.
+        opts%enabled=.true.
+        opts%cache=>cache
+        req=analysis_request(semantic=.true.,capture_headers=.true.)
+        write(path,'(a,i0,a)') 'snapshot-',clock,'.F90'
+        open(newunit=u,file=path,status='new')
+        do i=1,35
+            write(headers(i),'(i0,a)') i,'.'//trim(path)
+            write(u,'(a)') '#include "'//trim(headers(i))//'"'
+        end do
+        write(u,'(a)') '#if FLAG','integer i','#endif','end'
+        close(u)
+        do i=1,35
+            open(newunit=u,file=headers(i),status='new')
+            if (i==35) write(u,'(a)') '!'//repeat(' ',65536),'#define FLAG 1'
+            close(u)
+        end do
+        call analyze_file(trim(path),opts,req,file,ok)
+        if (.not.ok.or.file%index%statements/=2) error stop 'Initial snapshot failed'
+        open(newunit=u,file=path,status='old')
+        close(u,status='delete')
+        do i=1,35
+            open(newunit=u,file=headers(i),status='old')
+            close(u,status='delete')
+        end do
+        req%capture_headers=.false.
+        call analyze_buffer(trim(path),opts,req,file,ok)
+        if (.not.ok.or.file%index%statements/=2) error stop 'Snapshot reread changed input'
+    end subroutine
+
+    subroutine check_edges()
+        type(project_file), target :: files(2)
+        type(unit_model), target :: external
+        type(project_unit), allocatable :: units(:)
+        character(:), allocatable :: code,defs
+        character(4) :: key
+        integer :: i
+        code='subroutine run;'
+        defs=''
+        do i=64,1,-1
+            write(key,'(a,i3.3)') 'p',i
+            code=code//'call '//key//';block;call '//key//';end block;'
+            defs=defs//'subroutine '//key//';end;'
+        end do
+        call summarize_buffer(code//'end',files(1))
+        call summarize_buffer(defs,files(2))
+        call collect_project(files,external,units,ok)
+        if (.not.ok.or.size(units(2)%calls)/=64) error stop 'Duplicated edges'
+        if (size(units(2)%bindings)/=128) error stop 'Lost block occurrences'
+        do i=1,64
+            write(key,'(a,i3.3)') 'p',i
+            if (units(2)%calls(i)%label/=key) error stop 'Incorrect edge order'
+            if (units(units(2)%calls(i)%target)%key/=key) error stop 'Incorrect sibling lookup'
+        end do
+    end subroutine
     subroutine check_membership()
         type(names) :: words
         character(32) :: key

@@ -165,9 +165,9 @@ contains
                 p=ends(line-1)+1
                 q=ends(line)
                 if (bytes(q)==achar(10)) then
-                    write(unit,'(*(a))') prefix,bytes(p:q-1)
+                    write(unit,'(2a)') prefix,transfer(bytes(p:q-1),repeat(' ',q-p))
                 else
-                    write(unit,'(*(a))') prefix,bytes(p:q)
+                    write(unit,'(2a)') prefix,transfer(bytes(p:q),repeat(' ',q-p+1))
                     write(unit,'(a)') achar(92)//' No newline at end of file'
                 end if
             end do

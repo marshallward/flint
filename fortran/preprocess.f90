@@ -1,7 +1,7 @@
 ! Mark inactive physical lines separately from the immutable source bytes.
 module preprocessing
     use iso_fortran_env, only: error_unit, int64, int8
-    use bulk_scanner, only: bom, scan_file, code_token, directive
+    use bulk_scanner, only: bom, scan_file, code_token, directive, bucket
     use conditions
     implicit none
     private
@@ -14,13 +14,16 @@ module preprocessing
     ! Share only within one immutable set of input files. By default,
     ! independent library calls read includes afresh.
     type header_entry
+        integer :: next=0
         character(:), allocatable :: path
         character, allocatable :: bytes(:)
     end type
     type header_cache
         private
-        type(header_entry) :: headers(32)
+        type(header_entry), allocatable :: headers(:)
+        integer, allocatable :: heads(:)
         integer :: cached=0
+        logical, public :: pinned=.false.
     end type
     type options
         type(header_cache), pointer :: cache=>null()
@@ -439,17 +442,28 @@ contains
     end subroutine
 
     ! Called under file_io. Return a private copy so recursive processing
-    ! runs outside the lock. Bound the cache to 32 small headers.
+    ! runs outside the lock. Only pinned snapshots must keep all probes,
+    ! including misses, until the last consumer has finished.
     subroutine load_header(path, header, found, cache)
         type(header_cache), optional, intent(inout) :: cache
         character(*), intent(in) :: path
         character, allocatable, intent(out) :: header(:)
         logical, intent(out) :: found
-        integer :: i
+        type(header_entry), allocatable :: more(:)
+        integer :: i,h
 
         if (present(cache)) then
-            do i = 1, cache%cached
-                if (cache%headers(i)%path /= path) cycle
+            if (.not.allocated(cache%headers)) then
+                allocate(cache%headers(32))
+                allocate(cache%heads(65),source=0)
+            end if
+            h=bucket(path,size(cache%heads))
+            i=cache%heads(h)
+            do while(i/=0)
+                if (cache%headers(i)%path /= path) then
+                    i=cache%headers(i)%next
+                    cycle
+                end if
                 found = allocated(cache%headers(i)%bytes)
                 if (found) header = cache%headers(i)%bytes
                 return
@@ -459,14 +473,32 @@ contains
         if (found) then
             call read_source(path,header)
             if (.not. allocated(header)) return
-            if (size(header) > 65536) return
         end if
         ! Remember failed probes too, e.g. an earlier -I directory.
         if (.not.present(cache)) return
-        if (cache%cached == size(cache%headers)) return
+        if (.not.cache%pinned.and.found) then
+            if (size(header)>65536) return
+        end if
+        if (cache%cached == size(cache%headers)) then
+            if (.not.cache%pinned) return
+            allocate(more(2*cache%cached))
+            deallocate(cache%heads)
+            allocate(cache%heads(2*size(more)+1),source=0)
+            do i=1,cache%cached
+                call move_alloc(cache%headers(i)%path,more(i)%path)
+                call move_alloc(cache%headers(i)%bytes,more(i)%bytes)
+                h=bucket(more(i)%path,size(cache%heads))
+                more(i)%next=cache%heads(h)
+                cache%heads(h)=i
+            end do
+            call move_alloc(more,cache%headers)
+            h=bucket(path,size(cache%heads))
+        end if
         i=cache%cached+1
         cache%cached=i
         cache%headers(i)%path = path
+        cache%headers(i)%next=cache%heads(h)
+        cache%heads(h)=i
         if (found) cache%headers(i)%bytes = header
     end subroutine
 

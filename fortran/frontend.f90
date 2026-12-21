@@ -9,7 +9,7 @@ module frontend
     use syntax, only: unit, collect_units
     implicit none
     private
-    public :: source_file, source_index, analysis_request, analyze_file, index_buffer
+    public :: source_file, source_index, analysis_request, analyze_file, analyze_buffer, index_buffer
     public :: token_view, logical_tokens, analysis_tokens
 
     type analysis_request
@@ -92,14 +92,25 @@ contains
         type(analysis_request), intent(in) :: request
         type(source_file), intent(out) :: source
         logical, intent(out) :: ok
-        character, allocatable :: mask(:)
-        logical :: semantic
-
         ok=.false.
         !$omp critical(file_io)
         call read_source(path,source%text)
         !$omp end critical(file_io)
         if (.not.allocated(source%text)) return
+        call analyze_buffer(path,config,request,source,ok)
+    end subroutine
+
+    ! Rebuild views from the captured bytes. For a multi-pass project,
+    ! use the same pinned header cache for the lifetime of those bytes.
+    subroutine analyze_buffer(path,config,request,source,ok)
+        character(*), intent(in) :: path
+        type(options), intent(in) :: config
+        type(analysis_request), intent(in) :: request
+        type(source_file), intent(inout) :: source
+        logical, intent(out) :: ok
+        character, allocatable :: mask(:)
+        logical :: semantic
+        source%history=macro_history()
         semantic=request%semantic.or.request%capture_headers
         if (config%enabled) then
             allocate(mask(size(source%text)))
