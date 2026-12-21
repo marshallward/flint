@@ -87,6 +87,7 @@ Replace ``src/`` with a source file or directory. For example::
    flint macros src/
    flint find 'grid%area' -C 2 src/
    flint tag --expressions tests/fixtures/demo.f90
+   flint tag --tree tests/fixtures/demo.f90
    flint format --diff src/
    flint docs check src/
    flint docs generate src/ -o reference/

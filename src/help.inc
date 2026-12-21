@@ -148,9 +148,12 @@ subroutine usage(unit)
             'Examples:', &
             '  flint tag step.F90', &
             '  flint tag --expressions step.F90', &
+            '  flint tag --tree --cpp step.F90', &
             '  flint tag --json -I include src/', '', &
             '  --expressions  List top-level expression roles and semantic tokens.', &
             '                 With --json add regions and coverage to each statement.', &
+            '  --tree         Parse each expression and show its structure (experimental).', &
+            '                 Implies --expressions. Unsupported regions keep their tokens.', &
             '  --json         Emit one JSON object per statement with scope, declaration', &
             '                 details and zero-based byte ranges (end excluded).'
     case ('lexemes')

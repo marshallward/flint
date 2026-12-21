@@ -4,6 +4,9 @@ module tagging
     use declarations, only: span
     use expansion, only: semantic_source
     use expression_regions, only: region_list, collect_regions
+    use expressions, only: expression_tree, read_expression, bind_references, node_label, name_node, literal_node, &
+                           reference_node, keyword_node, control_node, defined_unary, defined_binary
+    use symbols, only: local_names, data_binding, procedure_binding
     implicit none
     private
     public :: tag_source, quoted
@@ -31,20 +34,24 @@ contains
         value = value(:pos-1)//'"'
     end function
 
-    subroutine tag_source(json,expressions,path,text,lo,hi,stmt,view)
-        logical, intent(in) :: json,expressions
+    subroutine tag_source(json,expressions,trees,path,text,lo,hi,stmt,view)
+        logical, intent(in) :: json,expressions,trees
         type(semantic_source), intent(in) :: view
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),stmt(:)
         type(statement), allocatable :: items(:)
         type(region_list) :: regions
+        type(expression_tree) :: tree
+        type(local_names) :: names
+        character(6), parameter :: slots(3)=[character(6)::'lower','upper','stride']
         character(:), allocatable :: json_path
         integer :: s,i,j,line,left,right,first,last,used,exp,u,scope,main
         character(65536) :: buffer
         character :: marker
 
         call classify(view%text,view%lo,view%hi,view%hash,view%stmt,view%units,items)
+        if (trees) call names%build(items,view%hash)
         if (json) json_path=quoted(path)
         u=1
         main=0
@@ -161,6 +168,10 @@ contains
                 ',"expression_coverage":"'//trim(regions%coverage)//'","expressions":['
             do k=1,regions%count
                 associate(r=>regions%items(k)%tokens,role=>regions%items(k)%role)
+                    if (trees) then
+                        call read_expression(view,r,tree)
+                        call bind_references(view,tree,items,items(s)%scope,names)
+                    end if
                     if (json) then
                         if (k>1) write(output_unit,'(a)',advance='no') ','
                         write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"role":"'//trim(role)// &
@@ -171,17 +182,101 @@ contains
                             if (t>r%first) write(output_unit,'(a)',advance='no') ','
                             write(output_unit,'(a)',advance='no') quoted(token(t))
                         end do
-                        write(output_unit,'(a)',advance='no') ']}'
+                        write(output_unit,'(a)',advance='no') ']'
+                        if (trees) call tree_record()
+                        write(output_unit,'(a)',advance='no') '}'
                     else
                         write(output_unit,'(a,i0,3a)',advance='no') path//':',line,': ',trim(role),':'
-                        do t=r%first,r%last
-                            write(output_unit,'(2a)',advance='no') ' ',token(t)
-                        end do
+                        if (trees.and.tree%root/=0) then
+                            call print_tree()
+                        else
+                            if (trees) write(output_unit,'(a)',advance='no') ' ['//trim(tree%status)//']'
+                            do t=r%first,r%last
+                                write(output_unit,'(2a)',advance='no') ' ',token(t)
+                            end do
+                        end if
                         write(output_unit,'()')
                     end if
                 end associate
             end do
             if (json) write(output_unit,'(a)',advance='no') ']'
+        end subroutine
+
+        function binding(i) result(label)
+            integer, intent(in) :: i
+            character(10) :: label
+            select case(tree%nodes(i)%binding)
+            case (data_binding)
+                label='data'
+            case (procedure_binding)
+                label='procedure'
+            case default
+                label='unresolved'
+            end select
+        end function
+
+        ! Walk parent links instead of recursing down long left-associative chains.
+        subroutine print_tree()
+            integer :: i,t
+            i=tree%root
+            write(output_unit,'(a)',advance='no') ' '
+            do
+                associate(n=>tree%nodes(i))
+                    if (n%slot/=0) write(output_unit,'(a)',advance='no') trim(slots(n%slot))//'='
+                    select case(n%kind)
+                    case (name_node,literal_node)
+                        do t=n%first,n%last
+                            write(output_unit,'(a)',advance='no') token(t)
+                        end do
+                    case default
+                        write(output_unit,'(a)',advance='no') trim(node_label(n%kind))
+                        select case(n%kind)
+                        case (keyword_node,control_node,defined_unary,defined_binary)
+                            write(output_unit,'(a)',advance='no') '['//token(n%token)//']'
+                        case (reference_node)
+                            if (n%binding/=0) write(output_unit,'(a)',advance='no') '['//trim(binding(i))//']'
+                        end select
+                        write(output_unit,'(a)',advance='no') '('
+                        if (n%child/=0) then
+                            i=n%child
+                            cycle
+                        end if
+                        write(output_unit,'(a)',advance='no') ')'
+                    end select
+                end associate
+                do while(tree%nodes(i)%next==0)
+                    i=tree%nodes(i)%parent
+                    if (i==0) return
+                    write(output_unit,'(a)',advance='no') ')'
+                end do
+                i=tree%nodes(i)%next
+                write(output_unit,'(a)',advance='no') ', '
+            end do
+        end subroutine
+
+        subroutine tree_record()
+            integer :: i,c
+            write(output_unit,'(a)',advance='no') ',"parse":"'//trim(tree%status)//'"'
+            if (tree%root==0) return
+            write(output_unit,'(a,i0,a)',advance='no') ',"tree":{"root":',tree%root,',"nodes":['
+            do i=1,tree%count
+                associate(n=>tree%nodes(i))
+                    if (i>1) write(output_unit,'(a)',advance='no') ','
+                    write(output_unit,'(a,i0,a,i0,a,i0)',advance='no') '{"kind":"'//trim(node_label(n%kind))// &
+                        '","first":',n%first,',"last":',n%last,',"token":',n%token
+                    if (n%kind==reference_node) write(output_unit,'(a)',advance='no') ',"binding":"'//trim(binding(i))//'"'
+                    if (n%slot/=0) write(output_unit,'(a)',advance='no') ',"slot":"'//trim(slots(n%slot))//'"'
+                    c=n%child
+                    write(output_unit,'(a)',advance='no') ',"children":['
+                    do while(c/=0)
+                        if (c/=n%child) write(output_unit,'(a)',advance='no') ','
+                        write(output_unit,'(i0)',advance='no') c
+                        c=tree%nodes(c)%next
+                    end do
+                    write(output_unit,'(a)',advance='no') ']}'
+                end associate
+            end do
+            write(output_unit,'(a)',advance='no') ']}'
         end subroutine
 
         subroutine record()

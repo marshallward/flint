@@ -524,6 +524,45 @@ takes the semantic view, statement number and corresponding classified
 when the count is zero. Collecting regions is optional and leaves the
 source index unchanged.
 
+Expression trees
+----------------
+
+``tag --tree`` implies ``--expressions`` and reads each region independently.
+For example::
+
+    $ flint tag --tree tests/fixtures/demo.f90
+    tests/fixtures/demo.f90:3: rhs: 2
+    tests/fixtures/demo.f90:4: condition: gt(x, 1)
+    tests/fixtures/demo.f90:4: output: reference(AREA, x, 3)
+    tests/fixtures/demo.f90:5: output: 'continued area'
+
+``group`` records explicit parentheses. ``a+b*c`` gives
+``add(a, mul(b, c))`` and ``a+(b*c)`` gives ``add(a, group(mul(b, c)))``.
+The argument in ``call update((x))`` is ``group(x)``. See the
+`expression grammar <expression-grammar.rst>`_ for more examples.
+
+The experimental ``--tree --json`` output adds ``parse`` to each region.
+``complete`` means the reader consumed the entire region. It does not
+check types or establish that the program conforms to the standard.
+``unsupported`` and ``depth_limit`` keep the region tokens and omit the
+tree. Statement coverage is independent of these results. Coarray image
+selectors and substrings of character literals are examples of syntax
+outside the current reader.
+
+On success, ``tree.root`` and each node's ordered ``children`` are
+one-based indices into that tree's ``nodes`` array. Each node has a
+``kind``, inclusive ``first`` and ``last`` semantic token indices, and a
+``token`` identifying its operator, delimiter or leading token. Subtract
+the region's ``first`` from ``token`` to index its spellings from zero.
+For example, both ``.EQ.`` and ``==`` produce ``eq`` nodes.
+
+The first child of a ``reference`` is the base; remaining children are
+list items. The CLI uses same-scope declarations to annotate some
+references with ``binding`` values ``data`` or ``procedure``. Others
+remain ``unresolved``, including component references. Triplet children
+have a ``slot`` of ``lower``, ``upper`` or ``stride``; omitted bounds
+have no child.
+
 Native documentation
 --------------------
 

@@ -6,9 +6,9 @@ which operation groups more tightly, and did the author write parentheses?
 Multiplication already has higher precedence than addition. Only the
 source answers the second question.
 
-The `expression regions <cli.rst#expression-regions>`_ available today
-identify top-level spans. This document proposes a read-only parser for
-one such span. The examples below are design tests for that parser.
+The `expression regions <cli.rst#expression-regions>`_ identify top-level
+spans. The experimental `tree reader <cli.rst#expression-trees>`_ parses
+one such span at a time. The examples below are tests for that reader.
 Rule numbers refer to `J3/24-007 <https://j3-fortran.org/doc/year/24/24-007.pdf>`_.
 
 Who owns the parentheses?
@@ -101,18 +101,21 @@ The enclosing production determines how to read each item:
 Frontend and first checks
 -------------------------
 
-Use a reusable workspace per worker. Store nodes and child links in
-contiguous arrays with integer indices. Each node records its kind,
+Call ``read_expression(view, region%tokens, tree)`` from ``expressions``
+with a reusable ``expression_tree`` per worker. On success, traverse
+``tree%nodes`` from ``tree%root`` using the ``child`` and ``next``
+indices (zero ends a list). Node indices expire on the next read.
+``bind_references`` can then annotate references using local declarations
+and an optional matching project map. Each node records its kind,
 inclusive semantic token range and any operator token. Keep list order
 and refer back to the view for spellings and provenance. Two occurrences
 from a macro can share a physical range. Never use that range as a node
 identity or infer permission to edit from it.
 
-Start with the table above and nested references. Require the reader to
-consume the entire region before reporting success. On unsupported syntax,
-unbalanced delimiters or excessive nesting, discard the tentative tree
-and continue at the next region. Keep ordinary indexing independent of
-the parser.
+The reader must consume the entire region before reporting success. On
+unsupported syntax, unbalanced delimiters or excessive nesting it discards
+the tentative tree and sets ``tree%root`` and ``tree%count`` to zero.
+Ordinary indexing is independent of the parser.
 
 Before migrating ``real-addition-parentheses``, compare the new reader
 with ``check_additions`` in ``src/diagnostics.f90`` on MOM6 and the

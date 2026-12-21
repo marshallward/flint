@@ -1273,6 +1273,71 @@ end
             ])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_expression_trees(self):
+        cases = [
+            ('a+b*c', 'add(a, mul(b, c))'),
+            ('a+(b*c)', 'add(a, group(mul(b, c)))'),
+            ('a + (b * c)', 'add(a, group(mul(b, c)))'),
+            ('a+((b*c))', 'add(a, group(group(mul(b, c))))'),
+            ('-a*b', 'neg(mul(a, b))'),
+            ('(-a)*b', 'mul(group(neg(a)), b)'),
+            ('-(a*b)', 'neg(group(mul(a, b)))'),
+            ('-a**2', 'neg(pow(a, 2))'),
+            ('a**b**c', 'pow(a, pow(b, c))'),
+            ('a**(-b)', 'pow(a, group(neg(b)))'),
+            ('a .EQ. b', 'eq(a, b)'),
+            ('a == b', 'eq(a, b)'),
+            ('.not.a<b.and.c.or.d.eqv.e', 'eqv(or(and(not(lt(a, b)), c), d), e)'),
+            ('.foo.x**y.bar.z', 'defined_binary[.bar.](pow(defined_unary[.foo.](x), y), z)'),
+            ('f((x))', 'reference[procedure](f, group(x))'),
+            ('f(x,mask=b>0)', 'reference[procedure](f, x, keyword[mask](gt(b, 0)))'),
+            ('v(i+1:j-1:2)', 'reference[data](v, triplet(lower=add(i, 1), upper=sub(j, 1), stride=2))'),
+            ('obj%v(::2)', 'reference(component(obj, v), triplet(stride=2))'),
+            ('[(f(i),i=1,n)]', 'array(implied_do(reference[procedure](f, i), control[i](1, n)))'),
+            ('[integer::]', 'array(type_spec(integer))'),
+            ("[character(len=8)::'U','V']", "array(type_spec(character, keyword[len](8)), 'U', 'V')"),
+            ('(/(1,-2), (3,4)/)', 'array(complex(1, neg(2)), complex(3, 4))'),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'tree.f90')
+            path.write_text('real, external :: f\nreal :: v(:)\n' +
+                            ''.join(f'y = {expr}\n' for expr, _ in cases) + 'call update((x))\n')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--tree', path]
+            lines = subprocess.check_output(cmd, text=True).splitlines()
+            self.assertEqual([line.split(': ')[-1] for line in lines],
+                             [tree for _, tree in cases] + ['group(x)'])
+            rows = [json.loads(line) for line in subprocess.check_output([*cmd, '--json']).splitlines()]
+            for row, (source, _) in zip(rows[2:], cases):
+                e, = row['expressions']
+                self.assertEqual(e['parse'], 'complete', source)
+                tree = e['tree']
+                root = tree['nodes'][tree['root']-1]
+                self.assertEqual((root['first'], root['last']), (e['first'], e['last']))
+                for node in tree['nodes']:
+                    self.assertTrue(node['first'] <= node['token'] <= node['last'], node)
+                    previous = node['first'] - 1
+                    for index in node['children']:
+                        child = tree['nodes'][index-1]
+                        self.assertTrue(previous < child['first'] <= child['last'] <= node['last'], child)
+                        previous = child['last']
+                if root['kind'] == 'eq':
+                    self.assertEqual(e['tokens'][root['token']-e['first']], source.split()[1])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_expression_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'tree.f90')
+            path.write_text('x=a**-b\nx=a<b<c\nx=f(a,)\nx=a b\nx=' + '('*150 + 'x' + ')'*150 +
+                            '\nx=' + '+'.join(['a']*2000) + '\nx=1\n')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--tree', '--json', path]
+            regions = [json.loads(line)['expressions'][0] for line in subprocess.check_output(cmd).splitlines()]
+            self.assertEqual([r['parse'] for r in regions],
+                             ['unsupported']*4 + ['depth_limit', 'complete', 'complete'])
+            self.assertFalse(any('tree' in r for r in regions[:5]))
+            self.assertEqual(len(regions[-2]['tree']['nodes']), 3999)
+            self.assertEqual(len(regions[-1]['tree']['nodes']), 1)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_expression_occurrences(self):
         data = (b'#define PAIR(x) x,x\r\n#if 0\r\nx=hidden\r\n#endif\r\n'
                 b'call f(PAIR(v), key=lo&\r\n&ng + 1)\r\ncall bad(x, f(y]\r\n')

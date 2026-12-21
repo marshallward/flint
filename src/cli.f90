@@ -67,7 +67,8 @@ subroutine run_cli()
     character(:), allocatable :: query, arg, value, label
     character(16) :: command=''
     integer :: first, n, i, k
-    logical :: show_units, show_lexemes, show_tags, show_expressions, modern, failed, color, json, formatting_mode, paths_given
+    logical :: show_units, show_lexemes, show_tags, show_expressions, show_tree
+    logical :: modern, failed, color, json, formatting_mode, paths_given
     logical :: flat = .false., ascii = .false., printed_tree = .false.
     logical :: extended = .false.
     logical :: navigating=.false.,inventory=.false.
@@ -89,6 +90,7 @@ subroutine run_cli()
     show_lexemes = .false.
     show_tags = .false.
     show_expressions = .false.
+    show_tree = .false.
     formatting_mode = .false.
     paths_given = .false.
     modern = .false.
@@ -270,9 +272,10 @@ subroutine run_cli()
         case ('--extended')
             if (command /= 'index') call usage()
             extended = .true.
-        case ('--expressions')
+        case ('--expressions','--tree')
             if (.not.show_tags) call usage()
             show_expressions=.true.
+            if (arg=='--tree') show_tree=.true.
         case ('--json')
             if (command/='index'.and..not.show_tags.and.command/='find'.and..not.navigating.and..not.inventory) call usage()
             json = .true.
@@ -788,7 +791,7 @@ contains
         else if (command == 'index') then
             call measure(info%stats,text,kinds,lo,hi,hash,stmt,idx%units,extended)
         else if (show_tags) then
-            call tag_source(json,show_expressions,info%path,raw,lo,finish,stmt,view)
+            call tag_source(json,show_expressions,show_tree,info%path,raw,lo,finish,stmt,view)
         else if (show_lexemes) then
             start = 0
             do j = 1, size(kinds)

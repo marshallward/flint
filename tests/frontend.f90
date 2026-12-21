@@ -4,6 +4,7 @@ program test_frontend
     use preprocessing, only: options, macro_table, header_cache
     use expansion, only: occurrence_set
     use expression_regions, only: region_list, collect_regions
+    use expressions, only: expression_tree, read_expression, multiply, literal_node
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names, file_bindings
     use bulk_scanner, only: inactive_bit, matches_key
     use syntax, only: statement, classify
@@ -57,7 +58,8 @@ contains
     subroutine check_regions()
         type(statement), allocatable :: st(:)
         type(region_list) :: regions
-        integer :: s
+        type(expression_tree) :: tree
+        integer :: s,i
         associate(v=>source%index%view)
             call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,st)
             s=v%expansions(1)%statement
@@ -66,6 +68,14 @@ contains
             associate(r=>regions%items(1))
                 if (r%role/='rhs'.or.r%tokens%first/=v%expansions(1)%first.or.r%tokens%last/=v%stmt(s+1)) &
                     error stop 'Wrong semantic region'
+                call read_expression(v,r%tokens,tree)
+                if (tree%count/=5.or.tree%status/='complete') error stop 'Missing product tree'
+                i=tree%root
+                if (tree%nodes(i)%kind/=multiply.or.tree%nodes(i)%last/=r%tokens%last) error stop 'Outer product'
+                i=tree%nodes(i)%child
+                if (tree%nodes(i)%kind/=multiply.or.tree%nodes(i)%parent/=tree%root) error stop 'Left association'
+                i=tree%nodes(i)%child
+                if (tree%nodes(i)%kind/=literal_node.or.tree%nodes(i)%token/=r%tokens%first) error stop 'Macro literal'
             end associate
             call collect_regions(v,1,st(1),regions)
             if (regions%count/=0.or.regions%coverage/='complete') error stop 'Unexpected module expression'
