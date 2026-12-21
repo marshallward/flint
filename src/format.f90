@@ -1,4 +1,5 @@
 module formatting
+    use termination, only: exit_status
     use iso_fortran_env, only: error_unit, output_unit
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
@@ -50,7 +51,7 @@ contains
             name = trim(adjustl(names(first:last-1)))
             if (.not. any(rules == name)) then
                 write(error_unit,'(a)') 'flint format: unknown rule: '//name
-                stop 2, quiet=.true.
+                call exit_status(2)
             end if
             selected = selected .or. rules == name
             if (last > len(names)) exit

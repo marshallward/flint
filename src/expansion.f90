@@ -86,11 +86,12 @@ contains
                 do while(work%touched/=0)
                     i=work%touched
                     work%touched=work%defs(i)%touched
-                    work%defs(i)=definition()
+                    ! GNU Fortran 10 needs explicit unallocated arrays of derived types.
+                    work%defs(i)=definition(params=null(),body=null())
                 end do
                 return
             end if
-            work=expansion_workspace()
+            work=expansion_workspace(defs=null(),names=null())
         end if
         work%inputs=history%inputs
         allocate(work%defs(n),work%names(n),work%versions(n),owner(n))

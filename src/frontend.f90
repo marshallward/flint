@@ -111,8 +111,7 @@ contains
         character, allocatable :: mask(:)
         logical :: semantic
         ! A failed refresh must not expose old tables over new bytes.
-        source%index=source_index()
-        source%history=macro_history()
+        call clear_analysis(source%index,source%history)
         semantic=request%semantic.or.request%capture_headers
         if (config%enabled) then
             allocate(mask(size(source%text)))
@@ -122,7 +121,7 @@ contains
                 call preprocess(config,path,source%text,ok,mask)
             end if
             if (.not.ok) then
-                source%history=macro_history()
+                call clear_analysis(source%index,source%history)
                 return
             end if
         end if
@@ -131,10 +130,14 @@ contains
         else
             call index_buffer(path,source%text,source%index,ok,config%standard,request%physical_units,mask)
         end if
-        if (.not.ok) then
-            source%index=source_index()
-            source%history=macro_history()
-        end if
+        if (.not.ok) call clear_analysis(source%index,source%history)
+    end subroutine
+
+    ! INTENT(OUT) releases nested arrays and restores component defaults
+    ! without constructing temporary copies of the index and macro history.
+    subroutine clear_analysis(idx,history)
+        type(source_index), intent(out) :: idx
+        type(macro_history), intent(out) :: history
     end subroutine
 
     ! A captured include already has its own bytes, active mask and macro

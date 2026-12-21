@@ -1,6 +1,7 @@
 ! reStructuredText backend. Project links use unit indices; page identities,
 ! labels, URLs and rendered cross-references are local to this pass.
 module rst
+    use termination, only: exit_status
     use iso_c_binding, only: c_int,c_char,c_null_char
     use iso_fortran_env, only: error_unit
     use documentation
@@ -368,7 +369,7 @@ contains
             write(out,'(a)',iostat=status) line
             if (status/=0) then
                 write(error_unit,'(a)') 'Cannot write '//file
-                stop 2,quiet=.true.
+                call exit_status(2)
             end if
         end subroutine
 

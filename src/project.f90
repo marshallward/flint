@@ -920,7 +920,7 @@ contains
             end do
         end do units
         ok=n==size(map%answers)
-        if (.not.ok) map=binding_map()
+        if (.not.ok) map=binding_map(answers=null())
     end subroutine
 
     subroutine link_calls(entries,emit_edges,cache)

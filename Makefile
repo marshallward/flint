@@ -69,7 +69,7 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 syntax.f90 expansion.f90 \
                    symbols.f90 continuations.f90 frontend.f90 project.f90 edits.f90 diff.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
-CLI_SOURCES = paths.f90 tag.f90 documentation.f90 graphs.f90 rst.f90 format.f90 format_output.f90 \
+CLI_SOURCES = termination.f90 paths.f90 tag.f90 documentation.f90 graphs.f90 rst.f90 format.f90 format_output.f90 \
               line_checks.f90 config.f90 diagnostics.f90 statistics.f90 navigation.f90 macros.f90 cli.f90 main.f90
 CLI_OBJECTS = $(addprefix $(OUT)/,$(CLI_SOURCES:.f90=.o))
 # paths.c and paths.f90 both contribute to the executable.
@@ -81,14 +81,14 @@ $(FRONTEND_OBJECTS) $(CLI_OBJECTS) $(C_OBJECTS) $(LIB) $(OUT)/test_liminals: $(O
 $(OUT)/toolchain: FORCE Makefile
 	@mkdir -p $(OUT)
 	@printf '%s\n' "$$FC" "$$FFLAGS" "$$CC" "$$CPPFLAGS" "$$CFLAGS" > $@.tmp
-	@$(FC) --version >> $@.tmp || { echo "Set FC to gfortran (12 or newer) or ifx." >&2; exit 1; }
+	@$(FC) --version >> $@.tmp || { echo "Set FC to gfortran or ifx." >&2; exit 1; }
 	@$(CC) --version >> $@.tmp || { echo "Set CC to a C compiler." >&2; exit 1; }
 	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else \
 	  printf '%s\n' 'program probe' 'use omp_lib' \
-	    'if (omp_get_max_threads() < 1) stop 1, quiet=.true.' 'end program' > $@.f90; \
+	    'if (omp_get_max_threads() < 1) stop 1' 'end program' > $@.f90; \
 	  $(FC) $(OMP_FLAG) $(FFLAGS) $@.f90 -o $@.probe || { \
 	    rm -f $@.f90 $@.probe $@.tmp; \
-	    echo "Flint requires OpenMP and Fortran 2018 STOP QUIET. Use gfortran 12 or newer, or ifx." >&2; \
+	    echo "Flint requires a Fortran compiler with OpenMP. Use gfortran or ifx." >&2; \
 	    exit 1; }; \
 	  rm -f $@.f90 $@.probe; mv $@.tmp $@; \
 	fi
@@ -111,6 +111,7 @@ $(OUT)/%.o: src/%.f90 Makefile
 # Each module's object is built in the same invocation as its .mod file.
 # List USE dependencies so independent modules can compile in parallel.
 $(OUT)/bulk.o: src/states.inc
+$(OUT)/paths.o $(OUT)/graphs.o $(OUT)/format.o $(OUT)/config.o $(OUT)/rst.o: $(OUT)/termination.o
 $(OUT)/conditions.o: $(OUT)/bulk.o
 $(OUT)/preprocess.o: $(OUT)/bulk.o $(OUT)/conditions.o
 $(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o $(OUT)/syntax.o
@@ -167,7 +168,7 @@ $(OUT)/test_liminals: src/bulk.f90 src/states.inc tests/liminals.f90 Makefile
 $(OUT)/test_frontend $(OUT)/test_edits: $(OUT)/test_%: tests/%.f90 $(FRONTEND)
 	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
-$(OUT)/test_consumers: tests/consumers.f90 $(OUT)/diagnostics.o $(OUT)/format.o $(FRONTEND)
+$(OUT)/test_consumers: tests/consumers.f90 $(OUT)/diagnostics.o $(OUT)/format.o $(OUT)/termination.o $(FRONTEND)
 	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
 check: check-native

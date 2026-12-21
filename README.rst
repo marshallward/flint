@@ -14,7 +14,7 @@ don't need to build the project you're inspecting or install Python.
 Build and install
 =================
 
-On Linux with glibc, you'll need GNU Make, GNU Fortran 12 or newer with
+On Linux with glibc, you'll need GNU Make, GNU Fortran 10 or newer with
 OpenMP, a C compiler and the usual system development tools. From the
 root of this checkout::
 

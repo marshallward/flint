@@ -14,7 +14,7 @@ Upgrading from 0.0.1
 --------------------
 
 * **The ``flint`` command now runs the native executable.** On Linux
-  with glibc, build it with GNU Make, GNU Fortran 12 or newer or Intel
+  with glibc, build it with GNU Make, GNU Fortran 10 or newer or Intel
   ``ifx``, OpenMP and a C compiler. Run ``make``, ``make check``
   and ``make install``. These steps require no Python installation.
   The default install location is ``~/.local/bin/flint``.

@@ -31,13 +31,14 @@ program consumers
     call check(.true.,0)
     call load(proc)
     call check(.false.,0)
-    map=binding_map()
+    map=binding_map(answers=null())
     call check(.true.,1)
 contains
     subroutine load(code)
         character(*), intent(in) :: code
+        type(options) :: config
         src%text=transfer(code,[' '])
-        call analyze_buffer('memory',options(),analysis_request(semantic=.true.),src,ok)
+        call analyze_buffer('memory',config,analysis_request(semantic=.true.),src,ok)
         if (.not.ok) error stop 'Cannot refresh source'
     end subroutine
 

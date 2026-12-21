@@ -111,7 +111,7 @@
     subroutine markup_error(file,message)
         character(*), intent(in) :: file,message
         write(error_unit,'(a)') file//': '//message
-        stop 2,quiet=.true.
+        call exit_status(2)
     end subroutine
 
     ! Protect recognized inline constructs from plain-text escaping. Sentinels

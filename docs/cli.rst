@@ -18,11 +18,9 @@ Run ``flint COMMAND --help`` for the options and exit statuses of a command.
 Standalone Fortran CLI
 ----------------------
 
-On Linux with glibc, install GNU Make, GNU Fortran 12 or newer or Intel
+On Linux with glibc, install GNU Make, GNU Fortran 10 or newer or Intel
 ``ifx`` with OpenMP, a C compiler and the usual system development headers and tools.
-The native build uses ``awk`` to embed the rule explanations. GNU Fortran
-10 and 11 reject the Fortran 2018 ``STOP ..., QUIET=`` syntax used to
-return an exit status without printing a runtime message.
+The native build uses ``awk`` to embed the rule explanations.
 From the repository root, build and install without Python::
 
     make
@@ -44,7 +42,7 @@ without Python. Run ``make check-integration`` for the Python integration
 and comparison tests. To choose a compiler when
 several versions are installed, for example::
 
-    export FC=gfortran-12
+    export FC=gfortran-10
     make -j4 check
     make install
 
@@ -62,7 +60,7 @@ libraries are not on the system library search path.
 
 Command-line assignments such as ``make FC=gfortran-15 CC=clang``
 override environment settings for that invocation. The build checks
-OpenMP and quiet termination by compiling and linking a small program.
+OpenMP support by compiling and linking a small program.
 It rebuilds objects and module files when the selected compiler, version
 or compile flags change. Use a distinct ``OUT`` directory for concurrent
 builds; relative paths are resolved from the repository root.

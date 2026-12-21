@@ -1,5 +1,6 @@
 ! Command selection, file traversal and presentation.
 module flint_cli
+    use termination, only: exit_status
     use iso_fortran_env, only: error_unit, output_unit, int64
     use bulk_scanner, only: kind_names, inactive_bit, matches_key
     use preprocessing, only: options, string, validate_macro, header_cache
@@ -215,7 +216,7 @@ subroutine run_cli()
             case ('plain','rst','doxygen')
             case default
                 write(error_unit,'(a)') 'Unknown documentation markup: '//markup
-                stop 2,quiet=.true.
+                call exit_status(2)
             end select
         case ('index','outline','lexemes','format','tag','--outline','--lexemes')
             if (modern .or. len(query) > 0 .or. show_units .or. show_lexemes) exit
@@ -328,7 +329,7 @@ subroutine run_cli()
     if (config%standard) then
         do i=1,config%initial%used
             call validate_macro('<command line>',1,config%initial%items(i)%replacement,valid)
-            if (.not.valid) stop 2,quiet=.true.
+            if (.not.valid) call exit_status(2)
         end do
     end if
     if (generating.and..not.allocated(destination)) then
@@ -338,7 +339,7 @@ subroutine run_cli()
     if (first > n .and. .not. paths_given) then
         if (formatting_mode) then
             write(error_unit,'(a)') 'flint format: provide a file or directory, or use --list-rules'
-            stop 2, quiet=.true.
+            call exit_status(2)
         end if
         if (.not. modern) call usage()
         call collect('.',failed)
@@ -346,7 +347,7 @@ subroutine run_cli()
     do i = first, n
         call collect(argument(i),failed)
     end do
-    if (failed .and. formatting_mode) stop 2, quiet=.true.
+    if (failed .and. formatting_mode) call exit_status(2)
     if (formatting_mode) then
         call configure(style,config_file,omit)
         if (.not.any(style%enabled)) stop
@@ -360,10 +361,10 @@ subroutine run_cli()
         call filter(omit)
     end if
     if (navigating.or.inventory) then
-        if (failed) stop 2,quiet=.true.
+        if (failed) call exit_status(2)
         if (nfiles==0) then
             write(error_unit,'(a)') 'flint: no Fortran sources selected'
-            stop 1,quiet=.true.
+            call exit_status(1)
         end if
         if (inventory) then
             call report_macros(files(:nfiles),query,json,status)
@@ -372,13 +373,13 @@ subroutine run_cli()
             cache%pinned=.true.
             call navigate(files(:nfiles),config,trim(command),query,graph%depth,ascii,json,status)
         end if
-        stop status,quiet=.true.
+        call exit_status(status)
     end if
     if (checking.or.generating) then
         call source_directories()
         if (nfiles==0.or.failed) then
             write(error_unit,'(a)') 'flint: unable to select Fortran sources'
-            stop 2,quiet=.true.
+            call exit_status(2)
         end if
         allocate(docs(nfiles))
         if (jobs>0) call omp_set_num_threads(min(jobs,nfiles))
@@ -404,7 +405,7 @@ subroutine run_cli()
             call summarize_path(i)
         end do
         !$omp end parallel do
-        if (any(results%failed)) stop 2,quiet=.true.
+        if (any(results%failed)) call exit_status(2)
         request%capture_headers=.false.
         call collect_project(summaries,external_group,linked_units,linked_ok,bindings_only=.true.)
         ! Each worker owns at most one reconstructed view. Retire all
@@ -429,10 +430,10 @@ subroutine run_cli()
         end do
         close(config%log_unit)
     end if
-    if (failed .or. any(results%failed)) stop 2, quiet=.true.
+    if (failed .or. any(results%failed)) call exit_status(2)
     if (generating) then
         call generate(docs,destination,markup,graph,output,generated)
-        if (.not.generated) stop 2,quiet=.true.
+        if (.not.generated) call exit_status(2)
         stop
     end if
     if (checking) then
@@ -441,15 +442,15 @@ subroutine run_cli()
             call check_docs(docs(i),results(i)%path,strict,arguments,omissions,deferred)
         end do
         write(error_unit,'(a,i0,a,i0,a)') 'Checked ',nfiles,' source files: ',omissions,' undocumented API entities.'
-        if (omissions>0) stop 1,quiet=.true.
+        if (omissions>0) call exit_status(1)
         stop
     end if
     if (formatting_mode) then
-        if (any(results%issues)) stop 1,quiet=.true.
-        if (any(results%changed) .and. .not. style%write_file) stop 1, quiet=.true.
+        if (any(results%issues)) call exit_status(1)
+        if (any(results%changed) .and. .not. style%write_file) call exit_status(1)
         stop
     end if
-    if (modern .and. len(query) > 0 .and. sum(results%matches) == 0) stop 1, quiet=.true.
+    if (modern .and. len(query) > 0 .and. sum(results%matches) == 0) call exit_status(1)
     if (modern .and. (len(query) > 0 .or. show_units .or. show_lexemes .or. show_tags)) stop
     if (command == 'index') then
         call report_index(results%stats,config%enabled,extended,json)
@@ -517,7 +518,7 @@ contains
                 include 'explanations.inc'
                 case default
                     write(error_unit,'(a)') 'Unknown rule: '//item//'. Use --list-rules to see available rules.'
-                    stop 2,quiet=.true.
+                    call exit_status(2)
                 end select
                 stop
             case ('--config')
@@ -569,7 +570,7 @@ contains
             if (len(components(j)%value) == 0 .or. &
                 identifier(components(j)%value) /= len(components(j)%value)) then
                 write(error_unit,'(a)') 'flint: expected an identifier or component chain such as GV%ke'
-                stop 2, quiet=.true.
+                call exit_status(2)
             end if
             p = last+2
         end do

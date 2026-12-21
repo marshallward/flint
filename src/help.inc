@@ -179,5 +179,5 @@ subroutine usage(unit)
             '  --no-standard      Allow Q exponents (--standard is the default)'
     end select
     if (present(unit)) stop
-    stop 2,quiet=.true.
+    call exit_status(2)
 end subroutine

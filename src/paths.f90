@@ -1,4 +1,5 @@
 module paths
+    use termination, only: exit_status
     use iso_c_binding
     use preprocessing, only: string
     use bulk_scanner, only: lower
@@ -47,7 +48,7 @@ contains
         if (status==0) open(newunit=unit,file=dir//'/'//name,status='replace',action='write',iostat=status)
         if (status/=0) then
             write(error_unit,'(a)') 'Cannot write '//dir//'/'//name
-            stop 2,quiet=.true.
+            call exit_status(2)
         end if
     end subroutine
 

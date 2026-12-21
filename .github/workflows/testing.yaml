@@ -6,13 +6,17 @@ permissions:
   contents: read
 
 jobs:
-  minimum-compiler:
-    name: Native only / GNU Fortran 12
+  compiler-compatibility:
+    name: Native only / GNU Fortran ${{ matrix.version }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [10, 11, 12]
     steps:
       - uses: actions/checkout@v7
-      - run: sudo apt-get update && sudo apt-get install -y gfortran-12
-      - run: make -j2 check FC=gfortran-12
+      - run: sudo apt-get update && sudo apt-get install -y gfortran-${{ matrix.version }}
+      - run: make -j2 check FC=gfortran-${{ matrix.version }}
 
   native:
     name: Native and integration tests / ${{ matrix.os }}

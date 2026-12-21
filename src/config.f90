@@ -1,5 +1,6 @@
 ! Parse TOML directly into the formatter schema before applying any edits.
 module format_config
+    use termination, only: exit_status
     use iso_fortran_env, only: error_unit
     use preprocessing, only: read_source
     use paths, only: canonical, lower, exclusions, filter
@@ -20,7 +21,7 @@ contains
             path=canonical(explicit)
             if (len(path)==0) then
                 write(error_unit,'(a)') 'Cannot open configuration: '//explicit
-                stop 2,quiet=.true.
+                call exit_status(2)
             end if
         else
             dir=canonical('.')
@@ -36,7 +37,7 @@ contains
         end if
         if (allocated(path)) then
             call read_source(path,bytes)
-            if (.not.allocated(bytes)) stop 2,quiet=.true.
+            if (.not.allocated(bytes)) call exit_status(2)
             call parse(path,transfer(bytes,repeat(' ',size(bytes))),opts,omit)
         end if
         if (any(opts%only)) opts%enabled=opts%only
@@ -172,7 +173,7 @@ contains
         subroutine fail(message)
             character(*), intent(in) :: message
             write(error_unit,'(a,i0,a)') path//':',line,': '//message
-            stop 2,quiet=.true.
+            call exit_status(2)
         end subroutine
         subroutine expect(c)
             character, intent(in) :: c

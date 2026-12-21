@@ -14,6 +14,19 @@ from flint.tools.gendoc import generate_docs
 
 
 class SourceIndexTests(unittest.TestCase):
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_quiet_exit_status(self):
+        cli = os.environ['FLINT_NATIVE']
+        fixtures = HERE.parent / 'tests/fixtures'
+        for args, status, error in [
+            (['find', 'absent'], 1, b''),
+            (['uses', 'absent'], 1, b'flint uses: no matching definition: absent\n'),
+            (['format', '--only', 'invalid'], 2, b'flint format: unknown rule: invalid\n'),
+        ]:
+            with self.subTest(args=args):
+                result = subprocess.run([cli, *args, fixtures], capture_output=True)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (status, b'', error))
+
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_project_navigation(self):
         cli = os.environ['FLINT_NATIVE']

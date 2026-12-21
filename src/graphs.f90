@@ -1,6 +1,7 @@
 ! Resolved calls use project-wide unit indices. A traversal follows either
 ! adjacency list, but every exported edge points from caller to callee.
 module graphs
+    use termination, only: exit_status
     use iso_fortran_env, only: error_unit
     implicit none
     private
@@ -179,7 +180,7 @@ contains
             write(unit,'(a)',iostat=status) line
             if (status/=0) then
                 write(error_unit,'(a)') 'Cannot write '//path
-                stop 2,quiet=.true.
+                call exit_status(2)
             end if
         end subroutine
     end subroutine
