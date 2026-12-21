@@ -10,7 +10,7 @@ module frontend
     implicit none
     private
     public :: source_file, source_index, analysis_request, analyze_file, index_buffer
-    public :: token_view, logical_tokens
+    public :: token_view, logical_tokens, analysis_tokens
 
     type analysis_request
         logical :: physical_units=.false., semantic=.false., capture_headers=.false.
@@ -37,7 +37,8 @@ module frontend
     ! physical index. Use source_hi, not hi, for locations and edit bounds.
     type token_view
         character, contiguous, pointer :: text(:)
-        integer, contiguous, pointer :: lo(:),hi(:),source_hi(:),hash(:),stmt(:)
+        integer, contiguous, pointer :: lo(:),hi(:),source_lo(:),source_hi(:),hash(:),stmt(:),candidate(:)
+        type(unit), contiguous, pointer :: units(:)=>null()
     end type
 contains
     subroutine logical_tokens(text,idx,tokens)
@@ -45,6 +46,8 @@ contains
         type(source_index), target, intent(in) :: idx
         type(token_view), intent(out) :: tokens
         integer :: n
+        tokens%candidate=>idx%candidate(:idx%statements)
+        if (allocated(idx%units)) tokens%units=>idx%units
         if (allocated(idx%joined%text)) then
             tokens%text=>idx%joined%text
             tokens%stmt=>idx%joined%stmt
@@ -61,6 +64,30 @@ contains
             tokens%source_hi=>tokens%hi
             tokens%hash=>idx%hash(:idx%tokens)
         end if
+        tokens%source_lo=>tokens%lo
+    end subroutine
+
+    ! Statement numbers survive expansion, token numbers do not. Borrow
+    ! the matching unit and declaration tables with the token stream.
+    subroutine analysis_tokens(idx,logical_view,tokens)
+        type(source_index), target, intent(in) :: idx
+        type(token_view), intent(in) :: logical_view
+        type(token_view), intent(out) :: tokens
+        associate(v=>idx%view)
+            if (.not.allocated(v%stmt)) then
+                tokens=logical_view
+                return
+            end if
+            tokens%text=>v%text
+            tokens%lo=>v%lo
+            tokens%hi=>v%hi
+            tokens%source_lo=>v%source_lo
+            tokens%source_hi=>v%source_hi
+            tokens%hash=>v%hash
+            tokens%stmt=>v%stmt
+            tokens%candidate=>v%candidate
+            tokens%units=>v%units
+        end associate
     end subroutine
 
     subroutine analyze_file(path,config,request,source,ok)

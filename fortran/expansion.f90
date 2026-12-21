@@ -18,11 +18,14 @@ module expansion
         ! Logical spellings precede macro bodies. source_lo/source_hi
         ! always address the original file, including continuation gaps.
         character, allocatable :: text(:)
-        integer, allocatable :: lo(:),hi(:),hash(:),stmt(:)
+        integer, allocatable :: lo(:),hi(:),hash(:),stmt(:),candidate(:)
         type(unit), allocatable :: units(:)
         integer, allocatable :: source_lo(:),source_hi(:)
         type(invocation), allocatable :: expansions(:)
         integer :: count=0
+    contains
+        procedure :: expanded_statement
+        procedure :: token_at
     end type
     type piece
         integer :: lo,hi,hash
@@ -38,6 +41,48 @@ module expansion
         integer :: next=0
     end type
 contains
+    ! For consumers visiting statements in order, start next at one.
+    logical function expanded_statement(self,s,next) result(changed)
+        class(semantic_source), intent(in) :: self
+        integer, intent(in) :: s
+        integer, intent(inout) :: next
+        changed=.false.
+        do while(next<=self%count)
+            if (self%expansions(next)%statement>=s) then
+                changed=self%expansions(next)%statement==s
+                return
+            end if
+            next=next+1
+        end do
+    end function
+
+    ! Map a source name to a semantic token for lookup, never for editing.
+    ! Invocation ranges are ordered, even when substitutions duplicate or
+    ! reorder arguments. An argument retains its original spelling offset.
+    ! Accept a replacement as an alias only for a one-token expansion.
+    integer function token_at(self,s,left,right) result(token)
+        class(semantic_source), intent(in) :: self
+        integer, intent(in) :: s,left,right
+        integer :: k,last
+        token=0
+        last=self%stmt(s+1)
+        do k=self%stmt(s)+1,last
+            if (self%source_lo(k)>left) return
+            if (self%source_hi(k)<=left) cycle
+            if (self%lo(k)==left) then
+                token=k
+                return
+            end if
+            if (self%source_lo(k)==left.and.self%source_hi(k)==right) then
+                if (k<last) then
+                    if (self%source_lo(k+1)==left) return
+                end if
+                token=k
+                return
+            end if
+        end do
+    end function
+
     subroutine expand_source(path,text,lo,hi,hash,stmt,history,view,ok,physical_hi)
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
@@ -49,7 +94,7 @@ contains
         type(definition), allocatable :: defs(:)
         type(sequence) :: output
         type(piece), allocatable :: input(:)
-        integer, allocatable :: events(:),candidate(:)
+        integer, allocatable :: events(:)
         integer :: buckets(0:1023),epoch,used,s,nt,ns,i,j,k,h,code,first,last,ne,budget,where
 
         nt=stmt(size(stmt))
@@ -136,8 +181,8 @@ contains
                 view%expansions(i)%right=physical_hi(j)
             end do
         end if
-        allocate(events(ns),candidate(ns))
-        call outline(view%text,view%lo,view%hi,view%stmt,events,candidate,ne)
+        allocate(events(ns),view%candidate(ns))
+        call outline(view%text,view%lo,view%hi,view%stmt,events,view%candidate,ne)
         call collect_units(view%text,view%lo,view%hi,view%stmt,events(:ne),view%units)
     contains
         subroutine fail(message)

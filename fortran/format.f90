@@ -2,7 +2,8 @@ module formatting
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: fold_span
     use symbols, only: local_names, entity_ref
-    use syntax, only: intrinsic_name, unit, unit_cursor, statement_head, classify_head
+    use syntax, only: intrinsic_name, unit_cursor, statement_head, classify_head
+    use frontend, only: source_index, token_view, analysis_tokens
     use source_edits
     implicit none
     private
@@ -47,13 +48,14 @@ contains
         end do
     end subroutine
 
-    subroutine propose_spacing(opts,path,text,lo,hi,hash,stmt,candidate,units,changes,n,ok,source_hi)
+    subroutine propose_spacing(opts,path,tokens,idx,changes,n,ok)
         type(policy), intent(in) :: opts
         character(*), intent(in) :: path
-        character, contiguous, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),candidate(:)
-        integer, intent(in) :: source_hi(:)
-        type(unit), intent(in) :: units(:)
+        type(token_view), intent(in) :: tokens
+        type(source_index), target, intent(in) :: idx
+        character, contiguous, pointer :: text(:)
+        integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:),source_hi(:)
+        type(token_view) :: v
         logical, intent(out) :: ok
         integer, intent(out) :: n
         logical :: enabled(size(rules)),loop,call_stmt,prefix,unary,arithmetic,op,argument,compact,callable
@@ -61,17 +63,25 @@ contains
         type(edit), allocatable, intent(out) :: changes(:)
         character(:), allocatable, target :: window(:)
         character(:), pointer :: word,prior,before
-        integer :: s,first,last,j,depth,code,scope,nt,extra
+        integer :: s,first,last,j,depth,code,scope,nt,extra,position,finish,next
         integer, allocatable :: scratch(:)
         type(local_names) :: names
-        type(statement_head) :: head
+        type(statement_head) :: head,semantic
         type(unit_cursor) :: cursor
-        logical :: header,decl_candidate
+        logical :: header,decl_candidate,expanded
 
         ok = .true.
         n = 0
         enabled = opts%enabled
-        if (.not. any(enabled(:commas)) .or. size(stmt) <= 1) return
+        if (.not. any(enabled(:commas)) .or. size(tokens%stmt) <= 1) return
+        text=>tokens%text
+        lo=>tokens%lo
+        hi=>tokens%hi
+        hash=>tokens%hash
+        stmt=>tokens%stmt
+        source_hi=>tokens%source_hi
+        call analysis_tokens(idx,tokens,v)
+        next=1
         allocate(stack(0:maxval(stmt(2:)-stmt(:size(stmt)-1))))
         nt=stmt(size(stmt))
         allocate(changes(nt))
@@ -81,16 +91,25 @@ contains
         extra=size(stmt)-1
         scope=0
         if (enabled(commas)) then
-            call names%init(extra+count(units%keyword==0))
-            allocate(scratch(ubound(stack,1)))
+            call names%init(extra+count(v%units%keyword==0))
+            allocate(scratch(maxval(v%stmt(2:)-v%stmt(:extra))))
         end if
         do s = 1,size(stmt)-1
             first = stmt(s)+1
             last = stmt(s+1)
             head=classify_head(text,lo,hi,hash,first,last)
-            call cursor%advance(units,s)
+            position=v%stmt(s)+1
+            finish=v%stmt(s+1)
+            expanded=idx%view%expanded_statement(s,next)
+            if (expanded) then
+                semantic=classify_head(v%text,v%lo,v%hi,v%hash,position,finish)
+            else
+                semantic=head
+                semantic%code=head%code+(position-first)
+            end if
+            call cursor%advance(v%units,s)
             header=.false.
-            if (cursor%opening>0) header=units(cursor%opening)%keyword/=0
+            if (cursor%opening>0) header=v%units(cursor%opening)%keyword/=0
             if (enabled(commas)) then
                 if (header) then
                     call names%enter(scope,s)
@@ -101,20 +120,18 @@ contains
                 end if
                 if (cursor%closing) call names%leave(scope)
                 if (.not.header) then
-                    if (head%scope_delta>0) call names%enter(scope,s)
-                    if (head%scope_delta<0) call names%leave(scope)
+                    if (semantic%scope_delta>0) call names%enter(scope,s)
+                    if (semantic%scope_delta<0) call names%leave(scope)
                 end if
             end if
             code=head%code
             if (code > last) cycle
             if (head%keyword=='format'.or.head%keyword=='data') cycle
             loop = head%keyword == 'do'
-            decl_candidate = candidate(s) /= 0 .and. .not.head%assignment
-            prefix = decl_candidate
-            if (decl_candidate.and..not.header.and.head%scope_delta==0.and.enabled(commas)) then
-                ! Use physical spans for spacing, even when diagnostics use
-                ! expanded tokens. Only complete declarations publish names.
-                call names%declare(text,lo,hi,hash,code,last,scope,s,scratch)
+            decl_candidate = v%candidate(s) /= 0 .and. .not.semantic%assignment
+            prefix = tokens%candidate(s)/=0.and..not.head%assignment
+            if (decl_candidate.and..not.header.and.semantic%scope_delta==0.and.enabled(commas)) then
+                call names%declare(v%text,v%lo,v%hi,v%hash,semantic%code,finish,scope,s,scratch)
             end if
             call_stmt = head%keyword=='call'
             unary = .true.
@@ -228,6 +245,7 @@ contains
 
         logical function function_group(t) result(found)
             integer, intent(in) :: t
+            integer :: k
             type(entity_ref) :: ref
             found = .false.
             select case(prior)
@@ -235,12 +253,15 @@ contains
                   'nullify','case','type','operator','assignment','result','bind')
                 return
             end select
-            ref=names%find(text,lo,hi,hash,t,scope,host=.true.)
-            if (ref%statement/=0) then
-                found=ref%callable
-                return
-            end if
             found = t > code .or. intrinsic_name(prior)
+            if (expanded) then
+                k=idx%view%token_at(s,lo(t),source_hi(t))
+                if (k==0) return
+            else
+                k=t+(position-first)
+            end if
+            ref=names%find(v%text,v%lo,v%hi,v%hash,k,scope,host=.true.)
+            if (ref%statement/=0) found=ref%callable
         end function
 
         subroutine around(rule,replacement)

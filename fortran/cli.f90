@@ -11,7 +11,7 @@ module flint_cli
     use documentation, only: document, extract, check_docs
     use rst, only: generate, doc_options
     use graphs, only: graph_options
-    use formatting, only: policy, rules, select_rules, propose_spacing, indentation, addition
+    use formatting, only: policy, rules, select_rules, propose_spacing, commas, indentation, addition
     use source_edits, only: edit, apply_edits
     use format_config, only: configure
     use omp_lib, only: omp_set_num_threads
@@ -334,8 +334,8 @@ subroutine run_cli()
     do i = 1, nfiles
         call move_alloc(files(i)%value,results(i)%path)
     end do
-    request%physical_units=command=='index'.or.show_units.or.formatting_mode
-    request%semantic=show_tags.or.diagnostics
+    request%semantic=show_tags.or.diagnostics.or.(formatting_mode.and.config%enabled.and.style%enabled(commas))
+    request%physical_units=command=='index'.or.show_units.or.(formatting_mode.and..not.request%semantic)
     request%capture_headers=checking.or.generating
     ! Keep printed locations in input order; summary mode parallelizes files.
     !$omp parallel do schedule(dynamic) if(.not. (show_units .or. show_lexemes &
@@ -612,7 +612,7 @@ contains
             if (.not.ok) write(error_unit,'(a)') info%path//': incomplete documentation scope'
         else if (formatting_mode) then
             if (diagnostics) call diagnose(style,info%path,raw,idx%lo,idx%hi,idx%stmt(:idx%statements+1),view,info%issues)
-            call propose_spacing(style,info%path,text,lo,hi,hash,stmt,idx%candidate,idx%units,changes,edits,ok,finish)
+            call propose_spacing(style,info%path,tokens,idx,changes,edits,ok)
             if (.not.ok) then
                 info%failed=.true.
                 return

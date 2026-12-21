@@ -1317,6 +1317,44 @@ end
             self.assertEqual(path.read_bytes(), data)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_spacing_uses_expanded_declarations(self):
+        cli = os.environ['FLINT_NATIVE']
+        source = b'''#define GRID(x) real :: x(2,2)
+#define ARRAY field
+#define START block
+#define FINISH end block
+#define PROC(x) real, external :: x
+#define TWICE(x) ((x)+(x))
+#define NOTHING
+subroutine demo
+GRID(field)
+NOTHING
+print *, fi&
+&eld(1,2), ARRAY(1,2), TWICE(field(1,2))
+START
+PROC(field)
+print *, field(3,4), ARRAY(3,4), TWICE(field(3,4))
+FINISH
+print *, field(1,2), max(1,2) ! preserved
+#if 0
+print *, max(3,4)
+#endif
+end
+'''.replace(b'\n', b'\r\n')
+        expected = source.replace(b'(3,4)', b'(3, 4)').replace(b'max(3, 4)', b'max(3,4)')
+        expected = expected.replace(b'max(1,2)', b'max(1, 2)')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'demo.F90')
+            for extra in ([], ['--only', 'callable-comma-spacing']):
+                path.write_bytes(source)
+                cmd = [cli, 'format', '--cpp', *extra, path]
+                result = subprocess.run([*cmd, '--write'], capture_output=True)
+                self.assertIn(result.returncode, (0, 1), result.stderr)
+                self.assertEqual(path.read_bytes(), expected)
+                subprocess.run([cli, 'format', '--cpp', '--only', 'callable-comma-spacing', path],
+                               check=True, capture_output=True)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_format_spacing(self):
         source = (b'\xef\xbb\xbfsubroutine demo(a, b)\r\n#if 0\r\n  hidden=a+b\r\n#endif\r\n'
                   b'  x=a+b; y=- a**2 ! keep\r\n  call f(a,b,& ! note\r\n'
