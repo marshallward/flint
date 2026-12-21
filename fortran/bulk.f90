@@ -19,6 +19,15 @@ contains
         if (folded >= iachar('A') .and. folded <= iachar('Z')) folded = folded+32
     end function
 
+    pure function lower(value) result(folded)
+        character(*), intent(in) :: value
+        character(len(value)) :: folded
+        integer :: j
+        do j=1,len(value)
+            folded(j:j)=achar(folded_code(value(j:j)))
+        end do
+    end function
+
     ! Compare a zero-based, half-open source span with an already folded key.
     pure logical function matches_key(text,a,b,key) result(equal)
         character, intent(in) :: text(:)

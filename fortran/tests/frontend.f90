@@ -1,7 +1,8 @@
 ! Exercise the analysis archive without the CLI, renderer or formatter.
 program test_frontend
     use frontend, only: analysis_request, source_file, analyze_file, index_buffer, source_index
-    use preprocessing, only: options
+    use preprocessing, only: options, macro_table
+    use project, only: project_file, unit_model, project_unit, summarize, collect_project
     use bulk_scanner, only: inactive_bit, matches_key
     use syntax, only: statement, classify
     use symbols, only: entity_ref, local_names
@@ -37,7 +38,41 @@ program test_frontend
     if (size(source%index%units)/=2) error stop 'Missing physical units'
     if (source%index%statements/=active+1) error stop 'Expected both branches'
     call check_references()
+    call check_project()
 contains
+    subroutine summarize_buffer(code,file)
+        character(*), intent(in) :: code
+        type(project_file), intent(out) :: file
+        type(source_index) :: idx
+        type(macro_table) :: macros
+        character :: text(len(code))
+        text=transfer(code,text)
+        call index_buffer('memory',text,idx,ok,standard=.true.,physical_units=.false.,macros=macros)
+        if (.not.ok) error stop 'Project source analysis failed'
+        call summarize(idx%view,file,ok)
+        if (.not.ok) error stop 'Project summary failed'
+    end subroutine
+
+    subroutine check_project()
+        type(project_file), target :: files(2)
+        type(unit_model), target :: external
+        type(project_unit), allocatable :: units(:)
+        integer :: i,target
+        call summarize_buffer('subroutine run; use iso_fortran_env; use api; real, external :: value; '// &
+            'call work; call sum(); print *, value(1), max(1,2); end',files(1))
+        call summarize_buffer('module api; contains; subroutine work; end; subroutine sum; end; end module; '// &
+            'real function value(i); integer i; value=i; end',files(2))
+        ! Neither the input buffers nor their token tables survive here.
+        call collect_project(files,external,units,ok)
+        if (.not.ok) error stop 'Project linking failed'
+        if (size(units(2)%calls)/=3) error stop 'Expected three calls and no edge to intrinsic max'
+        do i=1,3
+            target=units(2)%calls(i)%target
+            if (target==0) error stop 'Unresolved procedure'
+            if (units(target)%file/=2.or.units(target)%key/=units(2)%calls(i)%label) error stop 'Wrong call target'
+        end do
+    end subroutine
+
     subroutine check_references()
         character(*), parameter :: code='subroutine run; real :: x, Y(2,2); block; real, external :: y; '// &
             'print *, y(1,2); end block; print *, y(1,2); end'

@@ -1,10 +1,10 @@
-! reStructuredText backend. The model is immutable after extraction;
-! page identities and cross-references belong to this project-wide pass.
+! reStructuredText backend. Project links use unit indices; page identities,
+! labels, URLs and rendered cross-references are local to this pass.
 module rst
     use iso_c_binding, only: c_int,c_char,c_null_char
     use iso_fortran_env, only: error_unit
     use documentation
-    use project, only: project_unit, collect_project, child, published, resolve
+    use project, only: project_unit, unit_model, collect_project, published, names, sort_names
     use graphs, only: graph_options, graph_node, connect, export_graphs
     use paths, only: lower, open_output
     implicit none
@@ -14,7 +14,8 @@ module rst
         character(:), allocatable :: title,index_file,reports
     end type
     character(*), parameter :: lf=achar(10), slash=achar(92)
-    type, extends(project_unit) :: entry
+    type entry
+        type(unit_doc), pointer :: notes=>null()
         integer :: page=0,section=0
         character(:), allocatable :: qualified,id
         type(names) :: calls,callers,specifics,external
@@ -127,31 +128,31 @@ contains
         character(*), intent(in) :: dir,markup
         logical, intent(out) :: ok
         type(entry), allocatable :: entries(:)
-        type(unit_doc), target :: external
-        type(names) :: ordered
-        logical, allocatable :: visiting(:)
-        integer :: f,i,j,k,n,page,out,status,section,target
-        character(:), allocatable :: title,file,label,origin,remote,key
+        type(unit_model), target :: external
+        type(unit_doc), target :: external_notes
+        type(project_unit), allocatable :: units(:)
+        integer :: i,j,k,n,page,out,status,section,target
+        character(:), allocatable :: title,file,label,key
         character(40), parameter :: headings(4)=[character(40) :: 'Data Types','Generic Interfaces', &
             'Procedure Interfaces','Functions/Subroutines']
         character(40), parameter :: details(4)=[character(40) :: 'Type Documentation', &
             'Generic Interface Documentation','Procedure Interface Documentation','Functions/Subroutine Documentation']
-        logical :: found,data,ambiguous
+        logical :: found
         integer :: unresolved,external_log
         character(:), allocatable :: scope_key,message
         ok=.false.
-        n=1
-        do f=1,size(docs)
-            n=n+ubound(docs(f)%units,1)
-        end do
-        allocate(entries(n),visiting(n))
-        visiting=.false.
-        call collect_project(docs,external,entries,ok)
+        call collect_project(docs,external,units,ok)
         if (.not.ok) return
+        n=size(units)
+        allocate(entries(n))
+        external_notes%summary=''
+        external_notes%footer=''
+        entries(1)%notes=>external_notes
         ok=.false.
         do i=1,n
-            associate(e=>entries(i),d=>entries(i)%unit)
-                e%page=e%root
+            associate(e=>entries(i),d=>units(i)%unit)
+                if (i>1) e%notes=>docs(units(i)%file)%notes(units(i)%local)
+                e%page=units(i)%root
                 if (e%page==0) cycle
                 if (e%page==i) then
                     e%qualified=d%name
@@ -160,7 +161,7 @@ contains
                 e%section=merge(3,4,d%body)
                 if (d%kind=='type') e%section=1
                 if (d%kind=='interface') e%section=2
-                e%qualified=entries(e%parent)%qualified//'::'
+                e%qualified=entries(units(i)%parent)%qualified//'::'
                 if (e%section==2) e%qualified=e%qualified//'interface::'
                 e%qualified=e%qualified//d%name
                 e%id=anchor(lower(e%qualified))
@@ -170,7 +171,7 @@ contains
             key=lower(options%index_file(:len(options%index_file)-4))
             do i=1,n
                 if (entries(i)%page/=i) cycle
-                if (key/=lower(entries(i)%key)) cycle
+                if (key/=lower(units(i)%key)) cycle
                 write(error_unit,'(a)') 'Index filename conflicts with a module page: '//options%index_file
                 return
             end do
@@ -186,59 +187,56 @@ contains
                 associate(e=>entries(i),v=>nodes(i))
                     v%key=lower(e%qualified)
                     v%id=e%id
-                    v%page=entries(e%page)%key
+                    v%page=units(e%page)%key
                     if (e%page==1) v%key(:len(v%page))=v%page
-                    v%module_name=entries(e%page)%unit%name
-                    v%label=e%unit%name
-                    if (e%parent/=e%page) then
-                        key=lower(entries(e%parent)%qualified)
+                    v%module_name=units(e%page)%unit%name
+                    v%label=units(i)%unit%name
+                    if (units(i)%parent/=e%page) then
+                        key=lower(entries(units(i)%parent)%qualified)
                         v%label=key(len(v%page)+3:)//achar(92)//'n'//v%label
                     end if
                     if (e%section==2) v%label=v%label//' (interface)'
-                    if (.not.published(entries,i)) v%label=v%label//' [private/internal]'
-                    v%root=e%unit%kind/='program'.and.(published(entries,i).or.graph%include_private)
+                    if (.not.published(units,i)) v%label=v%label//' [private/internal]'
+                    v%root=units(i)%unit%kind/='program'.and.(published(units,i).or.graph%include_private)
                 end associate
             end do
         end if
         do i=2,n
             if (entries(i)%section==0) cycle
-            associate(e=>entries(i),d=>entries(i)%unit)
-                do j=1,d%specifics%n
-                    key=d%specifics%list(j)%value
-                    target=child(entries,e%parent,key,.true.)
+            associate(e=>entries(i))
+                do j=1,size(units(i)%specifics)
+                    target=units(i)%specifics(j)
                     if (target==0) cycle
-                    if (published(entries,target)) call e%specifics%add(link(i,target,entries(target)%unit%name))
+                    if (published(units,target)) call e%specifics%add(link(i,target,units(target)%unit%name))
                 end do
-                ordered=d%calls
-                call sort_names(ordered)
                 scope_key=lower(e%qualified)
                 if (e%page==1) scope_key(:8)='External'
-                do j=1,ordered%n
-                    label=ordered%list(j)%value
-                    key=lower(label)
-                    target=resolve(entries,visiting,i,key,origin,remote,data,ambiguous)
-                    if (target==0) then
-                        if (data) cycle
-                        if (len(origin)>0) then
-                            call e%external%add(origin//' '//label//' '//remote)
-                            if (allocated(options%reports)) write(external_log,'(a)') &
-                                scope_key//': '//label//': : '//origin//'::'//remote
-                        else
-                            message=scope_key//': '//label//': '
-                            if (ambiguous) then
-                                message=message//'ambiguous reference'
+                do j=1,size(units(i)%calls)
+                    associate(edge=>units(i)%calls(j))
+                        label=edge%label
+                        target=edge%target
+                        if (target==0) then
+                            if (len(edge%origin)>0) then
+                                call e%external%add(edge%origin//' '//label//' '//edge%remote)
+                                if (allocated(options%reports)) write(external_log,'(a)') &
+                                    scope_key//': '//label//': : '//edge%origin//'::'//edge%remote
                             else
-                                message=message//'unresolved reference'
+                                message=scope_key//': '//label//': '
+                                if (edge%ambiguous) then
+                                    message=message//'ambiguous reference'
+                                else
+                                    message=message//'unresolved reference'
+                                end if
+                                if (allocated(options%reports)) write(unresolved,'(a)') message
+                                write(error_unit,'(a)') 'docs generate: '//message
                             end if
-                            if (allocated(options%reports)) write(unresolved,'(a)') message
-                            write(error_unit,'(a)') 'docs generate: '//message
+                            cycle
                         end if
-                        cycle
-                    end if
-                    if (key==entries(target)%key) label=entries(target)%unit%name
-                    if (allocated(nodes)) call connect(nodes,i,target)
-                    if (published(entries,target)) call e%calls%add(link(i,target,label))
-                    call entries(target)%callers%add(lower(e%qualified)//' '//link(target,i,e%qualified))
+                        if (lower(label)==units(target)%key) label=units(target)%unit%name
+                        if (allocated(nodes)) call connect(nodes,i,target)
+                        if (published(units,target)) call e%calls%add(link(i,target,label))
+                        call entries(target)%callers%add(lower(e%qualified)//' '//link(target,i,e%qualified))
+                    end associate
                 end do
             end associate
         end do
@@ -254,34 +252,34 @@ contains
         end if
         do page=1,n
             if (entries(page)%page/=page) cycle
-            file=dir//'/'//entries(page)%key//'.rst'
+            file=dir//'/'//units(page)%key//'.rst'
             open(newunit=out,file=file,status='replace',action='write',iostat=status)
             if (status/=0) then
                 write(error_unit,'(a)') 'Cannot write '//file
                 return
             end if
-            associate(d=>entries(page)%unit)
-                title=d%name//' module reference'
-                if (d%kind=='submodule') title=d%name//' submodule reference'
+            associate(d=>entries(page)%notes,model=>units(page)%unit)
+                title=model%name//' module reference'
+                if (model%kind=='submodule') title=model%name//' submodule reference'
                 call emit(repeat('=',len(title))//lf//title//lf//repeat('=',len(title))//lf//prose(d%summary,'')//lf)
                 do section=1,4
                     found=.false.
                     do k=2,n
-                        if (entries(k)%parent/=page.or.entries(k)%section/=section) cycle
+                        if (units(k)%parent/=page.or.entries(k)%section/=section) cycle
                         if (.not.found) then
                             title=trim(headings(section))
                             call emit(title//lf//repeat('=',len(title))//lf//'.. list-table::'//lf)
                             found=.true.
                         end if
-                        call emit('   * - '//link(page,k,entries(k)%unit%name)//lf//'     - '// &
-                            prose(entries(k)%unit%summary,'       ',overview=.true.)//lf//lf)
+                        call emit('   * - '//link(page,k,units(k)%unit%name)//lf//'     - '// &
+                            prose(entries(k)%notes%summary,'       ',overview=.true.)//lf//lf)
                     end do
                 end do
                 if (len(d%footer)>0) call emit('Detailed Description'//lf//repeat('=',20)//lf//prose(d%footer,'')//lf)
                 do section=1,4
                     found=.false.
                     do k=2,n
-                        if (entries(k)%parent/=page.or.entries(k)%section/=section) cycle
+                        if (units(k)%parent/=page.or.entries(k)%section/=section) cycle
                         if (.not.found) then
                             title=trim(details(section))
                             call emit(title//lf//repeat('=',len(title)))
@@ -316,14 +314,14 @@ contains
             do h=1,n
                 if (entries(h)%page/=h) cycle
                 do m=num,1,-1
-                    if (lower(entries(pages(m))%key)<lower(entries(h)%key)) exit
+                    if (lower(units(pages(m))%key)<lower(units(h)%key)) exit
                     pages(m+1)=pages(m)
                 end do
                 pages(m+1)=h
                 num=num+1
             end do
             do h=1,num
-                associate(e=>entries(pages(h)))
+                associate(e=>units(pages(h)))
                     call emit('* `'//e%unit%name//' <'//e%key//suffix//'>`__')
                 end associate
             end do
@@ -371,7 +369,7 @@ contains
             character(:), allocatable :: url
             if (graph%html) then
                 url='#'//entries(dest)%id
-                if (entries(current)%page/=entries(dest)%page) url=entries(entries(dest)%page)%key//'.html'//url
+                if (entries(current)%page/=entries(dest)%page) url=units(entries(dest)%page)%key//'.html'//url
                 value='`'//plain(text,'')//' <'//url//'>`__'
             else if (entries(current)%page==entries(dest)%page) then
                 value='`'//plain(text,'')//' <'//entries(dest)%id//'_>`__'
@@ -386,8 +384,8 @@ contains
             character(:), allocatable :: pad,body,line,heading,library,item,modname
             integer :: h,m,b,c
             logical :: container,params
-            associate(e=>entries(idx),d=>entries(idx)%unit)
-                container=e%section/=1.and.d%kind/='program'
+            associate(e=>entries(idx),d=>entries(idx)%notes)
+                container=e%section/=1.and.units(idx)%unit%kind/='program'
                 pad=indent
                 if (container) then
                     call emit(indent//'.. container:: api-procedure'//lf)
@@ -416,8 +414,8 @@ contains
                 end do
                 heading='Implementations'
                 do h=idx+1,n
-                    if (entries(h)%parent/=e%parent.or.entries(h)%section/=3) cycle
-                    if (d%specifics%has(entries(h)%key)) heading='Specific Procedures'
+                    if (units(h)%parent/=units(idx)%parent.or.entries(h)%section/=3) cycle
+                    if (units(idx)%unit%specifics%has(units(h)%key)) heading='Specific Procedures'
                 end do
                 call links(body,pad,heading,e%specifics)
                 call links(body,pad,'Calls into',e%calls)
@@ -447,7 +445,7 @@ contains
                 end if
                 call emit(body(:m))
                 do h=idx+1,n
-                    if (entries(h)%parent==idx.and.entries(h)%section>0) call render(h,pad//'  ')
+                    if (units(h)%parent==idx.and.entries(h)%section>0) call render(h,pad//'  ')
                 end do
             end associate
         end subroutine
@@ -468,19 +466,4 @@ contains
         body=body//lf
     end subroutine
 
-    subroutine sort_names(items)
-        type(names), intent(inout) :: items
-        integer :: i,j
-        character(:), allocatable :: tmp
-        do i=2,items%n
-            call move_alloc(items%list(i)%value,tmp)
-            j=i
-            do while(j>1)
-                if (items%list(j-1)%value<=tmp) exit
-                call move_alloc(items%list(j-1)%value,items%list(j)%value)
-                j=j-1
-            end do
-            call move_alloc(tmp,items%list(j)%value)
-        end do
-    end subroutine
 end module

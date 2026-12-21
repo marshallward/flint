@@ -1,6 +1,7 @@
 module paths
     use iso_c_binding
     use preprocessing, only: string
+    use bulk_scanner, only: lower
     implicit none
     private
     public :: files, nfiles, collect, lower, canonical
@@ -148,16 +149,4 @@ contains
         files(nfiles)%value = path
     end subroutine
 
-    pure function lower(value) result(folded)
-        character(*), intent(in) :: value
-        character(len(value)) :: folded
-        integer :: j
-        folded = value
-        do j = 1, len(value)
-            select case (value(j:j))
-            case ('A':'Z')
-                folded(j:j) = achar(iachar(value(j:j))+32)
-            end select
-        end do
-    end function
 end module

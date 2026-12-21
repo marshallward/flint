@@ -63,6 +63,16 @@ statement and name token. A zero statement indicates no match. The
 or component. References are local to their view; token numbers cannot
 be transferred between logical and macro-expanded views.
 
+``project.f90`` builds a project without the CLI or documentation modules.
+``summarize`` copies per-file semantic facts from a semantic view into a
+``project_file``. Supply the captured macro history to include header
+declarations. The optional ``project_map`` retains statement and scope
+correspondence for source annotations. The summary survives release of
+the source buffer. ``collect_project`` links summaries into project-wide
+units, including resolved calls and generic specifics. Its unit pointers
+borrow the input summaries and the external group; keep both targets alive
+while using the linked index.
+
 ``make install`` installs ``~/.local/bin/flint`` and shell completions under
 ``~/.local/share``.
 Use ``make uninstall`` to remove it. Override ``PREFIX`` for both
@@ -280,6 +290,9 @@ still checks them. Exit statuses are 0 for no omissions,
 names, with a separate ``External.rst`` for standalone program units.
 It creates the output directory, replacing the pages it generates. Reference
 resolution uses lexical scope, visibility, imports, renames and re-exports.
+Calls with and without parentheses are recognized. Lookup checks user
+procedures before discarding intrinsic names. An unavailable module in an
+unrestricted ``use`` does not prevent lookup in other modules.
 This is structural analysis: it does not perform generic overload selection,
 full macro expansion or compiler validation. Header declarations are
 examined separately without adding their tokens to the searchable source.

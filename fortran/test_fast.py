@@ -687,6 +687,49 @@ end module
             self.assertIn('`step <api.html#flint-api-1step>`__', (root / 'docs/client.rst').read_text())
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_project_calls_and_missing_wildcard_import(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'project.f90'
+            code = '''module api
+contains
+subroutine work()
+end
+subroutine sum()
+end
+end module
+module client
+contains
+subroutine run()
+use iso_fortran_env
+use api
+real, external :: value
+if (.true.) call work
+call sum()
+print *, value(2), max(1,2)
+end
+end module
+real function value(i)
+integer i
+value=i
+end
+'''
+            for i, imports in enumerate(('use iso_fortran_env\nuse api', 'use api\nuse iso_fortran_env')):
+                source.write_text(code.replace('use iso_fortran_env\nuse api', imports))
+                out = root / str(i)
+                result = subprocess.run([cli, 'docs', 'generate', source, '-o', out, '--link-format', 'html',
+                                         '--call-graphs', 'dot'], check=True, capture_output=True)
+                self.assertEqual(result.stderr, b'')
+                page = (out / 'client.rst').read_text()
+                graph = (out / 'callees-flint-client-1run.dot').read_text()
+                for name in ('work', 'sum', 'value'):
+                    self.assertIn(f'`{name} <', page)
+                    self.assertIn(name, graph)
+                self.assertNotIn('max', graph)
+                self.assertEqual(graph.count(' -> '), 3)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_native_doc_options(self):
         cli = os.environ['FLINT_NATIVE']
         with tempfile.TemporaryDirectory() as tmp:
