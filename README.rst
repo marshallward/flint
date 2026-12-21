@@ -86,6 +86,7 @@ Replace ``src/`` with a source file or directory. For example::
    flint index src/
    flint macros src/
    flint find 'grid%area' -C 2 src/
+   flint tag --expressions tests/fixtures/demo.f90
    flint format --diff src/
    flint docs check src/
    flint docs generate src/ -o reference/
@@ -124,6 +125,7 @@ See the `documentation index <docs/index.rst>`_ for detailed usage:
 
 * `Source selection <docs/cli.rst#source-selection>`_ and
   `statement tags <docs/cli.rst#statement-tags-and-declaration-spans>`_.
+* `Expression roles and token ranges <docs/cli.rst#expression-regions>`_.
 * `Formatting and configuration <docs/cli.rst#native-formatter>`_.
 * `Documentation checks and generation <docs/cli.rst#native-documentation>`_.
 * `MOM6 benchmarks <docs/performance.rst>`_.

@@ -18,6 +18,8 @@ Native command-line tool (flint)
 * `Call trees, type hierarchies and references <cli.rst#project-navigation>`_
   and `CPP macro inventory <cli.rst#macro-inventory>`_.
 * `Selecting files and preprocessor branches <cli.rst#source-selection>`_.
+* `Statement tags <cli.rst#statement-tags-and-declaration-spans>`_ and
+  `expression regions <cli.rst#expression-regions>`_.
 * `Checking and applying formatting changes <cli.rst#native-formatter>`_.
 * `Checking comments and generating reference pages <cli.rst#native-documentation>`_.
 * `Native frontend library <cli.rst#frontend-library>`_

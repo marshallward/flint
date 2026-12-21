@@ -147,9 +147,12 @@ subroutine usage(unit)
             '  U use          D declaration  C construct     E executable', '', &
             'Examples:', &
             '  flint tag step.F90', &
+            '  flint tag --expressions step.F90', &
             '  flint tag --json -I include src/', '', &
-            '  --json   Emit one JSON object per statement with scope, declaration', &
-            '           details and zero-based byte ranges (end excluded).'
+            '  --expressions  List top-level expression roles and semantic tokens.', &
+            '                 With --json add regions and coverage to each statement.', &
+            '  --json         Emit one JSON object per statement with scope, declaration', &
+            '                 details and zero-based byte ranges (end excluded).'
     case ('lexemes')
         write(out,'(a)') 'Usage: flint lexemes [OPTIONS] [PATH...]', '', &
             'Show how the scanner divides a file into tokens, whitespace, comments,', &

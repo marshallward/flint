@@ -3,6 +3,7 @@ program test_frontend
     use frontend, only: analysis_request, source_file, analyze_file, analyze_buffer, index_buffer, source_index
     use preprocessing, only: options, macro_table, header_cache
     use expansion, only: occurrence_set
+    use expression_regions, only: region_list, collect_regions
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names, file_bindings
     use bulk_scanner, only: inactive_bit, matches_key
     use syntax, only: statement, classify
@@ -29,6 +30,7 @@ program test_frontend
         t=view%expansions(1)%first
         if (.not.matches_key(view%text,view%lo(t),view%hi(t),'2')) error stop 'Wrong expansion'
         if (.not.matches_key(source%text,view%source_lo(t),view%source_hi(t),'scale')) error stop 'Lost invocation'
+        call check_regions()
         active=idx%statements
     end associate
 
@@ -52,6 +54,24 @@ program test_frontend
     call check_projection()
     call check_edges()
 contains
+    subroutine check_regions()
+        type(statement), allocatable :: st(:)
+        type(region_list) :: regions
+        integer :: s
+        associate(v=>source%index%view)
+            call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,st)
+            s=v%expansions(1)%statement
+            call collect_regions(v,s,st(s),regions)
+            if (regions%count/=1.or.regions%coverage/='complete') error stop 'Missing assignment region'
+            associate(r=>regions%items(1))
+                if (r%role/='rhs'.or.r%tokens%first/=v%expansions(1)%first.or.r%tokens%last/=v%stmt(s+1)) &
+                    error stop 'Wrong semantic region'
+            end associate
+            call collect_regions(v,1,st(1),regions)
+            if (regions%count/=0.or.regions%coverage/='complete') error stop 'Unexpected module expression'
+        end associate
+    end subroutine
+
     subroutine check_refresh()
         type(project_file), target :: files(1)
         type(unit_model), target :: external

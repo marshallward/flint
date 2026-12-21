@@ -101,7 +101,7 @@ subroutine candidates()
         case ('index')
             options=options//' --extended --json'
         case ('tag')
-            options=options//' --json'
+            options=options//' --json --expressions'
         case ('check-docs')
             options=options//' --arguments --strict --defer-include'
         case ('gendoc')

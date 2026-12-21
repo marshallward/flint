@@ -3,6 +3,7 @@ module tagging
     use syntax
     use declarations, only: span
     use expansion, only: semantic_source
+    use expression_regions, only: region_list, collect_regions
     implicit none
     private
     public :: tag_source, quoted
@@ -30,18 +31,21 @@ contains
         value = value(:pos-1)//'"'
     end function
 
-    subroutine tag_source(json,path,text,lo,hi,stmt,view)
-        logical, intent(in) :: json
+    subroutine tag_source(json,expressions,path,text,lo,hi,stmt,view)
+        logical, intent(in) :: json,expressions
         type(semantic_source), intent(in) :: view
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),stmt(:)
         type(statement), allocatable :: items(:)
+        type(region_list) :: regions
+        character(:), allocatable :: json_path
         integer :: s,i,j,line,left,right,first,last,used,exp,u,scope,main
         character(65536) :: buffer
         character :: marker
 
         call classify(view%text,view%lo,view%hi,view%hash,view%stmt,view%units,items)
+        if (json) json_path=quoted(path)
         u=1
         main=0
         exp=1
@@ -62,8 +66,12 @@ contains
                 end if
                 i = i+1
             end do
+            if (expressions) call collect_regions(view,s,items(s),regions)
             if (json) then
                 call record()
+                cycle
+            else if (expressions) then
+                call show_regions()
                 cycle
             end if
             ! Keep intervening comments and disabled lines. A semicolon
@@ -147,6 +155,35 @@ contains
             word=transfer(view%text(view%lo(t)+1:view%hi(t)),word)
         end function
 
+        subroutine show_regions()
+            integer :: k,t
+            if (json) write(output_unit,'(a)',advance='no') &
+                ',"expression_coverage":"'//trim(regions%coverage)//'","expressions":['
+            do k=1,regions%count
+                associate(r=>regions%items(k)%tokens,role=>regions%items(k)%role)
+                    if (json) then
+                        if (k>1) write(output_unit,'(a)',advance='no') ','
+                        write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"role":"'//trim(role)// &
+                            '","first":',r%first,',"last":',r%last,',"span":'
+                        call offsets(r)
+                        write(output_unit,'(a)',advance='no') ',"tokens":['
+                        do t=r%first,r%last
+                            if (t>r%first) write(output_unit,'(a)',advance='no') ','
+                            write(output_unit,'(a)',advance='no') quoted(token(t))
+                        end do
+                        write(output_unit,'(a)',advance='no') ']}'
+                    else
+                        write(output_unit,'(a,i0,3a)',advance='no') path//':',line,': ',trim(role),':'
+                        do t=r%first,r%last
+                            write(output_unit,'(2a)',advance='no') ' ',token(t)
+                        end do
+                        write(output_unit,'()')
+                    end if
+                end associate
+            end do
+            if (json) write(output_unit,'(a)',advance='no') ']'
+        end subroutine
+
         subroutine record()
             integer :: t,k,start
             associate(item => items(s))
@@ -161,7 +198,7 @@ contains
                 scope=item%scope
                 if (scope>=size(stmt)) scope=-main
                 write(output_unit,'(a,i0,a,i0,a,i0,a)',advance='no') &
-                    '{"path":'//path//',"statement":',s,',"line":',line,',"scope":',scope, &
+                    '{"path":'//json_path//',"statement":',s,',"line":',line,',"scope":',scope, &
                     ',"tag":"'//item%tag//'","kind":"'//trim(item%kind)//'","span":'
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') '[',lo(first),',',hi(last),']'
                 if (item%parent/=item%scope) write(output_unit,'(a,i0)',advance='no') ',"construct":',item%parent
@@ -215,6 +252,7 @@ contains
                   end associate
                 end if
             end associate
+            if (expressions) call show_regions()
             print '(a)', '}'
         end subroutine
     end subroutine

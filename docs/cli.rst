@@ -466,6 +466,64 @@ Token pasting, stringification,
 variadic macros and replacements generating multiple statements are
 outside the supported source macro subset.
 
+Expression regions
+------------------
+
+Use ``tag --expressions`` to see where expressions occur in a statement.
+For example, line 4 of the bundled program contains an ``if`` condition
+and a single output item::
+
+    $ flint tag --expressions tests/fixtures/demo.f90
+    tests/fixtures/demo.f90:3: rhs: 2
+    tests/fixtures/demo.f90:4: condition: x .gt. 1
+    tests/fixtures/demo.f90:4: output: AREA ( x , 3 )
+    tests/fixtures/demo.f90:5: output: 'continued area'
+
+Each line shows the statement's starting line, the expression's role
+and its semantic tokens separated by spaces. Nested groups stay together:
+``AREA(x, 3)`` is one output item. This step leaves operator grouping,
+name resolution and the distinction between a call and a subscript to
+later analysis.
+
+Supported roles include:
+
+* ``initializer`` in a declaration and ``parameter`` in a separate
+  ``PARAMETER`` statement. Both exclude the leading assignment operator.
+* ``kind``, ``length``, ``lower_bound`` and ``upper_bound`` in declarations.
+  An omitted bound, ``*`` or assumed rank ``..`` contributes no expression.
+* ``rhs`` in assignments and ``selector`` for expressions in parentheses
+  on the left, including section endpoints and strides.
+* ``condition`` in IF, ELSE IF, block WHERE and DO WHILE, and
+  ``loop_start``, ``loop_end`` and ``loop_step`` in counted DO loops.
+* ``argument`` in CALL statements, excluding keyword labels, and
+  ``output`` for list-directed PRINT and supported WRITE output items.
+
+For coverage and locations, combine the options::
+
+    flint tag --expressions --json --cpp tests/fixtures/geometry.F90
+
+Each statement retains its usual JSON fields and adds ``expressions``
+and ``expression_coverage``. Coverage is ``complete`` when all top-level
+slots are accounted for, including known statements with no expressions.
+``partial`` means some regions were found but others may be missing, as
+with WRITE controls or I/O implied DOs. ``unsupported`` means the statement
+could not be covered. Text output lists only the regions found. Coverage
+does not establish that the expressions are valid Fortran.
+
+Each region has a ``role``, a ``tokens`` array of spellings and inclusive,
+one-based ``first`` and ``last`` token indices in the file's semantic
+view. Its ``span`` covers the original bytes, including any intervening
+continuations. Multiple regions produced by one macro invocation can have
+the same byte range. Use the token indices to distinguish them; the byte
+range alone does not identify an edit target.
+
+The frontend routine ``expression_regions:collect_regions(view,s,item,result)``
+takes the semantic view, statement number and corresponding classified
+``statement``. Reuse one ``region_list`` per worker. Only
+``result%items(:result%count)`` is populated; the array may be unallocated
+when the count is zero. Collecting regions is optional and leaves the
+source index unchanged.
+
 Native documentation
 --------------------
 

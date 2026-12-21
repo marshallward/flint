@@ -1209,6 +1209,90 @@ end module
             path.write_text('#include "absent.h"\n')
             self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 2)
 
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_expression_regions(self):
+        data = b"""subroutine example
+real(kind=wp), dimension(0:n, max(m,k)) :: a, b
+character(len=n+1,kind=c) :: label
+real, parameter :: x=f(1,2), y=x+3
+parameter (u=(x+y), v=merge(1,2,q))
+real :: h(:), j(2:*), r(..)
+10 if (ok(i)) call obj%run(a(:,i), key=max(x, y), msg='a,b')
+if (i) = sum([a,b]); a(lo:hi:step,::2) = f(i)+x+y
+outer: do i = 1, size(a,1), 2
+if (i>1) b(i,1) = (/1,2/)
+end do outer
+do while (x < y)
+enddo
+print *, x, (a(i,1),i=1,n), y
+write (*,*) f(x,y), z
+read *, z
+call empty()
+end
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'expr.f90')
+            path.write_bytes(data)
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--json', path]
+            plain = list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+            rows = list(map(json.loads, subprocess.check_output([*cmd, '--expressions']).splitlines()))
+            found = []
+            previous = 0
+            for row in rows:
+                coverage = row.pop('expression_coverage')
+                parts = []
+                for region in row.pop('expressions'):
+                    self.assertGreater(region['first'], previous)
+                    previous = region['last']
+                    self.assertEqual(len(region['tokens']), previous-region['first']+1)
+                    a, b = region['span']
+                    self.assertGreaterEqual(a, row['span'][0])
+                    self.assertLessEqual(b, row['span'][1])
+                    parts.append((region['role'], data[a:b].decode()))
+                found.append((coverage, parts))
+            self.assertEqual(rows, plain)
+            self.assertEqual(found, [
+                ('complete', []),
+                ('complete', [('kind', 'wp'), ('lower_bound', '0'), ('upper_bound', 'n'),
+                              ('upper_bound', 'max(m,k)')]),
+                ('complete', [('length', 'n+1'), ('kind', 'c')]),
+                ('complete', [('initializer', 'f(1,2)'), ('initializer', 'x+3')]),
+                ('complete', [('parameter', '(x+y)'), ('parameter', 'merge(1,2,q)')]),
+                ('complete', [('lower_bound', '2')]),
+                ('complete', [('condition', 'ok(i)'), ('argument', 'a(:,i)'),
+                              ('argument', 'max(x, y)'), ('argument', "'a,b'")]),
+                ('complete', [('selector', 'i'), ('rhs', 'sum([a,b])')]),
+                ('complete', [('selector', 'lo'), ('selector', 'hi'), ('selector', 'step'),
+                              ('selector', '2'), ('rhs', 'f(i)+x+y')]),
+                ('complete', [('loop_start', '1'), ('loop_end', 'size(a,1)'), ('loop_step', '2')]),
+                ('complete', [('condition', 'i>1'), ('selector', 'i'), ('selector', '1'), ('rhs', '(/1,2/)')]),
+                ('complete', []), ('complete', [('condition', 'x < y')]), ('complete', []),
+                ('partial', [('output', 'x'), ('output', 'y')]),
+                ('partial', [('output', 'f(x,y)'), ('output', 'z')]),
+                ('unsupported', []), ('complete', []), ('complete', []),
+            ])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_expression_occurrences(self):
+        data = (b'#define PAIR(x) x,x\r\n#if 0\r\nx=hidden\r\n#endif\r\n'
+                b'call f(PAIR(v), key=lo&\r\n&ng + 1)\r\ncall bad(x, f(y]\r\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'expr.F90')
+            path.write_bytes(data)
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--expressions', '--cpp', path]
+            row, bad = map(json.loads, subprocess.check_output([*cmd, '--json']).splitlines())
+            a, b, c = row['expressions']
+            self.assertEqual(a['span'], b['span'])
+            self.assertEqual(data[slice(*a['span'])], b'PAIR(v)')
+            self.assertLess(a['last'], b['first'])
+            self.assertEqual(c['tokens'], ['long', '+', '1'])
+            self.assertEqual(data[slice(*c['span'])], b'lo&\r\n&ng + 1')
+            self.assertEqual(bad['expression_coverage'], 'unsupported')
+            self.assertEqual(bad['expressions'], [])
+            self.assertEqual(subprocess.check_output(cmd, text=True).splitlines(),
+                             [f'{path}:5: argument: {x}' for x in ['v', 'v', 'long + 1']])
+            self.assertEqual(path.read_bytes(), data)
+
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_native_tag(self):
         fixtures = HERE.parent / 'tests/fixtures'
