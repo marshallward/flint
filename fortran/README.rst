@@ -1,18 +1,18 @@
-Fast Flint source index
-=======================
+Flint native CLI reference
+==========================
 
-From the checkout root, ``make -C fortran`` builds the CLI.
-On Linux, ``make -C fortran check`` also tests the Python
-interface, compares the scanner and lexer against Flint, and checks serial
-and parallel CLI results on the bundled fixtures.
+For a walkthrough using the bundled Fortran files, start with the
+`quick example <../README.rst#try-it-on-the-included-example>`_.
+Run ``flint COMMAND --help`` for the options and exit statuses of a command.
 
-For the local MOM6 checkout used in the `performance comparison
-<performance.rst>`_, run ``make -C fortran mom6``. This
-checks the corpus size, configured statement and unit counts, and Python
-parity. It also checks the median configured index time against 100 ms
-after warmup. Override ``MAX_MS`` or ``OMP_NUM_THREADS`` (default 6) for
-other machines. For different MOM6 revisions use ``project.py --verify``
-as shown below, without the fixed counts or timing budget.
+* `Installation <#standalone-fortran-cli>`_ and `tab completion <#tab-completion>`_.
+* `Finding names <#finding-names>`_, `outlines <#reading-an-outline>`_
+  and `project statistics <#project-statistics>`_.
+* `Source files and preprocessor branches <#source-selection>`_.
+* `Formatting <#native-formatter>`_ and `documentation <#native-documentation>`_.
+* `Statement tags <#statement-tags-and-declaration-spans>`_ and
+  `lexemes <#lossless-source-and-liminals>`_.
+* `Frontend library <#frontend-library>`_ and `Python interface <#python-interface>`_.
 
 Standalone Fortran CLI
 ----------------------
@@ -30,15 +30,12 @@ From the repository root, build and install without Python::
     flint --help
     flint format --help
     flint docs generate --help
-    flint index samples/mom6/src/
-    flint outline fortran/
-    flint tag --cpp fortran/fixtures/geometry.F90
-    flint format --only trailing-whitespace,statement-length fortran/
-    flint format --diff fortran/
-    flint find MOM_debugging_init -C 2 samples/mom6/src/
-    flint find 'GV%ke' samples/mom6/src/
-    flint find area --json fortran/fixtures/
-    flint lexemes fortran/fixtures/demo.f90
+
+``make install`` installs ``~/.local/bin/flint`` and shell completions under
+``~/.local/share``. Use ``make uninstall`` to remove them. Override ``PREFIX``
+for both commands to choose another installation prefix, or use ``DESTDIR``
+for package staging. To run directly from the checkout, substitute
+``build/fortran/flint`` for ``flint``.
 
 ``make check-native`` builds the executable, runs the Fortran tests and
 indexes the bundled fixtures without Python. ``make check`` adds the
@@ -74,7 +71,10 @@ their dependents. For example, editing ``help.inc`` rebuilds the CLI
 and its entry point before linking. Run ``make clean`` to remove native build
 products while keeping the installed executable and shell completions.
 
-``make frontend`` builds just the internal ``libflint_frontend.a`` archive
+Frontend library
+----------------
+
+``make -C fortran frontend`` builds just the internal ``libflint_frontend.a`` archive
 and its Fortran modules. ``frontend.f90`` owns per-file analysis. A
 ``source_file`` retains the original bytes, preprocessing history and
 index. Callers request physical units, a semantic view or captured include
@@ -209,13 +209,21 @@ It tracks complete unchanged lines across insertions and deletions.
 Patch records use LF, retaining CR bytes as source data. The formatter
 handles rule diagnostics and file replacement separately.
 
-``make install`` installs ``~/.local/bin/flint`` and shell completions under
-``~/.local/share``.
-Use ``make uninstall`` to remove it. Override ``PREFIX`` for both
-commands to choose another installation prefix, or use ``DESTDIR`` for
-package staging. To run directly from the checkout, substitute
-``build/fortran/flint`` for ``flint``. The original ``--find``,
-``--outline`` and ``--lexemes`` forms retain their summary output.
+Finding names
+-------------
+
+Search for an identifier or a chain of components, optionally showing
+surrounding lines or emitting one JSON object per match::
+
+    flint find area --json fortran/fixtures/
+    flint find 'grid%area' -C 2 src/
+
+The second command also matches ``GRID % area`` and chains split over
+continuation lines. Comments and string contents are ignored. Matches
+are lexical: two scopes can use the same spelling for different objects.
+Exit status is 0 for a match, 1 for no matches and 2 for an error.
+The original ``--find``, ``--outline`` and ``--lexemes`` forms retain
+their summary output.
 
 Project statistics
 ------------------
@@ -664,7 +672,15 @@ processing each file; the library caller controls their lifetime.
 Python interface
 ----------------
 
-Run from the checkout on Linux with Python, gfortran and OpenMP::
+For the local MOM6 checkout used in the `performance comparison
+<performance.rst>`_, run ``make -C fortran mom6``. This
+checks the corpus size, configured statement and unit counts, and Python
+parity. It also checks the median configured index time against 100 ms
+after warmup. Override ``MAX_MS`` or ``OMP_NUM_THREADS`` (default 6) for
+other machines. For different MOM6 revisions use ``project.py --verify``
+as shown below, without the fixed counts or timing budget.
+
+Run from the checkout on Linux with Python and an OpenMP Fortran compiler::
 
     export OMP_NUM_THREADS=6
     python fortran/bulk.py samples/mom6/src --check

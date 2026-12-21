@@ -2,55 +2,105 @@
 Flint
 =====
 
-Flint is a native Fortran source analysis toolkit (``flint``) and a Python
-library with its own command-line toolkit (``flint-py``).
+Flint helps you explore and maintain Fortran source code. Use it to find
+where a name appears, see how a module is organized, review formatting
+changes, or generate reference pages from source comments.
 
-Flint provides an API for exploring and analyzing source code, and making
-precise, context-aware changes where needed.  Command-line tools built on this
-API cover common tasks, from linter-style checks to higher-level features such
-as comment analysis and documentation generation.
-
-Flint is under active development.  Its analysis is structural rather than a
-substitute for compiler validation, and its APIs may change.
+The standalone ``flint`` command works directly on source files. You
+don't need to build the project you're inspecting or install Python.
+For custom analysis in Python, see the `Python toolkit`_.
 
 
-Native Fortran source index
-===========================
+Build and install
+=================
 
-For fast source navigation on Linux, build the standalone ``flint``
-command with GNU Make, an OpenMP Fortran compiler (GNU Fortran 12 or
-newer, or Intel ``ifx``), and a C compiler. No Python installation is required::
+On Linux with glibc, you'll need GNU Make, GNU Fortran 12 or newer with
+OpenMP, a C compiler and the usual system development tools. From the
+root of this checkout::
 
-   make
+   make -j4
+   make check-native
    make install
-   flint outline fortran/
-   flint tag --cpp fortran/fixtures/geometry.F90
-   flint find scan_file fortran/
-   flint format --diff fortran/
-   flint docs check fortran/fixtures/
-   flint docs generate fortran/fixtures/ -o reference/
+   export PATH="$HOME/.local/bin:$PATH"
+   flint --help
 
-The default destination is ``~/.local/bin``; add it to ``PATH`` if needed.
-To select a versioned compiler and run the native checks before installing,
-use ``make check-native FC=gfortran-12`` and ``make install FC=gfortran-12``.
-For Intel oneAPI, load the compiler environment and use ``FC=ifx``.
-See `installation and CLI options <fortran/README.rst>`_ for details.
-``make install`` includes tab completion for Bash, Zsh, Fish and tcsh. See
-`shell setup <fortran/README.rst#tab-completion>`_ for manual activation.
+To try Flint without installing it, run ``./build/fortran/flint`` after
+the first step. To select a different compiler, set ``export FC=gfortran-12``
+or load the Intel oneAPI environment and set ``export FC=ifx`` before
+building. See `installation options <fortran/README.rst#standalone-fortran-cli>`_
+and `shell completion <fortran/README.rst#tab-completion>`_.
 
-The CLI indexes all branches by default. Use ``--cpp``, ``-D``, ``-U`` or
-``-I`` to select active source for a build configuration.
-``flint tag`` labels statements and ``flint tag --json`` exposes nested
-scopes and the original byte ranges of declarations and their entities.
-Native ``docs check`` and ``docs generate`` select active branches automatically
-and share a documentation model. Use ``-I`` and ``-D`` for your build.
-Native ``flint format`` reads ``flint.toml`` and checks all ten formatting
-rules. ``--write`` fixes assignment, operator and callable comma spacing.
-Whitespace, line length, indentation and real addition grouping checks
-are diagnostic only.
-The optional Python interface adds scoped reference searches and rename
-previews. See the
-`MOM6 benchmarks <fortran/performance.rst>`_ for indexing and parsing times.
+
+Try it on the included example
+==============================
+
+Start with a directory containing a program and the module it uses::
+
+   $ flint outline fortran/fixtures/
+   fortran/fixtures/demo.f90
+   1  program demo
+
+   fortran/fixtures/geometry.F90
+   1  module geometry
+   5  └── function area
+
+Find where the program uses ``area``::
+
+   $ flint find area fortran/fixtures/demo.f90
+   fortran/fixtures/demo.f90:2:23:   use geometry, only: area
+   fortran/fixtures/demo.f90:4:24:   if (x.gt.1) print *, AREA(x, 3) ! area
+
+Flint finds the import and the uppercase call. The comment on line 4
+and the word inside a continued string don't count as matches. ``find``
+matches whole names by spelling, even across unrelated scopes.
+
+Preview a change to the comparison on line 4::
+
+   flint format --only operator-spacing --diff fortran/fixtures/
+
+The relevant lines of the patch are::
+
+   -  if (x.gt.1) print *, AREA(x, 3) ! area
+   +  if (x .gt. 1) print *, AREA(x, 3) ! area
+
+The preview exits with status 1 because it found an issue. It leaves
+the file untouched. Replace ``--diff`` with ``--write`` to apply the fix.
+
+
+Use Flint on your project
+=========================
+
+Replace ``src/`` with a source file or directory. For example::
+
+   flint index src/
+   flint find 'grid%area' -C 2 src/
+   flint format --diff src/
+   flint docs check src/
+   flint docs generate src/ -o reference/
+
+``find`` recognizes component chains even when spaces or continuation
+lines separate their parts. ``-C 2`` shows two lines of context on each side.
+
+For projects with conditional compilation, compare all occurrences with
+those active in a particular build::
+
+   flint find temperature src/
+   flint find temperature -DDEBUG -I include/ src/
+
+``-D``, ``-U`` and ``-I`` enable preprocessing. Use ``--cpp`` to select
+active branches without extra definitions. Documentation commands always
+select active branches and accept the same build options.
+
+Use ``flint format --list-rules`` to see available checks and
+``flint format --explain operator-spacing`` to read a rule. The formatter
+reads ``flint.toml``. It can fix spacing around assignments and operators
+and after commas in calls. Checks such as indentation, line length and
+real addition grouping report findings without rewriting the source.
+
+``docs generate`` writes reStructuredText pages, one per module. Use a
+dedicated output directory because matching pages are replaced.
+See the `native CLI reference <fortran/README.rst>`_ or run
+``flint COMMAND --help`` for more examples.
 
 
 Python toolkit
@@ -63,75 +113,14 @@ The Python tools require Python 3.10 or newer. From a source checkout::
    python -m pip install .
    flint-py --help
 
-Use ``flint-py`` or ``python -m flint`` for the commands below. Reinstall
+Use ``flint-py`` or ``python -m flint`` for the Python commands. Reinstall
 older Python packages to replace their ``flint`` launcher with ``flint-py``.
 On Windows, activate the environment with ``.venv\Scripts\activate`` in Command
 Prompt. Graphviz is optional and is needed only to render SVG call graphs.
 
-Commands accept source files or directories.  Directory discovery selects
-``.f90`` and ``.F90`` files.  Use ``-I include/`` to supply additional include
-directories and ``--exclude vendor/`` to omit dependency trees.
-
-
-Check formatting
-----------------
-
-Report spacing and indentation issues, preview spacing fixes, or apply them::
-
-   flint-py format src/
-   flint-py format --diff src/
-   flint-py format --write src/
-
-Files are edited only with ``--write``. Physical line checks, indentation
-and real-addition grouping report issues without changing them. All modes
-return a nonzero exit status when issues remain.
-
-Use ``flint-py format --list-rules`` to see available rules and
-``flint-py format --explain operator-spacing`` to explore one in detail.
-Project settings can be stored in ``flint.toml``.
-
-
-Check source documentation
---------------------------
-
-Find declarations with missing documentation::
-
-   flint-py docs check src/
-
-The default policy checks concrete derived types, named interfaces and generic
-bindings, module variables, and type components, with some exclusions.  Add
-``--strict`` to also require descriptions for modules and procedures, among
-other entities; add ``--arguments`` to check dummy arguments.  Documentation
-uses explicit ``!>``, ``!<``, or ``!!`` markers.  Missing required
-documentation produces a nonzero exit status.
-
-
-Generate reference documentation
---------------------------------
-
-Generate reStructuredText reference pages from source comments::
-
-   flint-py docs generate src/ -o reference/
-
-For large projects, use ``-j 6`` to extract documentation in six worker
-processes. From a Linux checkout, ``make -C fortran`` also enables the
-Fortran scanner with ``python -m flint docs generate --native -j 6 src/ -o reference/``.
-
-Comments are treated as plain prose by default.  Use ``--markup rst`` for
-native reStructuredText or ``--markup doxygen`` for supported Doxygen markup.
-Flint generates reference sources, not a complete website; render the pages
-with a separate reST tool.  Cross-module HTML links, indexes, and call graphs
-are available through additional options.
-
-Run ``flint-py --help`` or ``flint-py COMMAND --help`` for Python command-line options.
-``python -m flint`` provides the same interface. Use ``format`` for lint
-diagnostics and ``tag`` for statement tags.
-
-
-Using Flint from Python
-=======================
-
-Parse a project and list its named modules and derived types::
+The `Python guide <docs/guide.rst>`_ covers ``flint-py format``,
+``flint-py docs`` and ``flint-py tag``. To list named modules and
+derived types from a Python script::
 
    import flint
 
@@ -152,22 +141,25 @@ Documentation
 
 See the `documentation index <docs/index.rst>`_ for detailed usage:
 
-* `Command-line tools <docs/guide.rst#commands>`_.
-* `Formatting rules <docs/guide.rst#formatting-rules>`_ and
-  `project configuration <docs/guide.rst#project-formatting-configuration>`_.
-* `Documentation checks and generation <docs/guide.rst#documentation-generation>`_.
+* `Source selection <fortran/README.rst#source-selection>`_ and
+  `statement tags <fortran/README.rst#statement-tags-and-declaration-spans>`_.
+* `Formatting and configuration <fortran/README.rst#native-formatter>`_.
+* `Documentation checks and generation <fortran/README.rst#native-documentation>`_.
+* `MOM6 benchmarks <fortran/performance.rst>`_.
 * `Python API and custom checks <docs/guide.rst#development-api>`_.
 * `Parser architecture <docs/guide.rst#how-it-works>`_.
 * `Supported scope and limitations <docs/limitations.rst>`_.
 
-Fortran and preprocessor coverage is partial.  Flint does not provide complete
+Flint is under active development and its APIs may change.
+Fortran and preprocessor coverage is partial. Flint does not provide complete
 type checking, overload selection, or dynamic-dispatch resolution.
 
 
 Development
 ===========
 
-Install an editable checkout and run the test suite::
+Run ``make check-native`` for the standalone tests. ``make check`` adds
+Python integration tests. To work on the Python package and run its suite::
 
    python -m pip install -e . docutils
    python -m unittest discover -s test -v

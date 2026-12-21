@@ -1,10 +1,11 @@
-========================
-Flint user and API guide
-========================
+==============================
+Flint Python CLI and API guide
+==============================
 
-This guide covers command-line options, custom analysis APIs, and parser
-internals. For a quick start, see the `README <../README.rst>`_; for a topic
-overview, see the `documentation index <index.rst>`_.
+This guide covers ``flint-py``, the Python library and its parser.
+For the standalone ``flint`` command, see the
+`native CLI reference <../fortran/README.rst>`_. The
+`documentation index <index.rst>`_ covers both tools.
 
 .. contents:: On this page
    :depth: 2
