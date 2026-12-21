@@ -18,7 +18,7 @@ Native Fortran source index
 ===========================
 
 For fast source navigation on Linux, build the standalone ``flint``
-command with Make, GNU Fortran (OpenMP), and a C compiler. No Python
+command with GNU Make, GNU Fortran 12 or newer (OpenMP), and a C compiler. No Python
 installation is required::
 
    make
@@ -31,6 +31,8 @@ installation is required::
    flint docs generate fortran/fixtures/ -o reference/
 
 The default destination is ``~/.local/bin``; add it to ``PATH`` if needed.
+To select a versioned compiler and run the native checks before installing,
+use ``make check-native FC=gfortran-12`` and ``make install FC=gfortran-12``.
 See `installation and CLI options <fortran/README.rst>`_ for details.
 ``make install`` includes tab completion for Bash, Zsh, Fish and tcsh. See
 `shell setup <fortran/README.rst#tab-completion>`_ for manual activation.

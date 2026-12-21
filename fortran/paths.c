@@ -1,5 +1,6 @@
 /* Linux/BSD directory traversal. Only follow symlinks explicitly named
  * on the command line. FTS paths are borrowed until the next fts_read. */
+#define _XOPEN_SOURCE 700
 #include <errno.h>
 #include <fts.h>
 #include <stdio.h>

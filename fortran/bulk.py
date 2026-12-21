@@ -2,7 +2,9 @@
 from array import array
 import argparse
 import ctypes as ct
+import os
 from pathlib import Path
+import shlex
 from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
@@ -11,10 +13,14 @@ from timeit import repeat
 from generate_states import HERE, Scanner
 
 
+def compiler():
+    return shlex.split(os.environ.get('FC', 'gfortran'))
+
+
 def build(directory, check):
     lib = directory / 'bulk.so'
     flags = ['-g', '-fcheck=all'] if check else ['-O3']
-    subprocess.run(['gfortran', *flags, '-fopenmp', '-fPIC', '-shared', '-I.',
+    subprocess.run([*compiler(), *flags, '-fopenmp', '-fPIC', '-shared', '-I.',
                     HERE / 'bulk.f90', '-o', lib], cwd=directory, check=True)
     library = ct.CDLL(str(lib))
     scan = library.scan_files

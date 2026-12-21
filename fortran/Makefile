@@ -1,4 +1,10 @@
+# GNU Make supplies f77 as a built-in default. Respect explicit compiler
+# selections from the environment as well as the command line.
+ifeq ($(origin FC),default)
 FC = gfortran
+endif
+FC ?= gfortran
+export FC FFLAGS CC CPPFLAGS CFLAGS
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 DATADIR ?= $(PREFIX)/share
@@ -17,7 +23,7 @@ MAX_MS ?= 100
 export OMP_NUM_THREADS ?= 6
 export OMP_DYNAMIC = FALSE
 
-.PHONY: all cli frontend install uninstall check clean mom6 mom6-docs FORCE
+.PHONY: all cli frontend install uninstall check check-native clean mom6 mom6-docs FORCE
 all: $(CLI) $(LIB)
 cli: $(CLI)
 frontend: $(FRONTEND)
@@ -50,11 +56,30 @@ CLI_OBJECTS = $(addprefix $(OUT)/,$(CLI_SOURCES:.f90=.o))
 # paths.c and paths.f90 both contribute to the executable.
 C_OBJECTS = $(OUT)/paths_c.o $(OUT)/replace_c.o
 
+# .mod files and objects belong to one toolchain. Check capabilities on
+# a clean build or compiler change, without executing the target binary.
+$(FRONTEND_OBJECTS) $(CLI_OBJECTS) $(C_OBJECTS) $(LIB) $(OUT)/test_liminals: $(OUT)/toolchain
+$(OUT)/toolchain: FORCE Makefile
+	@mkdir -p $(OUT)
+	@printf '%s\n' "$$FC" "$$FFLAGS" "$$CC" "$$CPPFLAGS" "$$CFLAGS" > $@.tmp
+	@$(FC) --version >> $@.tmp || { echo "Set FC to GNU Fortran 12 or newer." >&2; exit 1; }
+	@$(CC) --version >> $@.tmp || { echo "Set CC to a C compiler." >&2; exit 1; }
+	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else \
+	  printf '%s\n' 'program probe' 'use omp_lib' \
+	    'if (omp_get_max_threads() < 1) stop 1, quiet=.true.' 'end program' > $@.f90; \
+	  $(FC) -fopenmp $(FFLAGS) $@.f90 -o $@.probe || { \
+	    rm -f $@.f90 $@.probe $@.tmp; \
+	    echo "Flint requires OpenMP and Fortran 2018 STOP QUIET. Try make FC=gfortran-12 or newer." >&2; \
+	    exit 1; }; \
+	  rm -f $@.f90 $@.probe; mv $@.tmp $@; \
+	fi
+
 clean:
 	$(RM) $(FRONTEND_OBJECTS) $(CLI_OBJECTS) $(C_OBJECTS) $(OUT)/replace.o $(OUT)/*.mod
 	$(RM) $(FRONTEND) $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers
 	$(RM) $(CLI) $(LIB) $(OUT)/test_liminals $(OUT)/shared/bulk_scanner.mod $(OUT)/tests/bulk_scanner.mod
 	$(RM) $(OUT)/version.inc $(OUT)/version.inc.tmp $(OUT)/explanations.inc
+	$(RM) $(OUT)/toolchain $(OUT)/toolchain.tmp $(OUT)/toolchain.f90 $(OUT)/toolchain.probe
 
 $(OUT)/%_c.o: %.c Makefile
 	mkdir -p $(OUT)
@@ -124,11 +149,14 @@ $(OUT)/test_frontend $(OUT)/test_edits: $(OUT)/test_%: tests/%.f90 $(FRONTEND)
 $(OUT)/test_consumers: tests/consumers.f90 $(OUT)/diagnostics.o $(OUT)/format.o $(FRONTEND)
 	$(FC) -g -fcheck=all -fopenmp $(FFLAGS) -I$(OUT) $^ -o $@
 
-check: all $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers
+check-native: cli $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers
 	$(OUT)/test_liminals
 	$(OUT)/test_frontend
 	$(OUT)/test_edits
 	$(OUT)/test_consumers
+	$(CLI) index fixtures
+
+check: check-native $(LIB)
 	FLINT_NATIVE=$(abspath $(CLI)) $(PYTHON) test_fast.py
 	$(PYTHON) bulk.py fixtures --check
 	$(PYTHON) project.py fixtures --verify --verify-cli $(CLI)

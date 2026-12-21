@@ -17,7 +17,11 @@ as shown below, without the fixed counts or timing budget.
 Standalone Fortran CLI
 ----------------------
 
-On Linux, install Make, GNU Fortran with OpenMP and a C compiler.
+On Linux with glibc, install GNU Make, GNU Fortran 12 or newer with
+OpenMP, a C compiler and the usual system development headers and tools.
+The native build uses ``awk`` to embed the rule explanations. GNU Fortran
+10 and 11 reject the Fortran 2018 ``STOP ..., QUIET=`` syntax used to
+return an exit status without printing a runtime message.
 From the repository root, build and install without Python::
 
     make
@@ -35,6 +39,22 @@ From the repository root, build and install without Python::
     flint find 'GV%ke' samples/mom6/src/
     flint find area --json fortran/fixtures/
     flint lexemes fortran/fixtures/demo.f90
+
+``make check-native`` builds the executable, runs the Fortran tests and
+indexes the bundled fixtures without Python. ``make check`` adds the
+Python integration and comparison tests. To choose a compiler when
+several versions are installed, for example::
+
+    export FC=gfortran-12
+    make -j4 check-native
+    make install
+
+Command-line assignments such as ``make FC=gfortran-15 CC=clang``
+override environment settings for that invocation. The build checks
+OpenMP and quiet termination by compiling and linking a small program.
+It rebuilds objects and module files when the selected compiler, version
+or compile flags change. Use a distinct ``OUT`` directory for concurrent
+builds; relative paths are resolved from ``fortran/``.
 
 Use ``make -j install`` to compile independent modules in parallel and
 install in one step. Subsequent builds recompile changed sources and

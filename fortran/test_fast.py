@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
+from bulk import compiler
 from fast import Project
 from generate_states import HERE, write_states
 from flint.tools.gendoc import generate_docs
@@ -1724,7 +1725,7 @@ end
                         'print *, F(max(1,2)), STR(1==2), STR(key = val), max(3,4)\nend\n')
             src.write_text(original)
             def run():
-                subprocess.run(['gfortran', '-std=f2018', src, '-o', 'demo'], cwd=tmp, check=True)
+                subprocess.run([*compiler(), '-std=f2018', src, '-o', 'demo'], cwd=tmp, check=True)
                 return subprocess.check_output(['./demo'], cwd=tmp)
             before = run()
             rows = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--cpp', '--json', src])
