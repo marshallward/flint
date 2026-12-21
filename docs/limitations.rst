@@ -2,7 +2,7 @@
 Supported scope and limitations
 ===============================
 
-Flint is a structural source-analysis framework under active development.
+Flint analyzes the structure of Fortran source code.
 It does not validate all Fortran syntax or replace compiler diagnostics.
 Its APIs may change as the source model develops.
 
@@ -32,9 +32,11 @@ nested expansion. Conditional directives support a limited expression
 evaluator, including tested numeric comparisons, logical operations, and
 ``defined`` expressions.
 
-This is not a complete C preprocessor. Variadic macros, stringification, token
-pasting, and function-like macro expansion within ``#if`` expressions are
-unsupported. Analysis follows the selected conditional branches.
+The native ``flint`` command expands function-like macros in ``#if`` and
+``#elif`` conditions. The Python implementation does not. Neither supports
+variadic macros, stringification or token pasting in conditions.
+``flint macros`` inventories directives across all branches without
+evaluating conditions or following includes.
 
 Formatting
 ==========
@@ -43,16 +45,19 @@ Spacing rules can propose and apply edits. Indentation and real-addition
 grouping rules are diagnostic-only. Indentation checks do not support legacy
 label-terminated DO loops.
 
-The addition rule uses available local type evidence and skips unresolved
-expressions. It does not infer an expression's type from its assignment target.
-See the `guide <guide.rst#commands>`_ for its supported cases.
+The addition rule skips unresolved expressions. It does not infer an
+expression's type from its assignment target. The `native formatter
+<../fortran/README.rst#native-formatter>`_ can use declarations from other
+selected files. The `Python formatter <guide.rst#commands>`_ uses local
+type evidence.
 
 Documentation generation
 ========================
 
-Flint writes reStructuredText and optional DOT/SVG graphs. Website rendering,
-navigation, and staging referenced images belong to the caller. SVG graph
-rendering requires Graphviz.
+Both tools write reStructuredText. The native command exports DOT or D2
+graphs. The Python tool exports DOT and can render SVG with Graphviz.
+Website rendering, navigation and staging referenced images belong to
+the caller.
 
 The Doxygen frontend translates a supported subset, not all Doxygen syntax.
 Unsupported commands and unclosed math/code delimiters fail conversion.
@@ -61,6 +66,7 @@ Site-wide reference and citation roles require a resolver such as Sphinx.
 Documentation checks assess the presence of explicit descriptions under a
 defined policy; they do not assess prose quality or function-result
 descriptions. See the
-`documentation check policy <guide.rst#documentation-presence-checks>`_.
+`native documentation options <../fortran/README.rst#native-documentation>`_
+and `Python check policy <guide.rst#documentation-presence-checks>`_.
 
 Back to the `documentation index <index.rst>`_.

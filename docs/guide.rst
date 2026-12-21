@@ -15,27 +15,46 @@ For the standalone ``flint`` command, see the
 Installation
 ============
 
-From a source checkout, install flint in a virtual environment using Python
-3.10 or newer:
+The optional Python package installs ``flint-py`` and the ``flint``
+library. To build the standalone ``flint`` executable, follow the
+`native installation instructions <../README.rst#build-and-install>`_.
+For the Python tools, use Python 3.10 or newer from a source checkout:
 
 .. code:: sh
 
    python -m venv .venv
    source .venv/bin/activate
    python -m pip install .
+   flint-py --help
+
+On Windows, activate the environment with ``.venv\Scripts\activate`` in
+Command Prompt. Graphviz is optional and is needed to render SVG call graphs.
 
 For development, use an editable installation so source changes take effect
 without reinstalling:
 
 .. code:: sh
 
-   python -m pip install -e .
+   python -m pip install -e . docutils
+   python -m unittest discover -s test -v
 
 
 Basic usage
 ===========
 
 Flint is under active development. Its APIs and supported features may change.
+
+To list named modules and derived types from a Python script::
+
+   import flint
+
+   project = flint.parse("src")
+   for module in project.modules:
+       if not module.name:
+           continue
+       print(module.name)
+       for dtype in module.derived_types:
+           print("  ", dtype.name)
 
 Language extensions
 -------------------

@@ -2,13 +2,13 @@
 Flint
 =====
 
-Flint helps you explore and maintain Fortran source code. Use it to find
+Flint is a command-line tool written in Fortran for exploring and
+maintaining Fortran source code. Use it to find
 where a name appears, see how a module is organized, review formatting
 changes, or generate reference pages from source comments.
 
 The standalone ``flint`` command works directly on source files. You
 don't need to build the project you're inspecting or install Python.
-For custom analysis in Python, see the `Python toolkit`_.
 
 
 Build and install
@@ -117,39 +117,6 @@ See the `native CLI reference <fortran/README.rst>`_ or run
 ``flint COMMAND --help`` for more examples.
 
 
-Python toolkit
-==============
-
-The Python tools require Python 3.10 or newer. From a source checkout::
-
-   python -m venv .venv
-   source .venv/bin/activate
-   python -m pip install .
-   flint-py --help
-
-Use ``flint-py`` or ``python -m flint`` for the Python commands. Reinstall
-older Python packages to replace their ``flint`` launcher with ``flint-py``.
-On Windows, activate the environment with ``.venv\Scripts\activate`` in Command
-Prompt. Graphviz is optional and is needed only to render SVG call graphs.
-
-The `Python guide <docs/guide.rst>`_ covers ``flint-py format``,
-``flint-py docs`` and ``flint-py tag``. To list named modules and
-derived types from a Python script::
-
-   import flint
-
-   project = flint.parse("src")
-   for module in project.modules:
-       if not module.name:
-           continue
-       print(module.name)
-       for dtype in module.derived_types:
-           print("  ", dtype.name)
-
-The same parsed source can support custom checks, documentation extraction,
-and formatting analysis.
-
-
 Documentation
 =============
 
@@ -160,8 +127,9 @@ See the `documentation index <docs/index.rst>`_ for detailed usage:
 * `Formatting and configuration <fortran/README.rst#native-formatter>`_.
 * `Documentation checks and generation <fortran/README.rst#native-documentation>`_.
 * `MOM6 benchmarks <fortran/performance.rst>`_.
-* `Python API and custom checks <docs/guide.rst#development-api>`_.
-* `Parser architecture <docs/guide.rst#how-it-works>`_.
+* `Fortran frontend library <fortran/README.rst#frontend-library>`_.
+* `Optional Python package and flint-py <docs/guide.rst>`_.
+* `Changelog and upgrading from 0.0.1 <CHANGELOG.rst>`_.
 * `Supported scope and limitations <docs/limitations.rst>`_.
 
 Flint is under active development and its APIs may change.
@@ -172,13 +140,9 @@ type checking, overload selection, or dynamic-dispatch resolution.
 Development
 ===========
 
+The executable and its analysis library live in ``fortran/``.
 Run ``make check-native`` for the standalone tests. ``make check`` adds
-Python integration tests. To work on the Python package and run its suite::
-
-   python -m pip install -e . docutils
-   python -m unittest discover -s test -v
-
-Some optional tests require Graphviz or external project tooling.
+Python integration tests and comparisons with the Python implementation.
 
 
 License
