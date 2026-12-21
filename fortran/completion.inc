@@ -12,7 +12,8 @@ subroutine candidates()
             call suggest(cur,prefix,'-h --help --version')
         else
             ! A bare path is also valid input for the default index command.
-            call suggest(cur,prefix,'find outline index format docs tag lexemes',fallback=':files')
+            call suggest(cur,prefix,'find calls callers uses extends macros outline index format docs tag lexemes', &
+                         fallback=':files')
         end if
         return
     end if
@@ -35,10 +36,13 @@ subroutine candidates()
             return
         end select
     end if
-    if (cmd=='find'.and.n==4) then
-        if (index(cur,'-')==1) call suggest(cur,prefix,'-h --help')
-        return
-    end if
+    select case(cmd)
+    case ('find','calls','callers','uses','extends')
+        if (n==4) then
+            if (index(cur,'-')==1) call suggest(cur,prefix,'-h --help')
+            return
+        end if
+    end select
     do j=4,n-1
         if (argument(j)=='--') then
             print '(a)',':files'
@@ -71,7 +75,7 @@ subroutine candidates()
         print '(a)',':dirs'
     case ('--config','--exclude','--defer-include')
         print '(a)',':files'
-    case ('-D','-U','-C','--context','--jobs','-j','--graph-depth','--index','--index-title','--exclude-function')
+    case ('-D','-U','-C','--context','--jobs','-j','--depth','--graph-depth','--index','--index-title','--exclude-function')
         return
     case default
         if (len(prefix)>0) return
@@ -86,6 +90,12 @@ subroutine candidates()
                 ' --do-controls --no-do-controls --exclude-function'
         case ('find')
             options=options//' --json -C --context'
+        case ('calls','callers','extends')
+            options=options//' --ascii --depth --json'
+        case ('uses')
+            options=options//' --json'
+        case ('macros')
+            options='-h --help --version --exclude --json'
         case ('outline')
             options=options//' --ascii --flat'
         case ('index')

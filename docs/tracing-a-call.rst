@@ -90,6 +90,14 @@ The two routines are alternatives. Even when split time stepping is
 enabled, the model takes the RK2b branch only if ``CS%use_alt_split``
 is true.
 
+For a shortcut next time, ask Flint for the callers directly::
+
+   flint callers step_MOM_dyn_split_RK2b --depth 2 src/core/
+
+This works across modules and shows each caller once per parent, even
+if it makes several calls. Use ``flint uses step_MOM_dyn_split_RK2b
+src/core/`` when you want individual import and call locations instead.
+
 Trace the switch back to the experiment
 ---------------------------------------
 

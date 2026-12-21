@@ -33,7 +33,7 @@ module project
     end type
     type call_site
         integer :: scope,offset,token,first,last
-        character :: form   ! C: CALL, F: parenthesized designator, V: operand
+        character :: form   ! C: CALL, F: designator, V: operand; navigation: I import, E extends, T type, D dispatch
     end type
     type use_edge
         character(:), allocatable :: module_name
@@ -48,7 +48,7 @@ module project
         ! The synthetic external group owns one identity per input, even
         ! for empty files and incomplete scopes with no linked units.
         type(snapshot_id), allocatable :: snapshots(:)
-        integer :: result_numeric=0
+        integer :: result_numeric=0,offset=0
         character(16) :: kind
         integer :: parent=0
         logical :: abstract=.false., default_public=.true., body=.false.
@@ -213,19 +213,20 @@ contains
         visible=unit%exports%has(key).or.(unit%default_public.and..not.unit%hidden%has(key))
     end function
 
-    subroutine summarize(view,file,ok,map,history,operands)
+    subroutine summarize(view,file,ok,map,history,operands,navigation)
         type(semantic_source), intent(in) :: view
         class(project_file), intent(out) :: file
         logical, intent(out) :: ok
         type(project_map), optional, intent(out) :: map
         type(macro_history), optional, intent(in) :: history
         logical, optional, intent(in) :: operands
+        logical, optional, intent(in) :: navigation
         type(project_map) :: work
         type(expansion_workspace) :: scratch
         type(header_map) :: temporary
         integer :: i,s,p,n
 
-        call summarize_source(view,file,ok,work%source_map,.true.,operands)
+        call summarize_source(view,file,ok,work%source_map,.true.,operands,navigation)
         if (.not.ok) return
         n=0
         if (present(history)) n=history%included
@@ -315,9 +316,9 @@ contains
         if (shaped) d%facts(slot)%scalar_type_only=.false.
     end subroutine
 
-    subroutine summarize_source(view,file,ok,map,main_file,operands)
+    subroutine summarize_source(view,file,ok,map,main_file,operands,navigation)
         logical, intent(in) :: main_file
-        logical, optional, intent(in) :: operands
+        logical, optional, intent(in) :: operands,navigation
         type(semantic_source), target, intent(in) :: view
         class(project_file), intent(inout) :: file
         logical, intent(out) :: ok
@@ -329,11 +330,13 @@ contains
         integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:)
         integer :: n,s,p,a,b,j,k,last,implicit_mains
         character(:), allocatable :: word,key
-        logical :: unrestricted,include_operands
+        logical :: unrestricted,include_operands,relations
 
         ok=.false.
         file%snapshot=view%snapshot
         include_operands=.false.
+        relations=.false.
+        if (present(navigation)) relations=navigation
         if (present(operands)) include_operands=operands
         text=>view%text
         lo=>view%lo
@@ -376,6 +379,7 @@ contains
         do j=1,implicit_mains
             file%units(j)%name='(unnamed)'
             file%units(j)%kind='program'
+            file%units(j)%offset=view%source_lo(st(size(stmt)+j-1)%code)
         end do
         file%units(0)%name='External'
         file%units(0)%kind='external'
@@ -387,6 +391,7 @@ contains
             if (owner(s)>0) then
                 associate(d=>file%units(owner(s)))
                     d%parent=p
+                    d%offset=view%source_lo(a)
                     d%kind=st(s)%kind
                     d%name=''
                     b=st(s)%name
@@ -409,7 +414,19 @@ contains
                     d%abstract=spelling(text,lo,hi,a)=='abstract'
                     if (d%kind=='type') then
                         do j=a+1,b-1
-                            if (spelling(text,lo,hi,j)=='abstract') d%abstract=.true.
+                            if (token(j-1)/=',') cycle
+                            select case(spelling(text,lo,hi,j))
+                            case ('abstract')
+                                d%abstract=.true.
+                            case ('public')
+                                call file%units(p)%exports%add(lower(d%name))
+                            case ('private')
+                                call file%units(p)%hidden%add(lower(d%name))
+                            case ('extends')
+                                if (.not.relations.or.j+3>=b.or.p==0) cycle
+                                if (token(j+1)=='('.and.hash(j+2)/=0.and.token(j+3)==')') &
+                                    call add_site(d,j+2,'E')
+                            end select
                         end do
                     end if
                     if (d%kind=='interface'.and.b>0) then
@@ -454,6 +471,7 @@ contains
                     do while(k<=last)
                         if (hash(k)/=0) then
                             word=lower(token(k))
+                            if (relations) call add_site(d,k,'I')
                             if (k+2<=last) then
                                 if (token(k+1)=='=>') k=k+2
                             end if
@@ -464,6 +482,12 @@ contains
                     end do
                 case ('declaration')
                     call declare(d)
+                    if (relations.and.a+2<=last) then
+                        select case(spelling(text,lo,hi,a))
+                        case ('type','class')
+                            if (token(a+1)=='('.and.hash(a+2)/=0) call add_site(d,a+2,'T')
+                        end select
+                    end if
                     if (include_operands) then
                         do k=1,size(st(s)%decl%entities)
                             associate(init=>st(s)%decl%entities(k)%initialization)
@@ -611,9 +635,7 @@ contains
         subroutine candidates(d,left,right)
             type(unit_model), intent(inout) :: d
             integer, intent(in) :: left,right
-            type(call_site), allocatable :: more(:)
-            character(:), allocatable :: larger
-            integer :: t,action,used,n
+            integer :: t,action
             logical :: terms,operand
             terms=.false.
             if (include_operands) terms=count(text(lo(left:right)+1)=='+')>=2
@@ -623,6 +645,14 @@ contains
                 if (spelling(text,lo,hi,st(s)%action)=='call') action=st(s)%action
             end if
             word=spelling(text,lo,hi,a)
+            if (relations.and.action>0) then
+                t=action+1
+                do while(t+2<=right)
+                    if (token(t+1)/='%') exit
+                    t=t+2
+                end do
+                if (t>action+1) call add_site(d,t,'D')
+            end if
             do t=left,right
                 if (hash(t)==0) cycle
                 operand=t/=action+1
@@ -635,36 +665,39 @@ contains
                 if (text(lo(t-1)+1)=='%') cycle
                 key=lower(token(t))
                 if (keyword_group(t,key,word)) cycle
-                ! Preserve case and repeated occurrences without a heap
-                ! allocation (and deep copy during growth) for every name.
-                if (.not.allocated(d%sites)) then
-                    allocate(d%sites(8))
-                    allocate(character(64) :: d%spellings)
-                end if
-                if (size(d%sites)==d%count) then
-                    allocate(more(2*d%count))
-                    more(:d%count)=d%sites
-                    call move_alloc(more,d%sites)
-                end if
-                used=0
-                if (d%count>0) used=d%sites(d%count)%last
-                n=used+len(key)
-                if (n>len(d%spellings)) then
-                    allocate(character(max(n,2*len(d%spellings))) :: larger)
-                    larger(:used)=d%spellings(:used)
-                    call move_alloc(larger,d%spellings)
-                end if
-                d%spellings(used+1:n)=token(t)
-                d%count=d%count+1
-                associate(site=>d%sites(d%count))
-                    site%first=used+1
-                    site%last=n
-                    site%scope=p
-                    site%offset=view%source_lo(t)
-                    site%token=t
-                    site%form=merge('V',merge('C','F',t==action+1),operand)
-                end associate
+                call add_site(d,t,merge('V',merge('C','F',t==action+1),operand))
             end do
+        end subroutine
+
+        ! Preserve case and repeated occurrences without a heap
+        ! allocation (and deep copy during growth) for every name.
+        subroutine add_site(d,t,form)
+            type(unit_model), intent(inout) :: d
+            integer, intent(in) :: t
+            character, intent(in) :: form
+            type(call_site), allocatable :: more(:)
+            character(:), allocatable :: larger
+            integer :: used,n
+            if (.not.allocated(d%sites)) then
+                allocate(d%sites(8))
+                allocate(character(64) :: d%spellings)
+            end if
+            if (size(d%sites)==d%count) then
+                allocate(more(2*d%count))
+                more(:d%count)=d%sites
+                call move_alloc(more,d%sites)
+            end if
+            used=0
+            if (d%count>0) used=d%sites(d%count)%last
+            n=used+hi(t)-lo(t)
+            if (n>len(d%spellings)) then
+                allocate(character(max(n,2*len(d%spellings))) :: larger)
+                larger(:used)=d%spellings(:used)
+                call move_alloc(larger,d%spellings)
+            end if
+            d%spellings(used+1:n)=token(t)
+            d%count=d%count+1
+            d%sites(d%count)=call_site(p,view%source_lo(t),t,used+1,n,form)
         end subroutine
 
         logical function keyword_group(t,name,initial) result(keyword)
@@ -920,7 +953,9 @@ contains
         allocate(cache%results(256))
         do i=1,size(entries)
             associate(d=>entries(i)%unit)
-                if (entries(i)%root==0.or.(entries(i)%root==i.and.d%count==0)) then
+                ! Navigation retains imports and type references inside BLOCK.
+                if ((entries(i)%root==0.and.d%kind/='block').or. &
+                    (d%count==0.and.(entries(i)%root==i.or.d%kind=='block'))) then
                     allocate(entries(i)%calls(0),entries(i)%specifics(0))
                     cycle
                 end if
@@ -935,6 +970,7 @@ contains
                 n=0
                 sites: do j=1,d%count
                     associate(site=>d%sites(j))
+                        if (site%form=='D') cycle
                         key=lower(d%spellings(site%first:site%last))
                         scope=i-entries(i)%local+site%scope
                         ! Query identity includes BLOCK scope and call form.
@@ -954,13 +990,13 @@ contains
                         end do
                         previous(j)=queries(h)
                         queries(h)=j
-                        if (site%form=='V') then
+                        if (index('VIET',site%form)>0) then
                             answer=resolve(entries,cache,scope,key,edge%origin,edge%remote)
                         else
                             answer=resolve(entries,cache,scope,key,edge%origin,edge%remote,site%form=='C')
                         end if
                         entries(i)%bindings(j)=answer
-                        if (.not.emit_edges.or.site%form=='V') cycle
+                        if (.not.emit_edges.or.index('CF',site%form)==0) cycle
                         edge%target=0
                         edge%ambiguous=answer%kind==ambiguous_binding
                         select case(answer%kind)

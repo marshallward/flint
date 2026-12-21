@@ -18,6 +18,8 @@ module flint_cli
     use omp_lib, only: omp_set_num_threads, omp_get_max_threads, omp_get_num_procs
     use format_diagnostics, only: diagnose, diagnostic_batch
     use index_statistics, only: metrics, measure, report_index
+    use navigation, only: navigate
+    use macro_inventory, only: report_macros
     use syntax, only: unit
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, file_bindings
     use symbols, only: binding_map
@@ -67,6 +69,7 @@ subroutine run_cli()
     logical :: show_units, show_lexemes, show_tags, modern, failed, color, json, formatting_mode, paths_given
     logical :: flat = .false., ascii = .false., printed_tree = .false.
     logical :: extended = .false.
+    logical :: navigating=.false.,inventory=.false.
     integer :: context, status
     include 'version.inc'
 
@@ -105,7 +108,7 @@ subroutine run_cli()
             k=index(arg,'=')
             if (k==0) k=len(arg)+1
             select case(arg(:k-1))
-            case ('--markup','--call-graphs','--graph-depth','--link-format','--index','--index-title', &
+            case ('--markup','--call-graphs','--graph-depth','--depth','--link-format','--index','--index-title', &
                   '--reports','--jobs','-j','--defer-include','--exclude','--include','--output','-o')
                 if (k<=len(arg)) then
                     value=arg(k+1:)
@@ -194,11 +197,13 @@ subroutine run_cli()
         case ('--include-private')
             if (.not.generating) call usage()
             graph%include_private=.true.
-        case ('--graph-depth')
-            if (.not.generating) call usage()
+        case ('--graph-depth','--depth')
+            if (arg=='--graph-depth'.and..not.generating) call usage()
+            if (arg=='--depth'.and.(.not.navigating.or.command=='uses')) call usage()
             if (len(value)==0.or.verify(value,'0123456789')/=0) call usage()
             read(value,*,iostat=status) graph%depth
             if (status/=0) call usage()
+            if (navigating.and.graph%depth<1) call usage()
         case ('--call-graphs')
             if (.not.generating) call usage()
             if (value/='dot'.and.value/='d2') call usage()
@@ -220,6 +225,29 @@ subroutine run_cli()
             show_lexemes = arg == 'lexemes' .or. arg == '--lexemes'
             show_tags = arg == 'tag'
             formatting_mode = arg == 'format'
+        case ('calls','callers','extends','uses')
+            command=arg
+            navigating=.true.
+            modern=.true.
+            if (first==n) call usage()
+            first=first+1
+            query=lower(argument(first))
+            if (query=='--help'.or.query=='-h') call usage(output_unit)
+            if (len(query)==0.or.index(query,'-')==1) call usage()
+        case ('macros')
+            command=arg
+            inventory=.true.
+            modern=.true.
+            if (first<n) then
+                value=argument(first+1)
+                if (len(value)>0.and.identifier(value)==len(value)) then
+                    inquire(file=value,exist=valid)
+                    if (.not.valid) then
+                        query=value
+                        first=first+1
+                    end if
+                end if
+            end if
         case ('find','--find')
             if (modern .or. show_units .or. show_lexemes .or. len(query) > 0) exit
             if (arg=='find') command='find'
@@ -233,7 +261,7 @@ subroutine run_cli()
             query = lower(argument(first))
             call parse_query()
         case ('--flat','--ascii')
-            if (command /= 'outline') call usage()
+            if (command/='outline'.and..not.(navigating.and.command/='uses'.and.arg=='--ascii')) call usage()
             if (arg == '--flat') flat = .true.
             if (arg == '--ascii') ascii = .true.
             if (flat .and. ascii) call usage()
@@ -241,10 +269,10 @@ subroutine run_cli()
             if (command /= 'index') call usage()
             extended = .true.
         case ('--json')
-            if (command /= 'index' .and. .not. show_tags .and. (.not. modern .or. len(query) == 0)) call usage()
+            if (command/='index'.and..not.show_tags.and.command/='find'.and..not.navigating.and..not.inventory) call usage()
             json = .true.
         case ('-C','--context')
-            if (.not. modern .or. len(query) == 0 .or. first == n) call usage()
+            if (command/='find'.or.first==n) call usage()
             first = first+1
             value = argument(first)
             if (len(value) == 0 .or. verify(value,'0123456789') /= 0) call usage()
@@ -296,6 +324,7 @@ subroutine run_cli()
         first = first+1
     end do
     if (json .and. context > 0) call usage()
+    if (inventory.and.config%enabled) call usage()
     if (config%standard) then
         do i=1,config%initial%used
             call validate_macro('<command line>',1,config%initial%items(i)%replacement,valid)
@@ -329,6 +358,21 @@ subroutine run_cli()
         call open_output(output%reports,'parse.log',config%log_unit)
     else
         call filter(omit)
+    end if
+    if (navigating.or.inventory) then
+        if (failed) stop 2,quiet=.true.
+        if (nfiles==0) then
+            write(error_unit,'(a)') 'flint: no Fortran sources selected'
+            stop 1,quiet=.true.
+        end if
+        if (inventory) then
+            call report_macros(files(:nfiles),query,json,status)
+        else
+            config%cache=>cache
+            cache%pinned=.true.
+            call navigate(files(:nfiles),config,trim(command),query,graph%depth,ascii,json,status)
+        end if
+        stop status,quiet=.true.
     end if
     if (checking.or.generating) then
         call source_directories()

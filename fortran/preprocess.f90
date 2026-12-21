@@ -7,6 +7,7 @@ module preprocessing
     private
     public :: options, string, preprocess, read_source, macro_history, macro_table, macro_timeline
     public :: validate_extensions, validate_macro, header_cache, snapshot_id
+    public :: clean
 
     ! A reproducible input fingerprint, independent of workspace addresses
     ! and worker order. It detects accidental reuse, not concurrent writes:

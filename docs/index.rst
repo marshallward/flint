@@ -15,6 +15,8 @@ Native command-line tool (flint)
 * `Finding names <../fortran/README.rst#finding-names>`_,
   `reading an outline <../fortran/README.rst#reading-an-outline>`_ and
   `project statistics <../fortran/README.rst#project-statistics>`_.
+* `Call trees, type hierarchies and references <../fortran/README.rst#project-navigation>`_
+  and `CPP macro inventory <../fortran/README.rst#macro-inventory>`_.
 * `Selecting files and preprocessor branches <../fortran/README.rst#source-selection>`_.
 * `Checking and applying formatting changes <../fortran/README.rst#native-formatter>`_.
 * `Checking comments and generating reference pages <../fortran/README.rst#native-documentation>`_.

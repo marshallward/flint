@@ -15,6 +15,59 @@ from flint.tools.gendoc import generate_docs
 
 class SourceIndexTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_project_navigation(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'provider.f90').write_text(
+                'module api\nprivate\npublic :: work\ntype, public :: Base\nend type\n'
+                'contains\nrecursive subroutine work\ncall work\nend\nend module\n')
+            (root / 'client.F90').write_text(
+                'module client\nuse api, only: run=>work, parent=>Base\n'
+                'type, extends(parent) :: Child\nend type\ntype, extends(Child) :: Leaf\nend type\n'
+                'contains\nsubroutine go(x)\nclass(parent) :: x\ncall run\ncall run\n'
+                'call x%work()\n#ifdef EXTRA\ncall unknown\n#endif\nend\n'
+                'subroutine work\nend\nsubroutine other\nreal run(2)\nprint *,run(1)\nend\nend module\n')
+
+            def rows(*args):
+                output = subprocess.check_output([cli, *args, '--json', root])
+                return [json.loads(line) for line in output.splitlines()]
+
+            self.assertEqual(subprocess.run([cli, 'calls', 'work', root], capture_output=True).returncode, 2)
+            self.assertEqual(subprocess.run([cli, 'uses', 'missing', root], capture_output=True).returncode, 1)
+            calls = rows('calls', 'GO', '--depth=3', '--cpp')
+            self.assertEqual([(r['name'], r['kind']) for r in calls],
+                             [('client::go', 'definition'), ('api::work', 'definition'),
+                              ('api::work', 'seen'), ('%work', 'unresolved')])
+            self.assertEqual(rows('calls', 'go', '-DEXTRA')[-1]['name'], 'unknown')
+            self.assertEqual({r['name'] for r in rows('callers', 'API::work')[1:]},
+                             {'client::go', 'api::work'})
+            self.assertEqual([r['name'] for r in rows('extends', 'Base', '--depth', '2')],
+                             ['api::Base', 'client::Child', 'client::Leaf'])
+            self.assertEqual([(r['kind'], r['line']) for r in rows('uses', 'Base')],
+                             [('import', 2), ('extends', 3), ('declaration', 9)])
+            self.assertEqual(sorted(r['line'] for r in rows('uses', 'api::work')), [2, 8, 10, 11])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_macro_inventory(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'a.F90').write_bytes(
+                b'! #ifdef not_a_macro\r\n#undef Local\r\n#ifndef Local\r\n'
+                b'#define Maybe(x) x\r\n#endif\r\n#if defined(Maybe) && \\\r\n'
+                b'    local > 0x10UL /* ignore */\r\n#endif\r\n#include "unavailable.h"\r\n')
+            (root / 'b.F90').write_text('#ifdef Local\n#endif\n')
+            result = subprocess.check_output([cli, 'macros', '--json', root])
+            counts = {r['name']: r for r in map(json.loads, result.splitlines())}
+            self.assertEqual(set(counts), {'Local', 'Maybe', 'local'})
+            self.assertEqual(counts['Local'], dict(name='Local', tests=2, before_set=1, defines=0, undefs=1))
+            self.assertEqual(counts['Maybe']['before_set'], 1)
+            result = subprocess.check_output([cli, 'macros', 'Maybe', '--json', root])
+            self.assertEqual([(r['line'], r['directive']) for r in map(json.loads, result.splitlines())],
+                             [(4, 'define'), (6, 'if')])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_index_statistics(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -505,7 +558,8 @@ end subroutine
             self.assertIn(heading, overview)
         for detail in (b'--markup', b'--only', b'gendoc', b'check-docs'):
             self.assertNotIn(detail, overview)
-        for command in ('index', 'outline', 'tag', 'lexemes', 'format', 'docs', 'docs generate', 'docs check'):
+        for command in ('index', 'outline', 'tag', 'lexemes', 'format', 'docs', 'docs generate', 'docs check',
+                        'calls', 'callers', 'uses', 'extends', 'macros'):
             cmd = [cli, *command.split()]
             page = subprocess.check_output([*cmd, '--help'], text=True)
             self.assertTrue(page.startswith(f'Usage: flint {command} '))

@@ -54,6 +54,13 @@ Flint finds the import and the uppercase call. The comment on line 4
 and the word inside a continued string don't count as matches. ``find``
 matches whole names by spelling, even across unrelated scopes.
 
+To ask about a particular definition, give Flint both the program
+and its module. These commands show who calls ``area`` and where the
+program imports and calls it::
+
+   flint callers area fortran/fixtures/
+   flint uses geometry::area fortran/fixtures/
+
 Preview a change to the comparison on line 4::
 
    flint format --only operator-spacing --diff fortran/fixtures/
@@ -77,6 +84,7 @@ Use Flint on your project
 Replace ``src/`` with a source file or directory. For example::
 
    flint index src/
+   flint macros src/
    flint find 'grid%area' -C 2 src/
    flint format --diff src/
    flint docs check src/
@@ -84,6 +92,8 @@ Replace ``src/`` with a source file or directory. For example::
 
 ``find`` recognizes component chains even when spaces or continuation
 lines separate their parts. ``-C 2`` shows two lines of context on each side.
+Use `calls, callers and extends <fortran/README.rst#project-navigation>`_
+to follow procedure calls and type inheritance across files.
 
 For projects with conditional compilation, compare all occurrences with
 those active in a particular build::

@@ -8,6 +8,7 @@ Run ``flint COMMAND --help`` for the options and exit statuses of a command.
 * `Installation <#standalone-fortran-cli>`_ and `tab completion <#tab-completion>`_.
 * `Finding names <#finding-names>`_, `outlines <#reading-an-outline>`_
   and `project statistics <#project-statistics>`_.
+* `Project navigation <#project-navigation>`_ and `macro inventory <#macro-inventory>`_.
 * `Source files and preprocessor branches <#source-selection>`_.
 * `Formatting <#native-formatter>`_ and `documentation <#native-documentation>`_.
 * `Statement tags <#statement-tags-and-declaration-spans>`_ and
@@ -224,6 +225,68 @@ are lexical: two scopes can use the same spelling for different objects.
 Exit status is 0 for a match, 1 for no matches and 2 for an error.
 The original ``--find``, ``--outline`` and ``--lexemes`` forms retain
 their summary output.
+
+Project navigation
+------------------
+
+Give Flint the directory containing both the definitions and the code
+that uses them. For example, from the top of a `MOM6 checkout
+<../docs/tracing-a-call.rst>`_::
+
+    flint calls remapping_core_h src/
+    flint callers remapping_core_h --depth 2 src/
+    flint extends Recon1d --depth 7 src/ALE/
+    flint uses VarMix_CS src/
+    flint uses MOM_error_handler::MOM_error src/
+
+``calls`` shows the procedures a routine calls, ``callers`` follows
+the same links in reverse, and ``extends`` shows descendants of a
+derived type. The trees show definition locations and expand one level
+by default. Use ``--depth N`` for more levels or ``--ascii`` for plain
+branches. ``[seen]`` stops a repeated traversal, including recursion.
+An explicit ``CALL`` without a resolved target appears under ``calls``
+as ``[unresolved]`` with the call location. For example, ``%reconstruct``
+is a component call; the tree doesn't guess a runtime implementation.
+
+``uses`` lists individual sites with their enclosing scopes and line
+numbers, including explicit imports, resolved calls, type and class
+declarations, extensions and recognized constructors. It follows import
+renames. It is a selective index, not an exhaustive list of references:
+it doesn't track arbitrary data objects, indirect targets or all
+expressions. Use ``find`` to include unrelated or unresolved spellings.
+
+Names ignore case. If several definitions match, use the qualified
+name printed by Flint, such as ``geometry::area``. Select a build
+with ``--cpp``, ``-I``, ``-D`` and ``-U`` if alternative branches
+define the same entities. Use ``--json`` for one object per result,
+including the path, line, name, kind, parent and depth. Status 0 means
+the definition was found (even without references), 1 means no matching
+definition, and 2 indicates ambiguity or another error.
+
+Macro inventory
+---------------
+
+The ``Preprocessor`` count in ``index --extended`` measures physical
+lines, including ``#include``. To see which names control branches,
+inspect the directives themselves::
+
+    flint macros src/
+    flint macros USE_BASE_CLASS_REMAP src/ALE/
+
+The table counts conditional mentions, definitions and undefinitions
+by case-sensitive name. **Before set** counts mentions in conditions
+before a top-level ``#define`` or ``#undef`` of that name in the same
+file. These are candidates for externally supplied settings. For example,
+MOM6 tests ``USE_BASE_CLASS_REMAP`` twice but explicitly undefines it
+first. Passing ``-DUSE_BASE_CLASS_REMAP`` won't enable that code.
+
+This is a source inventory across all branches. It doesn't evaluate
+conditions, expand replacement lists or follow includes. An included
+header or a conditional definition may change the value a test sees.
+Pass header files explicitly to inventory their own directives.
+``--json`` emits one object per name, or one per matching occurrence
+when a name is given. An existing path takes precedence over a macro
+name; use ``./DIR`` to make a directory argument explicit.
 
 Project statistics
 ------------------

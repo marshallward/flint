@@ -8,6 +8,11 @@ subroutine usage(unit)
         write(out,'(a)') 'Usage: flint COMMAND [OPTIONS] [PATH...]', '', &
             'Explore source', &
             '  find NAME    Search identifiers and component chains', &
+            '  calls NAME   Show procedures called by NAME', &
+            '  callers NAME Show procedures calling NAME', &
+            '  uses NAME    Locate resolved procedure and type references', &
+            '  extends NAME Show types derived from NAME', &
+            '  macros       List CPP names tested, defined or undefined', &
             '  outline      Show the structure of each file as a tree', &
             '  index        Summarize a source tree', '', &
             'Maintain source', &
@@ -19,6 +24,37 @@ subroutine usage(unit)
             "Run 'flint COMMAND --help' for details."
     case ('find')
         call find_help(out)
+    case ('calls','callers','extends','uses')
+        write(out,'(a)') 'Usage: flint '//trim(command)//' NAME [OPTIONS] [PATH...]', ''
+        select case(command)
+        case ('calls')
+            write(out,'(a)') 'Follow resolved calls from a procedure or program. Unresolved CALL', &
+                'statements, including component calls, are leaves at the call site.'
+        case ('callers')
+            write(out,'(a)') 'Follow resolved calls back to the procedures or programs making them.'
+        case ('extends')
+            write(out,'(a)') 'Show derived types that extend NAME, following resolved parent types.'
+        case ('uses')
+            write(out,'(a)') 'Show resolved imports, calls, type declarations, constructors and', &
+                'extensions of a procedure or derived type. For spelling matches use find.'
+        end select
+        write(out,'(a)') '', 'Include both definitions and clients. Qualify ambiguous names with MODULE::NAME.', &
+            'Examples:', '  flint '//trim(command)//' '//trim(merge('Grid','step',command=='extends'))//' src/', &
+            '', 'Options:', '  --json       Emit one JSON object per result'
+        if (command/='uses') write(out,'(a)') '  --depth N    Follow N levels (default 1)', &
+            '  --ascii      Draw branches with ASCII characters'
+        write(out,'(a)') '', 'Exit status: 0 = definition found, 1 = no definition, 2 = ambiguous name or error.'
+    case ('macros')
+        write(out,'(a)') 'Usage: flint macros [NAME] [OPTIONS] [PATH...]', '', &
+            'Count CPP names in conditions, definitions and undefinitions, or list', &
+            'directives mentioning one case-sensitive name. Reads all branches of', &
+            'selected files without following includes or evaluating conditions.', &
+            '"Before set" counts tests before any top-level #define or #undef of', &
+            'that name in the same file. These are potential build switches.', '', &
+            'Examples:', '  flint macros src/', '  flint macros DEBUG src/', '', &
+            'Options:', '  --exclude PATH  Skip a file or directory (repeatable)', &
+            '  --json          Emit one JSON object per name or occurrence', '', &
+            'PATH defaults to the current directory. Use ./DIR to force a path.'
     case ('docs')
         write(out,'(a)') 'Usage: flint docs COMMAND [OPTIONS] [PATH...]', '', &
             '  generate     Write reStructuredText reference pages', &
@@ -125,7 +161,7 @@ subroutine usage(unit)
             'With preprocessing enabled, inactive fragments are marked and retained.'
     end select
     select case(command)
-    case ('','docs','find')
+    case ('','docs','find','macros')
         ! These pages already contain all their options.
     case default
         write(out,'(a)') '', 'Source selection:'
