@@ -46,7 +46,7 @@ contains
         self%items(self%n)=item
     end subroutine
 
-    subroutine diagnose(opts,text,lo,hi,stmt,ends,kinds,v,linked,report)
+    subroutine diagnose(opts,text,lo,hi,stmt,ends,kinds,v,linked,report,ok)
         type(policy), intent(in) :: opts
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),stmt(:)
@@ -55,10 +55,13 @@ contains
         type(semantic_source), intent(in) :: v
         type(binding_map), intent(in) :: linked
         type(diagnostic_batch), intent(out) :: report
+        logical, intent(out) :: ok
         type(statement), allocatable :: st(:)
         integer, allocatable :: start(:),finish(:)
         type(local_names) :: names
         integer :: i,line,ns,s,pos,last,level
+        ok=linked%valid_for(v)
+        if (.not.ok) return
         ns=size(stmt)-1
         if (ns==0) return
         call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,st)

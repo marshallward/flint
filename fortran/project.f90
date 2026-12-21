@@ -5,7 +5,7 @@ module project
     use bulk_scanner, only: lower, bucket
     use preprocessing, only: string, macro_history, snapshot_id
     use frontend, only: source_index, index_buffer
-    use expansion, only: semantic_source
+    use expansion, only: semantic_source, expansion_workspace
     use syntax, only: statement, classify, intrinsic_name
     use declarations, only: spelling, group_end, span
     use symbols, only: argument_lists, binding_result, binding_map, unbound, data_binding, procedure_binding, &
@@ -221,39 +221,38 @@ contains
         type(macro_history), optional, intent(in) :: history
         logical, optional, intent(in) :: operands
         type(project_map) :: work
-        integer :: i,s,p,n,j
+        type(expansion_workspace) :: scratch
+        type(header_map) :: temporary
+        integer :: i,s,p,n
 
         call summarize_source(view,file,ok,work%source_map,.true.,operands)
         if (.not.ok) return
         n=0
         if (present(history)) n=history%included
-        allocate(work%headers(n))
+        if (present(map)) allocate(work%headers(n))
+        s=1
         do i=1,n
-            associate(h=>history%includes(i),part=>work%headers(i),st=>work%st)
-                ! The next statement (including END) identifies the owner.
-                do s=1,size(view%stmt)-1
-                    if (view%stmt(s)==view%stmt(s+1)) cycle
-                    if (view%source_lo(view%stmt(s)+1)>=h%offset) exit
+            associate(h=>history%includes(i),st=>work%st)
+                ! Insertion offsets are nondecreasing, including nested
+                ! headers. The next statement (even END) identifies the owner.
+                do while(s<size(view%stmt))
+                    if (view%stmt(s)/=view%stmt(s+1)) then
+                        if (view%source_lo(view%stmt(s)+1)>=h%offset) exit
+                    end if
+                    s=s+1
                 end do
-                if (s>=size(view%stmt)) cycle
+                if (s>=size(view%stmt)) exit
                 p=work%owner(st(s)%scope)
                 if (p==0) cycle
-                call index_buffer(h%path,h%text,part%idx,ok,standard=.false.,physical_units=.false.,mask=h%mask,macros=h%macros)
-                if (.not.ok) return
-                if (part%idx%statements==0) cycle
-                call summarize_source(part%idx%view,part%file,ok,part%map,.false.)
-                if (.not.ok) return
-                part%parent=p
-                associate(d=>file%units(p),included=>part%file%units(0))
-                    do j=1,included%objects%n
-                        call add_object(d,included%objects%list(j)%value,included%facts(j))
-                    end do
-                    call merge_names(d%externals,included%externals)
-                    call merge_names(d%intrinsics,included%intrinsics)
-                    call merge_names(d%exports,included%exports)
-                    call merge_names(d%hidden,included%hidden)
-                end associate
             end associate
+            ! Only annotation clients retain header views. For binding
+            ! summaries release each index as soon as its facts are merged.
+            if (present(map)) then
+                call summarize_header(work%headers(i))
+            else
+                call summarize_header(temporary)
+            end if
+            if (.not.ok) return
         end do
         if (present(map)) then
             call move_alloc(work%headers,map%headers)
@@ -263,6 +262,28 @@ contains
         end if
         file%complete=.true.
     contains
+        subroutine summarize_header(part)
+            type(header_map), intent(out) :: part
+            integer :: j
+            associate(h=>history%includes(i))
+                call index_buffer(h%path,h%text,part%idx,ok,standard=.false.,physical_units=.false., &
+                                  mask=h%mask,macros=history,timeline=h%timeline,workspace=scratch)
+            end associate
+            if (.not.ok.or.part%idx%statements==0) return
+            call summarize_source(part%idx%view,part%file,ok,part%map,.false.)
+            if (.not.ok) return
+            part%parent=p
+            associate(d=>file%units(p),included=>part%file%units(0))
+                do j=1,included%objects%n
+                    call add_object(d,included%objects%list(j)%value,included%facts(j))
+                end do
+                call merge_names(d%externals,included%externals)
+                call merge_names(d%intrinsics,included%intrinsics)
+                call merge_names(d%exports,included%exports)
+                call merge_names(d%hidden,included%hidden)
+            end associate
+        end subroutine
+
         subroutine merge_names(dest,src)
             type(names), intent(inout) :: dest
             type(names), intent(in) :: src
@@ -815,6 +836,7 @@ contains
         end do
         ok=.true.
         map%snapshot=view%snapshot
+        map%linked=.true.
         if (n==0) return
         allocate(map%slot(size(view%lo)),source=0)
         allocate(map%answers(n))

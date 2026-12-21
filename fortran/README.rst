@@ -72,10 +72,17 @@ one file does not establish that its providers are current.
 Macro history records ordered definitions and undefinitions at byte
 offsets. An empty replacement differs from an undefined macro. Nested
 include changes take effect at the include site in directive order.
-Captured headers with Fortran code seed their own history at the first
-active statement. Expansion updates a case-sensitive active index as it
-advances, compiling bodies on demand and resolving references at use.
-Split identifiers replay the same events before continuation assembly.
+Each captured header maps local byte offsets to versions of the same
+translation-unit history. A checkpoint identifies the last visible
+event at the first active line or after a change, including changes in
+nested includes. Re-including a header can give it a different timeline.
+An expansion workspace indexes ordered events by case-sensitive name
+once for the header pass. Expansion looks up the latest visible event
+at use, including for split identifiers before continuation assembly.
+Compiled bodies contain view-local offsets and are discarded between
+headers; the workspace belongs to a single worker. Binding summaries
+reuse one temporary header index. Request the optional ``project_map``
+when source annotations need all the header views.
 
 The physical index keeps every lexeme, including fragments separated by
 continuations, in ``ends`` and ``kinds``. ``tokens`` counts physical token
@@ -124,7 +131,12 @@ sort on the displayed label.
 
 ``file_bindings(entries,file,view,map,ok)`` rejects stale inputs or
 inconsistent sites with ``ok=.false.`` and no partial map. A matching
-file with no sites succeeds. ``map%at(token,answer,covered)`` distinguishes
+file with no sites succeeds. Before using token numbers with a retained
+map, check ``map%valid_for(view)`` once per view. ``propose_spacing``
+and ``diagnose`` do this on entry and return ``ok=.false.`` with no
+edits or findings on mismatch, even for a projected map with zero sites.
+A default ``binding_map()`` explicitly selects local-only lookup.
+``map%at(token,answer,covered)`` distinguishes
 an uncovered token from a covered but unresolved name (``unbound``).
 ``summarize(..., operands=.true.)`` also collects potential operands for
 the addition check, including declaration initializers with addition

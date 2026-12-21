@@ -80,7 +80,8 @@ contains
         logical :: header,decl_candidate,expanded,unknown_macros
         type(environment) :: raw_macros
 
-        ok = .true.
+        ok=linked%valid_for(idx%view)
+        if (.not.ok) return
         enabled = opts%enabled
         if (.not. any(enabled(:commas)) .or. size(tokens%stmt) <= 1) return
         text=>tokens%text

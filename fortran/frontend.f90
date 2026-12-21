@@ -4,8 +4,8 @@ module frontend
     use iso_fortran_env, only: int8, error_unit
     use bulk_scanner, only: scan_file, index_lexemes, outline
     use continuations, only: joined_tokens, reconstruct
-    use preprocessing, only: options, read_source, preprocess, validate_extensions, macro_history, macro_table
-    use expansion, only: semantic_source, expand_source
+    use preprocessing, only: options, read_source, preprocess, validate_extensions, macro_history, macro_table, macro_timeline
+    use expansion, only: semantic_source, expand_source, expansion_workspace
     use syntax, only: unit, collect_units
     implicit none
     private
@@ -140,7 +140,7 @@ contains
     ! A captured include already has its own bytes, active mask and macro
     ! environment. Index those directly, without rereading or preprocessing.
     ! Supplying a macro table (even an empty one) requests a semantic view.
-    subroutine index_buffer(path,text,idx,ok,standard,physical_units,mask,macros)
+    subroutine index_buffer(path,text,idx,ok,standard,physical_units,mask,macros,timeline,workspace)
         character(*), intent(in) :: path
         character, contiguous, target, intent(in) :: text(:)
         type(source_index), target, intent(out) :: idx
@@ -148,8 +148,10 @@ contains
         logical, intent(in) :: standard,physical_units
         character, optional, intent(in) :: mask(:)
         class(macro_table), optional, intent(in) :: macros
+        type(macro_timeline), optional, intent(in) :: timeline
+        type(expansion_workspace), optional, intent(inout) :: workspace
         integer, allocatable :: events(:)
-        integer :: m,k,counts(4)
+        integer :: m,k,counts(4),i
         logical :: continued
         type(token_view) :: tokens
 
@@ -188,10 +190,17 @@ contains
         ok=.true.
         if (present(macros)) then
             call expand_source(path,tokens%text,tokens%lo,tokens%hi,tokens%hash,tokens%stmt, &
-                               macros,idx%view,ok,idx%joined%source_hi,idx%ends(:k),idx%kinds(:k))
+                               macros,idx%view,ok,idx%joined%source_hi,idx%ends(:k),idx%kinds(:k),timeline,workspace)
             if (.not.ok) return
             associate(id=>idx%view%snapshot)
                 id=macros%inputs
+                if (present(timeline)) then
+                    call id%add_integer(timeline%used)
+                    do i=1,timeline%used
+                        call id%add_integer(timeline%points(i)%offset)
+                        call id%add_integer(timeline%points(i)%version)
+                    end do
+                end if
                 call id%add_string(path)
                 call id%add_integer(merge(1,0,standard))
                 call id%add_bytes(text)

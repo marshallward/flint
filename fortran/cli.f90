@@ -661,7 +661,11 @@ contains
         if (diagnostics) then
             associate(idx=>source%index)
                 call diagnose(style,source%text,tokens%lo,tokens%source_hi,tokens%stmt,idx%ends(:idx%lexemes), &
-                              idx%kinds(:idx%lexemes),idx%view,linked,report)
+                              idx%kinds(:idx%lexemes),idx%view,linked,report,ok)
+                if (.not.ok) then
+                    failure='inconsistent analysis snapshot'
+                    return
+                end if
             end associate
         end if
         call propose_spacing(style,tokens,source%index,linked,changes,ok)

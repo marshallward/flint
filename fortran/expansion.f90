@@ -4,12 +4,12 @@
 module expansion
     use iso_fortran_env, only: int8, error_unit
     use bulk_scanner, only: index_source, outline, directive, separator, code_token, folded_code
-    use preprocessing, only: macro_table, snapshot_id
+    use preprocessing, only: macro_table, macro_timeline, snapshot_id
     use conditions, only: argument, arguments, identifier
     use syntax, only: unit, collect_units
     implicit none
     private
-    public :: semantic_source, expand_source, occurrence_set
+    public :: semantic_source, expand_source, occurrence_set, expansion_workspace
 
     ! Semantic occurrences of one physical name. An alias supplies lookup
     ! context only; its generated spelling is not a physical edit range.
@@ -49,9 +49,87 @@ module expansion
         type(argument), allocatable :: params(:)
         type(piece), allocatable :: body(:)
         logical :: busy=.false.
-        integer :: next=0
+        integer :: touched=0
+    end type
+    type name_versions
+        integer :: next=0,first=0,last=0
+    end type
+    ! One scratch index per worker and translation unit. Compiled bodies
+    ! contain offsets into one view, so only the name index survives reuse.
+    type expansion_workspace
+        private
+        type(snapshot_id) :: inputs
+        type(definition), allocatable :: defs(:)
+        type(name_versions), allocatable :: names(:)
+        integer, allocatable :: buckets(:),versions(:)
+        integer :: touched=0
     end type
 contains
+    integer function name_hash(name) result(h)
+        character(*), intent(in) :: name
+        integer :: j
+        h=0
+        do j=1,len(name)
+            h=ieor(ishftc(h,5),folded_code(name(j:j)))
+        end do
+        if (h==0) h=1
+    end function
+
+    subroutine prepare(work,history)
+        type(expansion_workspace), intent(inout) :: work
+        class(macro_table), intent(in) :: history
+        integer, allocatable :: owner(:)
+        integer :: n,i,h,k,total
+        n=history%used
+        if (allocated(work%defs)) then
+            if (size(work%defs)==n.and.work%inputs%matches(history%inputs)) then
+                do while(work%touched/=0)
+                    i=work%touched
+                    work%touched=work%defs(i)%touched
+                    work%defs(i)=definition()
+                end do
+                return
+            end if
+            work=expansion_workspace()
+        end if
+        work%inputs=history%inputs
+        allocate(work%defs(n),work%names(n),work%versions(n),owner(n))
+        allocate(work%buckets(0:max(0,2*n)),source=0)
+        ! Group by exact name, using the first event as its hash-chain
+        ! representative. Pack ordered event numbers into contiguous slices.
+        do i=1,n
+            associate(name=>history%entries(i)%item%name)
+                h=modulo(name_hash(name),size(work%buckets))
+                k=work%buckets(h)
+                do while(k/=0)
+                    if (history%entries(k)%item%name==name) exit
+                    k=work%names(k)%next
+                end do
+                if (k==0) then
+                    k=i
+                    work%names(k)%next=work%buckets(h)
+                    work%buckets(h)=k
+                end if
+                owner(i)=k
+                work%names(k)%last=work%names(k)%last+1
+            end associate
+        end do
+        total=0
+        do i=1,n
+            associate(group=>work%names(i))
+                group%first=total+1
+                total=total+group%last
+                group%last=group%first-1
+            end associate
+        end do
+        do i=1,n
+            associate(group=>work%names(owner(i)))
+                group%last=group%last+1
+                work%versions(group%last)=i
+            end associate
+        end do
+    end subroutine
+
     ! For consumers visiting statements in order, start next at one.
     logical function expanded_statement(self,s,next) result(changed)
         class(semantic_source), intent(in) :: self
@@ -125,7 +203,7 @@ contains
         allocate(hits%tokens(0))
     end subroutine
 
-    subroutine expand_source(path,text,lo,hi,hash,stmt,history,view,ok,physical_hi,ends,kinds)
+    subroutine expand_source(path,text,lo,hi,hash,stmt,history,view,ok,physical_hi,ends,kinds,timeline,workspace)
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)
@@ -135,13 +213,17 @@ contains
         class(macro_table), intent(in) :: history
         type(semantic_source), intent(out) :: view
         logical, intent(out) :: ok
-        type(definition), allocatable :: defs(:)
+        type(macro_timeline), optional, intent(in) :: timeline
+        type(expansion_workspace), optional, target, intent(inout) :: workspace
+        type(expansion_workspace), target :: local
+        type(expansion_workspace), pointer :: work
+        type(definition), contiguous, pointer :: defs(:)
         type(sequence) :: output
         type(piece), allocatable :: input(:)
         type(piece), allocatable :: fragments(:)
         integer, allocatable :: starts(:)
         integer, allocatable :: events(:)
-        integer, allocatable :: buckets(:)
+        integer :: point,next_change
         integer :: epoch,used,s,nt,ns,i,j,first,last,ne,budget,where
 
         logical :: opaque
@@ -154,15 +236,18 @@ contains
         ! Expansion never reads beyond the current statement. Avoid
         ! materializing another file-sized copy of the input triples.
         allocate(input(max(0,maxval(stmt(2:)-stmt(:ns)))),output%tokens(max(nt,16)))
+        work=>local
+        if (present(workspace)) work=>workspace
+        call prepare(work,history)
+        defs=>work%defs
         epoch=0
-        allocate(buckets(0:max(1023,2*history%used)),source=0)
-        allocate(defs(history%used))
+        point=0
         ok=.true.
         if (present(physical_hi).and.history%used>0) then
             call split_names()
             if (.not.ok) return
-            buckets=0
             epoch=0
+            point=0
         end if
         do s=1,ns
             first=stmt(s)+1
@@ -174,9 +259,9 @@ contains
             do while(first<=last)
                 call advance(lo(first))
                 j=last
-                if (epoch<history%used) then
+                if (lo(j)>=next_change) then
                     do while(j>first)
-                        if (lo(j)<history%entries(epoch+1)%offset) exit
+                        if (lo(j)<next_change) exit
                         j=j-1
                     end do
                 end if
@@ -191,7 +276,6 @@ contains
         nt=output%n
         view%stmt(ns+1)=nt
         deallocate(input)
-        deallocate(defs,buckets)
         allocate(view%lo(nt),view%hi(nt),view%hash(nt))
         view%lo=output%tokens(:nt)%lo
         view%hi=output%tokens(:nt)%hi
@@ -228,48 +312,45 @@ contains
         call outline(view%text,view%lo,view%hi,view%stmt,events,view%candidate,ne)
         call collect_units(view%text,view%lo,view%hi,view%stmt,events(:ne),view%units)
     contains
-        integer function name_bucket(name) result(h)
-            character(*), intent(in) :: name
-            integer :: j
-            h=0
-            do j=1,len(name)
-                h=ieor(ishftc(h,5),folded_code(name(j:j)))
-            end do
-            h=modulo(merge(h,1,h/=0),size(buckets))
-        end function
-
-        ! The chain contains just the current definition of each name.
-        ! Replacing a definition must not retain all its older versions
-        ! in the search path. Token hashes fold case; comparison does not.
+        ! Header checkpoints jump directly to the global version, including
+        ! when a parent resumes after a nested header.
         subroutine advance(offset)
             integer, intent(in) :: offset
-            integer :: h,k,prev
-            do while(epoch<history%used)
-                if (history%entries(epoch+1)%offset>offset) exit
-                epoch=epoch+1
-                associate(item=>history%entries(epoch)%item)
-                    h=name_bucket(item%name)
-                    k=buckets(h)
-                    prev=0
-                    do while(k/=0)
-                        if (history%entries(k)%item%name==item%name) then
-                            if (prev==0) then
-                                buckets(h)=defs(k)%next
-                            else
-                                defs(prev)%next=defs(k)%next
-                            end if
-                            exit
-                        end if
-                        prev=k
-                        k=defs(k)%next
-                    end do
-                    if (allocated(item%replacement)) then
-                        defs(epoch)%next=buckets(h)
-                        buckets(h)=epoch
-                    end if
-                end associate
-            end do
+            if (present(timeline)) then
+                do while(point<timeline%used)
+                    next_change=timeline%points(point+1)%offset
+                    if (next_change>offset) return
+                    point=point+1
+                    epoch=timeline%points(point)%version
+                end do
+            else
+                do while(epoch<history%used)
+                    next_change=history%entries(epoch+1)%offset
+                    if (next_change>offset) return
+                    epoch=epoch+1
+                end do
+            end if
+            next_change=huge(next_change)
         end subroutine
+
+        integer function visible(k) result(idx)
+            integer, intent(in) :: k
+            integer :: a,b,mid
+            idx=0
+            if (k>epoch) return
+            a=work%names(k)%first
+            b=work%names(k)%last
+            do while(a<b)
+                mid=a+(b-a+1)/2
+                if (work%versions(mid)>epoch) then
+                    b=mid-1
+                else
+                    a=mid
+                end if
+            end do
+            idx=work%versions(a)
+            if (.not.allocated(history%entries(idx)%item%replacement)) idx=0
+        end function
 
         ! CPP sees the individual names before Fortran removes ampersands.
         ! Keep original offsets on input (even inside a macro argument).
@@ -305,11 +386,12 @@ contains
                     part=transfer(text(p+1:q),repeat(' ',q-p))
                     if (epoch>0) then
                         do depth=1,64
-                            idx=buckets(name_bucket(part))
+                            idx=work%buckets(modulo(name_hash(part),size(work%buckets)))
                             do while(idx/=0)
                                 if (history%entries(idx)%item%name==part) exit
-                                idx=defs(idx)%next
+                                idx=work%names(idx)%next
                             end do
+                            if (idx/=0) idx=visible(idx)
                             if (idx==0) exit
                             associate(item=>history%entries(idx)%item)
                                 if (item%function_like.or.item%replacement==part) exit
@@ -419,13 +501,16 @@ contains
             type(piece), intent(in) :: token
             idx=0
             if (token%hash==0.or.epoch==0) return
-            idx=buckets(modulo(token%hash,size(buckets)))
+            idx=work%buckets(modulo(token%hash,size(work%buckets)))
             do while(idx>0)
                 if (is(token,history%entries(idx)%item%name)) then
-                    if (defs(idx)%busy) idx=0
+                    idx=visible(idx)
+                    if (idx/=0) then
+                        if (defs(idx)%busy) idx=0
+                    end if
                     return
                 end if
-                idx=defs(idx)%next
+                idx=work%names(idx)%next
             end do
         end function
 
@@ -436,6 +521,8 @@ contains
             integer(int8), allocatable :: kinds(:)
             logical :: parsed
             if (allocated(defs(idx)%body)) return
+            defs(idx)%touched=work%touched
+            work%touched=idx
             associate(macro=>history%entries(idx)%item,d=>defs(idx))
                 p=1
                 if (macro%function_like) then

@@ -1695,6 +1695,28 @@ end
             self.assertEqual(path.read_text(), text.replace('(3,4)', '(3, 4)'))
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_reincluded_header_versions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'many.F90'
+            # The child is indexed before the parent. The parent's first
+            # declaration must still see the pre-include definition.
+            (root / 'outer.h').write_text('DECL(ALIAS)\n#include "child.h"\nDECL(ALIAS)\n')
+            (root / 'child.h').write_text('DECL(field)\n#undef FIELD\n#define FIELD AFTER\n')
+            text = '#define ALIAS FIELD\n#define DECL(n) real :: n(2,2)\nsubroutine run\n'
+            for i in range(80):
+                text += (f'#define FIELD a{i}\n#define field b{i}\n#define AFTER c{i}\n'
+                         '#include "outer.h"\n#undef FIELD\n#undef field\n#undef AFTER\n')
+            text += 'real, external :: FIELD\n'
+            for i in range(80):
+                text += f'print *, a{i}(1,2), b{i}(1,2), c{i}(1,2)\n'
+            text += 'print *, FIELD(3,4)\nend\n'
+            path.write_text(text)
+            subprocess.run([os.environ['FLINT_NATIVE'], 'format', '--cpp', '--only',
+                            'callable-comma-spacing', '--write', path], check=True, capture_output=True)
+            self.assertEqual(path.read_text(), text.replace('(3,4)', '(3, 4)'))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_quoted_macro_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp, 'quoted.F90')

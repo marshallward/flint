@@ -3,7 +3,7 @@ module symbols
     use bulk_scanner, only: folded_code
     use declarations, only: span, spelling, group_end, declared_names
     use syntax, only: statement
-    use expansion, only: occurrence_set
+    use expansion, only: occurrence_set, semantic_source
     use preprocessing, only: snapshot_id
     implicit none
     private
@@ -26,9 +26,13 @@ module symbols
     type binding_map
         ! Only candidate occurrences need a result. Zero means local lookup.
         type(snapshot_id) :: snapshot
+        ! A successful projection can have zero sites. Only a default
+        ! (local-only) map is independent of the semantic snapshot.
+        logical :: linked=.false.
         integer, allocatable :: slot(:)
         type(binding_result), allocatable :: answers(:)
     contains
+        procedure :: valid_for
         procedure :: at
         procedure :: project_binding
     end type
@@ -63,6 +67,13 @@ module symbols
         procedure, private :: add
     end type
 contains
+    pure logical function valid_for(self,view)
+        class(binding_map), intent(in) :: self
+        type(semantic_source), intent(in) :: view
+        valid_for=.not.self%linked
+        if (self%linked) valid_for=allocated(view%stmt).and.self%snapshot%matches(view%snapshot)
+    end function
+
     pure subroutine at(self,t,answer,covered)
         class(binding_map), intent(in) :: self
         integer, intent(in) :: t
@@ -87,7 +98,7 @@ contains
         integer :: i
         logical :: covered
         status=nonprojectable
-        if (hits%opaque.or..not.self%snapshot%matches(hits%snapshot)) return
+        if (.not.self%linked.or.hits%opaque.or..not.self%snapshot%matches(hits%snapshot)) return
         if (.not.allocated(hits%tokens)) return
         if (size(hits%tokens)==0) return
         status=projected

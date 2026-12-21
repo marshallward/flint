@@ -5,7 +5,7 @@ module preprocessing
     use conditions
     implicit none
     private
-    public :: options, string, preprocess, read_source, macro_history, macro_table
+    public :: options, string, preprocess, read_source, macro_history, macro_table, macro_timeline
     public :: validate_extensions, validate_macro, header_cache, snapshot_id
 
     ! A reproducible input fingerprint, independent of workspace addresses
@@ -59,11 +59,22 @@ module preprocessing
     contains
         procedure :: record
     end type
+    type checkpoint
+        integer :: offset, version
+    end type
+    ! Header byte offsets are local, but definitions belong to the
+    ! translation unit. A version is the last visible global event.
+    type macro_timeline
+        type(checkpoint), allocatable :: points(:)
+        integer :: used=0
+    contains
+        procedure :: mark
+    end type
     type included_source
         integer :: offset
         character(:), allocatable :: path
         character, allocatable :: text(:), mask(:)
-        type(macro_table) :: macros
+        type(macro_timeline) :: timeline
     end type
     type, extends(macro_table) :: macro_history
         type(included_source), allocatable :: includes(:)
@@ -71,6 +82,24 @@ module preprocessing
         logical :: capture_headers = .false.
     end type
 contains
+    subroutine mark(self,offset,version)
+        class(macro_timeline), intent(inout) :: self
+        integer, intent(in) :: offset,version
+        type(checkpoint), allocatable :: more(:)
+        if (self%used>0) then
+            if (self%points(self%used)%version==version) return
+        else
+            allocate(self%points(1))
+        end if
+        if (self%used==size(self%points)) then
+            allocate(more(2*self%used))
+            more(:self%used)=self%points
+            call move_alloc(more,self%points)
+        end if
+        self%used=self%used+1
+        self%points(self%used)=checkpoint(offset,version)
+    end subroutine
+
     pure subroutine add_integer(self,value)
         class(snapshot_id), intent(inout) :: self
         integer, intent(in) :: value
@@ -305,11 +334,11 @@ contains
         character, contiguous, intent(in) :: text(:)
         character, optional, intent(inout) :: mask(:)
         type(macro_history), optional, intent(inout) :: history
-        type(macro_table), optional, intent(inout) :: local
+        type(macro_timeline), optional, intent(inout) :: local
         integer, intent(in) :: level
         logical, intent(out) :: ok
         type(branch) :: stack(128)
-        integer :: first, last, p, depth, number, n, j, next_line, start_line, slot, recorded, offset
+        integer :: first, last, p, depth, number, n, j, next_line, start_line, slot, offset
         logical :: active, yes, changed
         character(:), allocatable :: line, key, arg
 
@@ -317,7 +346,6 @@ contains
         depth = 0
         active = .true.
         changed = .true.
-        recorded=0
         number = 0
         first = 1
         if (size(text) >= 3) then
@@ -346,21 +374,10 @@ contains
                 cycle
             end if
             if (text(p) /= '#') then
-                ! Directive-only headers need no local table. Seed a captured
-                ! header once at its first statement, then replay only changes
-                ! since its preceding code, including those in nested headers.
+                ! A nested include may advance the global version many
+                ! times before the next active line in this header.
                 if (present(local).and.changed.and.active.and.text(p)/='!') then
-                    if (.not.local%configured) then
-                        local%configured=.true.
-                        do j=1,env%used
-                            call local%record(first-1,env%items(j))
-                        end do
-                    else
-                        do j=recorded+1,history%used
-                            call local%record(first-1,history%entries(j)%item)
-                        end do
-                    end if
-                    recorded=history%used
+                    call local%mark(first-1,history%used)
                     changed=.false.
                 end if
                 first = next_line
@@ -604,7 +621,7 @@ contains
         logical, intent(out) :: ok
         type(macro_history), optional, intent(inout) :: history
         type(included_source), allocatable :: more(:)
-        type(macro_table) :: local
+        type(macro_timeline) :: local
         character, allocatable :: header(:),mask(:)
         integer, allocatable :: ends(:)
         integer(int8), allocatable :: kinds(:)
@@ -660,7 +677,7 @@ contains
                 if (.not.ok) return
             end if
             if (.not.capture) return
-            if (.not.local%configured) return
+            if (local%used==0) return
             if (.not.allocated(history%includes)) allocate(history%includes(4))
             n=history%included
             if (n==size(history%includes)) then
@@ -672,10 +689,8 @@ contains
             associate(item=>history%includes(n+1))
                 item%path=candidate
                 item%offset=history%insertion
-                item%macros%configured=.true.
-                item%macros%inputs=local%inputs
-                item%macros%used=local%used
-                call move_alloc(local%entries,item%macros%entries)
+                item%timeline%used=local%used
+                call move_alloc(local%points,item%timeline%points)
                 call move_alloc(header,item%text)
                 call move_alloc(mask,item%mask)
             end associate

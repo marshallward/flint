@@ -52,7 +52,7 @@ C_OBJECTS = $(OUT)/paths_c.o $(OUT)/replace_c.o
 
 clean:
 	$(RM) $(FRONTEND_OBJECTS) $(CLI_OBJECTS) $(C_OBJECTS) $(OUT)/replace.o $(OUT)/*.mod
-	$(RM) $(FRONTEND) $(OUT)/test_frontend $(OUT)/test_edits
+	$(RM) $(FRONTEND) $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers
 	$(RM) $(CLI) $(LIB) $(OUT)/test_liminals $(OUT)/shared/bulk_scanner.mod $(OUT)/tests/bulk_scanner.mod
 	$(RM) $(OUT)/version.inc $(OUT)/version.inc.tmp $(OUT)/explanations.inc
 
@@ -121,10 +121,14 @@ $(OUT)/test_liminals: bulk.f90 states.inc tests/liminals.f90 Makefile
 $(OUT)/test_frontend $(OUT)/test_edits: $(OUT)/test_%: tests/%.f90 $(FRONTEND)
 	$(FC) -g -fcheck=all -fopenmp $(FFLAGS) -I$(OUT) $^ -o $@
 
-check: all $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits
+$(OUT)/test_consumers: tests/consumers.f90 $(OUT)/diagnostics.o $(OUT)/format.o $(FRONTEND)
+	$(FC) -g -fcheck=all -fopenmp $(FFLAGS) -I$(OUT) $^ -o $@
+
+check: all $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers
 	$(OUT)/test_liminals
 	$(OUT)/test_frontend
 	$(OUT)/test_edits
+	$(OUT)/test_consumers
 	FLINT_NATIVE=$(abspath $(CLI)) $(PYTHON) test_fast.py
 	$(PYTHON) bulk.py fixtures --check
 	$(PYTHON) project.py fixtures --verify --verify-cli $(CLI)
