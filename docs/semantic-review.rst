@@ -1,8 +1,9 @@
 Native frontend review: where expression types come from
 ========================================================
 
-Review baseline: ``fdf6947``. This is a design review of the experimental
-type pass. The changes proposed below have not been implemented.
+Review baseline: ``fdf6947``. The examples and measurements below describe
+that revision. The experimental type pass now handles ASSOCIATE shadowing
+as described in `Expression trees <cli.rst#expression-trees>`_.
 
 Two problems need different remedies. Flint can miss a component type
 that the project linker already has enough information to identify.

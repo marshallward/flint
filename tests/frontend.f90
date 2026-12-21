@@ -5,6 +5,7 @@ program test_frontend
     use expansion, only: occurrence_set
     use expression_regions, only: region_list, collect_regions
     use expressions, only: expression_tree, read_expression, multiply, literal_node
+    use expression_types, only: association_table, collect_associations, type_fact, infer_types, floating, whole
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names, file_bindings
     use bulk_scanner, only: inactive_bit, matches_key
     use syntax, only: statement, classify
@@ -44,6 +45,7 @@ program test_frontend
     if (size(source%index%units)/=2) error stop 'Missing physical units'
     if (source%index%statements/=active+1) error stop 'Expected both branches'
     call check_references()
+    call check_associations()
     call check_project()
     call check_headers()
     call check_scopes()
@@ -79,6 +81,38 @@ contains
             end associate
             call collect_regions(v,1,st(1),regions)
             if (regions%count/=0.or.regions%coverage/='complete') error stop 'Unexpected module expression'
+        end associate
+    end subroutine
+
+    subroutine check_associations()
+        character(*), parameter :: code='integer :: i; real :: x; associate(i=>x,x=>i); print *,i,x; end associate; end'
+        type(source_file) :: file
+        type(options) :: opts
+        type(statement), allocatable :: st(:)
+        type(local_names) :: local
+        type(association_table) :: table
+        type(region_list) :: regions
+        type(expression_tree) :: tree
+        type(type_fact), allocatable :: facts(:)
+        integer :: j
+        file%text=transfer(code,[' '])
+        call analyze_buffer('memory',opts,analysis_request(semantic=.true.),file,ok)
+        if (.not.ok) error stop 'ASSOCIATE input failed'
+        associate(v=>file%index%view)
+            call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,st)
+            call local%build(st,v%hash)
+            call collect_associations(v,st,local,table)
+            if (table%count/=2) error stop 'Expected two associations'
+            if (table%values(1)%category/=floating.or.table%values(2)%category/=whole) &
+                error stop 'Selector captured a sibling association'
+            call collect_regions(v,4,st(4),regions)
+            if (regions%count/=2) error stop 'Missing output items'
+            do j=1,2
+                call read_expression(v,regions%items(j)%tokens,tree)
+                if (tree%root==0) error stop 'Missing associate name'
+                call infer_types(v,tree,st,st(4)%scope,local,facts,table)
+                if (facts(tree%root)%associate_token/=table%names(j)%token) error stop 'Wrong alias identity'
+            end do
         end associate
     end subroutine
 

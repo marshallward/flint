@@ -493,6 +493,9 @@ Supported roles include:
   An omitted bound, ``*`` or assumed rank ``..`` contributes no expression.
 * ``rhs`` in assignments and ``selector`` for expressions in parentheses
   on the left, including section endpoints and strides.
+* ``association`` for each selector in an ASSOCIATE header. The region
+  begins after ``=>``. JSON includes the original ``associate_name``
+  and its semantic token number, ``associate_token``.
 * ``condition`` in IF, ELSE IF, block WHERE and DO WHILE, and
   ``loop_start``, ``loop_end`` and ``loop_step`` in counted DO loops.
 * ``argument`` in CALL statements, excluding keyword labels, and
@@ -563,6 +566,12 @@ expression. Very deep trees switch to compact notation after 64 levels::
 The argument in ``call update((x))`` is ``group(x)``. See the
 `expression grammar <expression-grammar.rst>`_ for more examples.
 
+Fortran 2023 conditional expressions retain every alternative in order.
+``(a ? x : b ? y : z)`` gives ``conditional(a, x, b, y, z)``. In a
+conditional argument such as ``call sub((a ? x : .NIL.))``, the tree
+prints ``.NIL.`` as written. JSON uses an ``absent`` node for that arm.
+``--types`` compares the value arms without evaluating the conditions.
+
 The experimental ``--tree --json`` output adds ``parse`` to each region.
 ``complete`` means the reader consumed the entire region. It does not
 check types or establish that the program conforms to the standard.
@@ -610,13 +619,20 @@ category, kind and rank through common intrinsic operators, sections and
 array constructors. Supply the same CPP options used to build the file
 when macros contribute to declarations.
 
+In ``associate (x => a, y => x)``, both selectors see the enclosing
+scope. Inside the body, ``x`` takes its type from ``a`` and ``y`` from
+the outer ``x``. Even an unknown selector hides the outer name.
+``--types`` marks uses with ``[associate]``; in JSON the name node's
+``associate_token`` points to the name in the header. Selecting only
+the body with ``-L`` preserves these links.
+
 ``real`` means default real; ``real(wp)`` preserves a simple kind selector
 without evaluating it. ``real(?)`` means the kind is unknown. ``rank=1``
 denotes a vector, ``rank=?`` an unknown rank. Scalars omit the rank.
 ``unknown`` means the category could not be established. Type inference
 does not check conformance or resolve project imports, generic dispatch,
-intrinsic calls, implicit typing or all forms of shadowing. For example,
-an undeclared local alias can still look like a host variable.
+intrinsic calls, implicit typing or all forms of shadowing. SELECT TYPE
+and SELECT RANK guards do not yet refine types or ranks.
 
 With ``--json``, typed nodes carry a ``type`` object with ``category``
 and optional ``kind``, derived type ``name`` and integer ``rank`` (zero

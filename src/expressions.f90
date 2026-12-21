@@ -4,11 +4,13 @@ module expressions
     use declarations, only: span, spelling
     use expansion, only: semantic_source
     use syntax, only: statement
-    use symbols, only: local_names, entity_ref, binding_map, binding_result, unbound, data_binding, &
+    use symbols, only: local_names, entity_ref, same_name, binding_map, binding_result, unbound, data_binding, &
                        procedure_binding, intrinsic_binding, indirect_binding, type_binding
     implicit none
     private
     public :: expression_tree, expression_node, read_expression, bind_references, node_label
+    integer, parameter, public :: conditional_node=34, absent_node=35
+    public :: association_name, association_at
     public :: name_node, literal_node, group_node, reference_node, component_node, keyword_node, triplet_node
     public :: array_node, complex_node, implied_do_node, control_node, type_spec_node, defined_unary, defined_binary
     public :: positive, negative, power, multiply, divide, add, subtract, concat, eq, ne, lt, le, gt, ge
@@ -22,9 +24,12 @@ module expressions
     character(16), parameter :: node_label(*)=[character(16):: &
         'name','literal','group','reference','component','keyword','triplet','array','complex','implied_do', &
         'defined_unary','defined_binary','pos','neg','pow','mul','div','add','sub','concat', &
-        'eq','ne','lt','le','gt','ge','not','and','or','eqv','neqv','control','type_spec']
+        'eq','ne','lt','le','gt','ge','not','and','or','eqv','neqv','control','type_spec','conditional','absent']
     integer, parameter, public :: max_depth=128
 
+    type association_name
+        integer :: token, opening, closing
+    end type
     type expression_node
         integer :: kind, first, last, token
         integer :: parent=0, child=0, next=0
@@ -37,12 +42,15 @@ module expressions
         character(12) :: status='unsupported'
     end type
 contains
-    subroutine read_expression(v,region,tree)
+    subroutine read_expression(v,region,tree,argument)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: region
         type(expression_tree), intent(inout) :: tree
+        logical, optional, intent(in) :: argument
         integer :: pos,last,root,n
+        logical :: has_absent
 
+        has_absent=.false.
         tree%count=0
         tree%root=0
         tree%status='unsupported'
@@ -57,6 +65,9 @@ contains
         end if
         if (.not.allocated(tree%nodes)) allocate(tree%nodes(max(16,2*n)))
         root=expression(1,1)
+        if (root/=0.and.has_absent) then
+            if (.not.valid_absences()) root=0
+        end if
         if (root==0.or.pos/=last+1) then
             tree%count=0
             return
@@ -64,6 +75,24 @@ contains
         tree%root=root
         tree%status='complete'
     contains
+        ! R1526: only an entire actual argument can have an absent arm.
+        ! Parent links become available once the enclosing expression is read.
+        logical function valid_absences() result(ok)
+            integer :: i,p
+            ok=.false.
+            do i=1,tree%count
+                if (tree%nodes(i)%kind/=absent_node) cycle
+                p=tree%nodes(tree%nodes(i)%parent)%parent
+                if (p==0) then
+                    if (.not.present(argument)) return
+                    if (.not.argument) return
+                else
+                    if (tree%nodes(p)%kind/=reference_node.and.tree%nodes(p)%kind/=keyword_node) return
+                end if
+            end do
+            ok=.true.
+        end function
+
         function word(t) result(key)
             integer, intent(in) :: t
             character(16) :: key
@@ -147,7 +176,7 @@ contains
                 op=equivalent; level=2
             case ('.neqv.')
                 op=inequivalent; level=2
-            case ('.not.','.true.','.false.')
+            case ('.not.','.true.','.false.','.nil.')
                 return
             case default
                 if (v%hi(t)-v%lo(t)<3) return
@@ -224,7 +253,9 @@ contains
                 pos=pos+1
                 left=expression(1,depth+1)
                 if (left==0) return
-                if (word(pos)==',') then
+                if (word(pos)=='?') then
+                    root=conditional(t,left,depth)
+                else if (word(pos)==',') then
                     if (.not.complex_part(left)) return
                     pos=pos+1
                     right=expression(1,depth+1)
@@ -308,6 +339,45 @@ contains
                 if (left==0) return
             end do
             root=left
+        end function
+
+        ! R1002/R1526: ordered test, value pairs and a final fallback.
+        ! A long chain consumes no more stack than a single pair.
+        recursive integer function conditional(first,test,depth) result(root)
+            integer, intent(in) :: first,test,depth
+            integer :: i,tail,part
+            logical :: any_value,after_test
+            root=0
+            i=node(conditional_node,first,pos)
+            tail=0
+            call attach(i,test,tail)
+            any_value=.false.
+            after_test=.true.
+            do
+                pos=pos+1
+                if (word(pos)=='.nil.') then
+                    pos=pos+1
+                    part=node(absent_node,pos-1,pos-1)
+                    has_absent=.true.
+                else
+                    part=expression(1,depth+1)
+                    if (part==0) return
+                end if
+                call attach(i,part,tail)
+                if (.not.after_test.and.word(pos)=='?') then
+                    if (tree%nodes(part)%kind==absent_node) return
+                    after_test=.true.
+                    cycle
+                end if
+                if (tree%nodes(part)%kind/=absent_node) any_value=.true.
+                if (.not.after_test) exit
+                if (word(pos)/=':') return
+                after_test=.false.
+            end do
+            if (.not.any_value.or.word(pos)/=')') return
+            tree%nodes(i)%last=pos
+            pos=pos+1
+            root=i
         end function
 
         logical function complex_part(i)
@@ -551,15 +621,40 @@ contains
         end function
     end subroutine
 
+    ! Associations are in opening order. Their selectors are outside the
+    ! body, so even earlier names in the same header are invisible there.
+    integer function association_at(v,t,scope,names,aliases) result(id)
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: t,scope
+        type(local_names), intent(in) :: names
+        type(association_name), intent(in) :: aliases(:)
+        type(entity_ref) :: ref
+        integer :: k
+        id=0
+        do k=size(aliases),1,-1
+            associate(a=>aliases(k))
+                if (t<=v%stmt(a%opening+1).or.t>v%stmt(a%closing)) cycle
+                if (.not.same_name(v%text,v%lo,v%hi,v%hash,t,a%token)) cycle
+                ! A declaration in a nested BLOCK takes precedence. Bounds
+                ! also exclude synthetic main scopes beyond the last statement.
+                ref=names%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.true.)
+                if (ref%scope>a%opening.and.ref%scope<a%closing) return
+                id=k
+                return
+            end associate
+        end do
+    end function
+
     ! Bind bare names with lists only. A component needs its base type;
     ! a local declaration of the same spelling is not evidence for it.
-    subroutine bind_references(v,tree,st,scope,names,linked)
+    subroutine bind_references(v,tree,st,scope,names,linked,aliases)
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(inout) :: tree
         type(statement), intent(in) :: st(0:)
         integer, intent(in) :: scope
         type(local_names), intent(in) :: names
         type(binding_map), optional, intent(in) :: linked
+        type(association_name), optional, intent(in) :: aliases(:)
         type(entity_ref) :: ref
         type(binding_result) :: answer
         integer :: i,base,t,j,parent
@@ -578,6 +673,12 @@ contains
             base=tree%nodes(i)%child
             if (tree%nodes(base)%kind/=name_node) cycle
             t=tree%nodes(base)%token
+            if (present(aliases)) then
+                if (association_at(v,t,scope,names,aliases)/=0) then
+                    tree%nodes(i)%binding=data_binding
+                    cycle
+                end if
+            end if
             if (present(linked)) then
                 call linked%at(t,answer,covered)
                 if (covered) then

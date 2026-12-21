@@ -11,6 +11,7 @@ module expression_regions
     type expression_region
         type(span) :: tokens
         character(16) :: role
+        integer :: associate_name=0
     end type
     type region_list
         type(expression_region), allocatable :: items(:)
@@ -49,6 +50,12 @@ contains
             end if
         case ('assignment')
             call assignment(p)
+        case ('associate')
+            if (word(p+1)=='('.and.finish(p+1)==last) then
+                call list(p+2,last-1,'association')
+            else
+                call incomplete()
+            end if
         case ('if','where')
             call condition(p+1)
         case ('branch')
@@ -308,6 +315,13 @@ contains
                 end if
                 n=n+1
                 select case(role)
+                case ('association')
+                    if (right>=left+2.and.view%hash(left)/=0.and.word(left+1)=='=>') then
+                        call add(left+2,right,role)
+                        result%items(result%count)%associate_name=left
+                    else
+                        call incomplete()
+                    end if
                 case ('selector')
                     call selector(left,right)
                 case ('kind','character')

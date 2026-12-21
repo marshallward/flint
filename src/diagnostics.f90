@@ -5,6 +5,8 @@ module format_diagnostics
     use bulk_scanner, only: code_token
     use formatting, only: policy, indentation, addition
     use expansion, only: semantic_source
+    use expressions, only: association_at
+    use expression_types, only: association_table, collect_associations, whole, floating, derived
     use syntax, only: statement, classify
     use declarations, only: spelling
     use symbols, only: local_names, entity_ref, binding_result, binding_map, unbound, intrinsic_binding, &
@@ -59,6 +61,7 @@ contains
         type(statement), allocatable :: st(:)
         integer, allocatable :: start(:),finish(:)
         type(local_names) :: names
+        type(association_table) :: aliases
         integer :: i,line,ns,s,pos,last,level
         ok=linked%valid_for(v)
         if (.not.ok) return
@@ -191,6 +194,7 @@ contains
         subroutine check_additions()
             integer :: t,pluses,result,number
             call names%build(st,v%hash)
+            call collect_associations(v,st,names,aliases)
             do s=1,ns
                 last=v%stmt(s+1)
                 pos=v%stmt(s)+1
@@ -213,6 +217,24 @@ contains
             integer :: k,a
             type(entity_ref) :: definition
             type(binding_result) :: answer
+            ! An associate name hides an outer declaration even when the
+            ! selector's type is unknown. Component lookup stays in its type.
+            if (host.and.aliases%count>0) then
+                k=association_at(v,t,owner,names,aliases%names(:aliases%count))
+                if (k/=0) then
+                    found=.true.
+                    ty=unknown
+                    select case(aliases%values(k)%category)
+                    case (whole)
+                        ty=integer_type
+                    case (floating)
+                        ty=real_type
+                    case (derived)
+                        ty=aliases%values(k)%definition
+                    end select
+                    return
+                end if
+            end if
             answer=names%lookup(v%text,v%lo,v%hi,v%hash,t,owner,host,linked)
             ty=answer%numeric
             found=answer%kind/=unbound.and.answer%kind/=intrinsic_binding

@@ -125,7 +125,7 @@ $(OUT)/symbols.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/syntax.o $(OUT)/exp
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
 $(OUT)/regions.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o
 $(OUT)/expressions.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/symbols.o
-$(OUT)/expression_types.o: $(OUT)/expressions.o $(OUT)/bulk.o $(OUT)/symbols.o $(OUT)/declarations.o
+$(OUT)/expression_types.o: $(OUT)/expressions.o $(OUT)/regions.o $(OUT)/bulk.o $(OUT)/symbols.o $(OUT)/declarations.o
 $(OUT)/tag.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/regions.o $(OUT)/expression_types.o
 $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
                         $(OUT)/paths.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o $(OUT)/frontend.o $(OUT)/project.o
@@ -139,7 +139,8 @@ $(OUT)/diff.o: $(OUT)/edits.o
 $(OUT)/format_output.o: $(OUT)/edits.o $(OUT)/diff.o $(OUT)/format.o
 $(OUT)/line_checks.o: $(OUT)/bulk.o $(OUT)/format.o $(OUT)/edits.o
 $(OUT)/config.o: src/toml.inc $(OUT)/preprocess.o $(OUT)/paths.o $(OUT)/format.o
-$(OUT)/diagnostics.o: $(OUT)/format.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
+$(OUT)/diagnostics.o: $(OUT)/format.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o \
+                      $(OUT)/expression_types.o
 $(OUT)/cli.o: src/completion.inc src/help.inc $(OUT)/version.inc $(OUT)/explanations.inc \
               $(filter-out $(OUT)/main.o $(OUT)/cli.o,$(CLI_OBJECTS)) $(OUT)/frontend.o
 $(OUT)/main.o: $(OUT)/cli.o

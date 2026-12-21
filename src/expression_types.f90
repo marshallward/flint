@@ -2,6 +2,7 @@
 ! even when a declaration or the meaning of an operator is unknown.
 module expression_types
     use expressions
+    use expression_regions, only: region_list, collect_regions
     use expansion, only: semantic_source
     use declarations, only: spelling, group_end
     use syntax, only: statement
@@ -10,6 +11,7 @@ module expression_types
     implicit none
     private
     public :: type_fact, infer_types, type_label
+    public :: association_table, collect_associations
     integer, parameter, public :: unknown=0, whole=1, floating=2, cmplx_type=3, boolean=4, string_type=5, derived=6
     character(10), parameter :: type_label(0:6)=[character(10):: &
         'unknown','integer','real','complex','logical','character','derived']
@@ -17,18 +19,63 @@ module expression_types
     type type_fact
         integer :: category=unknown, rank=-1
         integer :: definition=0, type_name=0
-        integer :: index_token=0
+        integer :: index_token=0, associate_token=0
         ! Symbolic selectors are source spellings, not target kind numbers.
         character(63) :: kind=''
     end type
+    type association_table
+        type(association_name), allocatable :: names(:)
+        type(type_fact), allocatable :: values(:)
+        integer :: count=0
+    end type
 contains
-    subroutine infer_types(v,tree,st,scope,names,facts)
+    ! Resolve each selector once, in the enclosing environment. Store only
+    ! the result and its visibility interval, never a borrowed tree node.
+    subroutine collect_associations(v,st,names,table)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: st(0:)
+        type(local_names), intent(in) :: names
+        type(association_table), intent(out) :: table
+        type(association_table) :: more
+        type(expression_tree) :: tree
+        type(type_fact), allocatable :: facts(:)
+        type(region_list) :: regions
+        integer :: s,k,n,needed
+        do s=1,size(v%stmt)-1
+            if (st(s)%kind/='associate'.or.st(s)%closing<=s) cycle
+            call collect_regions(v,s,st(s),regions)
+            if (regions%count==0) cycle
+            n=table%count
+            needed=n+regions%count
+            if (.not.allocated(table%names)) allocate(table%names(max(8,needed)),table%values(max(8,needed)))
+            if (needed>size(table%names)) then
+                allocate(more%names(2*needed),more%values(2*needed))
+                more%names(:n)=table%names(:n)
+                more%values(:n)=table%values(:n)
+                call move_alloc(more%names,table%names)
+                call move_alloc(more%values,table%values)
+            end if
+            do k=1,regions%count
+                associate(r=>regions%items(k))
+                    table%names(n+k)=association_name(r%associate_name,s,st(s)%closing)
+                    call read_expression(v,r%tokens,tree)
+                    if (tree%root==0) cycle
+                    call infer_types(v,tree,st,st(s)%scope,names,facts,table)
+                    table%values(n+k)=facts(tree%root)
+                end associate
+            end do
+            table%count=needed
+        end do
+    end subroutine
+
+    subroutine infer_types(v,tree,st,scope,names,facts,aliases)
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
         type(statement), intent(in) :: st(0:)
         integer, intent(in) :: scope
         type(local_names), intent(in) :: names
         type(type_fact), allocatable, intent(inout) :: facts(:)
+        type(association_table), optional, intent(in) :: aliases
         integer :: i,p,nested,controls(max_depth)
 
         if (tree%root==0) return
@@ -233,13 +280,30 @@ contains
             if (tree%nodes(j)%first<t) then
                 facts(j)=specification(tree%nodes(j)%first,t-2)
             else
-                outer=declared(t,scope,.true.)
+                outer=visible_name(t)
                 facts(j)%category=whole
                 if (outer%category==whole) facts(j)%kind=outer%kind
             end if
             facts(j)%rank=0
             facts(j)%index_token=t
         end subroutine
+
+        function visible_name(t) result(f)
+            integer, intent(in) :: t
+            type(type_fact) :: f
+            integer :: k
+            if (present(aliases)) then
+                if (aliases%count>0) then
+                    k=association_at(v,t,scope,names,aliases%names(:aliases%count))
+                    if (k/=0) then
+                        f=aliases%values(k)
+                        f%associate_token=aliases%names(k)%token
+                        return
+                    end if
+                end if
+            end if
+            f=declared(t,scope,.true.)
+        end function
 
         function name_type(id) result(f)
             integer, intent(in) :: id
@@ -267,7 +331,7 @@ contains
                     return
                 end if
             end do
-            f=declared(t,scope,.true.)
+            f=visible_name(t)
         end function
 
         function sequence(a) result(f)
@@ -287,6 +351,42 @@ contains
                 end if
                 if (f%kind/=facts(j)%kind) f%kind=''
                 j=tree%nodes(j)%next
+            end do
+        end function
+
+        ! C1004: keep only facts shared by the alternatives. Conditions
+        ! never supply a result type, even when they are literal constants.
+        function alternatives(test) result(f)
+            integer, intent(in) :: test
+            type(type_fact) :: f
+            integer :: j,k
+            logical :: seen
+            seen=.false.
+            j=tree%nodes(test)%next
+            do
+                if (tree%nodes(j)%kind/=absent_node) then
+                    if (.not.seen) then
+                        f=facts(j)
+                        seen=.true.
+                    else
+                        if (f%category/=facts(j)%category.or.f%definition/=facts(j)%definition) then
+                            f=type_fact()
+                            return
+                        end if
+                        if (f%category==derived.and.f%definition==0) then
+                            if (.not.same_name(v%text,v%lo,v%hi,v%hash,f%type_name,facts(j)%type_name)) then
+                                f=type_fact()
+                                return
+                            end if
+                        end if
+                        if (f%kind/=facts(j)%kind) f%kind=''
+                        if (f%rank/=facts(j)%rank) f%rank=-1
+                    end if
+                end if
+                k=tree%nodes(j)%next
+                if (k==0) exit
+                j=tree%nodes(k)%next
+                if (j==0) j=k
             end do
         end function
 
@@ -370,6 +470,8 @@ contains
                     if (facts(a)%category==boolean) f=facts(a)
                 case (reference_node)
                     f=selected(a)
+                case (conditional_node)
+                    f=alternatives(a)
                 case (array_node,implied_do_node)
                     f=sequence(a)
                     ! An implied DO contributes values, not an array expression.
@@ -384,6 +486,7 @@ contains
                     f=binary(node%kind,facts(a),facts(b))
                 end select
                 if (node%kind/=name_node.and.node%kind/=control_node) f%index_token=0
+                if (node%kind/=name_node) f%associate_token=0
             end associate
         end subroutine
     end subroutine

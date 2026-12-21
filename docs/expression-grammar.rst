@@ -102,6 +102,14 @@ The enclosing production determines how to read each item:
 * ``(1,2)`` can be a complex literal (R718). In ``[(f(i), i=1,n)]``,
   the inner parentheses delimit an implied DO in an array constructor
   (R777). Neither pair denotes ordinary expression grouping.
+* A conditional expression (R1002) owns its parentheses. A
+  ``conditional`` node has alternating condition and value children,
+  followed by the fallback value. Its token is the first ``?``.
+  Nested conditionals remain separate nodes; an additional pair of
+  parentheses around a conditional produces a ``group`` as usual.
+  Conditional arguments (R1526–R1528) can have ``absent`` children
+  for ``.NIL.``. Checking whether the dummy is optional requires an
+  interface and is outside the expression reader.
 
 Frontend and first checks
 -------------------------
@@ -110,6 +118,8 @@ Call ``read_expression(view, region%tokens, tree)`` from ``expressions``
 with a reusable ``expression_tree`` per worker. On success, traverse
 ``tree%nodes`` from ``tree%root`` using the ``child`` and ``next``
 indices (zero ends a list). Node indices expire on the next read.
+Pass ``argument=.true.`` for a CALL argument region to allow an absent
+alternative at its root. Nested argument lists supply their own context.
 ``bind_references`` can then annotate references using local declarations
 and an optional matching project map. Each node records its kind,
 inclusive semantic token range and any operator token. Keep list order
@@ -176,14 +186,16 @@ can hide further examples. They measure the sample mix, not conformance.
   can reuse the expression reader. Preserve the difference between an
   allocation object, a bound, a status variable and a value expression.
 * **Expression grammar.** Of 281 unread regions in the LFortran samples,
-  132 contained ``?``. Conditional expressions (R1002) and conditional
-  arguments (R1526) need ordered conditions and alternatives. An absent
-  argument is meaningful; an empty expression would lose that fact.
+  132 contained ``?``. The reader now handles conditional expressions
+  and arguments as described above.
   Character literal substrings can extend primary handling locally.
 * **Names spanning statements.** The samples contained 2,264 unsupported
   DO CONCURRENT headers, 447 ASSOCIATE headers, 553 SELECT TYPE headers
   and 162 SELECT RANK headers. Concurrent controls and locality clauses
-  (R1125–R1130) introduce names. ASSOCIATE needs a link to the selector.
+  (R1125–R1130) introduce names. Since the survey, ASSOCIATE
+  (R1103–R1106) has gained selector regions and links from body uses to
+  the associated names. The frontend infers all selectors in the
+  enclosing environment before exposing any names from that header.
   SELECT TYPE and SELECT RANK narrow facts in individual branches. Use
   construct and guard boundaries, leaving the original declaration
   unchanged. See ``MOM_EOS.F90:1782`` for a SELECT TYPE example.

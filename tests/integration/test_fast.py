@@ -1449,6 +1449,135 @@ print *, (i,i=1,n)
             self.assertIn('I : integer(8) [index]', output)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_associate_scopes(self):
+        source = '''program example
+integer :: x, i
+real(8) :: a(3)
+outer: associate (X => a(i), y => x+1, v => a(1:3))
+  print *, x, y, v(i)
+  associate (x => x+1.0_8)
+    print *, x
+    block
+      logical :: x
+      print *, x
+    end block
+    print *, x
+  end associate
+  print *, x
+end associate outer
+print *, x
+associate (x => missing(i))
+  print *, x+1
+end associate
+associate (x => coarray[1])
+  print *, x
+end associate
+end program
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'alias.f90')
+            path.write_text(source)
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', path]
+            def rows(*options):
+                lines = subprocess.check_output([*cmd, '--json', *options]).splitlines()
+                return {r['line']: r['expressions'] for r in map(json.loads, lines)}
+            def root(e):
+                return e['tree']['nodes'][e['tree']['root']-1]
+            data = rows()
+            x, y, v = data[4]
+            self.assertEqual([e['associate_name'] for e in data[4]], ['X', 'y', 'v'])
+            self.assertEqual(x['tokens'], ['a', '(', 'i', ')'])
+            self.assertEqual(root(y)['type']['category'], 'integer')
+            self.assertEqual(root(v)['type']['rank'], 1)
+            self.assertEqual(root(data[5][2])['type'], {'category': 'real', 'kind': '8', 'rank': 0})
+            self.assertEqual(root(data[5][2])['binding'], 'data')
+            self.assertEqual(root(data[5][0])['associate_token'], x['associate_token'])
+            inner = data[6][0]
+            self.assertEqual(inner['tree']['nodes'][0]['associate_token'], x['associate_token'])
+            for line in [7, 12]:
+                self.assertEqual(root(data[line][0])['associate_token'], inner['associate_token'])
+            self.assertEqual(rows('-L', '12')[12], data[12])
+            self.assertEqual(root(data[10][0])['type']['category'], 'logical')
+            self.assertNotIn('associate_token', root(data[10][0]))
+            self.assertEqual(root(data[14][0])['associate_token'], x['associate_token'])
+            self.assertEqual(root(data[16][0])['type']['category'], 'integer')
+            self.assertNotIn('associate_token', root(data[16][0]))
+            self.assertEqual(root(data[18][0])['type']['category'], 'unknown')
+            self.assertEqual(data[20][0]['parse'], 'unsupported')
+            self.assertEqual(root(data[21][0])['type']['category'], 'unknown')
+            self.assertEqual(root(data[21][0])['associate_token'], data[20][0]['associate_token'])
+            self.assertEqual(path.read_text(), source)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_associate_diagnostic(self):
+        source = '''integer :: i
+real :: x
+associate(i => x, x => i)
+  print *, i+i+i
+  print *, x+x+x
+end associate
+associate(x => missing())
+  print *, x+x+x
+end associate
+print *, x+x+x
+end
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'sums.f90')
+            path.write_text(source)
+            result = subprocess.run([os.environ['FLINT_NATIVE'], 'format', '--only',
+                                     'real-addition-parentheses', path], text=True,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertEqual([int(line.split(':')[1]) for line in result.stdout.splitlines()
+                              if 'real-addition-parentheses:' in line], [4, 10])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_conditional_expressions(self):
+        source = '''logical :: a,b
+integer :: x(2), y(2)
+associate (v => (.true. ? x : b ? y : x))
+  print *, v
+end associate
+print *, ((a ? 1 : (b ? 2 : 3))) + 4
+call sub(k=(a ? .NiL. : b ? 1 : 2))
+print *, f((a ? 1 : .nil.))
+print *, (.true. ? 1 : missing)
+print *, (a ? 1 : 2.0)
+print *, (a ? 1 : .nil.)
+call sub((a ? .nil. : .nil.))
+call sub((a ? 1 : .nil.) + 2)
+print *, (a ? 1)
+print *, (a ? : 2)
+print *, a ? 1 : 2
+print *, (a ? 1 : b ? 2)
+end
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'conditional.f90')
+            path.write_text(source)
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', path]
+            rows = map(json.loads, subprocess.check_output([*cmd, '--json']).splitlines())
+            regions = {r['line']: r['expressions'][0] for r in rows if r['expressions']}
+            def root(line):
+                tree = regions[line]['tree']
+                return tree['nodes'][tree['root']-1]
+            self.assertEqual(root(3)['kind'], 'conditional')
+            self.assertEqual([regions[3]['tree']['nodes'][i-1]['kind'] for i in root(3)['children']],
+                             ['literal', 'name', 'name', 'name', 'name'])
+            self.assertEqual(root(4)['type'], {'category': 'integer', 'rank': 1, 'kind': 'default'})
+            self.assertEqual(root(6)['type']['category'], 'integer')
+            self.assertEqual(root(7)['type']['category'], 'integer')
+            for line in (7, 8):
+                self.assertIn('absent', [n['kind'] for n in regions[line]['tree']['nodes']])
+            for line in (9, 10):
+                self.assertEqual(root(line)['type']['category'], 'unknown')
+            for line in range(11, 18):
+                self.assertEqual(regions[line]['parse'], 'unsupported')
+            text = subprocess.check_output([*cmd, '--compact', '-L', '7'], text=True)
+            self.assertIn('.NiL.', text)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_expression_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'tree.f90')

@@ -7,8 +7,8 @@ module tagging
     use expressions, only: expression_tree, read_expression, bind_references, node_label, name_node, literal_node, &
                            reference_node, keyword_node, control_node, defined_unary, defined_binary
     use symbols, only: local_names, data_binding, procedure_binding
-    use expression_types, only: type_fact, infer_types, type_label, derived, unknown
-    use expressions, only: triplet_node, type_spec_node, implied_do_node
+    use expression_types, only: type_fact, infer_types, type_label, derived, unknown, association_table, collect_associations
+    use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node
     implicit none
     private
     public :: tag_source, tag_options, quoted
@@ -51,6 +51,7 @@ contains
         type(region_list) :: regions
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
+        type(association_table) :: aliases
         type(local_names) :: names
         character(6), parameter :: slots(3)=[character(6)::'lower','upper','stride']
         character(:), allocatable :: json_path
@@ -61,7 +62,10 @@ contains
 
         call classify(view%text,view%lo,view%hi,view%hash,view%stmt,view%units,items)
         pretty=options%trees.and..not.options%compact.and..not.json
-        if (options%trees) call names%build(items,view%hash)
+        if (options%trees) then
+            call names%build(items,view%hash)
+            call collect_associations(view,items,names,aliases)
+        end if
         if (json) json_path=quoted(path)
         u=1
         main=0
@@ -212,21 +216,29 @@ contains
         end function
 
         subroutine show_regions()
-            integer :: k,t
+            integer :: k,t,a
+            character(:), allocatable :: title
             if (json) write(output_unit,'(a)',advance='no') &
                 ',"expression_coverage":"'//trim(regions%coverage)//'","expressions":['
             do k=1,regions%count
                 associate(r=>regions%items(k)%tokens,role=>regions%items(k)%role)
+                    a=regions%items(k)%associate_name
                     if (options%trees) then
-                        call read_expression(view,r,tree)
-                        call bind_references(view,tree,items,items(s)%scope,names)
-                        if (options%types) call infer_types(view,tree,items,items(s)%scope,names,facts)
+                        call read_expression(view,r,tree,argument=role=='argument')
+                        if (aliases%count>0) then
+                            call bind_references(view,tree,items,items(s)%scope,names,aliases=aliases%names(:aliases%count))
+                        else
+                            call bind_references(view,tree,items,items(s)%scope,names)
+                        end if
+                        if (options%types) call infer_types(view,tree,items,items(s)%scope,names,facts,aliases)
                     end if
                     if (json) then
                         if (k>1) write(output_unit,'(a)',advance='no') ','
                         write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"role":"'//trim(role)// &
                             '","first":',r%first,',"last":',r%last,',"span":'
                         call offsets(r)
+                        if (a/=0) write(output_unit,'(a,i0,a)',advance='no') ',"associate_token":',a, &
+                            ',"associate_name":'//quoted(token(a))
                         write(output_unit,'(a)',advance='no') ',"tokens":['
                         do t=r%first,r%last
                             if (t>r%first) write(output_unit,'(a)',advance='no') ','
@@ -236,10 +248,12 @@ contains
                         if (options%trees) call tree_record()
                         write(output_unit,'(a)',advance='no') '}'
                     else
+                        title=trim(role)
+                        if (a/=0) title=title//'['//token(a)//']'
                         if (pretty) then
-                            write(output_unit,'(a)',advance='no') '  '//trim(role)
+                            write(output_unit,'(a)',advance='no') '  '//title
                         else
-                            write(output_unit,'(a,i0,3a)',advance='no') path//':',line,': ',trim(role),':'
+                            write(output_unit,'(a,i0,3a)',advance='no') path//':',line,': ',title,':'
                         end if
                         if (options%trees.and.tree%root/=0) then
                             call print_tree()
@@ -273,7 +287,7 @@ contains
             integer, intent(in) :: id
             character(12) :: rank
             character(:), allocatable :: label
-            if (tree%nodes(id)%kind==triplet_node) return
+            if (tree%nodes(id)%kind==triplet_node.or.tree%nodes(id)%kind==absent_node) return
             if (tree%nodes(id)%kind==name_node.and.tree%nodes(id)%parent/=0) then
                 if (tree%nodes(tree%nodes(id)%parent)%kind==type_spec_node) return
             end if
@@ -281,6 +295,7 @@ contains
                 label=trim(type_label(f%category))
                 if (json) then
                     if (f%index_token/=0) write(output_unit,'(a,i0)',advance='no') ',"index_token":',f%index_token
+                    if (f%associate_token/=0) write(output_unit,'(a,i0)',advance='no') ',"associate_token":',f%associate_token
                     write(output_unit,'(a)',advance='no') ',"type":{"category":"'//label//'"'
                     if (f%type_name/=0) write(output_unit,'(a)',advance='no') ',"name":'//quoted(token(f%type_name))
                     if (f%kind/='') write(output_unit,'(a)',advance='no') ',"kind":'//quoted(trim(f%kind))
@@ -305,6 +320,7 @@ contains
                         label=label//' rank=?'
                     end if
                     if (f%index_token/=0.and.tree%nodes(id)%kind==name_node) label=label//' [index]'
+                    if (f%associate_token/=0) label=label//' [associate]'
                     write(output_unit,'(a)',advance='no') ' : '//label
                 end if
             end associate
@@ -333,7 +349,7 @@ contains
                     end if
                     if (n%slot/=0) write(output_unit,'(a)',advance='no') trim(slots(n%slot))//'='
                     select case(n%kind)
-                    case (name_node,literal_node)
+                    case (name_node,literal_node,absent_node)
                         do t=n%first,n%last
                             write(output_unit,'(a)',advance='no') token(t)
                         end do
