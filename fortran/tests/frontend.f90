@@ -44,6 +44,7 @@ program test_frontend
     call check_project()
     call check_headers()
     call check_scopes()
+    call check_imports()
     call check_bindings()
     call check_membership()
     call check_snapshot()
@@ -332,12 +333,36 @@ contains
         if (units(2)%calls(1)%target/=3) error stop 'Wrong MAX subroutine'
     end subroutine
 
+    subroutine check_imports()
+        type(project_file) :: files(64)
+        integer :: i
+        ! Concurrent independent summaries used to race in ifx's generated
+        ! deep copy of the unrestricted USE array.
+        !$omp parallel do
+        do i=1,size(files)
+            call summarize_buffer('subroutine run; use, intrinsic :: iso_fortran_env; '// &
+                'use :: a, local=>remote; use b, only: x; use, non_intrinsic :: c; '// &
+                'block; use d, only:; use e, other=>remote; end block; end',files(i))
+        end do
+        !$omp end parallel do
+        do i=1,size(files)
+            associate(outer=>files(i)%units(1)%uses,inner=>files(i)%units(2)%uses)
+                if (size(outer)/=2.or.size(inner)/=1) error stop 'Wrong wildcard scope or count'
+                if (outer(1)%module_name/='a'.or.outer(2)%module_name/='c'.or.inner(1)%module_name/='e') &
+                    error stop 'Wrong wildcard order'
+                if (.not.outer(1)%excluded%has('remote').or.outer(2)%excluded%has('remote').or. &
+                    .not.inner(1)%excluded%has('remote')) error stop 'Lost or leaked USE rename'
+            end associate
+        end do
+    end subroutine
+
     subroutine summarize_buffer(code,file)
         character(*), intent(in) :: code
         type(project_file), intent(out) :: file
         type(source_index) :: idx
         type(macro_table) :: macros
         character :: text(len(code))
+        logical :: ok
         text=transfer(code,text)
         call index_buffer('memory',text,idx,ok,standard=.true.,physical_units=.false.,macros=macros)
         if (.not.ok) error stop 'Project source analysis failed'

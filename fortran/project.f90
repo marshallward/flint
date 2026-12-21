@@ -324,8 +324,7 @@ contains
         type(source_map), intent(out) :: map
         type(statement), allocatable :: st(:)
         type(span), allocatable :: args(:)
-        type(use_edge) :: wildcard
-        integer, allocatable :: owner(:)
+        integer, allocatable :: owner(:),wildcards(:)
         character, contiguous, pointer :: text(:)
         integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:)
         integer :: n,s,p,a,b,j,k,last,implicit_mains
@@ -360,6 +359,20 @@ contains
             end if
         end do
         allocate(file%units(0:n))
+        ! Size each scope's unrestricted imports once. Appending with an
+        ! array constructor repeatedly deep-copies nested exclusion lists.
+        allocate(wildcards(0:n),source=0)
+        do s=1,size(stmt)-1
+            if (st(s)%kind/='use') cycle
+            call use_head(st(s)%code,stmt(s+1),j,k,unrestricted)
+            if (.not.unrestricted) cycle
+            p=owner(st(s)%scope)
+            wildcards(p)=wildcards(p)+1
+        end do
+        do p=0,n
+            if (wildcards(p)>0) allocate(file%units(p)%uses(wildcards(p)))
+        end do
+        wildcards=0
         do j=1,implicit_mains
             file%units(j)%name='(unnamed)'
             file%units(j)%kind='program'
@@ -431,27 +444,12 @@ contains
                         end if
                     end do
                 case ('use')
-                    j=a+1
-                    if (j>last) cycle
-                    if (token(j)==',') then
-                        if (j+2>last) cycle
-                        if (spelling(text,lo,hi,j+1)=='intrinsic') cycle
-                        j=j+2
-                    end if
-                    if (token(j)=='::') j=j+1
-                    if (j>last) cycle
-                    if (hash(j)==0) cycle
+                    call use_head(a,last,j,k,unrestricted)
+                    if (j==0) cycle
                     key=lower(token(j))
-                    unrestricted=.true.
-                    wildcard=use_edge(module_name=key)
-                    k=j+2
-                    if (k<=last) then
-                        if (spelling(text,lo,hi,k)=='only'.and.k<last) then
-                            if (token(k+1)==':') then
-                                unrestricted=.false.
-                                k=k+2
-                            end if
-                        end if
+                    if (unrestricted) then
+                        wildcards(p)=wildcards(p)+1
+                        d%uses(wildcards(p))%module_name=key
                     end if
                     do while(k<=last)
                         if (hash(k)/=0) then
@@ -460,14 +458,10 @@ contains
                                 if (token(k+1)=='=>') k=k+2
                             end if
                             call d%imports%add(word//':'//key//':'//lower(token(k)))
-                            if (unrestricted) call wildcard%excluded%add(lower(token(k)))
+                            if (unrestricted) call d%uses(wildcards(p))%excluded%add(lower(token(k)))
                         end if
                         k=k+1
                     end do
-                    if (unrestricted) then
-                        if (.not.allocated(d%uses)) allocate(d%uses(0))
-                        d%uses=[d%uses,wildcard]
-                    end if
                 case ('declaration')
                     call declare(d)
                     if (include_operands) then
@@ -532,6 +526,35 @@ contains
         call move_alloc(owner,map%owner)
         ok=.true.
     contains
+        ! Both passes must agree on ONLY lists and ignored intrinsic modules.
+        subroutine use_head(first,finish,module_token,list,all_names)
+            integer, intent(in) :: first,finish
+            integer, intent(out) :: module_token,list
+            logical, intent(out) :: all_names
+            integer :: t
+            module_token=0
+            all_names=.false.
+            t=first+1
+            if (t>finish) return
+            if (token(t)==',') then
+                if (t+2>finish) return
+                if (spelling(text,lo,hi,t+1)=='intrinsic') return
+                t=t+2
+            end if
+            if (token(t)=='::') t=t+1
+            if (t>finish) return
+            if (hash(t)==0) return
+            module_token=t
+            list=t+2
+            if (list<finish) then
+                if (spelling(text,lo,hi,list)=='only'.and.token(list+1)==':') then
+                    list=list+2
+                    return
+                end if
+            end if
+            all_names=.true.
+        end subroutine
+
         function token(idx) result(value)
             integer, intent(in) :: idx
             character(hi(idx)-lo(idx)) :: value
