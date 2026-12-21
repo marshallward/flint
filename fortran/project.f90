@@ -32,10 +32,8 @@ module project
         procedure :: add, has, locate
     end type
     type call_site
-        character(:), allocatable :: label
-        integer :: scope,offset,token
-        logical :: subroutine_call
-        logical :: operand=.false.
+        integer :: scope,offset,token,first,last
+        character :: form   ! C: CALL, F: parenthesized designator, V: operand
     end type
     type use_edge
         character(:), allocatable :: module_name
@@ -53,6 +51,7 @@ module project
         type(names) :: args, exports, hidden, specifics, imports
         type(use_edge), allocatable :: uses(:)
         type(call_site), allocatable :: sites(:)
+        character(:), allocatable :: spellings
         integer :: count=0
         type(names) :: objects, externals, intrinsics
         type(object_info), allocatable :: facts(:)
@@ -79,10 +78,6 @@ module project
         character(:), allocatable :: name,via,remote
         type(binding_result) :: answer
         integer :: scope,next
-    end type
-    type scope_queries
-        type(names) :: keys
-        integer, allocatable :: first(:)
     end type
     type import_index
         integer, allocatable :: head(:),next(:)
@@ -541,7 +536,8 @@ contains
         subroutine candidates(d)
             type(unit_model), intent(inout) :: d
             type(call_site), allocatable :: more(:)
-            integer :: t,action
+            character(:), allocatable :: larger
+            integer :: t,action,used,n
             logical :: terms,operand
             terms=.false.
             if (include_operands) terms=count(text(lo(a:last)+1)=='+')>=2
@@ -563,20 +559,34 @@ contains
                 if (text(lo(t-1)+1)=='%') cycle
                 key=lower(token(t))
                 if (keyword_group(t,key,word)) cycle
-                if (.not.allocated(d%sites)) allocate(d%sites(8))
+                ! Preserve case and repeated occurrences without a heap
+                ! allocation (and deep copy during growth) for every name.
+                if (.not.allocated(d%sites)) then
+                    allocate(d%sites(8))
+                    allocate(character(64) :: d%spellings)
+                end if
                 if (size(d%sites)==d%count) then
                     allocate(more(2*d%count))
                     more(:d%count)=d%sites
                     call move_alloc(more,d%sites)
                 end if
+                used=0
+                if (d%count>0) used=d%sites(d%count)%last
+                n=used+len(key)
+                if (n>len(d%spellings)) then
+                    allocate(character(max(n,2*len(d%spellings))) :: larger)
+                    larger(:used)=d%spellings(:used)
+                    call move_alloc(larger,d%spellings)
+                end if
+                d%spellings(used+1:n)=token(t)
                 d%count=d%count+1
                 associate(site=>d%sites(d%count))
-                    site%label=token(t)
+                    site%first=used+1
+                    site%last=n
                     site%scope=p
                     site%offset=view%source_lo(t)
                     site%token=t
-                    site%subroutine_call=t==action+1
-                    site%operand=operand
+                    site%form=merge('V',merge('C','F',t==action+1),operand)
                 end associate
             end do
         end subroutine
@@ -741,7 +751,7 @@ contains
         integer, intent(in) :: file
         type(semantic_source), intent(in) :: view
         type(binding_map), intent(out) :: map
-        integer :: i,j,t,left,right
+        integer :: i,j,t,left,right,n
         ! collect_project stores each file's units contiguously.
         left=2
         right=size(entries)+1
@@ -753,19 +763,32 @@ contains
                 right=i
             end if
         end do
-        do i=left,size(entries)
-            if (entries(i)%file/=file) exit
+        n=0
+        right=left
+        do while(right<=size(entries))
+            if (entries(right)%file/=file) exit
+            if (allocated(entries(right)%bindings)) n=n+size(entries(right)%bindings)
+            right=right+1
+        end do
+        if (n==0) return
+        allocate(map%slot(size(view%lo)),source=0)
+        allocate(map%answers(n))
+        n=0
+        do i=left,right-1
             if (.not.allocated(entries(i)%bindings)) cycle
             do j=1,size(entries(i)%bindings)
                 associate(site=>entries(i)%unit%sites(j))
                     t=site%token
                     if (t>size(view%lo)) cycle
                     if (view%source_lo(t)/=site%offset) cycle
-                    if (view%hi(t)-view%lo(t)/=len(site%label)) cycle
-                    if (transfer(view%text(view%lo(t)+1:view%hi(t)),site%label)/=site%label) cycle
-                    if (.not.allocated(map%token)) allocate(map%token(size(view%lo)))
-                    map%token(t)=entries(i)%bindings(j)
-                    associate(answer=>map%token(t))
+                    associate(label=>entries(i)%unit%spellings(site%first:site%last))
+                        if (view%hi(t)-view%lo(t)/=len(label)) cycle
+                        if (transfer(view%text(view%lo(t)+1:view%hi(t)),label)/=label) cycle
+                    end associate
+                    n=n+1
+                    map%slot(t)=n
+                    map%answers(n)=entries(i)%bindings(j)
+                    associate(answer=>map%answers(n))
                         if (answer%owner>0) then
                             if (entries(answer%owner)%file/=file) answer%declaration=0
                         end if
@@ -779,10 +802,9 @@ contains
         type(project_unit), intent(inout) :: entries(:)
         logical, intent(in) :: emit_edges
         type(lookup_cache), intent(inout) :: cache
-        type(scope_queries), allocatable :: looked_up(:)
         type(binding_result) :: answer
-        integer :: i,j,n,k,scope,slot,prior,h
-        integer, allocatable :: more(:),heads(:),next(:)
+        integer :: i,j,n,k,scope,slot,h
+        integer, allocatable :: queries(:),previous(:),heads(:),next(:)
         type(call_ref) :: edge
         character(:), allocatable :: key
         type(call_ref), allocatable :: edges(:)
@@ -803,7 +825,6 @@ contains
                 end do
             end associate
         end do
-        allocate(looked_up(size(entries)))
         allocate(cache%results(256))
         do i=1,size(entries)
             associate(d=>entries(i)%unit)
@@ -816,35 +837,38 @@ contains
                     entries(i)%specifics(j)=child(entries,entries(i)%parent,d%specifics%list(j)%value,.true.)
                 end do
                 allocate(edges(merge(d%count,0,emit_edges)),entries(i)%bindings(d%count))
+                allocate(queries(2*d%count+1),source=0)
+                allocate(previous(d%count))
                 if (emit_edges) allocate(heads(2*d%count+1),next(d%count),source=0)
                 n=0
                 sites: do j=1,d%count
                     associate(site=>d%sites(j))
-                        key=lower(site%label)
+                        key=lower(d%spellings(site%first:site%last))
                         scope=i-entries(i)%local+site%scope
-                        associate(q=>looked_up(scope))
-                            prior=q%keys%n
-                            call q%keys%add(merge('V',merge('C','F',site%subroutine_call),site%operand)//key,slot)
-                            if (slot<=prior) then
-                                entries(i)%bindings(j)=entries(i)%bindings(q%first(slot))
-                                cycle
-                            end if
-                            if (.not.allocated(q%first)) allocate(q%first(4))
-                            if (slot>size(q%first)) then
-                                allocate(more(2*prior))
-                                more(:prior)=q%first
-                                call move_alloc(more,q%first)
-                            end if
-                            q%first(slot)=j
-                        end associate
-                        edge%label=site%label
-                        if (site%operand) then
+                        ! Query identity includes BLOCK scope and call form.
+                        ! Chain the first occurrences within this caller only.
+                        h=modulo(ieor(bucket(key,size(queries)),scope),size(queries))+1
+                        k=queries(h)
+                        do while(k/=0)
+                            associate(prior=>d%sites(k))
+                                if (prior%scope==site%scope.and.prior%form==site%form) then
+                                    if (lower(d%spellings(prior%first:prior%last))==key) then
+                                        entries(i)%bindings(j)=entries(i)%bindings(k)
+                                        cycle sites
+                                    end if
+                                end if
+                            end associate
+                            k=previous(k)
+                        end do
+                        previous(j)=queries(h)
+                        queries(h)=j
+                        if (site%form=='V') then
                             answer=resolve(entries,cache,scope,key,edge%origin,edge%remote)
                         else
-                            answer=resolve(entries,cache,scope,key,edge%origin,edge%remote,site%subroutine_call)
+                            answer=resolve(entries,cache,scope,key,edge%origin,edge%remote,site%form=='C')
                         end if
                         entries(i)%bindings(j)=answer
-                        if (.not.emit_edges.or.site%operand) cycle
+                        if (.not.emit_edges.or.site%form=='V') cycle
                         edge%target=0
                         edge%ambiguous=answer%kind==ambiguous_binding
                         select case(answer%kind)
@@ -870,12 +894,13 @@ contains
                         n=n+1
                         next(n)=heads(h)
                         heads(h)=n
+                        edge%label=d%spellings(site%first:site%last)
                         edges(n)=edge
                     end associate
                 end do sites
                 if (emit_edges) deallocate(heads,next)
                 call ordered_calls(edges(:n),entries(i)%calls)
-                deallocate(edges)
+                deallocate(edges,queries,previous)
             end associate
         end do
     end subroutine

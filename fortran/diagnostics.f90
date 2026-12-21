@@ -215,7 +215,7 @@ contains
             found=answer%kind/=unbound.and.answer%kind/=intrinsic_binding
             k=answer%declaration
             if (k==0.or.ty/=unknown.or.k>ubound(st,1)) return
-            if (.not.allocated(st(k)%decl%entities)) return
+            if (.not.allocated(st(k)%decl)) return
             a=st(k)%decl%spec%first
             ty=numeric_type(spelling(v%text,v%lo,v%hi,a))
             select case(spelling(v%text,v%lo,v%hi,a))

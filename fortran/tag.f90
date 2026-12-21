@@ -149,7 +149,7 @@ contains
 
         subroutine record()
             integer :: t,k,start
-            associate(item => items(s), d => items(s)%decl)
+            associate(item => items(s))
                 ! Negative scope ids point to the first statement of a
                 ! headerless main, even if that statement opens a scope.
                 if (u<=size(view%units)) then
@@ -190,7 +190,8 @@ contains
                     if (view%hash(t) /= 0) write(output_unit,'(a)',advance='no') ',"name":'//quoted(token(t))
                 end if
                 if (item%closing > 0) write(output_unit,'(a,i0)',advance='no') ',"closing":',item%closing
-                if (allocated(d%entities)) then
+                if (allocated(item%decl)) then
+                  associate(d=>item%decl)
                     write(output_unit,'(a)',advance='no') ',"type":'
                     call offsets(d%spec)
                     write(output_unit,'(a)',advance='no') ',"attributes":['
@@ -211,6 +212,7 @@ contains
                         write(output_unit,'(a)',advance='no') '}'
                     end do
                     write(output_unit,'(a)',advance='no') ']'
+                  end associate
                 end if
             end associate
             print '(a)', '}'

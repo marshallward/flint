@@ -144,7 +144,7 @@ contains
         capacity=0
         do s=1,size(stmt)-1
             p=owner(st(s)%scope)
-            if (allocated(st(s)%decl%entities)) then
+            if (allocated(st(s)%decl)) then
                 capacity(p)=capacity(p)+size(st(s)%decl%entities)
             else if (st(s)%tag=='d') then
                 capacity(p)=capacity(p)+stmt(s+1)-stmt(s)

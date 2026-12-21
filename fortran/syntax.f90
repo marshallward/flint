@@ -38,7 +38,8 @@ module syntax
         logical :: opens=.false.
         character :: tag='E'
         character(16) :: kind='other'
-        type(declaration) :: decl
+        ! Only declarations need the two span-array descriptors.
+        type(declaration), allocatable :: decl
     end type
 contains
     ! Pair the scanner's sparse header/end events. A gap at file scope
@@ -372,12 +373,14 @@ contains
             end if
             select case(word)
             case ('integer','real','logical','complex','double','character','class','type','procedure')
+                allocate(items(s)%decl)
                 call parse_declaration(text,lo,hi,hash,p,last,items(s)%decl)
                 if (allocated(items(s)%decl%entities)) then
                     items(s)%tag = 'D'
                     items(s)%kind = 'declaration'
                     cycle
                 end if
+                deallocate(items(s)%decl)
                 if (word /= 'procedure' .and. next /= 'is' .and. next /= 'default') then
                     items(s)%tag = 'X'
                     cycle

@@ -110,10 +110,9 @@ contains
         used=size(text)
         allocate(view%text(used),view%stmt(ns+1),view%expansions(16))
         view%text=text
-        allocate(input(nt),output%tokens(max(nt,16)))
-        input%lo=lo(:nt)
-        input%hi=hi(:nt)
-        input%hash=hash(:nt)
+        ! Expansion never reads beyond the current statement. Avoid
+        ! materializing another file-sized copy of the input triples.
+        allocate(input(max(0,maxval(stmt(2:)-stmt(:ns)))),output%tokens(max(nt,16)))
         epoch=0
         buckets=0
         ok=.true.
@@ -156,17 +155,24 @@ contains
                         j=j-1
                     end do
                 end if
-                call expand(input(first:j),output,0)
+                do i=first,j
+                    input(i-first+1)=piece(lo(i),hi(i),hash(i))
+                end do
+                call expand(input(:j-first+1),output,0)
                 if (.not.ok) return
                 first=j+1
             end do
         end do
         nt=output%n
         view%stmt(ns+1)=nt
-        allocate(view%lo(nt),view%hi(nt),view%hash(nt),view%source_lo(nt),view%source_hi(nt))
+        deallocate(input)
+        if (allocated(defs)) deallocate(defs)
+        allocate(view%lo(nt),view%hi(nt),view%hash(nt))
         view%lo=output%tokens(:nt)%lo
         view%hi=output%tokens(:nt)%hi
         view%hash=output%tokens(:nt)%hash
+        deallocate(output%tokens)
+        allocate(view%source_lo(nt),view%source_hi(nt))
         view%source_lo=view%lo
         view%source_hi=view%hi
         do i=1,view%count
@@ -256,8 +262,8 @@ contains
                     call fail('unsupported macro replacement in continued identifier')
                     return
                 end if
-                if (is(input(t),name)) then
-                    fragments(f)=input(t)
+                if (is(piece(lo(t),hi(t),hash(t)),name)) then
+                    fragments(f)=piece(lo(t),hi(t),hash(t))
                 else
                     h=0
                     do p=1,n

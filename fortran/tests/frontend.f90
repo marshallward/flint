@@ -96,16 +96,19 @@ contains
         defs=''
         do i=64,1,-1
             write(key,'(a,i3.3)') 'p',i
-            code=code//'call '//key//';block;call '//key//';end block;'
+            code=code//'call '//key//';call P'//key(2:)//';block;call '//key//';end block;'
             defs=defs//'subroutine '//key//';end;'
         end do
         call summarize_buffer(code//'end',files(1))
         call summarize_buffer(defs,files(2))
         call collect_project(files,external,units,ok)
         if (.not.ok.or.size(units(2)%calls)/=64) error stop 'Duplicated edges'
-        if (size(units(2)%bindings)/=128) error stop 'Lost block occurrences'
+        if (size(units(2)%bindings)/=192) error stop 'Lost repeated or block occurrences'
         do i=1,64
             write(key,'(a,i3.3)') 'p',i
+            associate(d=>units(2)%unit,site=>units(2)%unit%sites(3*(64-i)+2))
+                if (d%spellings(site%first:site%last)/='P'//key(2:)) error stop 'Lost occurrence spelling'
+            end associate
             if (units(2)%calls(i)%label/=key) error stop 'Incorrect edge order'
             if (units(units(2)%calls(i)%target)%key/=key) error stop 'Incorrect sibling lookup'
         end do

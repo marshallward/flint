@@ -21,7 +21,9 @@ module symbols
         procedure :: callable
     end type
     type binding_map
-        type(binding_result), allocatable :: token(:)
+        ! Only candidate occurrences need a result. Zero means local lookup.
+        integer, allocatable :: slot(:)
+        type(binding_result), allocatable :: answers(:)
     end type
     integer, parameter :: object_role=1, parameter_role=2, component_role=3, dummy_role=4, procedure_role=5
 
@@ -79,9 +81,11 @@ contains
         type(binding_map), intent(in) :: linked
         type(entity_ref) :: local
         type(binding_result) :: answer
-        if (host.and.allocated(linked%token)) then
-            answer=linked%token(t)
-            if (answer%kind/=unbound) return
+        if (host.and.allocated(linked%slot)) then
+            if (linked%slot(t)/=0) then
+                answer=linked%answers(linked%slot(t))
+                if (answer%kind/=unbound) return
+            end if
         end if
         local=self%find(text,lo,hi,hash,t,owner,host)
         if (local%statement==0) return
@@ -171,7 +175,7 @@ contains
         call self%init(ubound(items,1))
         do s=1,ubound(items,1)
             self%parent(s)=items(s)%scope
-            if (allocated(items(s)%decl%entities)) then
+            if (allocated(items(s)%decl)) then
                 do j=1,size(items(s)%decl%entities)
                     call self%add(hash,declared_entity(items,s,j))
                 end do

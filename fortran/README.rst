@@ -70,6 +70,7 @@ Use ``lo`` and ``hi`` for spelling in the view,
 and ``lo`` and ``source_hi`` for the covering range in the original file.
 That range can contain continuation markers, comments and line breaks.
 
+``classify`` allocates ``statement%decl`` only for recognized declarations.
 ``symbols.f90`` looks up declared names in one token view. ``entity_ref``
 identifies the owning scope, declaring statement, declarator within that
 statement and name token. A zero statement indicates no match. The
@@ -87,14 +88,18 @@ units, including resolved calls and generic specifics. Its unit pointers
 borrow the input summaries and the external group; keep both targets alive
 while using the linked index.
 Each procedure retains individual candidate sites with physical offsets,
-semantic token indices and lexical scopes. A BLOCK can introduce a binding
+semantic token indices and lexical scopes. Each site's inclusive ``first``
+and ``last`` index its original spelling in ``unit%spellings``.
+A BLOCK can introduce a binding
 without becoming the caller. ``project_unit%bindings(j)`` corresponds to
 ``unit%sites(j)`` even for repeated references. ``binding_result`` distinguishes
 data, procedures, intrinsics, indirect procedures, derived types, ambiguous
 references, opaque imports and unknown names. Project object identities use
 the owning unit and object slot. ``file_bindings`` maps these answers back
 to one semantic view, retaining statement indices only for declarations in
-that file. ``calls`` collapses repeated edges after lookup. Module export
+that file. A token indexes a slot in the per-file map; only candidate
+occurrences need full binding results. ``calls`` collapses repeated edges
+after lookup. Module export
 lookups are cached only during linking. Large sibling lists are indexed
 by folded spelling. Edges are deduplicated by identity before a stable
 sort on the displayed label.
