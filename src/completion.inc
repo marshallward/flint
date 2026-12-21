@@ -75,7 +75,8 @@ subroutine candidates()
         print '(a)',':dirs'
     case ('--config','--exclude','--defer-include')
         print '(a)',':files'
-    case ('-D','-U','-C','--context','--jobs','-j','--depth','--graph-depth','--index','--index-title','--exclude-function')
+    case ('-L','--lines','-D','-U','-C','--context','--jobs','-j','--depth','--graph-depth', &
+          '--index','--index-title','--exclude-function')
         return
     case default
         if (len(prefix)>0) return
@@ -101,7 +102,7 @@ subroutine candidates()
         case ('index')
             options=options//' --extended --json'
         case ('tag')
-            options=options//' --json --expressions --tree'
+            options=options//' --json --expressions --tree --compact --ascii -L --lines'
         case ('check-docs')
             options=options//' --arguments --strict --defer-include'
         case ('gendoc')

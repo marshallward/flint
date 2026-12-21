@@ -1309,7 +1309,7 @@ end
             path.write_text('real, external :: f\nreal :: v(:)\n' +
                             ''.join(f'y = {expr}\n' for expr, _ in cases) + 'call update((x))\n')
             cmd = [os.environ['FLINT_NATIVE'], 'tag', '--tree', path]
-            lines = subprocess.check_output(cmd, text=True).splitlines()
+            lines = subprocess.check_output([*cmd, '--compact'], text=True).splitlines()
             self.assertEqual([line.split(': ')[-1] for line in lines],
                              [tree for _, tree in cases] + ['group(x)'])
             rows = [json.loads(line) for line in subprocess.check_output([*cmd, '--json']).splitlines()]
@@ -1330,6 +1330,45 @@ end
                     self.assertEqual(e['tokens'][root['token']-e['first']], source.split()[1])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_tree_inspection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'inspect.F90')
+            path.write_bytes(b'#define N 3\r\nreal :: a(N)\r\nx = a(N) + (b*c); y = 2\r\n'
+                             b'z = N + &\r\n  &x\r\nw = a**-b\r\nend\r\n')
+            def tag(*args):
+                return subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--cpp', *args, path],
+                                               text=True)
+            tree = f'''{path}:3: x = a(N) + (b*c)
+  rhs
+  └── add
+      ├── reference[data]
+      │   ├── a
+      │   └── 3
+      └── group
+          └── mul
+              ├── b
+              └── c
+{path}:3: y = 2
+  rhs
+  └── 2
+'''
+            self.assertEqual(tag('--tree', '-L', '3'), tree)
+            self.assertEqual(tag('--lines=3', '--ascii', '--tree'),
+                             tree.translate(str.maketrans('├│└─', '||`-')))
+            self.assertEqual(tag('--tree', '-L', '5'),
+                             f'{path}:4: z = N + &\n  &x\n  rhs\n  └── add\n      ├── 3\n      └── x\n')
+            self.assertIn('rhs [unsupported] a ** - b', tag('--tree', '-L', '6'))
+            self.assertEqual(tag('--tree', '-L', '8'), '')
+            self.assertEqual(tag('-L', '3'), 'E│ x = a(N) + (b*c)\nE│ y = 2\n')
+            for mode in ([], ['--expressions'], ['--tree']):
+                full = tag('--json', *mode).splitlines(keepends=True)
+                self.assertEqual(tag('--json', *mode, '-L', '3:5'), ''.join(full[1:4]))
+                self.assertEqual(tag('--json', *mode, '-L', '5-6'), ''.join(full[3:5]))
+            for value in ['0', '-1', '2:1', '1:', '1:2:3', 'abc', '9999999999999']:
+                result = subprocess.run([os.environ['FLINT_NATIVE'], 'tag', '-L', value, path], capture_output=True)
+                self.assertEqual(result.returncode, 2, value)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_expression_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'tree.f90')
@@ -1342,6 +1381,10 @@ end
             self.assertFalse(any('tree' in r for r in regions[:5]))
             self.assertEqual(len(regions[-2]['tree']['nodes']), 3999)
             self.assertEqual(len(regions[-1]['tree']['nodes']), 1)
+            long_tree = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--tree', '-L', '6', path],
+                                                text=True)
+            self.assertEqual(long_tree.count('add'), 1999)
+            self.assertEqual(long_tree.count('('), long_tree.count(')'))
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_expression_occurrences(self):

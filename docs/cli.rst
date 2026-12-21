@@ -527,10 +527,32 @@ source index unchanged.
 Expression trees
 ----------------
 
-``tag --tree`` implies ``--expressions`` and reads each region independently.
-For example::
+``tag --tree`` implies ``--expressions``. It shows each statement containing
+regions once, followed by a tree for each region. For example::
 
-    $ flint tag --tree tests/fixtures/demo.f90
+    $ flint tag --tree -L 4 tests/fixtures/demo.f90
+    tests/fixtures/demo.f90:4: if (x.gt.1) print *, AREA(x, 3)
+      condition
+      └── gt
+          ├── x
+          └── 1
+      output
+      └── reference
+          ├── AREA
+          ├── x
+          └── 3
+
+Use ``-L N`` or ``--lines N:M`` with any ``tag`` mode to select whole
+statements touching a physical line or inclusive range in each file.
+``N-M`` also works. Selecting a continuation line includes the statement
+from its starting line. Statements sharing a line are shown separately.
+The source shown runs from the first token to the last, before macro
+expansion. Bindings and JSON indices still refer to the full file.
+
+Use ``--ascii`` for plain branches or ``--compact`` for one line per
+expression. Very deep trees switch to compact notation after 64 levels::
+
+    $ flint tag --tree --compact tests/fixtures/demo.f90
     tests/fixtures/demo.f90:3: rhs: 2
     tests/fixtures/demo.f90:4: condition: gt(x, 1)
     tests/fixtures/demo.f90:4: output: reference(AREA, x, 3)

@@ -8,7 +8,7 @@ module flint_cli
     use conditions, only: identifier
     use paths, is_source_file => source_file
     use line_checks, only: check_lines
-    use tagging, only: tag_source, quoted
+    use tagging, only: tag_source, tag_options, quoted
     use documentation, only: document, extract, check_docs
     use rst, only: generate, doc_options
     use graphs, only: graph_options
@@ -67,7 +67,8 @@ subroutine run_cli()
     character(:), allocatable :: query, arg, value, label
     character(16) :: command=''
     integer :: first, n, i, k
-    logical :: show_units, show_lexemes, show_tags, show_expressions, show_tree
+    logical :: show_units, show_lexemes, show_tags
+    type(tag_options) :: tags
     logical :: modern, failed, color, json, formatting_mode, paths_given
     logical :: flat = .false., ascii = .false., printed_tree = .false.
     logical :: extended = .false.
@@ -89,8 +90,6 @@ subroutine run_cli()
     show_units = .false.
     show_lexemes = .false.
     show_tags = .false.
-    show_expressions = .false.
-    show_tree = .false.
     formatting_mode = .false.
     paths_given = .false.
     modern = .false.
@@ -113,7 +112,7 @@ subroutine run_cli()
             if (k==0) k=len(arg)+1
             select case(arg(:k-1))
             case ('--markup','--call-graphs','--graph-depth','--depth','--link-format','--index','--index-title', &
-                  '--reports','--jobs','-j','--defer-include','--exclude','--include','--output','-o')
+                  '--reports','--jobs','-j','--defer-include','--exclude','--include','--output','-o','-L','--lines')
                 if (k<=len(arg)) then
                     value=arg(k+1:)
                     arg=arg(:k-1)
@@ -265,17 +264,39 @@ subroutine run_cli()
             query = lower(argument(first))
             call parse_query()
         case ('--flat','--ascii')
-            if (command/='outline'.and..not.(navigating.and.command/='uses'.and.arg=='--ascii')) call usage()
-            if (arg == '--flat') flat = .true.
-            if (arg == '--ascii') ascii = .true.
+            if (show_tags.and.arg=='--ascii') then
+                tags%ascii=.true.
+            else
+                if (command/='outline'.and..not.(navigating.and.command/='uses'.and.arg=='--ascii')) call usage()
+                if (arg == '--flat') flat = .true.
+                if (arg == '--ascii') ascii = .true.
+            end if
             if (flat .and. ascii) call usage()
         case ('--extended')
             if (command /= 'index') call usage()
             extended = .true.
         case ('--expressions','--tree')
             if (.not.show_tags) call usage()
-            show_expressions=.true.
-            if (arg=='--tree') show_tree=.true.
+            tags%expressions=.true.
+            if (arg=='--tree') tags%trees=.true.
+        case ('--compact')
+            if (.not.show_tags) call usage()
+            tags%compact=.true.
+        case ('-L','--lines')
+            if (.not.show_tags.or.tags%first/=0) call usage()
+            k=scan(value,':-')
+            if (k==0) k=len(value)+1
+            if (k==1.or.verify(value(:k-1),'0123456789')/=0) call usage()
+            read(value(:k-1),*,iostat=status) tags%first
+            if (status/=0) call usage()
+            if (tags%first<1) call usage()
+            tags%last=tags%first
+            if (k<=len(value)) then
+                if (k==len(value).or.verify(value(k+1:),'0123456789')/=0) call usage()
+                read(value(k+1:),*,iostat=status) tags%last
+                if (status/=0) call usage()
+                if (tags%last<tags%first) call usage()
+            end if
         case ('--json')
             if (command/='index'.and..not.show_tags.and.command/='find'.and..not.navigating.and..not.inventory) call usage()
             json = .true.
@@ -332,6 +353,7 @@ subroutine run_cli()
         first = first+1
     end do
     if (json .and. context > 0) call usage()
+    if ((tags%compact.or.tags%ascii).and..not.tags%trees) call usage()
     if (inventory.and.config%enabled) call usage()
     if (config%standard) then
         do i=1,config%initial%used
@@ -791,7 +813,7 @@ contains
         else if (command == 'index') then
             call measure(info%stats,text,kinds,lo,hi,hash,stmt,idx%units,extended)
         else if (show_tags) then
-            call tag_source(json,show_expressions,show_tree,info%path,raw,lo,finish,stmt,view)
+            call tag_source(json,tags,info%path,raw,lo,finish,stmt,view)
         else if (show_lexemes) then
             start = 0
             do j = 1, size(kinds)

@@ -9,7 +9,11 @@ module tagging
     use symbols, only: local_names, data_binding, procedure_binding
     implicit none
     private
-    public :: tag_source, quoted
+    public :: tag_source, tag_options, quoted
+    type tag_options
+        logical :: expressions=.false., trees=.false., compact=.false., ascii=.false.
+        integer :: first=0,last=huge(0)
+    end type
 contains
     function quoted(path) result(value)
         character(*), intent(in) :: path
@@ -34,8 +38,9 @@ contains
         value = value(:pos-1)//'"'
     end function
 
-    subroutine tag_source(json,expressions,trees,path,text,lo,hi,stmt,view)
-        logical, intent(in) :: json,expressions,trees
+    subroutine tag_source(json,options,path,text,lo,hi,stmt,view)
+        logical, intent(in) :: json
+        type(tag_options), intent(in) :: options
         type(semantic_source), intent(in) :: view
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
@@ -49,9 +54,11 @@ contains
         integer :: s,i,j,line,left,right,first,last,used,exp,u,scope,main
         character(65536) :: buffer
         character :: marker
+        logical :: pretty
 
         call classify(view%text,view%lo,view%hi,view%hash,view%stmt,view%units,items)
-        if (trees) call names%build(items,view%hash)
+        pretty=options%trees.and..not.options%compact.and..not.json
+        if (options%trees) call names%build(items,view%hash)
         if (json) json_path=quoted(path)
         u=1
         main=0
@@ -73,18 +80,43 @@ contains
                 end if
                 i = i+1
             end do
-            if (expressions) call collect_regions(view,s,items(s),regions)
+            if (line>options%last) exit
+            ! Preserve file-wide unit and expansion indices across skipped statements.
+            if (json.and.u<=size(view%units)) then
+                if (view%units(u)%first==s) then
+                    if (view%units(u)%keyword==0) main=s
+                    u=u+1
+                end if
+            end if
+            if (line<options%first) then
+                if (.not.reaches_selection()) then
+                    if (json) then
+                        do while(exp<=view%count)
+                            if (view%expansions(exp)%statement>s) exit
+                            exp=exp+1
+                        end do
+                    end if
+                    cycle
+                end if
+            end if
+            if (options%expressions) call collect_regions(view,s,items(s),regions)
             if (json) then
                 call record()
                 cycle
-            else if (expressions) then
+            else if (options%expressions) then
+                if (pretty.and.regions%count>0) then
+                    print '(a,i0,2a)',path//':',line,': ',transfer(text(lo(first)+1:hi(last)),repeat(' ',hi(last)-lo(first)))
+                end if
                 call show_regions()
                 cycle
             end if
             ! Keep intervening comments and disabled lines. A semicolon
             ! between two statements on one line goes with the second.
             right = size(text)
-            if (s < size(stmt)-1) then
+            if (options%first/=0) then
+                left=lo(first)+1
+                right=hi(last)
+            else if (s < size(stmt)-1) then
                 right = lo(last+1)
                 do while (right > hi(last))
                     if (eol(right)) exit
@@ -113,6 +145,20 @@ contains
         end do
         if (used > 0) print '(a)',buffer(:used-1)
     contains
+        logical function reaches_selection()
+            integer :: p,number
+            number=line
+            p=lo(first)+1
+            do while(p<=hi(last).and.number<options%first)
+                if (eol(p)) then
+                    call skip_crlf(p)
+                    number=number+1
+                end if
+                p=p+1
+            end do
+            reaches_selection=number>=options%first
+        end function
+
         subroutine show_line(a,b,tag)
             integer, intent(in) :: a,b
             character, intent(in) :: tag
@@ -168,7 +214,7 @@ contains
                 ',"expression_coverage":"'//trim(regions%coverage)//'","expressions":['
             do k=1,regions%count
                 associate(r=>regions%items(k)%tokens,role=>regions%items(k)%role)
-                    if (trees) then
+                    if (options%trees) then
                         call read_expression(view,r,tree)
                         call bind_references(view,tree,items,items(s)%scope,names)
                     end if
@@ -183,14 +229,18 @@ contains
                             write(output_unit,'(a)',advance='no') quoted(token(t))
                         end do
                         write(output_unit,'(a)',advance='no') ']'
-                        if (trees) call tree_record()
+                        if (options%trees) call tree_record()
                         write(output_unit,'(a)',advance='no') '}'
                     else
-                        write(output_unit,'(a,i0,3a)',advance='no') path//':',line,': ',trim(role),':'
-                        if (trees.and.tree%root/=0) then
+                        if (pretty) then
+                            write(output_unit,'(a)',advance='no') '  '//trim(role)
+                        else
+                            write(output_unit,'(a,i0,3a)',advance='no') path//':',line,': ',trim(role),':'
+                        end if
+                        if (options%trees.and.tree%root/=0) then
                             call print_tree()
                         else
-                            if (trees) write(output_unit,'(a)',advance='no') ' ['//trim(tree%status)//']'
+                            if (options%trees) write(output_unit,'(a)',advance='no') ' ['//trim(tree%status)//']'
                             do t=r%first,r%last
                                 write(output_unit,'(2a)',advance='no') ' ',token(t)
                             end do
@@ -217,11 +267,25 @@ contains
 
         ! Walk parent links instead of recursing down long left-associative chains.
         subroutine print_tree()
-            integer :: i,t
+            ! Switch to compact subtrees past this depth to bound output
+            ! for very long left-associative expressions.
+            integer, parameter :: levels=64
+            integer :: i,t,depth,ends(0:levels)
+            character(6*levels) :: prefix
+            character(10) :: arm
+            logical :: branches
             i=tree%root
-            write(output_unit,'(a)',advance='no') ' '
+            depth=0
+            ends(0)=0
+            if (.not.pretty) write(output_unit,'(a)',advance='no') ' '
             do
                 associate(n=>tree%nodes(i))
+                    branches=pretty.and.depth<levels
+                    if (branches) then
+                        arm=merge('├── ','└── ',n%next/=0)
+                        if (options%ascii) arm=merge('|-- ','`-- ',n%next/=0)
+                        write(output_unit,'(/,4a)',advance='no') '  ',prefix(:ends(depth)),trim(arm),' '
+                    end if
                     if (n%slot/=0) write(output_unit,'(a)',advance='no') trim(slots(n%slot))//'='
                     select case(n%kind)
                     case (name_node,literal_node)
@@ -236,21 +300,36 @@ contains
                         case (reference_node)
                             if (n%binding/=0) write(output_unit,'(a)',advance='no') '['//trim(binding(i))//']'
                         end select
-                        write(output_unit,'(a)',advance='no') '('
+                        if (.not.branches.or.depth==levels-1) write(output_unit,'(a)',advance='no') '('
                         if (n%child/=0) then
+                            if (branches) then
+                                t=ends(depth)
+                                if (n%next==0) then
+                                    prefix(t+1:t+4)='    '
+                                    ends(depth+1)=t+4
+                                else if (options%ascii) then
+                                    prefix(t+1:t+4)='|   '
+                                    ends(depth+1)=t+4
+                                else
+                                    prefix(t+1:t+6)='│   '
+                                    ends(depth+1)=t+6
+                                end if
+                            end if
+                            depth=depth+1
                             i=n%child
                             cycle
                         end if
-                        write(output_unit,'(a)',advance='no') ')'
+                        if (.not.branches.or.depth==levels-1) write(output_unit,'(a)',advance='no') ')'
                     end select
                 end associate
                 do while(tree%nodes(i)%next==0)
                     i=tree%nodes(i)%parent
                     if (i==0) return
-                    write(output_unit,'(a)',advance='no') ')'
+                    depth=depth-1
+                    if (.not.pretty.or.depth>=levels-1) write(output_unit,'(a)',advance='no') ')'
                 end do
                 i=tree%nodes(i)%next
-                write(output_unit,'(a)',advance='no') ', '
+                if (.not.pretty.or.depth>=levels) write(output_unit,'(a)',advance='no') ', '
             end do
         end subroutine
 
@@ -284,12 +363,6 @@ contains
             associate(item => items(s))
                 ! Negative scope ids point to the first statement of a
                 ! headerless main, even if that statement opens a scope.
-                if (u<=size(view%units)) then
-                    if (view%units(u)%first==s) then
-                        if (view%units(u)%keyword==0) main=s
-                        u=u+1
-                    end if
-                end if
                 scope=item%scope
                 if (scope>=size(stmt)) scope=-main
                 write(output_unit,'(a,i0,a,i0,a,i0,a)',advance='no') &
@@ -347,7 +420,7 @@ contains
                   end associate
                 end if
             end associate
-            if (expressions) call show_regions()
+            if (options%expressions) call show_regions()
             print '(a)', '}'
         end subroutine
     end subroutine
