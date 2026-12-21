@@ -2,8 +2,8 @@
 Changelog
 =========
 
-Unreleased
-==========
+0.1.0 (2026-12-21)
+==================
 
 Since 0.0.1, Flint has gained a standalone command-line tool written
 in Fortran. You can explore a project, trace calls across modules,

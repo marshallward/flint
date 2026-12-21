@@ -5,8 +5,7 @@
 """
 from flint.project import Project
 
-# Is epsilon a valid version?
-__version__ = '0.0.1'
+__version__ = '0.1.0'
 
 
 def parse(*paths, includes=None, excludes=None, followlinks=False, standard=True):
