@@ -66,6 +66,10 @@ The relevant lines of the patch are::
 The preview exits with status 1 because it found an issue. It leaves
 the file untouched. Replace ``--diff`` with ``--write`` to apply the fix.
 
+For a larger example, `trace a call through MOM6 <docs/tracing-a-call.rst>`_.
+Start with a subroutine name and find the experiment setting that
+determines whether the ocean model calls it.
+
 
 Use Flint on your project
 =========================

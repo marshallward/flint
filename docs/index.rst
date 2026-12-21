@@ -8,6 +8,8 @@ Start with `installation <../README.rst#build-and-install>`_ and
 Native command-line tool (flint)
 ================================
 
+* `Walkthrough: Which time-stepping scheme does MOM6 use? <tracing-a-call.rst>`_
+  Follow a call across modules and trace a runtime switch back to its default.
 * `Installing and selecting a compiler <../fortran/README.rst#standalone-fortran-cli>`_
   and `shell completion <../fortran/README.rst#tab-completion>`_.
 * `Finding names <../fortran/README.rst#finding-names>`_,
