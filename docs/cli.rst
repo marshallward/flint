@@ -267,6 +267,37 @@ including the path, line, name, kind, parent and depth. Status 0 means
 the definition was found (even without references), 1 means no matching
 definition, and 2 indicates ambiguity or another error.
 
+Included procedures
+~~~~~~~~~~~~~~~~~~~
+
+``calls``, ``callers``, ``uses`` and ``extends`` follow project includes
+in statement order. For example, if ``m.F90`` contains::
+
+    module m
+    contains
+    #include <work.inc>
+    end module
+
+and ``src/include/work.inc`` defines ``subroutine step``, use::
+
+    flint calls m::step -I src/include src/
+
+The definition belongs to ``m`` and the result points to the line in
+``work.inc``. A fragment of executable statements belongs to the enclosing
+procedure. Repeated CPP inclusions use the macro definitions in effect
+at each inclusion.
+
+The project comprises the directories selected as source paths and the
+parent directories of individually selected files, subject to ``--exclude``.
+Flint checks resolved paths, so a symlink to an external file stays external.
+``-I`` adds a search directory. To navigate definitions in a separate
+include directory, also supply it as a source path.
+
+CPP includes require preprocessing (``--cpp``, ``-I`` or ``-D``).
+Fortran ``INCLUDE 'name'`` works independently of CPP. Flint looks in
+the including file's directory and then the ``-I`` directories. It reads
+the included Fortran without expanding CPP macros inside it.
+
 Macro inventory
 ---------------
 

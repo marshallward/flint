@@ -2,10 +2,12 @@
 module navigation
     use iso_fortran_env, only: error_unit
     use omp_lib, only: omp_get_max_threads, omp_get_num_procs
-    use bulk_scanner, only: lower, inactive_bit, newline
+    use bulk_scanner, only: lower
+    use inclusion, only: source_locations, summarize_includes, include_policy
+    use paths, only: canonical, exclusions
     use preprocessing, only: string, options
     use frontend, only: source_file, analysis_request, analyze_file
-    use project, only: project_file, project_unit, unit_model, summarize, collect_project, names
+    use project, only: project_file, project_unit, unit_model, collect_project, names
     use symbols, only: procedure_binding, type_binding, ambiguous_binding, indirect_binding
     use graphs, only: graph_node, connect
     use tagging, only: quoted
@@ -13,44 +15,40 @@ module navigation
     private
     public :: navigate
     type, extends(project_file) :: summary
-        integer, allocatable :: ends(:)
+        type(source_locations) :: locations
+    end type
+    type, extends(include_policy) :: selection
+        type(exclusions) :: roots,omit
+    contains
+        procedure :: owned
     end type
 contains
-    subroutine scan(path,config,file)
+    logical function owned(self,name)
+        class(selection), intent(in) :: self
+        character(*), intent(in) :: name
+        character(:), allocatable :: full
+        full=canonical(name)
+        owned=self%roots%covers(full).and..not.self%omit%covers(full)
+    end function
+
+    subroutine scan(path,config,file,policy)
+        type(selection), intent(in) :: policy
         character(*), intent(in) :: path
         type(options), intent(in) :: config
         type(summary), intent(out) :: file
         type(source_file) :: source
         logical :: ok
-        integer :: n
         call analyze_file(path,config,analysis_request(semantic=.true.,capture_headers=.true.),source,ok)
         if (.not.ok) return
-        call summarize(source%index%view,file,ok,history=source%history,navigation=.true.)
+        call summarize_includes(path,source,config,policy,file%project_file,file%locations,ok)
         if (.not.ok) then
             write(error_unit,'(a)') 'Cannot summarize '//path
             return
         end if
-        n=source%index%lexemes
-        file%ends=pack(abs(source%index%ends(:n)),iand(int(source%index%kinds(:n)),inactive_bit-1)==newline)
     end subroutine
 
-    integer function line_at(file,offset) result(line)
-        type(summary), intent(in) :: file
-        integer, intent(in) :: offset
-        integer :: last,mid
-        line=1
-        last=size(file%ends)+1
-        do while(line<last)
-            mid=(line+last)/2
-            if (file%ends(mid)<=offset) then
-                line=mid+1
-            else
-                last=mid
-            end if
-        end do
-    end function
-
-    subroutine navigate(paths,config,command,query,depth,ascii,json,status)
+    subroutine navigate(paths,config,command,query,depth,ascii,json,status,roots,omit)
+        type(exclusions), intent(in) :: roots,omit
         type(string), intent(in) :: paths(:)
         type(options), intent(in) :: config
         character(*), intent(in) :: command,query
@@ -58,20 +56,23 @@ contains
         logical, intent(in) :: ascii,json
         integer, intent(out) :: status
         type(summary), allocatable, target :: files(:)
+        type(selection) :: policy
         type(unit_model), target :: external
         type(project_unit), allocatable :: units(:)
         type(graph_node), allocatable :: nodes(:)
         integer, allocatable :: visited(:)
-        integer :: i,j,k,parent,workers,root,hits
+        integer :: i,j,k,parent,workers,root,hits,line
         logical :: ok
         character(:), allocatable :: label,kind
 
         status=2
+        policy%roots=roots
+        policy%omit=omit
         workers=max(1,min(size(paths),omp_get_max_threads(),omp_get_num_procs(),6))
         allocate(files(size(paths)))
         !$omp parallel do schedule(dynamic) num_threads(workers)
         do i=1,size(paths)
-            call scan(paths(i)%value,config,files(i))
+            call scan(paths(i)%value,config,files(i),policy)
         end do
         !$omp end parallel do
         if (any(.not.files%complete)) return
@@ -109,7 +110,9 @@ contains
         else if (hits>1) then
             write(error_unit,'(a)') 'flint '//command//': ambiguous name; qualify the definition:'
             do i=2,size(units)
-                if (nodes(i)%root) write(error_unit,'(a)') '  '//nodes(i)%label//'  '//paths(units(i)%file)%value
+                if (.not.nodes(i)%root) cycle
+                call files(units(i)%file)%locations%locate(units(i)%unit%offset,label,line)
+                write(error_unit,'(a)') '  '//nodes(i)%label//'  '//label
             end do
             return
         end if
@@ -221,18 +224,18 @@ contains
             integer, intent(in) :: id,offset,level,from
             character(*), intent(in) :: name,role,prefix
             integer :: f,line
-            character(:), allocatable :: suffix,origin
+            character(:), allocatable :: suffix,origin,path
             f=units(id)%file
-            line=line_at(files(f),offset)
+            call files(f)%locations%locate(offset,path,line)
             if (json) then
                 origin='null'
                 if (from>0) origin=quoted(nodes(from)%label)
                 print '(a,i0,a,i0,a)', '{"name":'//quoted(name)//',"kind":'//quoted(role)//',"parent":'//origin// &
-                    ',"path":'//quoted(paths(f)%value)//',"line":',line,',"depth":',level,'}'
+                    ',"path":'//quoted(path)//',"line":',line,',"depth":',level,'}'
             else
                 suffix=''
                 if (role/='definition') suffix=' ['//role//']'
-                print '(a,i0)', prefix//name//suffix//'  '//paths(f)%value//':',line
+                print '(a,i0)', prefix//name//suffix//'  '//path//':',line
             end if
         end subroutine
     end subroutine

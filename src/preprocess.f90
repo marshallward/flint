@@ -76,6 +76,9 @@ module preprocessing
     end type
     type included_source
         integer :: offset
+        ! Captures are in postorder. The subtree starts at first_child
+        ! (the capture itself for a leaf); local_offset is in its parent.
+        integer :: first_child,local_offset
         character(:), allocatable :: path
         character, allocatable :: text(:), mask(:)
         type(macro_timeline) :: timeline
@@ -342,7 +345,7 @@ contains
         integer, intent(in) :: level
         logical, intent(out) :: ok
         type(branch) :: stack(128)
-        integer :: first, last, p, depth, number, n, j, next_line, start_line, slot, offset
+        integer :: first, last, p, depth, number, n, j, next_line, start_line, slot, offset,directive_start
         logical :: active, yes, changed
         character(:), allocatable :: line, key, arg
 
@@ -388,6 +391,7 @@ contains
                 cycle
             end if
             if (present(mask)) mask(first) = achar(0)
+            directive_start=p-1
             allocate(character(last-p-1) :: line)
             if (len(line) > 0) line(:) = transfer(text(p+1:last-1),line)
             first = next_line
@@ -497,7 +501,7 @@ contains
                     end if
                 case ('include')
                     if (level==0.and.present(history)) history%insertion=first-1
-                    call include_header(config,env,path,arg,level,ok,history)
+                    call include_header(config,env,path,arg,level,directive_start,ok,history)
                     if (.not. ok) then
                         write(error_unit,'(a,i0,2a)') path//':',number,': cannot process include ',arg
                         if (config%log_unit/=0) write(config%log_unit,'(a,i0,2a)') path//':',number,': cannot process include ',arg
@@ -617,7 +621,8 @@ contains
         if (found) cache%headers(i)%bytes = header
     end subroutine
 
-    recursive subroutine include_header(config, env, path, arg, level, ok, history)
+    recursive subroutine include_header(config, env, path, arg, level, directive_start, ok, history)
+        integer, intent(in) :: directive_start
         type(options), intent(in) :: config
         type(environment), intent(inout) :: env
         character(*), intent(in) :: path, arg
@@ -631,7 +636,7 @@ contains
         integer(int8), allocatable :: kinds(:)
         logical :: validate
         character(:), allocatable :: name, candidate
-        integer :: i, n
+        integer :: i, n,first_child
         logical :: found,capture
 
         ok = .false.
@@ -669,6 +674,7 @@ contains
             allocate(mask(size(header)))
             mask=achar(0)
             if (capture) then
+                first_child=history%included+1
                 call process(config,env,candidate,header,level+1,ok,mask,history,local)
             else
                 call process(config,env,candidate,header,level+1,ok,mask,history)
@@ -681,7 +687,7 @@ contains
                 if (.not.ok) return
             end if
             if (.not.capture) return
-            if (local%used==0) return
+            if (local%used==0.and.history%included<first_child) return
             if (.not.allocated(history%includes)) allocate(history%includes(4))
             n=history%included
             if (n==size(history%includes)) then
@@ -692,6 +698,8 @@ contains
             history%included=n+1
             associate(item=>history%includes(n+1))
                 item%path=candidate
+                item%first_child=first_child
+                item%local_offset=directive_start
                 item%offset=history%insertion
                 item%timeline%used=local%used
                 call move_alloc(local%points,item%timeline%points)

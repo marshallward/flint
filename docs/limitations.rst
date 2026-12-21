@@ -38,6 +38,14 @@ variadic macros, stringification or token pasting in conditions.
 ``flint macros`` inventories directives across all branches without
 evaluating conditions or following includes.
 
+`Project navigation <cli.rst#included-procedures>`_ joins whole statements
+from project includes. It cannot splice an include into a continued
+statement. Missing Fortran INCLUDE files are skipped, so results can be
+incomplete when search paths are missing. A missing active CPP include
+is a preprocessing error. The combined view is currently confined to
+navigation; ``index``, ``tag`` and formatting still operate on individually
+selected files.
+
 Formatting
 ==========
 

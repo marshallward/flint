@@ -59,7 +59,7 @@ subroutine run_cli()
     type(graph_options) :: graph
     type(doc_options) :: output
     type(policy) :: style
-    type(exclusions) :: omit,deferred
+    type(exclusions) :: omit,deferred,roots
     integer :: jobs=0,log_unit,workers
     character(:), allocatable :: config_file
     logical :: diagnostics=.false., valid
@@ -126,7 +126,7 @@ subroutine run_cli()
         end if
         if (modern) then
             if (index(arg,'-')/=1) then
-                call collect(arg,failed)
+                call select_source(arg)
                 paths_given=.true.
                 first=first+1
                 cycle
@@ -372,10 +372,10 @@ subroutine run_cli()
             call exit_status(2)
         end if
         if (.not. modern) call usage()
-        call collect('.',failed)
+        call select_source('.')
     end if
     do i = first, n
-        call collect(argument(i),failed)
+        call select_source(argument(i))
     end do
     if (failed .and. formatting_mode) call exit_status(2)
     if (formatting_mode) then
@@ -401,7 +401,7 @@ subroutine run_cli()
         else
             config%cache=>cache
             cache%pinned=.true.
-            call navigate(files(:nfiles),config,trim(command),query,graph%depth,ascii,json,status)
+            call navigate(files(:nfiles),config,trim(command),query,graph%depth,ascii,json,status,roots,omit)
         end if
         call exit_status(status)
     end if
@@ -494,6 +494,15 @@ subroutine run_cli()
     if (len(query) > 0) print '(i0,a)', sum(results%matches), ' matches'
 contains
     include 'completion.inc'
+
+    subroutine select_source(path)
+        character(*), intent(in) :: path
+        if (navigating) then
+            call collect(path,failed,roots)
+        else
+            call collect(path,failed)
+        end if
+    end subroutine
 
     ! Match documentation projects' include search order: explicit -I paths
     ! first, then selected directories (including header-only directories

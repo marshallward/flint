@@ -68,7 +68,7 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 
 FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 syntax.f90 expansion.f90 \
                    symbols.f90 continuations.f90 frontend.f90 regions.f90 expressions.f90 expression_types.f90 \
-                   project.f90 edits.f90 diff.f90
+                   project.f90 inclusion.f90 edits.f90 diff.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
 CLI_SOURCES = termination.f90 paths.f90 tag.f90 documentation.f90 graphs.f90 rst.f90 format.f90 format_output.f90 \
               line_checks.f90 config.f90 diagnostics.f90 statistics.f90 navigation.f90 macros.f90 cli.f90 main.f90
@@ -130,7 +130,8 @@ $(OUT)/tag.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/re
 $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
                         $(OUT)/paths.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o $(OUT)/frontend.o $(OUT)/project.o
 $(OUT)/project.o: $(OUT)/frontend.o $(OUT)/symbols.o $(OUT)/syntax.o $(OUT)/bulk.o $(OUT)/declarations.o
-$(OUT)/navigation.o: $(OUT)/project.o $(OUT)/graphs.o $(OUT)/tag.o
+$(OUT)/inclusion.o: $(OUT)/project.o $(OUT)/frontend.o $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/preprocess.o
+$(OUT)/navigation.o: $(OUT)/project.o $(OUT)/graphs.o $(OUT)/tag.o $(OUT)/inclusion.o $(OUT)/paths.o
 $(OUT)/macros.o: $(OUT)/project.o $(OUT)/tag.o
 $(OUT)/rst.o: src/markup.inc $(OUT)/documentation.o $(OUT)/project.o $(OUT)/graphs.o $(OUT)/paths.o
 $(OUT)/format.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/frontend.o $(OUT)/syntax.o $(OUT)/symbols.o $(OUT)/edits.o \

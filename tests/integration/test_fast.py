@@ -62,6 +62,44 @@ class SourceIndexTests(unittest.TestCase):
             self.assertEqual(sorted(r['line'] for r in rows('uses', 'api::work')), [2, 8, 10, 11])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_include_navigation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp, 'src')
+            inc = root / 'include'
+            inc.mkdir(parents=True)
+            host = root / 'host.F90'
+            host.write_text('module m\ncontains\nsubroutine run\ncall first\ncall second\n'
+                            'call outside\nend\n#define PROC first\n#include <wrapper.h>\n'
+                            '#undef PROC\n#define PROC second\n#include <wrapper.h>\n'
+                            '#include <external.inc>\nend module\n')
+            (inc / 'wrapper.h').write_text('#include "body.inc"\n')
+            body = inc / 'body.inc'
+            body.write_bytes(b'! heading\r\nsubroutine PROC\r\n#include "inside.inc"\r\nend\r\n')
+            (inc / 'inside.inc').write_text('! comment\ncall helper\ncall missing\n')
+            (root / 'helper.f90').write_text("module library\ncontains\ninclude 'helper.inc'\nend module\n")
+            (root / 'helper.inc').write_text('\nsubroutine other\nend\n')
+            (root / 'local.f90').write_text('subroutine helper\nend\n')
+            (Path(tmp) / 'external.inc').write_text('subroutine outside\nend\n')
+
+            def rows(*args):
+                cmd = [os.environ['FLINT_NATIVE'], *args, '--json', '-I', inc, '-I', tmp, root]
+                return [json.loads(line) for line in subprocess.check_output(cmd).splitlines()]
+
+            calls = rows('calls', 'run', '--depth', '2')
+            self.assertEqual([(r['name'], Path(r['path']).name, r['line']) for r in calls],
+                             [('m::run', 'host.F90', 3), ('m::first', 'body.inc', 2),
+                              ('helper', 'local.f90', 1), ('missing', 'inside.inc', 3),
+                              ('m::second', 'body.inc', 2), ('helper', 'local.f90', 1),
+                              ('missing', 'inside.inc', 3), ('outside', 'host.F90', 6)])
+            self.assertEqual(calls[-1]['kind'], 'unresolved')
+            self.assertEqual([(r['name'], r['line']) for r in rows('uses', 'helper')],
+                             [('m::first', 2), ('m::second', 2)])
+            self.assertEqual(rows('callers', 'm::first')[1]['name'], 'm::run')
+            self.assertEqual(rows('calls', 'run', '--exclude', body)[1]['kind'], 'unresolved')
+            plain = subprocess.check_output([os.environ['FLINT_NATIVE'], 'calls', 'library::other', root])
+            self.assertIn(b'helper.inc:2', plain)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_macro_inventory(self):
         cli = os.environ['FLINT_NATIVE']
         with tempfile.TemporaryDirectory() as tmp:

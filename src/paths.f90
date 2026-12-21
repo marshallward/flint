@@ -16,6 +16,7 @@ module paths
     contains
         procedure :: add
         procedure :: matches
+        procedure :: covers
     end type
     type(string), allocatable :: files(:)
     integer :: nfiles = 0
@@ -110,10 +111,37 @@ contains
         full=buffer(:max(0,n))
     end function
 
-    subroutine collect(root, failed)
+    logical function covers(self,full)
+        class(exclusions), intent(in) :: self
+        character(*), intent(in) :: full
+        integer :: j
+        covers=.false.
+        if (.not.allocated(self%paths).or.len(full)==0) return
+        do j=1,size(self%paths)
+            associate(prefix=>self%paths(j)%root)
+                covers=prefix=='/'.or.index(full//'/',prefix//'/')==1
+                if (covers) return
+            end associate
+        end do
+    end function
+
+    subroutine collect(root, failed,roots)
         character(*), intent(in) :: root
         logical, intent(inout) :: failed
+        type(exclusions), optional, intent(inout) :: roots
+        integer :: before,pos
+        character(:), allocatable :: dir
+        before=nfiles
         if (walk_path(root//c_null_char,merge(1,0,doc_discovery)) /= 0) failed = .true.
+        if (.not.present(roots).or.failed) return
+        dir=canonical(root)
+        if (nfiles==before+1) then
+            if (canonical(files(nfiles)%value)==dir) then
+                pos=index(dir,'/',back=.true.)
+                dir=dir(:max(1,pos-1))
+            end if
+        end if
+        if (len(dir)>0.and..not.roots%covers(dir)) call roots%add(dir)
     end subroutine
 
     logical function source_file(path)
