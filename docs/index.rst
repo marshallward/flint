@@ -59,3 +59,9 @@ Scope
 
 Read `Supported scope and limitations <limitations.rst>`_ before relying on
 analysis results for a new codebase.
+
+Maintenance
+===========
+
+* `Releasing Flint <releasing.rst>`_: tag the source, verify the builds
+  and publish to GitHub and PyPI.
