@@ -144,10 +144,15 @@ contains
             call c_f_pointer(hashes(k), hash, [m])
             call c_f_pointer(events(k), event, [m])
             call c_f_pointer(declarations(k), candidate, [m])
-            call c_f_pointer(masks(k), mask, [m])
             call c_f_pointer(boundaries(k), ends, [2*m+1])
             call c_f_pointer(categories(k), kinds, [2*m+1])
-            call index_source(text, lo, hi, stmt, hash, event, candidate, ends, kinds, counts(:,k), mask)
+            ! Omit absent masks explicitly: ifx can report a null C mask as PRESENT.
+            if (c_associated(masks(k))) then
+                call c_f_pointer(masks(k), mask, [m])
+                call index_source(text, lo, hi, stmt, hash, event, candidate, ends, kinds, counts(:,k), mask)
+            else
+                call index_source(text, lo, hi, stmt, hash, event, candidate, ends, kinds, counts(:,k))
+            end if
         end do
         !$omp end parallel do
     end subroutine

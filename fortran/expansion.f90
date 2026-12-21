@@ -4,7 +4,7 @@
 module expansion
     use iso_fortran_env, only: int8, error_unit
     use bulk_scanner, only: index_source, outline, directive, separator, code_token, folded_code
-    use preprocessing, only: macro_table, macro_timeline, snapshot_id
+    use preprocessing, only: macro_table, macro_timeline, snapshot_id, initial_snapshot
     use conditions, only: argument, arguments, identifier
     use syntax, only: unit, collect_units
     implicit none
@@ -14,7 +14,7 @@ module expansion
     ! Semantic occurrences of one physical name. An alias supplies lookup
     ! context only; its generated spelling is not a physical edit range.
     type occurrence_set
-        type(snapshot_id) :: snapshot
+        type(snapshot_id) :: snapshot=initial_snapshot
         integer, allocatable :: tokens(:)
         logical :: expanded=.false., opaque=.false., alias=.false.
     end type
@@ -24,7 +24,7 @@ module expansion
         logical :: opaque=.false.
     end type
     type semantic_source
-        type(snapshot_id) :: snapshot
+        type(snapshot_id) :: snapshot=initial_snapshot
         ! Logical spellings precede macro bodies. source_lo/source_hi
         ! always address the original file, including continuation gaps.
         character, allocatable :: text(:)
@@ -58,7 +58,7 @@ module expansion
     ! contain offsets into one view, so only the name index survives reuse.
     type expansion_workspace
         private
-        type(snapshot_id) :: inputs
+        type(snapshot_id) :: inputs=initial_snapshot
         type(definition), allocatable :: defs(:)
         type(name_versions), allocatable :: names(:)
         integer, allocatable :: buckets(:),versions(:)

@@ -5,6 +5,18 @@ FC = gfortran
 endif
 FC ?= gfortran
 export FC FFLAGS CC CPPFLAGS CFLAGS
+ifneq ($(filter ifx,$(notdir $(FC))),)
+OMP_FLAG = -qopenmp
+CHECK_FLAGS = -check bounds,pointers
+RECURSIVE_FLAG = -recursive
+module_dir = -module $(1) -I$(1)
+else
+OMP_FLAG = -fopenmp
+CHECK_FLAGS = -fcheck=all
+RECURSIVE_FLAG = -frecursive
+module_dir = -J$(1)
+endif
+
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 DATADIR ?= $(PREFIX)/share
@@ -45,7 +57,7 @@ uninstall:
 
 $(LIB): bulk.f90 states.inc Makefile
 	mkdir -p $(OUT)/shared
-	$(FC) -O3 -frecursive -fPIC -shared -J$(OUT)/shared bulk.f90 -o $@
+	$(FC) -O3 $(RECURSIVE_FLAG) -fPIC -shared $(call module_dir,$(OUT)/shared) bulk.f90 -o $@
 
 FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 syntax.f90 expansion.f90 \
                    symbols.f90 continuations.f90 frontend.f90 project.f90 edits.f90 diff.f90
@@ -62,14 +74,14 @@ $(FRONTEND_OBJECTS) $(CLI_OBJECTS) $(C_OBJECTS) $(LIB) $(OUT)/test_liminals: $(O
 $(OUT)/toolchain: FORCE Makefile
 	@mkdir -p $(OUT)
 	@printf '%s\n' "$$FC" "$$FFLAGS" "$$CC" "$$CPPFLAGS" "$$CFLAGS" > $@.tmp
-	@$(FC) --version >> $@.tmp || { echo "Set FC to GNU Fortran 12 or newer." >&2; exit 1; }
+	@$(FC) --version >> $@.tmp || { echo "Set FC to gfortran (12 or newer) or ifx." >&2; exit 1; }
 	@$(CC) --version >> $@.tmp || { echo "Set CC to a C compiler." >&2; exit 1; }
 	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else \
 	  printf '%s\n' 'program probe' 'use omp_lib' \
 	    'if (omp_get_max_threads() < 1) stop 1, quiet=.true.' 'end program' > $@.f90; \
-	  $(FC) -fopenmp $(FFLAGS) $@.f90 -o $@.probe || { \
+	  $(FC) $(OMP_FLAG) $(FFLAGS) $@.f90 -o $@.probe || { \
 	    rm -f $@.f90 $@.probe $@.tmp; \
-	    echo "Flint requires OpenMP and Fortran 2018 STOP QUIET. Try make FC=gfortran-12 or newer." >&2; \
+	    echo "Flint requires OpenMP and Fortran 2018 STOP QUIET. Use gfortran 12 or newer, or ifx." >&2; \
 	    exit 1; }; \
 	  rm -f $@.f90 $@.probe; mv $@.tmp $@; \
 	fi
@@ -87,7 +99,7 @@ $(OUT)/%_c.o: %.c Makefile
 
 $(OUT)/%.o: %.f90 Makefile
 	mkdir -p $(OUT)
-	$(FC) -O3 -fopenmp $(FFLAGS) -J$(OUT) -c $< -o $@
+	$(FC) -O3 $(OMP_FLAG) $(FFLAGS) $(call module_dir,$(OUT)) -c $< -o $@
 
 # Each module's object is built in the same invocation as its .mod file.
 # List USE dependencies so independent modules can compile in parallel.
@@ -137,17 +149,17 @@ $(FRONTEND): $(FRONTEND_OBJECTS)
 	$(AR) rcs $@ $^
 
 $(CLI): $(CLI_OBJECTS) $(C_OBJECTS) $(FRONTEND)
-	$(FC) -O3 -fopenmp $(FFLAGS) $^ -o $@
+	$(FC) -O3 $(OMP_FLAG) $(FFLAGS) $^ -o $@
 
 $(OUT)/test_liminals: bulk.f90 states.inc tests/liminals.f90 Makefile
 	mkdir -p $(OUT)/tests
-	$(FC) -g -fcheck=all -J$(OUT)/tests bulk.f90 tests/liminals.f90 -o $@
+	$(FC) -g $(CHECK_FLAGS) $(call module_dir,$(OUT)/tests) bulk.f90 tests/liminals.f90 -o $@
 
 $(OUT)/test_frontend $(OUT)/test_edits: $(OUT)/test_%: tests/%.f90 $(FRONTEND)
-	$(FC) -g -fcheck=all -fopenmp $(FFLAGS) -I$(OUT) $^ -o $@
+	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
 $(OUT)/test_consumers: tests/consumers.f90 $(OUT)/diagnostics.o $(OUT)/format.o $(FRONTEND)
-	$(FC) -g -fcheck=all -fopenmp $(FFLAGS) -I$(OUT) $^ -o $@
+	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
 check-native: cli $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers
 	$(OUT)/test_liminals

@@ -17,8 +17,8 @@ as shown below, without the fixed counts or timing budget.
 Standalone Fortran CLI
 ----------------------
 
-On Linux with glibc, install GNU Make, GNU Fortran 12 or newer with
-OpenMP, a C compiler and the usual system development headers and tools.
+On Linux with glibc, install GNU Make, GNU Fortran 12 or newer or Intel
+``ifx`` with OpenMP, a C compiler and the usual system development headers and tools.
 The native build uses ``awk`` to embed the rule explanations. GNU Fortran
 10 and 11 reject the Fortran 2018 ``STOP ..., QUIET=`` syntax used to
 return an exit status without printing a runtime message.
@@ -48,6 +48,18 @@ several versions are installed, for example::
     export FC=gfortran-12
     make -j4 check-native
     make install
+
+For Intel Fortran (tested with ``ifx`` 2026.0 on x86-64 Linux), load your
+site's oneAPI compiler module or initialize the environment in Bash::
+
+    source /opt/intel/oneapi/setvars.sh
+    export FC=ifx
+    make -j4 check-native
+    make install
+
+The installed executable needs the Intel runtime libraries, including
+``libiomp5.so``. Load the same environment when running Flint if those
+libraries are not on the system library search path.
 
 Command-line assignments such as ``make FC=gfortran-15 CC=clang``
 override environment settings for that invocation. The build checks

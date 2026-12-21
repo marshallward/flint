@@ -13,14 +13,19 @@ from timeit import repeat
 from generate_states import HERE, Scanner
 
 
-def compiler():
-    return shlex.split(os.environ.get('FC', 'gfortran'))
+def compiler(*, scanner=False, check=False):
+    fc = shlex.split(os.environ.get('FC', 'gfortran'))
+    intel = any(Path(arg).name == 'ifx' for arg in fc)
+    if not scanner:
+        return fc + (['-stand', 'f18'] if intel else ['-std=f2018'])
+    checks = ['-check', 'bounds,pointers'] if intel else ['-fcheck=all']
+    flags = ['-g', '-O0', *checks] if check else ['-O3']
+    return [*fc, *flags, '-qopenmp' if intel else '-fopenmp']
 
 
 def build(directory, check):
     lib = directory / 'bulk.so'
-    flags = ['-g', '-fcheck=all'] if check else ['-O3']
-    subprocess.run([*compiler(), *flags, '-fopenmp', '-fPIC', '-shared', '-I.',
+    subprocess.run([*compiler(scanner=True, check=check), '-fPIC', '-shared', '-I.',
                     HERE / 'bulk.f90', '-o', lib], cwd=directory, check=True)
     library = ct.CDLL(str(lib))
     scan = library.scan_files

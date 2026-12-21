@@ -367,20 +367,7 @@ subroutine run_cli()
         ! iterations in input order, including failed preparations.
         !$omp parallel do ordered schedule(dynamic,1) num_threads(workers)
         do i=1,nfiles
-            block
-                type(source_file), target :: source
-                type(diagnostic_batch) :: report
-                type(edit_batch) :: changes
-                logical :: analyzed
-                character(:), allocatable :: failure
-                call move_alloc(results(i)%snapshot,source%text)
-                call analyze_buffer(results(i)%path,config,request,source,analyzed)
-                if (analyzed) call prepare_format(i,source,report,changes,failure)
-                !$omp ordered
-                results(i)%failed=.not.analyzed
-                if (analyzed) call emit_format(results(i),source,report,changes,failure)
-                !$omp end ordered
-            end block
+            call format_path(i)
         end do
         !$omp end parallel do
     else
@@ -629,6 +616,24 @@ contains
         allocate(character(length) :: value)
         call get_command_argument(k, value=value)
     end function
+
+    ! Keep allocatable worker state local to the call. ifx 2026.0 crashes
+    ! privatizing these nested components in an OpenMP loop's BLOCK.
+    subroutine format_path(i)
+        integer, intent(in) :: i
+        type(source_file), target :: source
+        type(diagnostic_batch) :: report
+        type(edit_batch) :: changes
+        logical :: analyzed
+        character(:), allocatable :: failure
+        call move_alloc(results(i)%snapshot,source%text)
+        call analyze_buffer(results(i)%path,config,request,source,analyzed)
+        if (analyzed) call prepare_format(i,source,report,changes,failure)
+        !$omp ordered
+        results(i)%failed=.not.analyzed
+        if (analyzed) call emit_format(results(i),source,report,changes,failure)
+        !$omp end ordered
+    end subroutine
 
     subroutine summarize_path(i)
         integer, intent(in) :: i

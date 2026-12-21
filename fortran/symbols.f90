@@ -4,7 +4,7 @@ module symbols
     use declarations, only: span, spelling, group_end, declared_names
     use syntax, only: statement
     use expansion, only: occurrence_set, semantic_source
-    use preprocessing, only: snapshot_id
+    use preprocessing, only: snapshot_id, initial_snapshot
     implicit none
     private
     public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
@@ -25,7 +25,7 @@ module symbols
     end type
     type binding_map
         ! Only candidate occurrences need a result. Zero means local lookup.
-        type(snapshot_id) :: snapshot
+        type(snapshot_id) :: snapshot=initial_snapshot
         ! A successful projection can have zero sites. Only a default
         ! (local-only) map is independent of the semantic snapshot.
         logical :: linked=.false.

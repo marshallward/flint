@@ -17,6 +17,9 @@ module preprocessing
     contains
         procedure, non_overridable :: add_integer, add_string, add_bytes, matches
     end type
+    ! An explicit default lets ifx construct enclosing types without
+    ! requiring access to the private components of snapshot_id.
+    type(snapshot_id), parameter, public :: initial_snapshot=snapshot_id()
 
     type string
         character(:), allocatable :: value
@@ -52,7 +55,7 @@ module preprocessing
         type(macro) :: item
     end type
     type macro_table
-        type(snapshot_id) :: inputs
+        type(snapshot_id) :: inputs=initial_snapshot
         type(macro_event), allocatable :: entries(:)
         logical :: configured=.false.
         integer :: used = 0
