@@ -67,5 +67,7 @@ analysis results for a new codebase.
 Maintenance
 ===========
 
+* `Native frontend review <semantic-review.rst>`_: expression types,
+  project bindings and scope.
 * `Releasing Flint <releasing.rst>`_: tag the source, verify the builds
   and publish to GitHub and PyPI.
