@@ -4,7 +4,7 @@ module formatting
     use symbols, only: local_names, entity_ref
     use syntax, only: intrinsic_name, unit_cursor, statement_head, classify_head
     use frontend, only: source_index, token_view, analysis_tokens
-    use source_edits
+    use source_edits, only: edit_batch
     implicit none
     private
     public :: policy, rules, select_rules, propose_spacing
@@ -48,7 +48,7 @@ contains
         end do
     end subroutine
 
-    subroutine propose_spacing(opts,path,tokens,idx,changes,n,ok)
+    subroutine propose_spacing(opts,path,tokens,idx,changes,ok)
         type(policy), intent(in) :: opts
         character(*), intent(in) :: path
         type(token_view), intent(in) :: tokens
@@ -57,10 +57,9 @@ contains
         integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:),source_hi(:)
         type(token_view) :: v
         logical, intent(out) :: ok
-        integer, intent(out) :: n
         logical :: enabled(size(rules)),loop,call_stmt,prefix,unary,arithmetic,op,argument,compact,callable
         type(group), allocatable :: stack(:)
-        type(edit), allocatable, intent(out) :: changes(:)
+        type(edit_batch), intent(out) :: changes
         character(:), allocatable, target :: window(:)
         character(:), pointer :: word,prior,before
         integer :: s,first,last,j,depth,code,scope,nt,extra,position,finish,next
@@ -71,7 +70,6 @@ contains
         logical :: header,decl_candidate,expanded
 
         ok = .true.
-        n = 0
         enabled = opts%enabled
         if (.not. any(enabled(:commas)) .or. size(tokens%stmt) <= 1) return
         text=>tokens%text
@@ -84,7 +82,6 @@ contains
         next=1
         allocate(stack(0:maxval(stmt(2:)-stmt(:size(stmt)-1))))
         nt=stmt(size(stmt))
-        allocate(changes(nt))
         ! Keep exact-length views of three successive folded spellings.
         ! Rotating the slots avoids reallocating strings for each token.
         allocate(character(maxval(hi(:nt)-lo(:nt))) :: window(3))
@@ -292,17 +289,16 @@ contains
                 if (b == a) return
                 if (text(b) == ' ') return
             end if
-            if (n > 0) then
-                if (changes(n)%first == a) then
-                    if (len(changes(n)%replacement) /= len(replacement)) then
+            if (changes%count>0) then
+                if (changes%items(changes%count)%first==a) then
+                    if (len(changes%items(changes%count)%replacement)/=len(replacement)) then
                         ok = .false.
                         write(error_unit,'(a)') path//': conflicting spacing edits'
                     end if
                     return
                 end if
             end if
-            n = n+1
-            changes(n) = edit(a,b,rule,replacement)
+            call changes%append(a,b,replacement,rule)
         end subroutine
     end subroutine
 end module

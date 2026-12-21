@@ -12,7 +12,8 @@ module flint_cli
     use rst, only: generate, doc_options
     use graphs, only: graph_options
     use formatting, only: policy, rules, select_rules, propose_spacing, commas, indentation, addition
-    use source_edits, only: edit, apply_edits
+    use source_edits, only: edit_batch
+    use format_output, only: finish_spacing
     use format_config, only: configure
     use omp_lib, only: omp_set_num_threads
     use format_diagnostics, only: diagnose
@@ -587,8 +588,7 @@ contains
         type(result), intent(inout) :: info
         type(source_file), target :: source
         type(token_view) :: tokens
-        type(edit), allocatable :: changes(:)
-        integer :: edits
+        type(edit_batch) :: changes
         integer :: k, j, cursor, line, start, pending, shown, s, last, t, width
         character(:), allocatable :: name
         logical :: ok
@@ -612,14 +612,14 @@ contains
             if (.not.ok) write(error_unit,'(a)') info%path//': incomplete documentation scope'
         else if (formatting_mode) then
             if (diagnostics) call diagnose(style,info%path,raw,idx%lo,idx%hi,idx%stmt(:idx%statements+1),view,info%issues)
-            call propose_spacing(style,info%path,tokens,idx,changes,edits,ok)
+            call propose_spacing(style,info%path,tokens,idx,changes,ok)
             if (.not.ok) then
                 info%failed=.true.
                 return
             end if
-            call check_lines(style,info%path,raw,ends,kinds,color,info%issues,changes,edits)
-            info%changed=edits>0
-            if (info%changed) call apply_edits(info%path,raw,changes(:edits),rules,style%diff,style%write_file,ok)
+            call check_lines(style,info%path,raw,ends,kinds,color,info%issues,changes%items,changes%count)
+            info%changed=changes%count>0
+            if (info%changed) call finish_spacing(style,info%path,raw,changes%items(:changes%count),ok)
             info%failed = .not. ok
         else if (command == 'index') then
             call measure(info%stats,text,kinds,lo,hi,hash,stmt,idx%units,extended)

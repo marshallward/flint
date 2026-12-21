@@ -73,6 +73,26 @@ units, including resolved calls and generic specifics. Its unit pointers
 borrow the input summaries and the external group; keep both targets alive
 while using the linked index.
 
+``source_edits`` in ``edits.f90`` applies a batch to the original byte
+array without modifying it. Each ``edit(first,last,replacement)`` uses a
+zero-based, half-open byte range. Equal offsets insert bytes; an empty
+replacement deletes the range. Edits must be ordered and disjoint.
+Insertions at the same position retain their order and must precede a
+replacement starting there. The optional integer ``tag`` is caller metadata.
+When the count is unknown, ``edit_batch%append`` grows the storage on
+demand. Pass the populated slice ``batch%items(:batch%count)`` to the
+engine once the batch contains edits.
+
+``validate_edits`` checks the batch and can return the final size.
+``apply_edits`` validates before allocating a result. ``verify_edits``
+checks that the result contains exactly the requested replacements and
+all intervening original bytes. This is byte verification, not a check
+of Fortran semantics. ``source_diff`` in ``diff.f90`` verifies the batch
+and result before writing a unified patch to a supplied output unit.
+It tracks complete unchanged lines across insertions and deletions.
+Patch records use LF, retaining CR bytes as source data. The formatter
+handles rule diagnostics and file replacement separately.
+
 ``make install`` installs ``~/.local/bin/flint`` and shell completions under
 ``~/.local/share``.
 Use ``make uninstall`` to remove it. Override ``PREFIX`` for both

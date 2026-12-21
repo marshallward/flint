@@ -362,6 +362,19 @@ end subroutine
             self.assertEqual(docs.stdout.count('argument work::arg'), 1)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_diff_preserves_carriage_returns(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'mixed.f90')
+            path.write_bytes(b'x=1\r\r\ny=2')
+            result = subprocess.run([cli, 'format', '--only', 'assignment-spacing', '--diff', '--write', path],
+                                    check=True, capture_output=True)
+            self.assertIn(b'-x=1\r\r\n', result.stdout)
+            self.assertIn(b'+x = 1\r\r\n', result.stdout)
+            self.assertEqual(result.stdout.count(b'\\ No newline at end of file'), 2)
+            self.assertEqual(path.read_bytes(), b'x = 1\r\r\ny = 2')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_spacing_length_guard(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'width.f90')

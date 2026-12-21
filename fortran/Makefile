@@ -42,9 +42,9 @@ $(LIB): bulk.f90 states.inc Makefile
 	$(FC) -O3 -frecursive -fPIC -shared -J$(OUT)/shared bulk.f90 -o $@
 
 FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 syntax.f90 expansion.f90 \
-                   symbols.f90 continuations.f90 frontend.f90 project.f90
+                   symbols.f90 continuations.f90 frontend.f90 project.f90 edits.f90 diff.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
-CLI_SOURCES = paths.f90 tag.f90 documentation.f90 graphs.f90 rst.f90 edits.f90 format.f90 \
+CLI_SOURCES = paths.f90 tag.f90 documentation.f90 graphs.f90 rst.f90 format.f90 format_output.f90 \
               line_checks.f90 config.f90 diagnostics.f90 statistics.f90 cli.f90 main.f90
 CLI_OBJECTS = $(addprefix $(OUT)/,$(CLI_SOURCES:.f90=.o))
 # paths.c and paths.f90 both contribute to the executable.
@@ -52,7 +52,7 @@ C_OBJECTS = $(OUT)/paths_c.o $(OUT)/replace_c.o
 
 clean:
 	$(RM) $(FRONTEND_OBJECTS) $(CLI_OBJECTS) $(C_OBJECTS) $(OUT)/replace.o $(OUT)/*.mod
-	$(RM) $(FRONTEND) $(OUT)/test_frontend
+	$(RM) $(FRONTEND) $(OUT)/test_frontend $(OUT)/test_edits
 	$(RM) $(CLI) $(LIB) $(OUT)/test_liminals $(OUT)/shared/bulk_scanner.mod $(OUT)/tests/bulk_scanner.mod
 	$(RM) $(OUT)/version.inc $(OUT)/version.inc.tmp $(OUT)/explanations.inc
 
@@ -82,6 +82,8 @@ $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
 $(OUT)/project.o: $(OUT)/frontend.o $(OUT)/symbols.o $(OUT)/syntax.o $(OUT)/bulk.o $(OUT)/declarations.o
 $(OUT)/rst.o: markup.inc $(OUT)/documentation.o $(OUT)/project.o $(OUT)/graphs.o $(OUT)/paths.o
 $(OUT)/format.o: $(OUT)/bulk.o $(OUT)/frontend.o $(OUT)/syntax.o $(OUT)/symbols.o $(OUT)/edits.o
+$(OUT)/diff.o: $(OUT)/edits.o
+$(OUT)/format_output.o: $(OUT)/edits.o $(OUT)/diff.o $(OUT)/format.o
 $(OUT)/line_checks.o: $(OUT)/bulk.o $(OUT)/format.o $(OUT)/edits.o
 $(OUT)/config.o: toml.inc $(OUT)/preprocess.o $(OUT)/paths.o $(OUT)/format.o
 $(OUT)/diagnostics.o: $(OUT)/format.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
@@ -114,12 +116,13 @@ $(OUT)/test_liminals: bulk.f90 states.inc tests/liminals.f90 Makefile
 	mkdir -p $(OUT)/tests
 	$(FC) -g -fcheck=all -J$(OUT)/tests bulk.f90 tests/liminals.f90 -o $@
 
-$(OUT)/test_frontend: tests/frontend.f90 $(FRONTEND)
+$(OUT)/test_frontend $(OUT)/test_edits: $(OUT)/test_%: tests/%.f90 $(FRONTEND)
 	$(FC) -g -fcheck=all -fopenmp $(FFLAGS) -I$(OUT) $^ -o $@
 
-check: all $(OUT)/test_liminals $(OUT)/test_frontend
+check: all $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits
 	$(OUT)/test_liminals
 	$(OUT)/test_frontend
+	$(OUT)/test_edits
 	FLINT_NATIVE=$(abspath $(CLI)) $(PYTHON) test_fast.py
 	$(PYTHON) bulk.py fixtures --check
 	$(PYTHON) project.py fixtures --verify --verify-cli $(CLI)
