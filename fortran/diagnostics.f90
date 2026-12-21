@@ -1,26 +1,31 @@
 ! Read-only formatting rules. Semantic tokens supply scope and expression
 ! structure; indentation and all reported locations refer to physical bytes.
 module format_diagnostics
-    use iso_fortran_env, only: int64
+    use iso_fortran_env, only: int64,int8
+    use bulk_scanner, only: code_token
     use formatting, only: policy, indentation, addition
     use expansion, only: semantic_source
     use syntax, only: statement, classify
     use declarations, only: spelling
-    use symbols, only: local_names, entity_ref
+    use symbols, only: local_names, entity_ref, binding_result, binding_map, unbound, intrinsic_binding, &
+                       numeric_type, integer_type, real_type
     implicit none
     private
     public :: diagnose
     type indentation_levels
         integer(int64) :: header=0,body=0
     end type
-    integer, parameter :: unknown=0,integer_type=-1,real_type=-2
+    integer, parameter :: unknown=0
 contains
-    subroutine diagnose(opts,path,text,lo,hi,stmt,v,issues)
+    subroutine diagnose(opts,path,text,lo,hi,stmt,ends,kinds,v,linked,issues)
         type(policy), intent(in) :: opts
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),stmt(:)
+        integer, intent(in) :: ends(:)
+        integer(int8), intent(in) :: kinds(:)
         type(semantic_source), intent(in) :: v
+        type(binding_map), intent(in) :: linked
         logical, intent(out) :: issues
         type(statement), allocatable :: st(:)
         integer, allocatable :: start(:),finish(:),lines(:)
@@ -66,12 +71,13 @@ contains
 
         subroutine check_indent()
             type(indentation_levels), allocatable :: layout(:)
-            integer :: parent,step,action,base,t,row,checked,first,prior
+            integer :: parent,step,action,base,t,row,checked,first,prior,left
             integer(int64) :: expected,shared
             allocate(layout(0:ubound(st,1)))
             row=1
             prior=0
             checked=0
+            t=1
             do s=1,ns
                 parent=st(s)%parent
                 expected=layout(parent)%body
@@ -99,13 +105,20 @@ contains
                 if (st(s)%action>0) action=v%source_lo(st(s)%action)+1
                 step=opts%continuation
                 if (st(s)%kind=='declaration'.and..not.opts%strict(indentation)) step=opts%declaration
-                do t=stmt(s)+1,stmt(s+1)
-                    do while(lo(t)>=finish(row))
+                ! Physical fragments still need indentation checks even
+                ! when they have been combined into one logical token.
+                do while(t<=size(ends))
+                    if (ends(t)>hi(stmt(s+1))) exit
+                    left=0
+                    if (t>1) left=ends(t-1)
+                    t=t+1
+                    if (kinds(t-1)/=code_token) cycle
+                    do while(left>=finish(row))
                         row=row+1
                     end do
                     if (row==checked) cycle
                     checked=row
-                    call check_line(row,first,expected,base,step,lo(t)+1==action)
+                    call check_line(row,first,expected,base,step,left+1==action)
                 end do
                 if (st(s)%opens) then
                     step=opts%width
@@ -148,8 +161,8 @@ contains
                 end if
             end if
             issues=.true.
-            print '(a,i0,a)',path//':',row,': indentation: '//trim(msg)
-            print '(a)','  '//transfer(text(start(row):finish(row)),repeat(' ',finish(row)-start(row)+1))
+            write(opts%diagnostic_unit(),'(a,i0,a)') path//':',row,': indentation: '//trim(msg)
+            write(opts%diagnostic_unit(),'(a)') '  '//transfer(text(start(row):finish(row)),repeat(' ',finish(row)-start(row)+1))
         end subroutine
 
         subroutine check_additions()
@@ -175,21 +188,20 @@ contains
             logical, intent(in) :: host
             logical, intent(out) :: found
             integer :: k,a
-            type(entity_ref) :: ref,definition
-            ty=unknown
-            ref=names%find(v%text,v%lo,v%hi,v%hash,t,owner,host)
-            k=ref%statement
-            found=k/=0
-            if (.not.found) return
+            type(entity_ref) :: definition
+            type(binding_result) :: answer
+            answer=names%lookup(v%text,v%lo,v%hi,v%hash,t,owner,host,linked)
+            ty=answer%numeric
+            found=answer%kind/=unbound.and.answer%kind/=intrinsic_binding
+            k=answer%declaration
+            if (k==0.or.ty/=unknown.or.k>ubound(st,1)) return
+            if (.not.allocated(st(k)%decl%entities)) return
             a=st(k)%decl%spec%first
+            ty=numeric_type(spelling(v%text,v%lo,v%hi,a))
             select case(spelling(v%text,v%lo,v%hi,a))
-            case ('integer')
-                ty=integer_type
-            case ('real','double')
-                ty=real_type
             case ('type','class')
                 if (a+2>st(k)%decl%spec%last) return
-                definition=names%find(v%text,v%lo,v%hi,v%hash,a+2,ref%scope,host=.true.,derived=.true.)
+                definition=names%find(v%text,v%lo,v%hi,v%hash,a+2,st(k)%scope,host=.true.,derived=.true.)
                 ty=definition%statement
             end select
         end function
@@ -384,9 +396,9 @@ contains
                 m=m+1
                 original(m:m)=text(k)
             end do
-            print '(a,i0,a,i0,a)',path//':',lines(begin),': real-addition-parentheses: ',terms, &
+            write(opts%diagnostic_unit(),'(a,i0,a,i0,a)') path//':',lines(begin),': real-addition-parentheses: ',terms, &
                 ' terms in an unparenthesized real addition chain'
-            print '(a)','  '//original(:m)
+            write(opts%diagnostic_unit(),'(a)') '  '//original(:m)
         end subroutine
     end subroutine
 end module

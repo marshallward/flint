@@ -8,6 +8,21 @@ module symbols
     public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
     public :: argument_lists
     public :: local_names, entity_ref, declared_entity
+    public :: binding_result, binding_map, unbound, data_binding, procedure_binding, intrinsic_binding, &
+              indirect_binding, type_binding, ambiguous_binding, opaque_binding, numeric_type, integer_type, real_type
+    integer, parameter :: unbound=0, data_binding=1, procedure_binding=2, intrinsic_binding=3, &
+                          indirect_binding=4, type_binding=5, ambiguous_binding=6, opaque_binding=7
+    integer, parameter :: integer_type=-1,real_type=-2
+    ! Identity is relative to one analysis: local scope and declarator
+    ! for streaming queries, linked unit and object slot for project queries.
+    type binding_result
+        integer :: kind=unbound,owner=0,entity=0,numeric=0,declaration=0
+    contains
+        procedure :: callable
+    end type
+    type binding_map
+        type(binding_result), allocatable :: token(:)
+    end type
     integer, parameter :: object_role=1, parameter_role=2, component_role=3, dummy_role=4, procedure_role=5
 
     ! References belong to one token stream. A zero statement is a miss;
@@ -35,9 +50,45 @@ module symbols
         procedure :: declare
         procedure :: build
         procedure :: find
+        procedure :: lookup
         procedure, private :: add
     end type
 contains
+    pure logical function callable(self)
+        class(binding_result), intent(in) :: self
+        callable=self%kind==procedure_binding.or.self%kind==intrinsic_binding.or.self%kind==indirect_binding
+    end function
+
+    pure integer function numeric_type(spec) result(ty)
+        character(*), intent(in) :: spec
+        select case(spec)
+        case ('integer')
+            ty=integer_type
+        case ('real','double')
+            ty=real_type
+        case default
+            ty=0
+        end select
+    end function
+
+    function lookup(self,text,lo,hi,hash,t,owner,host,linked) result(answer)
+        class(local_names), intent(in) :: self
+        character, intent(in) :: text(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:),t,owner
+        logical, intent(in) :: host
+        type(binding_map), intent(in) :: linked
+        type(entity_ref) :: local
+        type(binding_result) :: answer
+        if (host.and.allocated(linked%token)) then
+            answer=linked%token(t)
+            if (answer%kind/=unbound) return
+        end if
+        local=self%find(text,lo,hi,hash,t,owner,host)
+        if (local%statement==0) return
+        answer=binding_result(merge(procedure_binding,data_binding,local%callable),local%scope,local%name, &
+                              declaration=local%statement)
+    end function
+
     pure logical function same_name(text,lo,hi,hash,a,b) result(equal)
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),a,b

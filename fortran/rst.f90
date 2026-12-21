@@ -139,6 +139,8 @@ contains
             'Generic Interface Documentation','Procedure Interface Documentation','Functions/Subroutine Documentation']
         logical :: found
         integer :: unresolved,external_log
+        integer :: unnamed
+        character(32) :: suffix
         character(:), allocatable :: scope_key,message
         ok=.false.
         call collect_project(docs,external,units,ok)
@@ -149,6 +151,7 @@ contains
         external_notes%footer=''
         entries(1)%notes=>external_notes
         ok=.false.
+        unnamed=0
         do i=1,n
             associate(e=>entries(i),d=>units(i)%unit)
                 if (i>1) e%notes=>docs(units(i)%file)%notes(units(i)%local)
@@ -164,6 +167,13 @@ contains
                 e%qualified=entries(units(i)%parent)%qualified//'::'
                 if (e%section==2) e%qualified=e%qualified//'interface::'
                 e%qualified=e%qualified//d%name
+                if (d%kind=='program'.and.d%name=='(unnamed)') then
+                    unnamed=unnamed+1
+                    if (unnamed>1) then
+                        write(suffix,'(a,i0,a,i0)') '@',units(i)%file,':',units(i)%local
+                        e%qualified=e%qualified//trim(suffix)
+                    end if
+                end if
                 e%id=anchor(lower(e%qualified))
             end associate
         end do

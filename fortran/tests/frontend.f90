@@ -2,10 +2,11 @@
 program test_frontend
     use frontend, only: analysis_request, source_file, analyze_file, index_buffer, source_index
     use preprocessing, only: options, macro_table
-    use project, only: project_file, unit_model, project_unit, summarize, collect_project
+    use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names
     use bulk_scanner, only: inactive_bit, matches_key
     use syntax, only: statement, classify
-    use symbols, only: entity_ref, local_names
+    use symbols, only: entity_ref, local_names, data_binding, procedure_binding, intrinsic_binding, indirect_binding, &
+                       ambiguous_binding, type_binding, real_type
     implicit none
     type(source_file) :: source
     type(options) :: config
@@ -41,7 +42,50 @@ program test_frontend
     call check_project()
     call check_headers()
     call check_scopes()
+    call check_bindings()
+    call check_membership()
 contains
+    subroutine check_membership()
+        type(names) :: words
+        character(32) :: key
+        integer :: i,slot
+        do i=4096,1,-1
+            write(key,'(a,i4.4)') 'field_',i
+            call words%add(trim(key),slot)
+            if (slot/=4097-i) error stop 'Lost insertion order'
+        end do
+        call sort_names(words)
+        do i=1,4096
+            write(key,'(a,i4.4)') 'field_',i
+            call words%add(key,slot)
+            if (slot/=i) error stop 'Stale sorted membership index'
+        end do
+        if (words%n/=4096.or.words%has('field_4097')) error stop 'Incorrect membership'
+    end subroutine
+
+    subroutine check_bindings()
+        type(project_file), target :: files(2)
+        type(unit_model), target :: external
+        type(project_unit), allocatable :: units(:)
+        call summarize_buffer('subroutine run(cb); use api, only: table, pair; procedure(real) cb; '// &
+            'real score; print *,table(1),table(2),max(1,2),cb(1),score(1),pair(1); '// &
+            'block; use api; use other; call work; end block; end',files(1))
+        call summarize_buffer('module api; real table(2); type pair; integer n; end type; '// &
+            'contains; subroutine work; end; end module; module other; contains; subroutine work; end; '// &
+            'end module; real function score(i); integer i; score=i; end',files(2))
+        call collect_project(files,external,units,ok)
+        if (.not.ok) error stop 'Binding project failed'
+        associate(b=>units(2)%bindings)
+            if (size(b)/=7) error stop 'Lost occurrences'
+            if (any(b%kind/=[data_binding,data_binding,intrinsic_binding,indirect_binding, &
+                procedure_binding,type_binding,ambiguous_binding])) error stop 'Incorrect occurrence binding'
+            if (b(1)%owner/=b(2)%owner.or.b(1)%entity/=b(2)%entity) error stop 'Repeated reference changed identity'
+            if (b(1)%numeric/=real_type.or.units(b(1)%owner)%key/='api') error stop 'Lost imported declaration'
+            if (units(b(5)%owner)%key/='score') error stop 'Lost typed function'
+        end associate
+        if (size(units(2)%calls)/=2) error stop 'Non-call entered presentation edges'
+    end subroutine
+
     subroutine check_headers()
         integer :: clock,src,h,i,stat
         character(48) :: base

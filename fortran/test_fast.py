@@ -362,6 +362,37 @@ end subroutine
             self.assertEqual(docs.stdout.count('argument work::arg'), 1)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    @unittest.skipUnless(shutil.which('patch'), 'requires patch')
+    def test_patch_paths_and_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            original = b'x=1  \n'
+            decoy = root / 'my'
+            decoy.write_bytes(original)
+            for name in ('my file.f90', 'my\tfile.f90', 'my"file.f90', 'my\\file.f90'):
+                path = root / name
+                path.write_bytes(original)
+                result = subprocess.run([os.environ['FLINT_NATIVE'], 'format', '--diff', name],
+                                        cwd=tmp, capture_output=True)
+                self.assertEqual(result.returncode, 1, result)
+                self.assertTrue(result.stdout.startswith(b'--- "'))
+                self.assertIn(b'trailing-whitespace:', result.stderr)
+                subprocess.run(['patch', '--batch', '--binary', '--fuzz=0', '-p0'], cwd=tmp,
+                               input=result.stdout, capture_output=True, check=True)
+                self.assertEqual(decoy.read_bytes(), original)
+                self.assertEqual(path.read_bytes(), b'x = 1  \n')
+            result = subprocess.run([os.environ['FLINT_NATIVE'], 'format', '--diff', name],
+                                    cwd=tmp, capture_output=True)
+            self.assertEqual((result.returncode, result.stdout), (1, b''))
+            self.assertIn(b'trailing-whitespace:', result.stderr)
+            name = 'my\nfile.f90'
+            (root / name).write_bytes(original)
+            result = subprocess.run([os.environ['FLINT_NATIVE'], 'format', '--diff', '--write', name],
+                                    cwd=tmp, capture_output=True)
+            self.assertEqual((result.returncode, result.stdout), (2, b''))
+            self.assertEqual((root / name).read_bytes(), original)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_diff_preserves_carriage_returns(self):
         cli = os.environ['FLINT_NATIVE']
         with tempfile.TemporaryDirectory() as tmp:
@@ -388,8 +419,9 @@ end subroutine
                 for mode in ('--diff', '--write', '--write'):
                     result = subprocess.run([*cmd, mode], cwd=HERE.parent, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 1, result)
-                    self.assertIn(':3: statement-length: skipping spacing edits', result.stdout)
-                    self.assertIn(':5: line-length: skipping spacing edits', result.stdout)
+                    messages = result.stderr if mode == '--diff' and len(cli) == 1 else result.stdout
+                    self.assertIn(':3: statement-length: skipping spacing edits', messages)
+                    self.assertIn(':5: line-length: skipping spacing edits', messages)
                     if mode == '--diff':
                         self.assertIn('+x = ', result.stdout)
                         self.assertNotIn("+x = '!", result.stdout)
@@ -658,6 +690,82 @@ end module
 
                 self.assertTrue(pages(expected))
                 self.assertEqual(pages(expected), pages(actual))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_indexed_imports_and_included_declarations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'fields.inc').write_text('integer :: extra(2,2)\n')
+            fields = [f'field_{i}' for i in range(40)]
+            src = root / 'main.F90'
+            code = ('module api\n' + ''.join(f'integer :: {key}(2,2)\n' for key in fields)
+                    + 'end module\nsubroutine run\n'
+                    + ''.join(f'use api, only: local_{key} => {key}\n' for key in fields)
+                    + '#include "fields.inc"\n'
+                    + ''.join(f'print *, local_{key}(1,2)\n' for key in fields)
+                    + 'print *, extra(1,2), max(1,2)\nend\n')
+            src.write_text(code)
+            subprocess.run([os.environ['FLINT_NATIVE'], 'format', '--cpp', '--write',
+                            '--only', 'callable-comma-spacing', src], check=True, capture_output=True)
+            self.assertEqual(src.read_text(), code.replace('max(1,2)', 'max(1, 2)'))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_cross_file_binding_consumers(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            api = root / 'api.f90'
+            client = root / 'client.f90'
+            api.write_text('''module api
+real :: field(2,2), x, y, z
+contains
+integer function f(i,j)
+integer i,j
+f=i+j
+end
+end module
+''')
+            text = '''module client
+integer :: f(2,2), x, y, z
+contains
+subroutine run
+print *, f(1,2), x+y+z
+block
+use api, only: f, local=>field, x, y, z
+print *, f(1,2), local(1,2), x+y+z
+end block
+print *, f(1,2)
+end
+end module
+'''
+            client.write_text(text)
+            args = [cli, 'format', '--only', 'callable-comma-spacing,real-addition-parentheses']
+            for files in ([client, api], [api, client]):
+                result = subprocess.run([*args, '--diff', *files], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1, result)
+                self.assertEqual(result.stderr.count('real-addition-parentheses:'), 1)
+                self.assertIn(':8: real-addition-parentheses:', result.stderr)
+                self.assertIn('+print *, f(1, 2), local(1,2), x+y+z', result.stdout)
+                self.assertEqual(result.stdout.count('+print'), 1)
+            client.write_text(api.read_text() + text)
+            subprocess.run([cli, 'format', '--only', 'callable-comma-spacing', '--write', client],
+                           capture_output=True, check=True)
+            self.assertEqual(client.read_text(), api.read_text() + text.replace('f(1,2), local', 'f(1, 2), local'))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_multiple_unnamed_callers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('a', 'b'):
+                (root / (name + '.f90')).write_text('call work\nend\n')
+            (root / 'work.f90').write_text('subroutine work\nend\n')
+            subprocess.run([os.environ['FLINT_NATIVE'], 'docs', 'generate', root, '-o', root / 'docs',
+                            '--call-graphs', 'dot'], check=True)
+            page = (root / 'docs/External.rst').read_text()
+            anchors = [line.strip() for line in page.splitlines() if '.. _flint-' in line]
+            self.assertEqual(len(set(anchors)), 3)
+            graph = (root / 'docs/callers-flint-external-1work.dot').read_text()
+            self.assertEqual(len({line for line in graph.splitlines() if ' -> "External::work"' in line}), 2)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_diamond_imports(self):
@@ -1388,6 +1496,9 @@ end
                 subprocess.run(['gfortran', '-std=f2018', src, '-o', 'demo'], cwd=tmp, check=True)
                 return subprocess.check_output(['./demo'], cwd=tmp)
             before = run()
+            rows = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--cpp', '--json', src])
+            sites = json.loads(rows.splitlines()[1])['expansions']
+            self.assertEqual([s.get('opaque') for s in sites], [True, True, True])
             for flags in ([], ['--cpp']):
                 for rule in ('callable-comma-spacing', 'operator-spacing', 'assignment-spacing'):
                     src.write_text(original)

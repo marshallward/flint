@@ -43,7 +43,7 @@ contains
             ok=verify_edits(text,changes,output)
         end if
         if (.not.ok) then
-            write(error_unit,'(a)') path//': edited bytes do not match requested changes'
+            write(error_unit,'(a)') path//': cannot verify edits or encode patch filename'
             return
         end if
         if (opts%write_file) then

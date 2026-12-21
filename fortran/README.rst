@@ -56,8 +56,11 @@ cache after changing files or include search paths. The CLI shares a cache
 for read-only operations.
 
 The physical index keeps every lexeme, including fragments separated by
-continuations. ``logical_tokens`` borrows this storage unless rescanning a
-continued statement changes its token boundaries. The returned view must
+continuations, in ``ends`` and ``kinds``. ``tokens`` counts physical token
+fragments. Rescanning compacts the assembly arrays in place; use the size
+of ``logical_tokens``'s ``lo`` array for the logical token count. Only a
+change in token boundaries requires a spelling copy and a separate array
+of physical end offsets. The returned view must
 not outlive its source; declare the owning ``source_file`` with ``target``.
 Use ``lo`` and ``hi`` for spelling in the view,
 and ``lo`` and ``source_hi`` for the covering range in the original file.
@@ -79,9 +82,20 @@ the source buffer. ``collect_project`` links summaries into project-wide
 units, including resolved calls and generic specifics. Its unit pointers
 borrow the input summaries and the external group; keep both targets alive
 while using the linked index.
-Each procedure retains individual call sites with physical offsets and
-lexical scopes. A BLOCK can introduce a binding without becoming the
-caller. Module export lookups are cached only during linking.
+Each procedure retains individual candidate sites with physical offsets,
+semantic token indices and lexical scopes. A BLOCK can introduce a binding
+without becoming the caller. ``project_unit%bindings(j)`` corresponds to
+``unit%sites(j)`` even for repeated references. ``binding_result`` distinguishes
+data, procedures, intrinsics, indirect procedures, derived types, ambiguous
+references, opaque imports and unknown names. Project object identities use
+the owning unit and object slot. ``file_bindings`` maps these answers back
+to one semantic view, retaining statement indices only for declarations in
+that file. ``calls`` collapses repeated edges after lookup. Module export
+lookups are cached only during linking.
+
+``summarize(..., operands=.true.)`` also collects potential operands for
+the addition check. This is a selective reference index, not a list of
+every identifier. For lexical search, use the original logical tokens.
 
 ``source_edits`` in ``edits.f90`` applies a batch to the original byte
 array without modifying it. Each ``edit(first,last,replacement)`` uses a
@@ -99,6 +113,9 @@ checks that the result contains exactly the requested replacements and
 all intervening original bytes. This is byte verification, not a check
 of Fortran semantics. ``source_diff`` in ``diff.f90`` verifies the batch
 and result before writing a unified patch to a supplied output unit.
+Patch headers quote spaces, tabs, double quotes and backslashes for GNU
+``patch -p0 --binary``. Other ASCII control characters in a pathname
+cause an error before that file's patch is emitted.
 It tracks complete unchanged lines across insertions and deletions.
 Patch records use LF, retaining CR bytes as source data. The formatter
 handles rule diagnostics and file replacement separately.
@@ -406,11 +423,13 @@ The editable rules are ``assignment-spacing``, ``operator-spacing`` and
 comma-separated names. Existing alignment spaces are normally preserved.
 ``--strict`` requests exact spacing, ``--do-controls`` compacts loop
 controls, and ``--exclude-function NAME`` skips comma spacing for a
-callable. The latter can be repeated. Call recognition uses the shared
-declaration parser. It distinguishes local and host
-objects from ``procedure`` declarations and type declarations with the
-``external`` or ``intrinsic`` attribute. Imported arrays can be mistaken
-for functions.
+callable. The latter can be repeated. Comma spacing and real addition
+checks share project bindings. For multiple files the formatter first
+builds summaries in parallel, then rereads files in input order for edits.
+Include the defining modules in the input to distinguish imported arrays
+from functions, including renamed imports. A type-only declaration can
+name an external function defined elsewhere in the input. Missing modules
+and incomplete scopes can still require local heuristics.
 
 By default all branches are checked. Use ``--cpp`` or ``-D``, ``-U``,
 ``-I`` to restrict semantic checks and spacing edits to active code.
@@ -419,13 +438,18 @@ and scopes even when run alone. For example, if ``GRID(a)`` expands to
 ``real :: a(2,2)``, ``a(1,2)`` is an array reference. Edits target only
 gaps between tokens in the original source. Spacing skips invocations
 whose expansion uses quoted macro bodies or stringification, including
-forwarded arguments. Without preprocessing, it conservatively protects
+forwarded arguments. ``tag --cpp --json`` marks these expansions with
+``"opaque":true``; their tokens are approximate. Without preprocessing,
+it conservatively protects
 argument lists of locally defined macros and nested groups in files
 with unread includes. The formatter preserves comments, line
 endings and unrelated bytes. ``--write`` replaces changed files individually
 and requires owned, writable regular files without symbolic or hard links.
 Exit status is 1 for diagnostic findings (even with ``--write``) or unapplied
 spacing changes, 0 for success, or 2 for errors.
+
+With ``--diff``, stdout contains only patches. Diagnostics go to stderr,
+including when there are no edits.
 
 ``--diff`` and ``--write`` skip all spacing edits on a physical line if
 they would increase its code length past 132 characters, even when only
@@ -435,7 +459,7 @@ skipped line, applies safe edits elsewhere and returns status 1.
 
 ``indentation`` checks block structure and physical continuation lines.
 ``real-addition-parentheses`` reports three or more ungrouped terms when
-the expression is known to be real. It uses explicit local and host
+the expression is known to be real. It uses local, host and imported
 declarations, derived-type components and selected numeric intrinsics.
 Unresolved operands do not establish a real sum. Both checks use semantic
 tokens when preprocessing is enabled. Neither rewrites source.

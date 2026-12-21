@@ -8,31 +8,42 @@ module project
     use expansion, only: semantic_source
     use syntax, only: statement, classify, intrinsic_name
     use declarations, only: spelling, group_end, span
-    use symbols, only: argument_lists
+    use symbols, only: argument_lists, binding_result, binding_map, unbound, data_binding, procedure_binding, &
+                       intrinsic_binding, indirect_binding, ambiguous_binding, type_binding, opaque_binding, numeric_type
     implicit none
     private
     public :: project_file, unit_model, project_unit, summarize, collect_project, published
     public :: names, visible, sort_names, project_map, source_map, call_ref
+    public :: file_bindings
     ! Optional source correspondence for consumers attaching annotations.
     type source_map
         type(statement), allocatable :: st(:)
         type(span), allocatable :: args(:)
         integer, allocatable :: owner(:)
     end type
+    type name_index
+        integer, allocatable :: slot(:)
+    end type
     type names
         type(string), allocatable :: list(:)
+        type(name_index), allocatable :: index
         integer :: n=0
     contains
-        procedure :: add, has
+        procedure :: add, has, locate
     end type
     type call_site
         character(:), allocatable :: label
-        integer :: scope,offset
+        integer :: scope,offset,token
         logical :: subroutine_call
+        logical :: operand=.false.
     end type
     type use_edge
         character(:), allocatable :: module_name
         type(names) :: excluded
+    end type
+    type object_info
+        integer :: numeric=0,declaration=0
+        logical :: scalar_type_only=.false.,indirect=.false.
     end type
     type unit_model
         character(:), allocatable :: name, host
@@ -44,6 +55,7 @@ module project
         type(call_site), allocatable :: sites(:)
         integer :: count=0
         type(names) :: objects, externals, intrinsics
+        type(object_info), allocatable :: facts(:)
     end type
     type project_file
         type(unit_model), allocatable :: units(:)
@@ -63,18 +75,29 @@ module project
         logical :: ambiguous=.false.
     end type
     type lookup_result
-        type(call_ref) :: edge
-        logical :: data
+        character(:), allocatable :: name,via,remote
+        type(binding_result) :: answer
         integer :: scope,next
+    end type
+    type scope_queries
+        type(names) :: keys
+        integer, allocatable :: first(:)
+    end type
+    type import_index
+        integer, allocatable :: head(:),next(:)
     end type
     type lookup_cache
         integer :: heads(0:4095)=0, count=0, cycles=0
         logical, allocatable :: visiting(:)
         type(lookup_result), allocatable :: results(:)
+        type(names) :: modules
+        integer, allocatable :: module_id(:)
+        type(import_index), allocatable :: imports(:)
     end type
     type project_unit
         type(unit_model), pointer :: unit=>null()
         type(call_ref), allocatable :: calls(:)
+        type(binding_result), allocatable :: bindings(:)
         integer, allocatable :: specifics(:)
         integer :: file=0, local=0
         character(:), allocatable :: key
@@ -87,27 +110,96 @@ contains
     logical function has(self,name)
         class(names), intent(in) :: self
         character(*), intent(in) :: name
-        integer :: i
-        has=.true.
-        do i=1,self%n
-            if (self%list(i)%value == name) return
-        end do
-        has=.false.
+        has=self%locate(name)/=0
     end function
 
-    subroutine add(self,name)
+    ! Keep stable insertion order and exact Fortran string equality.
+    ! Tiny sets (most USE lists and argument lists) need no extra allocation.
+    integer function locate(self,name) result(idx)
+        class(names), intent(in) :: self
+        character(*), intent(in) :: name
+        integer :: i
+        if (allocated(self%index)) then
+            associate(slots=>self%index%slot)
+                i=bucket(name,size(slots))
+                do
+                    idx=slots(i)
+                    if (idx==0) return
+                    if (self%list(idx)%value==name) return
+                    i=mod(i,size(slots))+1
+                end do
+            end associate
+        end if
+        do i=1,self%n
+            if (self%list(i)%value == name) then
+                idx=i
+                return
+            end if
+        end do
+        idx=0
+    end function
+
+    pure integer function bucket(name,capacity) result(i)
+        character(*), intent(in) :: name
+        integer, intent(in) :: capacity
+        integer :: h,j
+        h=0
+        do j=1,len_trim(name)
+            h=ieor(ishftc(h,5),iachar(name(j:j)))
+        end do
+        ! Mix the high bits as well, especially for numbered identifiers.
+        h=ieor(h,shiftr(h,16))
+        h=ieor(h,ishftc(h,9))
+        i=modulo(h,capacity)+1
+    end function
+
+    subroutine index_name(items,j)
+        class(names), intent(inout) :: items
+        integer, intent(in) :: j
+        integer :: i
+        associate(slots=>items%index%slot)
+            i=bucket(items%list(j)%value,size(slots))
+            do while(slots(i)/=0)
+                i=mod(i,size(slots))+1
+            end do
+            slots(i)=j
+        end associate
+    end subroutine
+
+    subroutine reindex(items)
+        class(names), intent(inout) :: items
+        integer :: i
+        if (allocated(items%index)) deallocate(items%index)
+        if (items%n<16) return
+        allocate(items%index)
+        allocate(items%index%slot(2*size(items%list)+1),source=0)
+        do i=1,items%n
+            call index_name(items,i)
+        end do
+    end subroutine
+
+    subroutine add(self,name,position)
         class(names), intent(inout) :: self
         character(*), intent(in) :: name
+        integer, optional, intent(out) :: position
         type(string), allocatable :: more(:)
-        if (self%has(name)) return
+        integer :: i
+        i=self%locate(name)
+        if (present(position)) position=i
+        if (i/=0) return
         if (.not.allocated(self%list)) allocate(self%list(4))
         if (size(self%list)==self%n) then
             allocate(more(2*self%n))
-            more(:self%n)=self%list
+            do i=1,self%n
+                call move_alloc(self%list(i)%value,more(i)%value)
+            end do
             call move_alloc(more,self%list)
+            call reindex(self)
         end if
         self%n=self%n+1
         self%list(self%n)%value=name
+        if (present(position)) position=self%n
+        if (allocated(self%index)) call index_name(self,self%n)
     end subroutine
 
     subroutine sort_names(items)
@@ -124,6 +216,7 @@ contains
             end do
             call move_alloc(tmp,items%list(j)%value)
         end do
+        if (allocated(items%index)) call reindex(items)
     end subroutine
 
     logical function visible(unit,key)
@@ -132,16 +225,17 @@ contains
         visible=unit%exports%has(key).or.(unit%default_public.and..not.unit%hidden%has(key))
     end function
 
-    subroutine summarize(view,file,ok,map,history)
+    subroutine summarize(view,file,ok,map,history,operands)
         type(semantic_source), intent(in) :: view
         class(project_file), intent(out) :: file
         logical, intent(out) :: ok
         type(project_map), optional, intent(out) :: map
         type(macro_history), optional, intent(in) :: history
+        logical, optional, intent(in) :: operands
         type(project_map) :: work
-        integer :: i,s,p,n
+        integer :: i,s,p,n,j
 
-        call summarize_source(view,file,ok,work%source_map,.true.)
+        call summarize_source(view,file,ok,work%source_map,.true.,operands)
         if (.not.ok) return
         n=0
         if (present(history)) n=history%included
@@ -164,7 +258,9 @@ contains
                 if (.not.ok) return
                 part%parent=p
                 associate(d=>file%units(p),included=>part%file%units(0))
-                    call merge_names(d%objects,included%objects)
+                    do j=1,included%objects%n
+                        call add_object(d,included%objects%list(j)%value,included%facts(j))
+                    end do
                     call merge_names(d%externals,included%externals)
                     call merge_names(d%intrinsics,included%intrinsics)
                     call merge_names(d%exports,included%exports)
@@ -189,8 +285,30 @@ contains
         end subroutine
     end subroutine
 
-    subroutine summarize_source(view,file,ok,map,main_file)
+    subroutine add_object(d,key,facts)
+        type(unit_model), intent(inout) :: d
+        character(*), intent(in) :: key
+        type(object_info), intent(in) :: facts
+        type(object_info), allocatable :: larger(:)
+        integer :: slot,prior
+        logical :: shaped
+        prior=d%objects%n
+        call d%objects%add(key,slot)
+        if (.not.allocated(d%facts)) allocate(d%facts(4))
+        if (slot>size(d%facts)) then
+            allocate(larger(2*size(d%facts)))
+            larger(:size(d%facts))=d%facts
+            call move_alloc(larger,d%facts)
+        end if
+        ! DIMENSION can precede the type declaration.
+        shaped=slot<=prior.and..not.d%facts(slot)%scalar_type_only
+        d%facts(slot)=facts
+        if (shaped) d%facts(slot)%scalar_type_only=.false.
+    end subroutine
+
+    subroutine summarize_source(view,file,ok,map,main_file,operands)
         logical, intent(in) :: main_file
+        logical, optional, intent(in) :: operands
         type(semantic_source), target, intent(in) :: view
         class(project_file), intent(inout) :: file
         logical, intent(out) :: ok
@@ -203,9 +321,11 @@ contains
         integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:)
         integer :: n,s,p,a,b,j,k,last,implicit_mains
         character(:), allocatable :: word,key
-        logical :: unrestricted
+        logical :: unrestricted,include_operands
 
         ok=.false.
+        include_operands=.false.
+        if (present(operands)) include_operands=operands
         text=>view%text
         lo=>view%lo
         hi=>view%hi
@@ -355,6 +475,22 @@ contains
                                     call d%intrinsics%add(lower(token(j)))
                                 end if
                             end do
+                        case ('dimension')
+                            j=a+1
+                            do while(j<last)
+                                if (hash(j)/=0.and.token(j+1)=='(') then
+                                    key=lower(token(j))
+                                    k=d%objects%locate(key)
+                                    if (k==0) then
+                                        call add_object(d,key,object_info())
+                                    else
+                                        d%facts(k)%scalar_type_only=.false.
+                                    end if
+                                    j=group_end(text,lo,hi,j+1,last)
+                                    if (j==0) exit
+                                end if
+                                j=j+1
+                            end do
                         end select
                     end if
                     if (index('EeC',st(s)%tag)==0.or.st(s)%kind=='format') cycle
@@ -382,10 +518,14 @@ contains
             integer :: h
             character(16) :: access,attr
             logical :: external,intrinsic
+            type(object_info) :: facts
             access=''
             external=.false.
             intrinsic=.false.
             associate(decl=>st(s)%decl)
+                facts%numeric=numeric_type(spelling(text,lo,hi,decl%spec%first))
+                if (main_file) facts%declaration=s
+                facts%indirect=decl%is_procedure
                 do h=1,size(decl%attributes)
                     attr=spelling(text,lo,hi,decl%attributes(h)%first)
                     if (attr=='public'.or.attr=='private') access=attr
@@ -401,9 +541,9 @@ contains
                     else if (intrinsic) then
                         call d%intrinsics%add(key)
                     else
-                        ! Both data and indirect procedure bindings shadow
-                        ! a same-named global procedure.
-                        call d%objects%add(key)
+                        facts%scalar_type_only=size(decl%attributes)==0.and..not.decl%is_procedure.and. &
+                            decl%entities(h)%tokens%first==decl%entities(h)%tokens%last
+                        call add_object(d,key,facts)
                     end if
                 end do
             end associate
@@ -413,6 +553,9 @@ contains
             type(unit_model), intent(inout) :: d
             type(call_site), allocatable :: more(:)
             integer :: t,action
+            logical :: terms,operand
+            terms=.false.
+            if (include_operands) terms=count(text(lo(a:last)+1)=='+')>=2
             action=0
             if (st(s)%kind=='call') action=a
             if (st(s)%action>0) then
@@ -421,11 +564,13 @@ contains
             word=spelling(text,lo,hi,a)
             do t=a+1,last
                 if (hash(t)==0) cycle
-                if (t==last) then
-                    if (t/=action+1) cycle
-                else if (token(t+1)/='(') then
-                    cycle
+                operand=t/=action+1
+                if (t<last) then
+                    ! In CALL obj%method(...) the receiver is not the callee.
+                    if (t==action+1.and.token(t+1)/='(') cycle
+                    operand=operand.and.token(t+1)/='('
                 end if
+                if (operand.and..not.terms) cycle
                 if (text(lo(t-1)+1)=='%') cycle
                 key=lower(token(t))
                 if (keyword_group(t,key,word)) cycle
@@ -440,7 +585,9 @@ contains
                     site%label=token(t)
                     site%scope=p
                     site%offset=view%source_lo(t)
+                    site%token=t
                     site%subroutine_call=t==action+1
+                    site%operand=operand
                 end associate
             end do
         end subroutine
@@ -479,12 +626,17 @@ contains
         end function
     end subroutine
 
-    subroutine collect_project(files,external,entries,ok)
+    subroutine collect_project(files,external,entries,ok,bindings_only)
         class(project_file), target, intent(in) :: files(:)
         type(unit_model), target, intent(out) :: external
         type(project_unit), allocatable, intent(out) :: entries(:)
         logical, intent(out) :: ok
-        integer :: f,i,j,k,n,base
+        logical, optional, intent(in) :: bindings_only
+        logical :: edges
+        integer :: f,i,j,k,n,base,slot
+        type(lookup_cache) :: cache
+        edges=.true.
+        if (present(bindings_only)) edges=.not.bindings_only
         ok=.false.
         external%name='External'
         external%kind='external'
@@ -492,7 +644,7 @@ contains
         do f=1,size(files)
             n=n+ubound(files(f)%units,1)
         end do
-        allocate(entries(n))
+        allocate(entries(n),cache%module_id(n))
         entries(1)%unit=>external
         entries(1)%key='External'
         n=1
@@ -510,10 +662,13 @@ contains
                         cycle
                     end if
                     if (d%kind=='module'.or.d%kind=='submodule') then
-                        if (module_index(entries(:n-1),e%key)/=0) then
-                            write(error_unit,'(a)') 'Duplicate module: '//d%name
+                        j=cache%modules%n
+                        call cache%modules%add(e%key,slot)
+                        if (slot<=j) then
+                            if (edges) write(error_unit,'(a)') 'Duplicate module: '//d%name
                             return
                         end if
+                        cache%module_id(slot)=n
                         e%root=n
                         cycle
                     end if
@@ -531,12 +686,13 @@ contains
         ! A submodule can precede its host in traversal order.
         do i=2,n
             if (.not.allocated(entries(i)%unit%host)) cycle
-            j=module_index(entries,entries(i)%unit%host)
-            if (j==0) cycle
+            slot=cache%modules%locate(entries(i)%unit%host)
+            if (slot==0) cycle
+            j=cache%module_id(slot)
             k=j
             do while(k>1)
                 if (k==i) then
-                    write(error_unit,'(a)') 'Cyclic submodule ancestry: '//entries(i)%key
+                    if (edges) write(error_unit,'(a)') 'Cyclic submodule ancestry: '//entries(i)%key
                     return
                 end if
                 k=entries(k)%parent
@@ -551,20 +707,79 @@ contains
             entries(i)%next_sibling=entries(j)%first_child
             entries(j)%first_child=i
         end do
-        call link_calls(entries)
+        call link_calls(entries,edges,cache)
         ok=.true.
     end subroutine
 
-    subroutine link_calls(entries)
+    ! Materialize only the current file's semantic-token lookup table.
+    ! Site order within a unit is stable even for duplicate macro arguments.
+    subroutine file_bindings(entries,file,view,map)
+        type(project_unit), intent(in) :: entries(:)
+        integer, intent(in) :: file
+        type(semantic_source), intent(in) :: view
+        type(binding_map), intent(out) :: map
+        integer :: i,j,t,left,right
+        ! collect_project stores each file's units contiguously.
+        left=2
+        right=size(entries)+1
+        do while(left<right)
+            i=left+(right-left)/2
+            if (entries(i)%file<file) then
+                left=i+1
+            else
+                right=i
+            end if
+        end do
+        do i=left,size(entries)
+            if (entries(i)%file/=file) exit
+            if (.not.allocated(entries(i)%bindings)) cycle
+            do j=1,size(entries(i)%bindings)
+                associate(site=>entries(i)%unit%sites(j))
+                    t=site%token
+                    if (t>size(view%lo)) cycle
+                    if (view%source_lo(t)/=site%offset) cycle
+                    if (view%hi(t)-view%lo(t)/=len(site%label)) cycle
+                    if (transfer(view%text(view%lo(t)+1:view%hi(t)),site%label)/=site%label) cycle
+                    if (.not.allocated(map%token)) allocate(map%token(size(view%lo)))
+                    map%token(t)=entries(i)%bindings(j)
+                    associate(answer=>map%token(t))
+                        if (answer%owner>0) then
+                            if (entries(answer%owner)%file/=file) answer%declaration=0
+                        end if
+                    end associate
+                end associate
+            end do
+        end do
+    end subroutine
+
+    subroutine link_calls(entries,emit_edges,cache)
         type(project_unit), intent(inout) :: entries(:)
-        type(lookup_cache) :: cache
-        type(names), allocatable :: looked_up(:)
-        logical :: data
-        integer :: i,j,n,k,scope
+        logical, intent(in) :: emit_edges
+        type(lookup_cache), intent(inout) :: cache
+        type(scope_queries), allocatable :: looked_up(:)
+        type(binding_result) :: answer
+        integer :: i,j,n,k,scope,slot,prior
+        integer, allocatable :: more(:)
         type(call_ref) :: edge
         character(:), allocatable :: key
         type(call_ref), allocatable :: edges(:)
         allocate(cache%visiting(size(entries)),source=.false.)
+        ! Index ONLY/rename lists by local spelling, preserving every
+        ! possible origin in source order for ambiguity checks.
+        allocate(cache%imports(size(entries)))
+        do i=2,size(entries)
+            associate(items=>entries(i)%unit%imports,idx=>cache%imports(i))
+                if (items%n<16) cycle
+                allocate(idx%head(2*items%n+1),idx%next(items%n),source=0)
+                do j=items%n,1,-1
+                    associate(item=>items%list(j)%value)
+                        slot=bucket(item(:index(item,':')-1),size(idx%head))
+                    end associate
+                    idx%next(j)=idx%head(slot)
+                    idx%head(slot)=j
+                end do
+            end associate
+        end do
         allocate(looked_up(size(entries)))
         allocate(cache%results(256))
         do i=1,size(entries)
@@ -577,20 +792,45 @@ contains
                 do j=1,d%specifics%n
                     entries(i)%specifics(j)=child(entries,entries(i)%parent,d%specifics%list(j)%value,.true.)
                 end do
-                allocate(edges(d%count))
+                allocate(edges(merge(d%count,0,emit_edges)),entries(i)%bindings(d%count))
                 n=0
                 sites: do j=1,d%count
                     associate(site=>d%sites(j))
                         key=lower(site%label)
                         scope=i-entries(i)%local+site%scope
-                        ! A lexical scope has a single binding per spelling.
-                        ! Keep the sites for consumers, resolve that binding once.
-                        if (looked_up(scope)%has(key)) cycle
-                        call looked_up(scope)%add(key)
+                        associate(q=>looked_up(scope))
+                            prior=q%keys%n
+                            call q%keys%add(merge('V',merge('C','F',site%subroutine_call),site%operand)//key,slot)
+                            if (slot<=prior) then
+                                entries(i)%bindings(j)=entries(i)%bindings(q%first(slot))
+                                cycle
+                            end if
+                            if (.not.allocated(q%first)) allocate(q%first(4))
+                            if (slot>size(q%first)) then
+                                allocate(more(2*prior))
+                                more(:prior)=q%first
+                                call move_alloc(more,q%first)
+                            end if
+                            q%first(slot)=j
+                        end associate
                         edge%label=site%label
-                        edge%target=resolve(entries,cache,scope,key,edge%origin,edge%remote,data,edge%ambiguous, &
-                                            site%subroutine_call)
-                        if (data) cycle
+                        if (site%operand) then
+                            answer=resolve(entries,cache,scope,key,edge%origin,edge%remote)
+                        else
+                            answer=resolve(entries,cache,scope,key,edge%origin,edge%remote,site%subroutine_call)
+                        end if
+                        entries(i)%bindings(j)=answer
+                        if (.not.emit_edges.or.site%operand) cycle
+                        edge%target=0
+                        edge%ambiguous=answer%kind==ambiguous_binding
+                        select case(answer%kind)
+                        case (procedure_binding)
+                            edge%target=answer%owner
+                        case (ambiguous_binding,unbound,opaque_binding)
+                            ! Retain diagnostic and unindexed-module references.
+                        case default
+                            cycle
+                        end select
                         ! Collapse repeated references only after lexical lookup.
                         do k=1,n
                             if (edges(k)%target/=edge%target) cycle
@@ -615,24 +855,12 @@ contains
         end do
     end subroutine
 
-    integer function module_index(entries,name) result(idx)
-        type(project_unit), intent(in) :: entries(:)
-        character(*), intent(in) :: name
-        integer :: i
-        idx=0
-        do i=2,size(entries)
-            if (entries(i)%root/=i) cycle
-            if (entries(i)%key/=name) cycle
-            idx=i
-            return
-        end do
-    end function
-
-    integer function child(entries,parent,name,specific) result(idx)
+    integer function child(entries,parent,name,specific,include_types) result(idx)
         type(project_unit), intent(in) :: entries(:)
         integer, intent(in) :: parent
         character(*), intent(in) :: name
         logical, intent(in) :: specific
+        logical, optional, intent(in) :: include_types
         integer :: h,next
         idx=0
         next=entries(parent)%first_child
@@ -642,6 +870,9 @@ contains
             if (entries(h)%key/=name) cycle
             select case(entries(h)%unit%kind)
             case ('type')
+                if (present(include_types)) then
+                    if (include_types.and.idx==0) idx=h
+                end if
                 cycle
             case ('interface')
                 if (specific) cycle
@@ -665,13 +896,13 @@ contains
 
     ! A diamond of USE statements must not walk every path to the same
     ! export. Cache misses too, but never a cycle-truncated search.
-    recursive integer function exported(entries,cache,m,name,via,remote,data,conflict) result(target)
+    recursive function exported(entries,cache,m,name,via,remote) result(answer)
         type(project_unit), intent(in) :: entries(:)
         type(lookup_cache), intent(inout) :: cache
         integer, intent(in) :: m
         character(*), intent(in) :: name
         character(:), allocatable, intent(out) :: via,remote
-        logical, intent(out) :: data,conflict
+        type(binding_result) :: answer
         integer :: h,i,cycles
         type(lookup_result), allocatable :: more(:)
         h=m
@@ -682,12 +913,10 @@ contains
         i=cache%heads(h)
         do while(i/=0)
             associate(r=>cache%results(i))
-                if (r%scope==m.and.r%edge%label==name) then
-                    target=r%edge%target
-                    via=r%edge%origin
-                    remote=r%edge%remote
-                    conflict=r%edge%ambiguous
-                    data=r%data
+                if (r%scope==m.and.r%name==name) then
+                    answer=r%answer
+                    via=r%via
+                    remote=r%remote
                     return
                 end if
                 i=r%next
@@ -695,7 +924,7 @@ contains
         end do
         cycles=cache%cycles
         cache%visiting(m)=.true.
-        target=resolve(entries,cache,m,name,via,remote,data,conflict)
+        answer=resolve(entries,cache,m,name,via,remote)
         cache%visiting(m)=.false.
         if (cycles/=cache%cycles) return
         i=cache%count+1
@@ -704,57 +933,92 @@ contains
             more(:cache%count)=cache%results
             call move_alloc(more,cache%results)
         end if
-        cache%results(i)=lookup_result(call_ref(name,via,remote,target,conflict),data,m,cache%heads(h))
+        cache%results(i)=lookup_result(name,via,remote,answer,m,cache%heads(h))
         cache%heads(h)=i
         cache%count=i
     end function
 
-    recursive integer function resolve(entries,cache,idx,name,source,symbol,is_data,unclear,called) result(match)
+    recursive function resolve(entries,cache,idx,name,source,symbol,called) result(answer)
         type(project_unit), intent(in) :: entries(:)
         type(lookup_cache), intent(inout) :: cache
         integer, intent(in) :: idx
         character(*), intent(in) :: name
         character(:), allocatable, intent(out) :: source,symbol
-        logical, intent(out) :: is_data,unclear
         logical, optional, intent(in) :: called
-        logical :: imported_data,conflict
-        integer :: scope,h,m,b,c,candidate,wildcards
+        type(binding_result) :: answer,imported
+        integer :: scope,h,m,b,c,candidate,wildcards,slot,next
         character(:), allocatable :: module_name,via,remote_name
-        match=0
+        answer=binding_result()
         source=''
         symbol=''
-        is_data=.false.
-        unclear=.false.
         scope=idx
         do while(scope>1)
             associate(d=>entries(scope)%unit)
+                slot=d%objects%locate(name)
                 if (d%args%has(name)) then
-                    is_data=.true.
+                    answer=binding_result(indirect_binding,scope)
+                    if (slot>0) then
+                        associate(facts=>d%facts(slot))
+                            if (.not.facts%indirect) &
+                                answer=binding_result(data_binding,scope,slot,facts%numeric,facts%declaration)
+                        end associate
+                    end if
                     return
                 end if
                 if (d%intrinsics%has(name)) then
-                    is_data=.true.
+                    answer=binding_result(intrinsic_binding,scope)
                     return
                 end if
                 if (d%externals%has(name)) then
-                    match=child(entries,1,name,.true.)
+                    answer=binding_result(procedure_binding,child(entries,1,name,.true.))
                     return
                 end if
-                if (d%objects%has(name)) then
-                    is_data=.true.
+                if (slot/=0) then
+                    associate(facts=>d%facts(slot))
+                        answer=binding_result(data_binding,scope,slot,facts%numeric,facts%declaration)
+                        if (facts%indirect) answer%kind=indirect_binding
+                        ! A type-only declaration can specify an external
+                        ! function's result. Never override explicit shape.
+                        if (facts%scalar_type_only.and.scope==idx.and.present(called)) then
+                            if (.not.called) then
+                                candidate=child(entries,1,name,.true.)
+                                if (candidate>0) then
+                                    if (entries(candidate)%unit%kind=='function') &
+                                        answer=binding_result(procedure_binding,candidate,numeric=facts%numeric)
+                                end if
+                            end if
+                        end if
+                    end associate
                     return
                 end if
-                match=child(entries,scope,name,.false.)
-                if (match/=0) return
+                candidate=child(entries,scope,name,.false.,include_types=.true.)
+                if (candidate/=0) then
+                    answer=binding_result(procedure_binding,candidate)
+                    if (entries(candidate)%unit%kind=='type') answer%kind=type_binding
+                    return
+                end if
                 if (entries(scope)%key==name.and.entries(scope)%root/=scope.and. &
                     d%kind/='type'.and.d%kind/='interface') then
-                    match=scope
+                    answer=binding_result(procedure_binding,scope)
                     return
                 end if
                 wildcards=0
                 if (allocated(d%uses)) wildcards=size(d%uses)
-                do h=1,d%imports%n+wildcards
+                next=1
+                associate(idx=>cache%imports(scope))
+                    if (allocated(idx%head)) then
+                        next=idx%head(bucket(name,size(idx%head)))
+                        if (next==0) next=d%imports%n+1
+                    end if
+                end associate
+                do while(next<=d%imports%n+wildcards)
+                    h=next
+                    next=h+1
                     if (h<=d%imports%n) then
+                        if (allocated(cache%imports(scope)%next)) then
+                            next=cache%imports(scope)%next(h)
+                            if (next==0) next=d%imports%n+1
+                        end if
                         associate(item=>d%imports%list(h)%value)
                             b=index(item,':')
                             if (item(:b-1)/=name) cycle
@@ -769,48 +1033,44 @@ contains
                         end associate
                         symbol=name
                     end if
-                    m=module_index(entries,module_name)
+                    m=cache%modules%locate(module_name)
                     if (m==0) then
                         if (h>d%imports%n) cycle
                         source=module_name
+                        answer=binding_result(opaque_binding)
                         return
                     end if
+                    m=cache%module_id(m)
                     if (.not.visible(entries(m)%unit,symbol)) cycle
                     if (cache%visiting(m)) then
                         cache%cycles=cache%cycles+1
                         cycle
                     end if
-                    candidate=exported(entries,cache,m,symbol,via,remote_name,imported_data,conflict)
-                    if (imported_data.or.conflict) then
-                        is_data=imported_data
-                        unclear=conflict
-                        match=0
-                        return
-                    end if
+                    imported=exported(entries,cache,m,symbol,via,remote_name)
                     if (len(via)>0) then
                         source=via
                         symbol=remote_name
+                        answer=imported
                         return
                     end if
-                    if (candidate==0) cycle
-                    if (.not.published(entries,candidate)) cycle
-                    if (match/=0.and.match/=candidate) then
-                        unclear=.true.
-                        match=0
-                        return
+                    if (imported%kind==unbound) cycle
+                    if (answer%kind/=unbound) then
+                        if (answer%kind/=imported%kind.or.answer%owner/=imported%owner.or.answer%entity/=imported%entity) then
+                            answer=binding_result(ambiguous_binding)
+                            return
+                        end if
                     end if
-                    match=candidate
+                    answer=imported
                 end do
-                if (match/=0) return
+                if (answer%kind/=unbound) return
             end associate
             scope=entries(scope)%parent
         end do
-        if (entries(idx)%root==idx) return
+        if (entries(idx)%root==idx.or..not.present(called)) return
         ! A global definition alone cannot override an intrinsic function.
         ! CALL, however, can refer to an external subroutine named MAX.
         if (intrinsic_name(name)) then
-            is_data=.true.
-            if (.not.present(called)) return
+            answer=binding_result(intrinsic_binding)
             if (.not.called) return
             candidate=child(entries,1,name,.true.)
             if (candidate==0) return
@@ -822,10 +1082,10 @@ contains
                 return
             end select
             if (index(name,'atomic_')==1) return
-            is_data=.false.
-            match=candidate
+            answer=binding_result(procedure_binding,candidate)
         else
-            match=child(entries,1,name,.false.)
+            candidate=child(entries,1,name,.false.)
+            if (candidate/=0) answer=binding_result(procedure_binding,candidate)
         end if
     end function
 end module

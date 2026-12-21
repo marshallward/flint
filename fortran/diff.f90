@@ -11,6 +11,40 @@ module source_diff
         integer :: a,b,x,y  ! Half-open line ranges in original and output.
     end type
 contains
+    ! GNU patch treats whitespace as a timestamp separator. Quote the
+    ! entire name using git-style escapes, or fail before emitting bytes.
+    function patch_name(path) result(name)
+        character(*), intent(in) :: path
+        character(:), allocatable :: name
+        character, parameter :: slash=achar(92)
+        character(2*len(path)+2) :: buffer
+        integer :: i,n
+        logical :: quote
+        name=''
+        quote=.false.
+        n=1
+        buffer(1:1)='"'
+        do i=1,len(path)
+            select case(path(i:i))
+            case ('"',slash,achar(9))
+                quote=.true.
+                n=n+1
+                buffer(n:n)=slash
+            case (' ')
+                quote=.true.
+            case default
+                if (iachar(path(i:i))<32.or.iachar(path(i:i))==127) return
+            end select
+            n=n+1
+            buffer(n:n)=merge('t',path(i:i),path(i:i)==achar(9))
+        end do
+        if (quote) then
+            name=buffer(:n)//'"'
+        else
+            name=path
+        end if
+    end function
+
     subroutine write_diff(unit,path,text,changes,output,ok)
         integer, intent(in) :: unit
         character(*), intent(in) :: path
@@ -19,10 +53,14 @@ contains
         logical, intent(out) :: ok
         integer, allocatable :: old(:),new(:)
         type(block), allocatable :: runs(:)
+        character(:), allocatable :: name
         integer :: i,j,k,n,m,left,right,delta,prior,after,used,first,last,a,b,x,y
 
         ok=verify_edits(text,changes,output)
         if (.not.ok.or.size(changes)==0) return
+        name=patch_name(path)
+        ok=len(name)>0
+        if (.not.ok) return
         call line_ends(text,old)
         call line_ends(output,new)
         n=ubound(old,1)
@@ -62,7 +100,7 @@ contains
         end do
         call record(n,m)
         if (used==0) return
-        write(unit,'(a)') '--- '//path,'+++ '//path
+        write(unit,'(a)') '--- '//name,'+++ '//name
         first=1
         do while(first<=used)
             last=first

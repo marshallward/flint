@@ -3,7 +3,7 @@
 ! is used. Arguments and repeated tokens reference existing spellings.
 module expansion
     use iso_fortran_env, only: int8, error_unit
-    use bulk_scanner, only: index_source, outline, directive, separator
+    use bulk_scanner, only: index_source, outline, directive, separator, code_token
     use preprocessing, only: macro_table
     use conditions, only: argument, arguments, identifier
     use syntax, only: unit, collect_units
@@ -85,12 +85,13 @@ contains
         end do
     end function
 
-    subroutine expand_source(path,text,lo,hi,hash,stmt,history,view,ok,physical_hi,raw_lo,raw_hi)
+    subroutine expand_source(path,text,lo,hi,hash,stmt,history,view,ok,physical_hi,ends,kinds)
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)
         integer, optional, intent(in) :: physical_hi(:)
-        integer, intent(in) :: raw_lo(:),raw_hi(:)
+        integer, intent(in) :: ends(:)
+        integer(int8), intent(in) :: kinds(:)
         class(macro_table), intent(in) :: history
         type(semantic_source), intent(out) :: view
         logical, intent(out) :: ok
@@ -200,7 +201,7 @@ contains
         ! Keep original offsets on input (even inside a macro argument).
         ! A sparse table suppresses lookup of the newly joined spelling.
         subroutine split_names()
-            integer :: t,r,p,q,e,idx,h,code,n,depth,f
+            integer :: t,r,p,q,e,idx,h,code,n,depth,f,left
             character(:), allocatable :: name,part
             r=1
             e=0
@@ -213,17 +214,24 @@ contains
                 f=f+1
                 starts(f)=lo(t)
                 where=lo(t)
-                do while(raw_hi(r)<=lo(t))
-                    r=r+1
-                end do
                 name=''
                 p=lo(t)
                 do while(p<hi(t))
+                    do while(r<=size(ends))
+                        if (ends(r)>lo(t).and.kinds(r)==code_token) exit
+                        r=r+1
+                    end do
+                    if (r>size(ends)) then
+                        call fail('missing identifier fragment')
+                        return
+                    end if
+                    left=0
+                    if (r>1) left=ends(r-1)
                     do while(e<history%used)
-                        if (history%entries(e+1)%offset>raw_lo(r)) exit
+                        if (history%entries(e+1)%offset>left) exit
                         e=e+1
                     end do
-                    q=min(hi(t),p+raw_hi(r)-max(raw_lo(r),lo(t)))
+                    q=min(hi(t),p+ends(r)-max(left,lo(t)))
                     part=transfer(text(p+1:q),repeat(' ',q-p))
                     if (e>0) then
                         associate(env=>history%entries(e)%env)

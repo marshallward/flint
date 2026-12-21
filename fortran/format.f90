@@ -1,8 +1,8 @@
 module formatting
-    use iso_fortran_env, only: error_unit
+    use iso_fortran_env, only: error_unit, output_unit
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
-    use symbols, only: local_names, entity_ref
+    use symbols, only: local_names, binding_result, binding_map, unbound, opaque_binding
     use syntax, only: intrinsic_name, unit_cursor, statement_head, classify_head
     use frontend, only: source_index, token_view, analysis_tokens
     use source_edits, only: edit_batch
@@ -24,12 +24,19 @@ module formatting
         logical :: enabled(size(rules))=.true.
         logical :: only(size(rules))=.false., skip(size(rules))=.false.
         character(:), allocatable :: excluded
+    contains
+        procedure :: diagnostic_unit
     end type
     type group
         logical :: callable, compact, generic, arguments
         logical :: protected=.false.
     end type
 contains
+    integer function diagnostic_unit(self)
+        class(policy), intent(in) :: self
+        diagnostic_unit=merge(error_unit,output_unit,self%diff)
+    end function
+
     subroutine select_rules(names,selected)
         character(*), intent(in) :: names
         logical, intent(inout) :: selected(:)
@@ -50,11 +57,12 @@ contains
         end do
     end subroutine
 
-    subroutine propose_spacing(opts,path,tokens,idx,changes,ok)
+    subroutine propose_spacing(opts,path,tokens,idx,linked,changes,ok)
         type(policy), intent(in) :: opts
         character(*), intent(in) :: path
         type(token_view), intent(in) :: tokens
         type(source_index), target, intent(in) :: idx
+        type(binding_map), intent(in) :: linked
         character, contiguous, pointer :: text(:)
         integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:),source_hi(:)
         type(token_view) :: v
@@ -284,7 +292,7 @@ contains
         logical function function_group(t) result(found)
             integer, intent(in) :: t
             integer :: k
-            type(entity_ref) :: ref
+            type(binding_result) :: answer
             found = .false.
             select case(prior)
             case ('read','write','open','close','inquire','backspace','rewind','endfile','flush','wait', &
@@ -298,8 +306,8 @@ contains
             else
                 k=t+(position-first)
             end if
-            ref=names%find(v%text,v%lo,v%hi,v%hash,k,scope,host=.true.)
-            if (ref%statement/=0) found=ref%callable
+            answer=names%lookup(v%text,v%lo,v%hi,v%hash,k,scope,.true.,linked)
+            if (answer%kind/=unbound.and.answer%kind/=opaque_binding) found=answer%callable()
         end function
 
         subroutine around(rule,replacement)

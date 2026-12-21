@@ -1,5 +1,5 @@
 module line_checks
-    use iso_fortran_env, only: int8, output_unit
+    use iso_fortran_env, only: int8
     use bulk_scanner, only: blank, comment, newline, space_gap, signature, inactive_bit
     use formatting, only: policy, rules, trailing, statement_length, line_length, mixed_indent, statement_tabs
     use source_edits, only: edit
@@ -22,7 +22,9 @@ contains
         integer, intent(inout) :: n
         integer :: i, first, prev, number, code_end, indent, next, kept
         logical :: mixed, tabs, validate
+        integer :: output_unit
 
+        output_unit=opts%diagnostic_unit()
         validate=n>0.and.(opts%diff.or.opts%write_file)
         if (.not.any(opts%enabled(trailing:)).and..not.validate) return
         next=1
@@ -73,9 +75,9 @@ contains
             if (opts%enabled(trailing).and.trimmed < last) then
                 call message(trailing,'Trailing whitespace')
                 if (color) then
-                    print '(*(a))', text(first:trimmed),background,text(trimmed+1:last),reset
+                    write(output_unit,'(*(a))') text(first:trimmed),background,text(trimmed+1:last),reset
                 else
-                    print '(*(a))', text(first:last),'↵'
+                    write(output_unit,'(*(a))') text(first:last),'↵'
                 end if
             end if
             if (opts%enabled(statement_length)) then
@@ -89,13 +91,13 @@ contains
             if (opts%enabled(mixed_indent).and.mixed) then
                 call message(mixed_indent,'Mixed tabs and spaces in indentation')
                 call show_tabs(first,indent)
-                print '(*(a))', text(indent+1:last)
+                write(output_unit,'(*(a))') text(indent+1:last)
             end if
             if (opts%enabled(statement_tabs).and.tabs) then
                 call message(statement_tabs,'Tab between tokens')
                 write(output_unit,'(*(a))',advance='no') text(first:indent)
                 call show_tabs(indent+1,last)
-                print '(a)', ''
+                write(output_unit,'(a)') ''
             end if
         end subroutine
 
@@ -134,7 +136,7 @@ contains
             integer, intent(in) :: rule
             character(*), intent(in) :: reason
             issues=.true.
-            print '(a,i0,a)',path//':',number,': '//trim(rules(rule))//': skipping spacing edits: '//reason
+            write(output_unit,'(a,i0,a)') path//':',number,': '//trim(rules(rule))//': skipping spacing edits: '//reason
         end subroutine
 
         integer function strip_end(last) result(pos)
@@ -167,7 +169,7 @@ contains
             integer, intent(in) :: rule
             character(*), intent(in) :: description
             issues=.true.
-            print '(a,i0,a)',path//':',number,': '//trim(rules(rule))//': '//description
+            write(output_unit,'(a,i0,a)') path//':',number,': '//trim(rules(rule))//': '//description
             write(output_unit,'(a)',advance='no') '  '
         end subroutine
 
@@ -176,9 +178,9 @@ contains
             integer, intent(in) :: rule,cut,last
             call message(rule,description)
             if (color) then
-                print '(*(a))',text(first:cut-1),red,text(cut:last),reset
+                write(output_unit,'(*(a))') text(first:cut-1),red,text(cut:last),reset
             else
-                print '(*(a))',text(first:cut-1),'|',text(cut:last),'|'
+                write(output_unit,'(*(a))') text(first:cut-1),'|',text(cut:last),'|'
             end if
         end subroutine
 

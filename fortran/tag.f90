@@ -173,7 +173,9 @@ contains
                         if (site%statement/=s) exit
                         if (start==exp) write(output_unit,'(a)',advance='no') ',"expansions":['
                         if (start/=exp) write(output_unit,'(a)',advance='no') ','
-                        write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"span":[',site%left,',',site%right,'],"tokens":['
+                        write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"span":[',site%left,',',site%right,'],'
+                        if (site%opaque) write(output_unit,'(a)',advance='no') '"opaque":true,'
+                        write(output_unit,'(a)',advance='no') '"tokens":['
                         do t=site%first,site%last
                             if (t>site%first) write(output_unit,'(a)',advance='no') ','
                             write(output_unit,'(a)',advance='no') quoted(token(t))

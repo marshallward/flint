@@ -15,10 +15,12 @@ module flint_cli
     use source_edits, only: edit_batch
     use format_output, only: finish_spacing
     use format_config, only: configure
-    use omp_lib, only: omp_set_num_threads
+    use omp_lib, only: omp_set_num_threads, omp_get_max_threads, omp_get_num_procs
     use format_diagnostics, only: diagnose
     use index_statistics, only: metrics, measure, report_index
     use syntax, only: unit
+    use project, only: project_file, unit_model, project_unit, summarize, collect_project, file_bindings
+    use symbols, only: binding_map
     use iso_c_binding, only: c_int
     implicit none
     private
@@ -39,6 +41,10 @@ contains
 subroutine run_cli()
     type(result), allocatable :: results(:)
     type(document), allocatable :: docs(:)
+    type(project_file), allocatable, target :: summaries(:)
+    type(unit_model), target :: external_group
+    type(project_unit), allocatable :: linked_units(:)
+    logical :: bind_names,linked_ok
     logical :: checking=.false., arguments=.false., strict=.false., generating=.false., generated
     character(:), allocatable :: destination
     character(:), allocatable :: markup
@@ -337,9 +343,24 @@ subroutine run_cli()
         call move_alloc(files(i)%value,results(i)%path)
     end do
     if (.not.style%write_file) config%cache=>cache
-    request%semantic=show_tags.or.diagnostics.or.(formatting_mode.and.config%enabled.and.any(style%enabled(1:commas)))
+    bind_names=formatting_mode.and.(style%enabled(commas).or.style%enabled(addition))
+    request%semantic=show_tags.or.diagnostics.or.bind_names.or.(formatting_mode.and.config%enabled.and.any(style%enabled(1:commas)))
     request%physical_units=command=='index'.or.show_units.or.(formatting_mode.and..not.request%semantic)
-    request%capture_headers=checking.or.generating
+    request%capture_headers=checking.or.generating.or.bind_names
+    linked_ok=.false.
+    if (bind_names.and.nfiles>1) then
+        ! Cross-file facts must be available before the first edit. Retain
+        ! summaries, not the token buffers for the entire project.
+        allocate(summaries(nfiles))
+        !$omp parallel do schedule(dynamic) num_threads(min(nfiles,omp_get_max_threads(),omp_get_num_procs()))
+        do i=1,nfiles
+            call summarize_path(i)
+        end do
+        !$omp end parallel do
+        if (any(results%failed)) stop 2,quiet=.true.
+        request%capture_headers=.false.
+        call collect_project(summaries,external_group,linked_units,linked_ok,bindings_only=.true.)
+    end if
     ! Keep printed locations in input order; summary mode parallelizes files.
     !$omp parallel do schedule(dynamic) if(.not. (show_units .or. show_lexemes &
     !$omp     .or. formatting_mode .or. show_tags .or. len(query) > 0))
@@ -585,12 +606,27 @@ contains
         call get_command_argument(k, value=value)
     end function
 
+    subroutine summarize_path(i)
+        integer, intent(in) :: i
+        type(source_file) :: source
+        logical :: ok
+        call analyze_file(results(i)%path,config,request,source,ok)
+        results(i)%failed=.not.ok
+        if (.not.ok) return
+        call summarize(source%index%view,summaries(i),ok,history=source%history,operands=style%enabled(addition))
+        if (.not.ok) then
+            if (allocated(summaries(i)%units)) deallocate(summaries(i)%units)
+            allocate(summaries(i)%units(0:0))
+        end if
+    end subroutine
+
     subroutine inspect(info,file_index)
         integer, intent(in) :: file_index
         type(result), intent(inout) :: info
         type(source_file), target :: source
         type(token_view) :: tokens
         type(edit_batch) :: changes
+        type(binding_map) :: linked
         integer :: k, j, cursor, line, start, pending, shown, s, last, t, width
         character(:), allocatable :: name
         logical :: ok
@@ -613,8 +649,14 @@ contains
             info%failed=.not.ok
             if (.not.ok) write(error_unit,'(a)') info%path//': incomplete documentation scope'
         else if (formatting_mode) then
-            if (diagnostics) call diagnose(style,info%path,raw,idx%lo,idx%hi,idx%stmt(:idx%statements+1),view,info%issues)
-            call propose_spacing(style,info%path,tokens,idx,changes,ok)
+            if (bind_names.and.nfiles==1) then
+                allocate(summaries(1))
+                call summarize(view,summaries(1),ok,history=source%history,operands=style%enabled(addition))
+                if (ok) call collect_project(summaries,external_group,linked_units,linked_ok,bindings_only=.true.)
+            end if
+            if (linked_ok) call file_bindings(linked_units,file_index,view,linked)
+            if (diagnostics) call diagnose(style,info%path,raw,lo,finish,stmt,ends,kinds,view,linked,info%issues)
+            call propose_spacing(style,info%path,tokens,idx,linked,changes,ok)
             if (.not.ok) then
                 info%failed=.true.
                 return

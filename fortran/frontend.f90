@@ -48,21 +48,17 @@ contains
         integer :: n
         tokens%candidate=>idx%candidate(:idx%statements)
         if (allocated(idx%units)) tokens%units=>idx%units
+        tokens%stmt=>idx%stmt(:idx%statements+1)
+        n=tokens%stmt(idx%statements+1)
+        tokens%lo=>idx%lo(:n)
+        tokens%hi=>idx%hi(:n)
+        tokens%hash=>idx%hash(:n)
         if (allocated(idx%joined%text)) then
             tokens%text=>idx%joined%text
-            tokens%stmt=>idx%joined%stmt
-            n=tokens%stmt(idx%statements+1)
-            tokens%lo=>idx%joined%lo(:n)
-            tokens%hi=>idx%joined%hi(:n)
             tokens%source_hi=>idx%joined%source_hi(:n)
-            tokens%hash=>idx%joined%hash(:n)
         else
             tokens%text=>text
-            tokens%stmt=>idx%stmt(:idx%statements+1)
-            tokens%lo=>idx%lo(:idx%tokens)
-            tokens%hi=>idx%hi(:idx%tokens)
             tokens%source_hi=>tokens%hi
-            tokens%hash=>idx%hash(:idx%tokens)
         end if
         tokens%source_lo=>tokens%lo
     end subroutine
@@ -156,7 +152,13 @@ contains
         idx%tokens=counts(1)
         idx%statements=counts(2)
         idx%lexemes=counts(4)
-        if (continued) call reconstruct(text,idx%lo,idx%hi,idx%hash,idx%stmt(:idx%statements+1),k,idx%joined)
+        if (continued) then
+            call reconstruct(text,idx%lo,idx%hi,idx%hash,idx%stmt(:idx%statements+1),idx%joined,ok)
+            if (.not.ok) then
+                write(error_unit,'(a)') path//': cannot reconstruct continued statement'
+                return
+            end if
+        end if
         call logical_tokens(text,idx,tokens)
         if (allocated(idx%joined%text)) then
             call outline(tokens%text,tokens%lo,tokens%hi,tokens%stmt,events,idx%candidate,counts(3))
@@ -165,6 +167,6 @@ contains
         if (physical_units) call collect_units(tokens%text,tokens%lo,tokens%hi,tokens%stmt,events(:counts(3)),idx%units)
         ok=.true.
         if (present(macros)) call expand_source(path,tokens%text,tokens%lo,tokens%hi,tokens%hash,tokens%stmt, &
-                                                macros,idx%view,ok,idx%joined%source_hi,idx%lo,idx%hi)
+                                                macros,idx%view,ok,idx%joined%source_hi,idx%ends(:k),idx%kinds(:k))
     end subroutine
 end module

@@ -12,27 +12,33 @@ module continuations
     ! hi ends the contiguous spelling; source_hi ends the physical range.
     type joined_tokens
         character, allocatable :: text(:)
-        integer, allocatable :: lo(:),hi(:),source_hi(:),hash(:),stmt(:)
+        integer, allocatable :: source_hi(:)
     end type
 contains
-    subroutine reconstruct(text,lo,hi,hash,stmt,capacity,joined)
+    ! Reuse the assembly workspace for the logical stream. The immutable
+    ! physical stream (lexeme ends and kinds) never enters this procedure.
+    subroutine reconstruct(text,lo,hi,hash,stmt,joined,ok)
         character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:),capacity
+        integer, intent(inout) :: lo(:),hi(:),hash(:),stmt(:)
         type(joined_tokens), intent(out) :: joined
+        logical, intent(out) :: ok
         integer :: s,t,n,first,last,copied
+        ok=.true.
         copied=0
         n=0
+        last=0
         do s=1,size(stmt)-1
-            first=stmt(s)+1
+            first=last+1
             last=stmt(s+1)
             do t=first+1,last
                 if (.not.tight(t)) cycle
                 call rescan()
+                if (.not.ok) return
                 exit
             end do
-            if (allocated(joined%text)) joined%stmt(s+1)=n+last-copied
+            if (allocated(joined%text)) stmt(s+1)=n+last-copied
         end do
-        if (allocated(joined%text)) call copy_through(stmt(size(stmt)))
+        if (allocated(joined%text)) call copy_through(last)
     contains
         logical function tight(i)
             integer, intent(in) :: i
@@ -42,13 +48,15 @@ contains
 
         subroutine copy_through(stop)
             integer, intent(in) :: stop
-            integer :: end
-            end=n+stop-copied
-            joined%lo(n+1:end)=lo(copied+1:stop)
-            joined%hi(n+1:end)=hi(copied+1:stop)
-            joined%source_hi(n+1:end)=hi(copied+1:stop)
-            joined%hash(n+1:end)=hash(copied+1:stop)
-            n=end
+            integer :: i
+            do i=copied+1,stop
+                n=n+1
+                joined%source_hi(n)=hi(i)
+                if (n==i) cycle
+                lo(n)=lo(i)
+                hi(n)=hi(i)
+                hash(n)=hash(i)
+            end do
             copied=stop
         end subroutine
 
@@ -56,7 +64,7 @@ contains
             character, allocatable :: line(:)
             integer(int8), allocatable :: kinds(:)
             integer, allocatable :: origin(:),ends(:),a(:),b(:),keys(:),bounds(:)
-            integer :: m,i,j,k,p,counts(2)
+            integer :: m,i,j,k,p,counts(2),extra
             m=sum(hi(first:last)-lo(first:last))+last-first
             allocate(line(m),origin(m))
             p=0
@@ -76,10 +84,12 @@ contains
             end do
             allocate(ends(2*p+1),kinds(2*p+1))
             k=scan_file(line(:p),ends,.true.,kinds=kinds)
-            if (k<0) return
+            ok=k>=0
+            if (.not.ok) return
             allocate(a(k),b(k),keys(k),bounds(k+1))
             call assemble(line(:p),ends(:k),kinds(:k),a,b,bounds,keys,counts)
-            if (counts(2)/=1) return
+            ok=counts(2)==1
+            if (.not.ok) return
             ! Adjacent tokens such as a comma and a name often straddle
             ! a continuation without actually changing token boundaries.
             if (counts(1)==last-first+1) then
@@ -90,19 +100,31 @@ contains
             end if
             if (.not.allocated(joined%text)) then
                 joined%text=text
-                allocate(joined%lo(capacity),joined%hi(capacity),joined%source_hi(capacity),joined%hash(capacity))
-                allocate(joined%stmt(size(stmt)))
-                joined%stmt(:s)=stmt(:s)
+                allocate(joined%source_hi(size(hi)))
             end if
             call copy_through(first-1)
+            ! Usually joining consumes fragments. If rescanning instead
+            ! splits a lexeme, protect the unread suffix before writing.
+            extra=n+counts(1)-last
+            if (extra>0) then
+                ok=stmt(size(stmt))<=size(hi)-extra
+                if (.not.ok) return
+                do i=stmt(size(stmt)),last+1,-1
+                    lo(i+extra)=lo(i)
+                    hi(i+extra)=hi(i)
+                    hash(i+extra)=hash(i)
+                end do
+                stmt(s+1:)=stmt(s+1:)+extra
+                last=last+extra
+            end if
             do i=1,counts(1)
                 n=n+1
                 j=origin(a(i)+1)-1
-                joined%lo(n)=j
-                joined%hi(n)=j+b(i)-a(i)
+                lo(n)=j
+                hi(n)=j+b(i)-a(i)
                 joined%source_hi(n)=origin(b(i))
-                joined%hash(n)=keys(i)
-                joined%text(j+1:joined%hi(n))=line(a(i)+1:b(i))
+                hash(n)=keys(i)
+                joined%text(j+1:hi(n))=line(a(i)+1:b(i))
             end do
             copied=last
         end subroutine
