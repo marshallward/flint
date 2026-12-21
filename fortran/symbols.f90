@@ -3,6 +3,8 @@ module symbols
     use bulk_scanner, only: folded_code
     use declarations, only: span, spelling, group_end, declared_names
     use syntax, only: statement
+    use expansion, only: occurrence_set
+    use preprocessing, only: snapshot_id
     implicit none
     private
     public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
@@ -13,6 +15,7 @@ module symbols
     integer, parameter :: unbound=0, data_binding=1, procedure_binding=2, intrinsic_binding=3, &
                           indirect_binding=4, type_binding=5, ambiguous_binding=6, opaque_binding=7
     integer, parameter :: integer_type=-1,real_type=-2
+    integer, parameter, public :: projected=1, uncovered=2, unresolved=3, conflicting=4, nonprojectable=5
     ! Identity is relative to one analysis: local scope and declarator
     ! for streaming queries, linked unit and object slot for project queries.
     type binding_result
@@ -22,8 +25,12 @@ module symbols
     end type
     type binding_map
         ! Only candidate occurrences need a result. Zero means local lookup.
+        type(snapshot_id) :: snapshot
         integer, allocatable :: slot(:)
         type(binding_result), allocatable :: answers(:)
+    contains
+        procedure :: at
+        procedure :: project_binding
     end type
     integer, parameter :: object_role=1, parameter_role=2, component_role=3, dummy_role=4, procedure_role=5
 
@@ -56,6 +63,54 @@ module symbols
         procedure, private :: add
     end type
 contains
+    pure subroutine at(self,t,answer,covered)
+        class(binding_map), intent(in) :: self
+        integer, intent(in) :: t
+        type(binding_result), intent(out) :: answer
+        logical, intent(out) :: covered
+        covered=.false.
+        if (.not.allocated(self%slot)) return
+        if (t<1.or.t>size(self%slot)) return
+        if (self%slot(t)==0) return
+        covered=.true.
+        answer=self%answers(self%slot(t))
+    end subroutine
+
+    ! No local guess here: a repeated argument must have the same known
+    ! binding at every use. Never publish a partial answer on failure.
+    pure subroutine project_binding(self,hits,answer,status)
+        class(binding_map), intent(in) :: self
+        type(occurrence_set), intent(in) :: hits
+        type(binding_result), intent(out) :: answer
+        integer, intent(out) :: status
+        type(binding_result) :: first,current
+        integer :: i
+        logical :: covered
+        status=nonprojectable
+        if (hits%opaque.or..not.self%snapshot%matches(hits%snapshot)) return
+        if (.not.allocated(hits%tokens)) return
+        if (size(hits%tokens)==0) return
+        status=projected
+        do i=1,size(hits%tokens)
+            call self%at(hits%tokens(i),current,covered)
+            if (.not.covered) then
+                status=uncovered
+                return
+            end if
+            select case(current%kind)
+            case (unbound,ambiguous_binding,opaque_binding)
+                status=unresolved
+            case default
+                if (first%kind==unbound) then
+                    first=current
+                else if (current%kind/=first%kind.or.current%owner/=first%owner.or.current%entity/=first%entity) then
+                    if (status==projected) status=conflicting
+                end if
+            end select
+        end do
+        if (status==projected) answer=first
+    end subroutine
+
     pure logical function callable(self)
         class(binding_result), intent(in) :: self
         callable=self%kind==procedure_binding.or.self%kind==intrinsic_binding.or.self%kind==indirect_binding
@@ -81,11 +136,10 @@ contains
         type(binding_map), intent(in) :: linked
         type(entity_ref) :: local
         type(binding_result) :: answer
-        if (host.and.allocated(linked%slot)) then
-            if (linked%slot(t)/=0) then
-                answer=linked%answers(linked%slot(t))
-                if (answer%kind/=unbound) return
-            end if
+        logical :: covered
+        if (host) then
+            call linked%at(t,answer,covered)
+            if (covered.and.answer%kind/=unbound) return
         end if
         local=self%find(text,lo,hi,hash,t,owner,host)
         if (local%statement==0) return

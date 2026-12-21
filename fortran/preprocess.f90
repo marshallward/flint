@@ -6,7 +6,17 @@ module preprocessing
     implicit none
     private
     public :: options, string, preprocess, read_source, macro_history, macro_table
-    public :: validate_extensions, validate_macro, header_cache
+    public :: validate_extensions, validate_macro, header_cache, snapshot_id
+
+    ! A reproducible input fingerprint, independent of workspace addresses
+    ! and worker order. It detects accidental reuse, not concurrent writes:
+    ! replacement still compares every original byte.
+    type snapshot_id
+        private
+        integer(int64) :: a=1,b=1
+    contains
+        procedure, non_overridable :: add_integer, add_string, add_bytes, matches
+    end type
 
     type string
         character(:), allocatable :: value
@@ -36,12 +46,15 @@ module preprocessing
     type branch
         logical :: parent, taken, otherwise
     end type
-    type snapshot
+    type macro_event
         integer :: offset
-        type(environment) :: env
+        ! An unallocated replacement is #undef; an empty one is #define.
+        type(macro) :: item
     end type
     type macro_table
-        type(snapshot), allocatable :: entries(:)
+        type(snapshot_id) :: inputs
+        type(macro_event), allocatable :: entries(:)
+        logical :: configured=.false.
         integer :: used = 0
     contains
         procedure :: record
@@ -58,13 +71,56 @@ module preprocessing
         logical :: capture_headers = .false.
     end type
 contains
-    ! Only syntax consumers request snapshots. A nested include contributes
-    ! its final environment at the following line of the original source.
-    subroutine record(history,offset,env)
+    pure subroutine add_integer(self,value)
+        class(snapshot_id), intent(inout) :: self
+        integer, intent(in) :: value
+        ! Keep products within signed 64-bit arithmetic.
+        self%a=modulo(self%a*1000000007_int64+value,2147483647_int64)
+        self%b=modulo(self%b*1000000009_int64+value,2147483629_int64)
+    end subroutine
+
+    pure subroutine add_string(self,value)
+        class(snapshot_id), intent(inout) :: self
+        character(*), intent(in) :: value
+        integer :: i
+        call self%add_integer(len(value))
+        do i=1,len(value)
+            call self%add_integer(iachar(value(i:i)))
+        end do
+    end subroutine
+
+    pure subroutine add_bytes(self,bytes)
+        class(snapshot_id), intent(inout) :: self
+        character, intent(in) :: bytes(:)
+        integer :: i,word
+        call self%add_integer(size(bytes))
+        ! TRANSFER of an array section can allocate a temporary per word.
+        ! Pack explicitly, in the same order on either byte order.
+        do i=1,size(bytes)-3,4
+            word=ior(iachar(bytes(i)),shiftl(iachar(bytes(i+1)),8))
+            word=ior(word,shiftl(iachar(bytes(i+2)),16))
+            word=ior(word,shiftl(iachar(bytes(i+3)),24))
+            call self%add_integer(word)
+        end do
+        do while(i<=size(bytes))
+            call self%add_integer(iachar(bytes(i)))
+            i=i+1
+        end do
+    end subroutine
+
+    pure logical function matches(self,other)
+        class(snapshot_id), intent(in) :: self
+        type(snapshot_id), intent(in) :: other
+        matches=self%a==other%a.and.self%b==other%b
+    end function
+
+    ! Preserve directive order even when several events take effect at
+    ! the same byte (initial definitions and nested includes).
+    subroutine record(history,offset,item)
         class(macro_table), intent(inout) :: history
         integer, intent(in) :: offset
-        type(environment), intent(in) :: env
-        type(snapshot), allocatable :: larger(:)
+        type(macro), intent(in) :: item
+        type(macro_event), allocatable :: larger(:)
         if (.not. allocated(history%entries)) allocate(history%entries(4))
         if (history%used == size(history%entries)) then
             allocate(larger(2*history%used))
@@ -73,7 +129,15 @@ contains
         end if
         history%used = history%used+1
         history%entries(history%used)%offset = offset
-        history%entries(history%used)%env = env
+        history%entries(history%used)%item = item
+        call history%inputs%add_integer(offset)
+        call history%inputs%add_string(item%name)
+        if (allocated(item%replacement)) then
+            call history%inputs%add_integer(merge(1,0,item%function_like))
+            call history%inputs%add_string(item%replacement)
+        else
+            call history%inputs%add_integer(-1)
+        end if
     end subroutine
 
     subroutine read_source(path, text)
@@ -216,9 +280,20 @@ contains
         logical, optional, intent(in) :: capture_headers
         logical, intent(out) :: ok
         type(environment) :: env
+        integer :: i
         env = config%initial
         mask = achar(0)
-        if (present(history)) call history%record(0,env)
+        if (present(history)) then
+            history%configured=.true.
+            call history%inputs%add_integer(config%ndirs)
+            do i=1,config%ndirs
+                call history%inputs%add_string(config%dirs(i)%value)
+            end do
+            call history%inputs%add_integer(env%used)
+            do i=1,env%used
+                call history%record(0,env%items(i))
+            end do
+        end if
         if (present(history).and.present(capture_headers)) history%capture_headers=capture_headers
         call process(config, env, path, text, 0, ok, mask, history)
     end subroutine
@@ -234,7 +309,7 @@ contains
         integer, intent(in) :: level
         logical, intent(out) :: ok
         type(branch) :: stack(128)
-        integer :: first, last, p, depth, number, n, j, next_line, start_line
+        integer :: first, last, p, depth, number, n, j, next_line, start_line, slot, recorded, offset
         logical :: active, yes, changed
         character(:), allocatable :: line, key, arg
 
@@ -242,6 +317,7 @@ contains
         depth = 0
         active = .true.
         changed = .true.
+        recorded=0
         number = 0
         first = 1
         if (size(text) >= 3) then
@@ -270,10 +346,21 @@ contains
                 cycle
             end if
             if (text(p) /= '#') then
-                ! Most headers only define macros. Save a local snapshot
-                ! only where active Fortran actually needs one.
+                ! Directive-only headers need no local table. Seed a captured
+                ! header once at its first statement, then replay only changes
+                ! since its preceding code, including those in nested headers.
                 if (present(local).and.changed.and.active.and.text(p)/='!') then
-                    call local%record(first-1,env)
+                    if (.not.local%configured) then
+                        local%configured=.true.
+                        do j=1,env%used
+                            call local%record(first-1,env%items(j))
+                        end do
+                    else
+                        do j=recorded+1,history%used
+                            call local%record(first-1,history%entries(j)%item)
+                        end do
+                    end if
+                    recorded=history%used
                     changed=.false.
                 end if
                 first = next_line
@@ -368,6 +455,8 @@ contains
                 depth = depth-1
             case default
                 if (.not. active) cycle
+                offset=first-1
+                if (level>0.and.present(history)) offset=history%insertion
                 select case (key)
                 case ('define')
                     ok = n > 0
@@ -375,10 +464,16 @@ contains
                         call validate_macro(path,start_line,arg(n+1:),ok)
                         if (.not.ok) return
                     end if
-                    if (ok) call env%define(arg(:n), arg(n+1:))
+                    if (ok) then
+                        call env%define(arg(:n), arg(n+1:),slot)
+                        if (present(history)) call history%record(offset,env%items(slot))
+                    end if
                 case ('undef')
                     ok = n > 0 .and. n == len(arg)
-                    if (ok) call env%undefine(arg)
+                    if (ok) then
+                        call env%undefine(arg)
+                        if (present(history)) call history%record(offset,macro(name=arg))
+                    end if
                 case ('include')
                     if (level==0.and.present(history)) history%insertion=first-1
                     call include_header(config,env,path,arg,level,ok,history)
@@ -392,7 +487,6 @@ contains
                 case default
                     ok = .false.
                 end select
-                if (present(history).and.level==0.and.ok) call history%record(first-1,env)
                 changed=.true.
             end select
             if (.not. ok) exit
@@ -539,10 +633,14 @@ contains
             if (.not. found) cycle
             if (.not.allocated(header)) return
             capture=.false.
-            if (present(history)) capture=history%capture_headers
+            if (present(history)) then
+                capture=history%capture_headers
+                call history%inputs%add_string(candidate)
+                call history%inputs%add_bytes(header)
+            end if
             validate=config%standard.and.any(header=='q'.or.header=='Q')
             if (.not.capture.and..not.validate) then
-                call process(config,env,candidate,header,level+1,ok)
+                call process(config,env,candidate,header,level+1,ok,history=history)
                 return
             end if
             ! Documentation may inspect declarations in headers separately.
@@ -552,7 +650,7 @@ contains
             if (capture) then
                 call process(config,env,candidate,header,level+1,ok,mask,history,local)
             else
-                call process(config,env,candidate,header,level+1,ok,mask)
+                call process(config,env,candidate,header,level+1,ok,mask,history)
             end if
             if (.not.ok) return
             if (validate) then
@@ -562,7 +660,7 @@ contains
                 if (.not.ok) return
             end if
             if (.not.capture) return
-            if (local%used==0) return
+            if (.not.local%configured) return
             if (.not.allocated(history%includes)) allocate(history%includes(4))
             n=history%included
             if (n==size(history%includes)) then
@@ -574,6 +672,8 @@ contains
             associate(item=>history%includes(n+1))
                 item%path=candidate
                 item%offset=history%insertion
+                item%macros%configured=.true.
+                item%macros%inputs=local%inputs
                 item%macros%used=local%used
                 call move_alloc(local%entries,item%macros%entries)
                 call move_alloc(header,item%text)

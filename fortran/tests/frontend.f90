@@ -2,11 +2,13 @@
 program test_frontend
     use frontend, only: analysis_request, source_file, analyze_file, analyze_buffer, index_buffer, source_index
     use preprocessing, only: options, macro_table, header_cache
-    use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names
+    use expansion, only: occurrence_set
+    use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names, file_bindings
     use bulk_scanner, only: inactive_bit, matches_key
     use syntax, only: statement, classify
     use symbols, only: entity_ref, local_names, data_binding, procedure_binding, intrinsic_binding, indirect_binding, &
-                       ambiguous_binding, type_binding, real_type
+                        ambiguous_binding, type_binding, real_type, binding_map, binding_result, &
+                        projected, uncovered, unresolved, conflicting, nonprojectable, unbound
     implicit none
     type(source_file) :: source
     type(options) :: config
@@ -45,13 +47,72 @@ program test_frontend
     call check_bindings()
     call check_membership()
     call check_snapshot()
+    call check_refresh()
+    call check_projection()
     call check_edges()
 contains
+    subroutine check_refresh()
+        type(project_file), target :: files(1)
+        type(unit_model), target :: external
+        type(project_unit), allocatable :: units(:)
+        type(binding_map) :: map
+        type(source_file) :: file
+        type(options) :: opts
+        type(analysis_request) :: req
+        character(*), parameter :: a='subroutine run; real f(2,2)        ; print *, f(1,2); end'
+        character(*), parameter :: b='subroutine run; real, external::f,g; print *, f(1,2); end'
+        opts%enabled=.true.
+        req%semantic=.true.
+        file%text=transfer(a,[' '])
+        call analyze_buffer('memory',opts,req,file,ok)
+        if (.not.ok) error stop 'Initial analysis failed'
+        call summarize(file%index%view,files(1),ok)
+        call collect_project(files,external,units,ok,bindings_only=.true.)
+        if (.not.ok) error stop 'Cannot link snapshot'
+        ! Same token count, spelling and offset at the use, different binding.
+        file%text=transfer(b,[' '])
+        call analyze_buffer('memory',opts,req,file,ok)
+        if (.not.ok) error stop 'Changed source analysis failed'
+        call file_bindings(units,1,file%index%view,map,ok)
+        if (ok.or.allocated(map%slot)) error stop 'Projected stale binding'
+        file%text=transfer(a,[' '])
+        call opts%initial%define('FLAG','1')
+        call analyze_buffer('memory',opts,req,file,ok)
+        call file_bindings(units,1,file%index%view,map,ok)
+        if (ok) error stop 'Accepted changed macro inputs'
+        file%text=transfer('#if 1'//achar(10),[' '])
+        call analyze_buffer('memory',opts,req,file,ok)
+        if (ok.or.allocated(file%index%view%stmt).or.file%index%statements/=0) error stop 'Stale failed analysis'
+        call opts%initial%undefine('FLAG')
+        file%text=transfer(a,[' '])
+        call analyze_buffer('memory',opts,req,file,ok)
+        if (.not.ok) error stop 'Failed to recover'
+        call file_bindings(units,1,file%index%view,map,ok)
+        if (.not.ok.or..not.allocated(map%slot)) error stop 'Rejected identical reconstruction'
+        if (count(map%slot/=0)/=1.or.map%answers(1)%kind/=data_binding) error stop 'Missing reconstructed binding'
+        call file_bindings(units,2,file%index%view,map,ok)
+        if (ok.or.allocated(map%slot)) error stop 'Invalid file accepted'
+        file%text=transfer('! empty',[' '])
+        call analyze_buffer('memory',opts,req,file,ok)
+        call summarize(file%index%view,files(1),ok)
+        call collect_project(files,external,units,ok,bindings_only=.true.)
+        call file_bindings(units,1,file%index%view,map,ok)
+        if (.not.ok.or.allocated(map%slot)) error stop 'Expected valid empty map'
+        file%text=transfer(a,[' '])
+        call analyze_buffer('memory',opts,req,file,ok)
+        call file_bindings(units,1,file%index%view,map,ok)
+        if (ok) error stop 'Accepted stale empty map'
+    end subroutine
+
     subroutine check_snapshot()
         type(header_cache), target :: cache
         type(options) :: opts
         type(source_file) :: file
         type(analysis_request) :: req
+        type(project_file), target :: files(1)
+        type(project_unit), allocatable :: units(:)
+        type(unit_model), target :: external
+        type(binding_map) :: map
         character(64) :: path,headers(35)
         integer :: i,u,clock
         call system_clock(clock)
@@ -74,6 +135,20 @@ contains
         end do
         call analyze_file(trim(path),opts,req,file,ok)
         if (.not.ok.or.file%index%statements/=2) error stop 'Initial snapshot failed'
+        call summarize(file%index%view,files(1),ok,history=file%history)
+        call collect_project(files,external,units,ok,bindings_only=.true.)
+        if (.not.ok) error stop 'Header project failed'
+        ! A changed declaration in an include need not change any tokens
+        ! in the main view. An uncached reconstruction must still reject it.
+        open(newunit=u,file=headers(1),status='replace')
+        write(u,'(a)') 'real x'
+        close(u)
+        nullify(opts%cache)
+        call analyze_buffer(trim(path),opts,req,file,ok)
+        if (.not.ok) error stop 'Header refresh failed'
+        call file_bindings(units,1,file%index%view,map,ok)
+        if (ok) error stop 'Stale header binding accepted'
+        opts%cache=>cache
         open(newunit=u,file=path,status='old')
         close(u,status='delete')
         do i=1,35
@@ -83,6 +158,54 @@ contains
         req%capture_headers=.false.
         call analyze_buffer(trim(path),opts,req,file,ok)
         if (.not.ok.or.file%index%statements/=2) error stop 'Snapshot reread changed input'
+        call file_bindings(units,1,file%index%view,map,ok)
+        if (.not.ok) error stop 'Rejected pinned header snapshot'
+    end subroutine
+
+    subroutine check_projection()
+        character(*), parameter :: nl=achar(10), code='#define DUP(x) x+x'//nl//'#define QUOTE(x) "x"'//nl// &
+            'subroutine run; real, external :: f; print *, DUP(f(1,2)), mystery(3), QUOTE(f(3)); end'
+        type(source_file) :: file
+        type(options) :: opts
+        type(project_file), target :: files(1)
+        type(project_unit), allocatable :: units(:)
+        type(unit_model), target :: external
+        type(binding_map) :: map
+        type(binding_result) :: answer
+        type(occurrence_set) :: hits
+        integer :: left,status
+        logical :: covered
+        opts%enabled=.true.
+        file%text=transfer(code,[' '])
+        call analyze_buffer('lookup',opts,analysis_request(semantic=.true.),file,ok)
+        if (.not.ok) error stop 'Projection input failed'
+        associate(v=>file%index%view)
+            call summarize(v,files(1),ok)
+            call collect_project(files,external,units,ok,bindings_only=.true.)
+            call file_bindings(units,1,v,map,ok)
+            if (.not.ok) error stop 'Cannot map projected sites'
+            call map%at(1,answer,covered)
+            if (covered.or.answer%kind/=unbound) error stop 'Unindexed keyword reported as covered'
+            left=index(code,'mystery')-1
+            call v%occurrences(3,left,left+7,hits)
+            call map%project_binding(hits,answer,status)
+            if (status/=unresolved) error stop 'Unknown function mistaken for absent site'
+            left=index(code,'f(3)')-1
+            call v%occurrences(3,left,left+1,hits)
+            call map%project_binding(hits,answer,status)
+            if (.not.hits%opaque.or.status/=nonprojectable) error stop 'Opaque projection accepted'
+            left=index(code,'f(1,2)')-1
+            call v%occurrences(3,left,left+1,hits)
+            if (size(hits%tokens)/=2) error stop 'Lost repeated argument'
+            call map%project_binding(hits,answer,status)
+            if (status/=projected.or..not.answer%callable()) error stop 'Missing repeated binding'
+            map%answers(map%slot(hits%tokens(2)))%kind=data_binding
+            call map%project_binding(hits,answer,status)
+            if (status/=conflicting.or.answer%kind/=unbound) error stop 'Conflicting projection accepted'
+            map%slot(hits%tokens(1))=0
+            call map%project_binding(hits,answer,status)
+            if (status/=uncovered.or.answer%kind/=unbound) error stop 'Partial projection accepted'
+        end associate
     end subroutine
 
     subroutine check_edges()

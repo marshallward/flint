@@ -110,6 +110,8 @@ contains
         logical, intent(out) :: ok
         character, allocatable :: mask(:)
         logical :: semantic
+        ! A failed refresh must not expose old tables over new bytes.
+        source%index=source_index()
         source%history=macro_history()
         semantic=request%semantic.or.request%capture_headers
         if (config%enabled) then
@@ -119,12 +121,19 @@ contains
             else
                 call preprocess(config,path,source%text,ok,mask)
             end if
-            if (.not.ok) return
+            if (.not.ok) then
+                source%history=macro_history()
+                return
+            end if
         end if
         if (semantic) then
             call index_buffer(path,source%text,source%index,ok,config%standard,request%physical_units,mask,source%history)
         else
             call index_buffer(path,source%text,source%index,ok,config%standard,request%physical_units,mask)
+        end if
+        if (.not.ok) then
+            source%index=source_index()
+            source%history=macro_history()
         end if
     end subroutine
 
@@ -177,7 +186,17 @@ contains
         idx%unit_headers=count(events(:counts(3))>0)
         if (physical_units) call collect_units(tokens%text,tokens%lo,tokens%hi,tokens%stmt,events(:counts(3)),idx%units)
         ok=.true.
-        if (present(macros)) call expand_source(path,tokens%text,tokens%lo,tokens%hi,tokens%hash,tokens%stmt, &
-                                                macros,idx%view,ok,idx%joined%source_hi,idx%ends(:k),idx%kinds(:k))
+        if (present(macros)) then
+            call expand_source(path,tokens%text,tokens%lo,tokens%hi,tokens%hash,tokens%stmt, &
+                               macros,idx%view,ok,idx%joined%source_hi,idx%ends(:k),idx%kinds(:k))
+            if (.not.ok) return
+            associate(id=>idx%view%snapshot)
+                id=macros%inputs
+                call id%add_string(path)
+                call id%add_integer(merge(1,0,standard))
+                call id%add_bytes(text)
+                if (present(mask)) call id%add_bytes(mask)
+            end associate
+        end if
     end subroutine
 end module

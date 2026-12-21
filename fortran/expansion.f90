@@ -1,21 +1,30 @@
 ! A second token stream for analysis. Original byte offsets and lexemes never
-! change. Each replacement body is scanned once per environment in which it
-! is used. Arguments and repeated tokens reference existing spellings.
+! change. Each replacement body is scanned once per definition, and its
+! references are resolved at use. Arguments and repeated tokens share spellings.
 module expansion
     use iso_fortran_env, only: int8, error_unit
-    use bulk_scanner, only: index_source, outline, directive, separator, code_token
-    use preprocessing, only: macro_table
+    use bulk_scanner, only: index_source, outline, directive, separator, code_token, folded_code
+    use preprocessing, only: macro_table, snapshot_id
     use conditions, only: argument, arguments, identifier
     use syntax, only: unit, collect_units
     implicit none
     private
-    public :: semantic_source, expand_source
+    public :: semantic_source, expand_source, occurrence_set
+
+    ! Semantic occurrences of one physical name. An alias supplies lookup
+    ! context only; its generated spelling is not a physical edit range.
+    type occurrence_set
+        type(snapshot_id) :: snapshot
+        integer, allocatable :: tokens(:)
+        logical :: expanded=.false., opaque=.false., alias=.false.
+    end type
 
     type invocation
         integer :: statement, left, right, first, last
         logical :: opaque=.false.
     end type
     type semantic_source
+        type(snapshot_id) :: snapshot
         ! Logical spellings precede macro bodies. source_lo/source_hi
         ! always address the original file, including continuation gaps.
         character, allocatable :: text(:)
@@ -27,7 +36,7 @@ module expansion
         logical :: configured=.false.
     contains
         procedure :: expanded_statement
-        procedure :: token_at
+        procedure :: occurrences
     end type
     type piece
         integer :: lo,hi,hash
@@ -58,32 +67,63 @@ contains
         end do
     end function
 
-    ! Map a source name to a semantic token for lookup, never for editing.
-    ! Invocation ranges are ordered, even when substitutions duplicate or
-    ! reorder arguments. An argument retains its original spelling offset.
-    ! Accept a replacement as an alias only for a one-token expansion.
-    integer function token_at(self,s,left,right) result(token)
+    ! Invocation covers are ordered, even when an argument's spelling
+    ! offsets repeat or are reordered. A discarded argument has no hits.
+    subroutine occurrences(self,s,left,right,hits)
         class(semantic_source), intent(in) :: self
         integer, intent(in) :: s,left,right
-        integer :: k,last
-        token=0
-        last=self%stmt(s+1)
-        do k=self%stmt(s)+1,last
-            if (self%source_lo(k)>left) return
-            if (self%source_hi(k)<=left) cycle
-            if (self%lo(k)==left) then
-                token=k
-                return
-            end if
-            if (self%source_lo(k)==left.and.self%source_hi(k)==right) then
-                if (k<last) then
-                    if (self%source_lo(k+1)==left) return
-                end if
-                token=k
-                return
+        type(occurrence_set), intent(out) :: hits
+        integer :: a,b,k,n
+        hits%snapshot=self%snapshot
+        a=1
+        b=self%count+1
+        do while(a<b)
+            k=a+(b-a)/2
+            if (self%expansions(k)%right<=left) then
+                a=k+1
+            else
+                b=k
             end if
         end do
-    end function
+        if (a<=self%count) then
+            associate(site=>self%expansions(a))
+                if (site%statement==s.and.site%left<=left.and.right<=site%right) then
+                    hits%expanded=.true.
+                    hits%opaque=site%opaque
+                    if (site%left==left.and.site%right==right.and.site%first==site%last) then
+                        hits%alias=.true.
+                        hits%tokens=[site%first]
+                        return
+                    end if
+                    allocate(hits%tokens(count(self%lo(site%first:site%last)==left)))
+                    n=0
+                    do k=site%first,site%last
+                        if (self%lo(k)/=left) cycle
+                        n=n+1
+                        hits%tokens(n)=k
+                    end do
+                    return
+                end if
+            end associate
+        end if
+        a=self%stmt(s)+1
+        b=self%stmt(s+1)+1
+        do while(a<b)
+            k=a+(b-a)/2
+            if (self%source_lo(k)<left) then
+                a=k+1
+            else
+                b=k
+            end if
+        end do
+        if (a<=self%stmt(s+1)) then
+            if (self%source_lo(a)==left.and.self%source_hi(a)==right) then
+                hits%tokens=[a]
+                return
+            end if
+        end if
+        allocate(hits%tokens(0))
+    end subroutine
 
     subroutine expand_source(path,text,lo,hi,hash,stmt,history,view,ok,physical_hi,ends,kinds)
         character(*), intent(in) :: path
@@ -101,10 +141,11 @@ contains
         type(piece), allocatable :: fragments(:)
         integer, allocatable :: starts(:)
         integer, allocatable :: events(:)
-        integer :: buckets(0:1023),epoch,used,s,nt,ns,i,j,k,h,code,first,last,ne,budget,where
+        integer, allocatable :: buckets(:)
+        integer :: epoch,used,s,nt,ns,i,j,first,last,ne,budget,where
 
         logical :: opaque
-        view%configured=history%used>0
+        view%configured=history%configured
         nt=stmt(size(stmt))
         ns=size(stmt)-1
         used=size(text)
@@ -114,11 +155,14 @@ contains
         ! materializing another file-sized copy of the input triples.
         allocate(input(max(0,maxval(stmt(2:)-stmt(:ns)))),output%tokens(max(nt,16)))
         epoch=0
-        buckets=0
+        allocate(buckets(0:max(1023,2*history%used)),source=0)
+        allocate(defs(history%used))
         ok=.true.
         if (present(physical_hi).and.history%used>0) then
             call split_names()
             if (.not.ok) return
+            buckets=0
+            epoch=0
         end if
         do s=1,ns
             first=stmt(s)+1
@@ -128,26 +172,7 @@ contains
             budget=1048576
             ! A directive may even occur between continuation lines.
             do while(first<=last)
-                do while(epoch<history%used)
-                    if (history%entries(epoch+1)%offset>lo(first)) exit
-                    epoch=epoch+1
-                    buckets=0
-                    if (allocated(defs)) deallocate(defs)
-                    associate(env=>history%entries(epoch)%env)
-                        allocate(defs(env%used))
-                        do i=1,env%used
-                            h=0
-                            do j=1,len(env%items(i)%name)
-                                code=iachar(env%items(i)%name(j:j))
-                                if (code>=65.and.code<=90) code=code+32
-                                h=ieor(ishftc(h,5),code)
-                            end do
-                            k=iand(merge(h,1,h/=0),ubound(buckets,1))
-                            defs(i)%next=buckets(k)
-                            buckets(k)=i
-                        end do
-                    end associate
-                end do
+                call advance(lo(first))
                 j=last
                 if (epoch<history%used) then
                     do while(j>first)
@@ -166,7 +191,7 @@ contains
         nt=output%n
         view%stmt(ns+1)=nt
         deallocate(input)
-        if (allocated(defs)) deallocate(defs)
+        deallocate(defs,buckets)
         allocate(view%lo(nt),view%hi(nt),view%hash(nt))
         view%lo=output%tokens(:nt)%lo
         view%hi=output%tokens(:nt)%hi
@@ -203,14 +228,56 @@ contains
         call outline(view%text,view%lo,view%hi,view%stmt,events,view%candidate,ne)
         call collect_units(view%text,view%lo,view%hi,view%stmt,events(:ne),view%units)
     contains
+        integer function name_bucket(name) result(h)
+            character(*), intent(in) :: name
+            integer :: j
+            h=0
+            do j=1,len(name)
+                h=ieor(ishftc(h,5),folded_code(name(j:j)))
+            end do
+            h=modulo(merge(h,1,h/=0),size(buckets))
+        end function
+
+        ! The chain contains just the current definition of each name.
+        ! Replacing a definition must not retain all its older versions
+        ! in the search path. Token hashes fold case; comparison does not.
+        subroutine advance(offset)
+            integer, intent(in) :: offset
+            integer :: h,k,prev
+            do while(epoch<history%used)
+                if (history%entries(epoch+1)%offset>offset) exit
+                epoch=epoch+1
+                associate(item=>history%entries(epoch)%item)
+                    h=name_bucket(item%name)
+                    k=buckets(h)
+                    prev=0
+                    do while(k/=0)
+                        if (history%entries(k)%item%name==item%name) then
+                            if (prev==0) then
+                                buckets(h)=defs(k)%next
+                            else
+                                defs(prev)%next=defs(k)%next
+                            end if
+                            exit
+                        end if
+                        prev=k
+                        k=defs(k)%next
+                    end do
+                    if (allocated(item%replacement)) then
+                        defs(epoch)%next=buckets(h)
+                        buckets(h)=epoch
+                    end if
+                end associate
+            end do
+        end subroutine
+
         ! CPP sees the individual names before Fortran removes ampersands.
         ! Keep original offsets on input (even inside a macro argument).
         ! A sparse table suppresses lookup of the newly joined spelling.
         subroutine split_names()
-            integer :: t,r,p,q,e,idx,h,code,n,depth,f,left
+            integer :: t,r,p,q,idx,h,code,n,depth,f,left
             character(:), allocatable :: name,part
             r=1
-            e=0
             f=count(hash(:nt)/=0.and.hi(:nt)/=physical_hi(:nt))
             if (f==0) return
             allocate(fragments(f),starts(f))
@@ -233,21 +300,22 @@ contains
                     end if
                     left=0
                     if (r>1) left=ends(r-1)
-                    do while(e<history%used)
-                        if (history%entries(e+1)%offset>left) exit
-                        e=e+1
-                    end do
+                    call advance(left)
                     q=min(hi(t),p+ends(r)-max(left,lo(t)))
                     part=transfer(text(p+1:q),repeat(' ',q-p))
-                    if (e>0) then
-                        associate(env=>history%entries(e)%env)
-                            do depth=1,64
-                                idx=env%lookup(part)
-                                if (idx==0) exit
-                                if (env%items(idx)%function_like.or.env%items(idx)%replacement==part) exit
-                                part=env%items(idx)%replacement
+                    if (epoch>0) then
+                        do depth=1,64
+                            idx=buckets(name_bucket(part))
+                            do while(idx/=0)
+                                if (history%entries(idx)%item%name==part) exit
+                                idx=defs(idx)%next
                             end do
-                        end associate
+                            if (idx==0) exit
+                            associate(item=>history%entries(idx)%item)
+                                if (item%function_like.or.item%replacement==part) exit
+                                part=item%replacement
+                            end associate
+                        end do
                         if (depth>64) then
                             call fail('recursive macro in continued identifier')
                             return
@@ -350,10 +418,10 @@ contains
         integer function lookup(token) result(idx)
             type(piece), intent(in) :: token
             idx=0
-            if (token%hash==0) return
-            idx=buckets(iand(token%hash,ubound(buckets,1)))
+            if (token%hash==0.or.epoch==0) return
+            idx=buckets(modulo(token%hash,size(buckets)))
             do while(idx>0)
-                if (is(token,history%entries(epoch)%env%items(idx)%name)) then
+                if (is(token,history%entries(idx)%item%name)) then
                     if (defs(idx)%busy) idx=0
                     return
                 end if
@@ -368,7 +436,7 @@ contains
             integer(int8), allocatable :: kinds(:)
             logical :: parsed
             if (allocated(defs(idx)%body)) return
-            associate(macro=>history%entries(epoch)%env%items(idx),d=>defs(idx))
+            associate(macro=>history%entries(idx)%item,d=>defs(idx))
                 p=1
                 if (macro%function_like) then
                     call arguments(macro%replacement,p,d%params,parsed)
@@ -433,7 +501,7 @@ contains
                     opaque=.false.
                 end if
                 if (idx/=0) then
-                    if (history%entries(epoch)%env%items(idx)%function_like) then
+                    if (history%entries(idx)%item%function_like) then
                         if (pos>size(tokens)) cycle
                         if (.not.is(tokens(pos),'(')) cycle
                     end if
@@ -480,7 +548,7 @@ contains
             if (allocated(defs(idx)%params)) then
                 ! Traditional CPP can substitute parameters inside quotes.
                 ! Propagate spelling sensitivity through aliases and nested calls.
-                if (scan(history%entries(epoch)%env%items(idx)%replacement,'''#"')/=0) opaque=.true.
+                if (scan(history%entries(idx)%item%replacement,'''#"')/=0) opaque=.true.
                 call substitute(idx,tokens,pos,substituted,depth)
                 if (.not.ok) return
                 defs(idx)%busy=.true.
@@ -496,7 +564,7 @@ contains
                     alias=0
                     if (split_index(dest%tokens(dest%n))==0) alias=lookup(dest%tokens(dest%n))
                     if (alias>0) then
-                        if (history%entries(epoch)%env%items(alias)%function_like) then
+                        if (history%entries(alias)%item%function_like) then
                             dest%n=dest%n-1
                             call invoke(alias,tokens,pos,dest,depth+1)
                         end if
@@ -535,7 +603,7 @@ contains
                 pos=pos+1
             end do
             if (level/=0.or.n/=size(values)) then
-                call fail('invalid arguments for '//history%entries(epoch)%env%items(idx)%name)
+                call fail('invalid arguments for '//history%entries(idx)%item%name)
                 return
             end if
             pos=pos+1

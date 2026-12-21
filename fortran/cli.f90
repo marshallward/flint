@@ -371,13 +371,14 @@ subroutine run_cli()
                 type(source_file), target :: source
                 type(diagnostic_batch) :: report
                 type(edit_batch) :: changes
-                logical :: ok,analyzed
+                logical :: analyzed
+                character(:), allocatable :: failure
                 call move_alloc(results(i)%snapshot,source%text)
                 call analyze_buffer(results(i)%path,config,request,source,analyzed)
-                if (analyzed) call prepare_format(i,source,report,changes,ok)
+                if (analyzed) call prepare_format(i,source,report,changes,failure)
                 !$omp ordered
                 results(i)%failed=.not.analyzed
-                if (analyzed) call emit_format(results(i),source,report,changes,ok)
+                if (analyzed) call emit_format(results(i),source,report,changes,failure)
                 !$omp end ordered
             end block
         end do
@@ -640,16 +641,23 @@ contains
         call move_alloc(source%text,results(i)%snapshot)
     end subroutine
 
-    subroutine prepare_format(i,source,report,changes,ok)
+    subroutine prepare_format(i,source,report,changes,failure)
         integer, intent(in) :: i
         type(source_file), target, intent(in) :: source
         type(diagnostic_batch), intent(out) :: report
         type(binding_map) :: linked
         type(edit_batch), intent(out) :: changes
-        logical, intent(out) :: ok
+        character(:), allocatable, intent(out) :: failure
+        logical :: ok
         type(token_view) :: tokens
         call logical_tokens(source%text,source%index,tokens)
-        if (linked_ok) call file_bindings(linked_units,i,source%index%view,linked)
+        if (linked_ok) then
+            call file_bindings(linked_units,i,source%index%view,linked,ok)
+            if (.not.ok) then
+                failure='inconsistent analysis snapshot'
+                return
+            end if
+        end if
         if (diagnostics) then
             associate(idx=>source%index)
                 call diagnose(style,source%text,tokens%lo,tokens%source_hi,tokens%stmt,idx%ends(:idx%lexemes), &
@@ -657,18 +665,19 @@ contains
             end associate
         end if
         call propose_spacing(style,tokens,source%index,linked,changes,ok)
+        if (.not.ok) failure='conflicting spacing edits'
     end subroutine
 
-    subroutine emit_format(info,source,report,changes,prepared)
+    subroutine emit_format(info,source,report,changes,failure)
         type(result), intent(inout) :: info
         type(source_file), target, intent(in) :: source
         type(diagnostic_batch), intent(in) :: report
         type(edit_batch), intent(inout) :: changes
-        logical, intent(in) :: prepared
+        character(:), allocatable, intent(in) :: failure
         logical :: ok
-        if (.not.prepared) then
+        if (allocated(failure)) then
             info%failed=.true.
-            write(error_unit,'(a)') info%path//': conflicting spacing edits'
+            write(error_unit,'(a)') info%path//': '//failure
             return
         end if
         associate(raw=>source%text,ends=>source%index%ends(:source%index%lexemes), &
@@ -690,7 +699,7 @@ contains
         type(edit_batch) :: changes
         type(diagnostic_batch) :: report
         integer :: k, j, cursor, line, start, pending, shown, s, last, t, width
-        character(:), allocatable :: name
+        character(:), allocatable :: name,failure
         logical :: ok
 
         call analyze_file(info%path,config,request,source,ok)
@@ -716,8 +725,8 @@ contains
                 call summarize(view,summaries(1),ok,history=source%history,operands=style%enabled(addition))
                 if (ok) call collect_project(summaries,external_group,linked_units,linked_ok,bindings_only=.true.)
             end if
-            call prepare_format(file_index,source,report,changes,ok)
-            call emit_format(info,source,report,changes,ok)
+            call prepare_format(file_index,source,report,changes,failure)
+            call emit_format(info,source,report,changes,failure)
         else if (command == 'index') then
             call measure(info%stats,text,kinds,lo,hi,hash,stmt,idx%units,extended)
         else if (show_tags) then

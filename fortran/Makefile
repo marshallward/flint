@@ -67,6 +67,7 @@ $(OUT)/%.o: %.f90 Makefile
 # Each module's object is built in the same invocation as its .mod file.
 # List USE dependencies so independent modules can compile in parallel.
 $(OUT)/bulk.o: states.inc
+$(OUT)/conditions.o: $(OUT)/bulk.o
 $(OUT)/preprocess.o: $(OUT)/bulk.o $(OUT)/conditions.o
 $(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o $(OUT)/syntax.o
 $(OUT)/continuations.o: $(OUT)/bulk.o
@@ -74,14 +75,15 @@ $(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/s
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/syntax.o: intrinsics.inc $(OUT)/declarations.o
-$(OUT)/symbols.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/syntax.o
+$(OUT)/symbols.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/preprocess.o
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
 $(OUT)/tag.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o
 $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
                         $(OUT)/paths.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o $(OUT)/frontend.o $(OUT)/project.o
 $(OUT)/project.o: $(OUT)/frontend.o $(OUT)/symbols.o $(OUT)/syntax.o $(OUT)/bulk.o $(OUT)/declarations.o
 $(OUT)/rst.o: markup.inc $(OUT)/documentation.o $(OUT)/project.o $(OUT)/graphs.o $(OUT)/paths.o
-$(OUT)/format.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/frontend.o $(OUT)/syntax.o $(OUT)/symbols.o $(OUT)/edits.o
+$(OUT)/format.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/frontend.o $(OUT)/syntax.o $(OUT)/symbols.o $(OUT)/edits.o \
+                 $(OUT)/expansion.o
 $(OUT)/diff.o: $(OUT)/edits.o
 $(OUT)/format_output.o: $(OUT)/edits.o $(OUT)/diff.o $(OUT)/format.o
 $(OUT)/line_checks.o: $(OUT)/bulk.o $(OUT)/format.o $(OUT)/edits.o

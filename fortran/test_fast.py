@@ -1593,6 +1593,108 @@ end
             self.assertEqual(src.read_bytes()[slice(*decl['expansions'][0]['span'])], b'PRE&\n&fix')
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_expansion_order_does_not_choose_a_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'order.F90')
+            for body in ('box%X + X', 'X + box%X'):
+                text = f'''#define BOTH(X) {body}
+#define DUP(X) X+X
+#define IGNORE(X) 0
+module api
+type t
+real :: f(2,2), g(2,2)
+end type
+real :: f(2,2)
+contains
+real function g(i,j)
+integer :: i,j
+g=i+j
+end
+end module
+subroutine run(box)
+use api
+type(t) :: box
+print *, BOTH(f(1,2)), BOTH(g(1,2)), DUP(f(1,2)), DUP(g(1,2))
+print *, IGNORE(g(1,2)), DUP(missing(3,4)), g(5,6)
+end
+'''
+                path.write_text(text)
+                subprocess.run([os.environ['FLINT_NATIVE'], 'format', '--cpp', '--only',
+                                'callable-comma-spacing', '--write', path], check=True, capture_output=True)
+                self.assertEqual(path.read_text(), text.replace('DUP(g(1,2))', 'DUP(g(1, 2))')
+                                 .replace('g(5,6)', 'g(5, 6)'))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_initializer_and_function_bindings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            api = Path(tmp, 'api.f90')
+            src = Path(tmp, 'run.f90')
+            api.write_text('''module api
+real, parameter :: x=1., y=2., z=3.
+contains
+pure real function if(i,j)
+integer, intent(in) :: i,j
+if=i+j
+end
+end module
+''')
+            src.write_text('''subroutine run
+use api
+real, parameter :: w=x+y+z
+real, external :: f
+real g
+external g
+integer, external :: h
+print *, x+y+z
+print *, f(1,2)+x+y
+print *, g(1,2)+x+y
+print *, if(1,2)+x+y
+print *, h(1,2)+1+2
+if (x>0) print *, if(3,4)
+end
+''')
+            for files in ([api, src], [src, api]):
+                result = subprocess.run([os.environ['FLINT_NATIVE'], 'format', '--diff', '--only',
+                                         'callable-comma-spacing,real-addition-parentheses', *files],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual([int(line.split(':')[1]) for line in result.stderr.splitlines()
+                                  if 'real-addition-parentheses:' in line], [3, 8, 9, 10, 11])
+                self.assertIn('+print *, if(1, 2)+x+y', result.stdout)
+                self.assertIn('+if (x>0) print *, if(3, 4)', result.stdout)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_macro_history_in_block_headers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'history.F90'
+            (root / 'outer.h').write_text('DECL(FIELD)\n#include "nested.h"\nDECL(FIELD)\n')
+            (root / 'nested.h').write_text('#undef FIELD\n#define FIELD b\n')
+            definitions = ''.join(f'#define VALUE{i} {i}\n' for i in range(160))
+            changes = ''.join(f'#undef VALUE{i}\n' for i in range(0, 160, 3))
+            text = definitions + changes + '''#define FIELD a
+#define DECL(n) real :: n(2,2)
+#define SHOW FIELD
+subroutine run
+real, external :: a,b
+block
+#include "outer.h"
+#if VALUE1 == 1 && VALUE158 == 158 && !defined(VALUE3)
+print *, a(1,2), b(1,2), SHOW(1,2)
+#endif
+end block
+print *, a(3,4), b(3,4)
+end
+'''
+            path.write_text(text)
+            cli = os.environ['FLINT_NATIVE']
+            rows = list(map(json.loads, subprocess.check_output([cli, 'tag', '--cpp', '--json', path]).splitlines()))
+            self.assertEqual(rows[3]['expansions'][0]['tokens'], ['b'])
+            subprocess.run([cli, 'format', '--cpp', '--only', 'callable-comma-spacing', '--write', path],
+                           check=True, capture_output=True)
+            self.assertEqual(path.read_text(), text.replace('(3,4)', '(3, 4)'))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_quoted_macro_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp, 'quoted.F90')

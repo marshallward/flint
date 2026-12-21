@@ -58,6 +58,24 @@ holds up to 32 small headers or misses. For multi-pass analysis set
 and failed include probe. ``analyze_buffer`` rebuilds the index and macro
 history from ``source_file%text`` using that cache and the same options.
 Any views borrowed from the previous index expire at this point.
+If the refresh fails, the bytes remain available but the index and
+macro history are cleared. Check ``ok`` before borrowing another view.
+
+Semantic views carry a reproducible fingerprint of the path, bytes,
+standard mode, selection mask and preprocessing inputs, including
+initial definitions, include paths and recursively loaded header bytes.
+Reconstructing the same input without retaining header tables is valid.
+The fingerprint detects accidental stale reuse; writes still compare
+the actual source bytes. Relink after changing a project input: matching
+one file does not establish that its providers are current.
+
+Macro history records ordered definitions and undefinitions at byte
+offsets. An empty replacement differs from an undefined macro. Nested
+include changes take effect at the include site in directive order.
+Captured headers with Fortran code seed their own history at the first
+active statement. Expansion updates a case-sensitive active index as it
+advances, compiling bodies on demand and resolving references at use.
+Split identifiers replay the same events before continuation assembly.
 
 The physical index keeps every lexeme, including fragments separated by
 continuations, in ``ends`` and ``kinds``. ``tokens`` counts physical token
@@ -104,9 +122,25 @@ lookups are cached only during linking. Large sibling lists are indexed
 by folded spelling. Edges are deduplicated by identity before a stable
 sort on the displayed label.
 
+``file_bindings(entries,file,view,map,ok)`` rejects stale inputs or
+inconsistent sites with ``ok=.false.`` and no partial map. A matching
+file with no sites succeeds. ``map%at(token,answer,covered)`` distinguishes
+an uncovered token from a covered but unresolved name (``unbound``).
 ``summarize(..., operands=.true.)`` also collects potential operands for
-the addition check. This is a selective reference index, not a list of
+the addition check, including declaration initializers with addition
+chains. This is a selective reference index, not a list of
 every identifier. For lexical search, use the original logical tokens.
+
+Use ``view%occurrences(statement,left,right,hits)`` with the physical
+range of a logical name. A discarded macro argument has no occurrences;
+a duplicated one can have several. ``map%project_binding(hits,answer,status)``
+returns ``projected`` only for consistent known bindings. Other statuses
+are ``uncovered``, ``unresolved``, ``conflicting`` and ``nonprojectable``.
+The last includes opaque expansions, empty results and stale views.
+A single-token alias supplies lookup context only. A projected binding
+does not make the invocation range a replacement target. Comma spacing
+uses this check for expanded function references and edits physical gaps;
+ordinary unexpanded references can still use local formatting heuristics.
 
 ``source_edits`` in ``edits.f90`` applies a batch to the original byte
 array without modifying it. Each ``edit(first,last,replacement)`` uses a
@@ -483,6 +517,8 @@ skipped line, applies safe edits elsewhere and returns status 1.
 ``real-addition-parentheses`` reports three or more ungrouped terms when
 the expression is known to be real. It uses local, host and imported
 declarations, derived-type components and selected numeric intrinsics.
+It also uses explicit numeric function prefixes and typed EXTERNAL
+declarations when the corresponding reference is resolved.
 Unresolved operands do not establish a real sum. Both checks use semantic
 tokens when preprocessing is enabled. Neither rewrites source.
 

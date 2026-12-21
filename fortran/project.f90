@@ -3,7 +3,7 @@
 module project
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: lower, bucket
-    use preprocessing, only: string, macro_history
+    use preprocessing, only: string, macro_history, snapshot_id
     use frontend, only: source_index, index_buffer
     use expansion, only: semantic_source
     use syntax, only: statement, classify, intrinsic_name
@@ -45,6 +45,10 @@ module project
     end type
     type unit_model
         character(:), allocatable :: name, host
+        ! The synthetic external group owns one identity per input, even
+        ! for empty files and incomplete scopes with no linked units.
+        type(snapshot_id), allocatable :: snapshots(:)
+        integer :: result_numeric=0
         character(16) :: kind
         integer :: parent=0
         logical :: abstract=.false., default_public=.true., body=.false.
@@ -57,6 +61,7 @@ module project
         type(object_info), allocatable :: facts(:)
     end type
     type project_file
+        type(snapshot_id) :: snapshot
         type(unit_model), allocatable :: units(:)
         logical :: complete=.false.
     end type
@@ -231,7 +236,6 @@ contains
                     if (view%source_lo(view%stmt(s)+1)>=h%offset) exit
                 end do
                 if (s>=size(view%stmt)) cycle
-                if (st(st(s)%scope)%kind=='block') cycle
                 p=work%owner(st(s)%scope)
                 if (p==0) cycle
                 call index_buffer(h%path,h%text,part%idx,ok,standard=.false.,physical_units=.false.,mask=h%mask,macros=h%macros)
@@ -308,6 +312,7 @@ contains
         logical :: unrestricted,include_operands
 
         ok=.false.
+        file%snapshot=view%snapshot
         include_operands=.false.
         if (present(operands)) include_operands=operands
         text=>view%text
@@ -352,6 +357,16 @@ contains
                     d%name=''
                     b=st(s)%name
                     if (b>0) d%name=token(b)
+                    if (d%kind=='function') then
+                        ! Only explicit intrinsic type prefixes. Do not
+                        ! infer a result from a name inside a selector.
+                        do j=a,b-2
+                            word=spelling(text,lo,hi,j)
+                            if (word=='(') exit
+                            d%result_numeric=numeric_type(word)
+                            if (d%result_numeric/=0) exit
+                        end do
+                    end if
                     if (d%kind=='submodule') then
                         d%host=lower(token(a+2))
                         d%name=token(a+2)//'@'//d%name
@@ -434,6 +449,15 @@ contains
                     end if
                 case ('declaration')
                     call declare(d)
+                    if (include_operands) then
+                        do k=1,size(st(s)%decl%entities)
+                            associate(init=>st(s)%decl%entities(k)%initialization)
+                                if (init%first==0) cycle
+                                if (count(text(lo(init%first+1:init%last)+1)=='+')<2) cycle
+                                call collect_sites(init%first+1,init%last)
+                            end associate
+                        end do
+                    end if
                 case ('procedure','generic','final')
                     if (d%kind/='interface') cycle
                     j=a+1
@@ -478,11 +502,7 @@ contains
                         end select
                     end if
                     if (index('EeC',st(s)%tag)==0.or.st(s)%kind=='format') cycle
-                    j=p
-                    do while(file%units(j)%kind=='block')
-                        j=file%units(j)%parent
-                    end do
-                    call candidates(file%units(j))
+                    call collect_sites(a+1,last)
                 end select
             end associate
         end do
@@ -522,6 +542,7 @@ contains
                     if (access=='private') call d%hidden%add(key)
                     if (external) then
                         call d%externals%add(key)
+                        call add_object(d,key,facts)
                     else if (intrinsic) then
                         call d%intrinsics%add(key)
                     else
@@ -533,24 +554,35 @@ contains
             end associate
         end subroutine
 
-        subroutine candidates(d)
+        subroutine collect_sites(left,right)
+            integer, intent(in) :: left,right
+            integer :: caller
+            caller=p
+            do while(file%units(caller)%kind=='block')
+                caller=file%units(caller)%parent
+            end do
+            call candidates(file%units(caller),left,right)
+        end subroutine
+
+        subroutine candidates(d,left,right)
             type(unit_model), intent(inout) :: d
+            integer, intent(in) :: left,right
             type(call_site), allocatable :: more(:)
             character(:), allocatable :: larger
             integer :: t,action,used,n
             logical :: terms,operand
             terms=.false.
-            if (include_operands) terms=count(text(lo(a:last)+1)=='+')>=2
+            if (include_operands) terms=count(text(lo(left:right)+1)=='+')>=2
             action=0
             if (st(s)%kind=='call') action=a
             if (st(s)%action>0) then
                 if (spelling(text,lo,hi,st(s)%action)=='call') action=st(s)%action
             end if
             word=spelling(text,lo,hi,a)
-            do t=a+1,last
+            do t=left,right
                 if (hash(t)==0) cycle
                 operand=t/=action+1
-                if (t<last) then
+                if (t<right) then
                     ! In CALL obj%method(...) the receiver is not the callee.
                     if (t==action+1.and.token(t+1)/='(') cycle
                     operand=operand.and.token(t+1)/='('
@@ -599,7 +631,7 @@ contains
             select case(name)
             case ('if')
                 keyword=initial=='else'.and.t==a+1
-            case ('case','type')
+            case ('case','type','rank')
                 keyword=initial=='select'.and.t==a+1
             case ('is')
                 keyword=(initial=='type'.or.initial=='class').and.t==a+1
@@ -640,6 +672,7 @@ contains
         ok=.false.
         external%name='External'
         external%kind='external'
+        external%snapshots=files%snapshot
         n=1
         do f=1,size(files)
             if (.not.files(f)%complete) then
@@ -746,12 +779,22 @@ contains
 
     ! Materialize only the current file's semantic-token lookup table.
     ! Site order within a unit is stable even for duplicate macro arguments.
-    subroutine file_bindings(entries,file,view,map)
+    subroutine file_bindings(entries,file,view,map,ok)
         type(project_unit), intent(in) :: entries(:)
         integer, intent(in) :: file
         type(semantic_source), intent(in) :: view
         type(binding_map), intent(out) :: map
+        logical, intent(out) :: ok
         integer :: i,j,t,left,right,n
+        ok=.false.
+        if (.not.allocated(view%stmt)) return
+        if (size(entries)==0.or.file<1) return
+        if (.not.associated(entries(1)%unit)) return
+        associate(group=>entries(1)%unit)
+            if (.not.allocated(group%snapshots)) return
+            if (file>size(group%snapshots)) return
+            if (.not.group%snapshots(file)%matches(view%snapshot)) return
+        end associate
         ! collect_project stores each file's units contiguously.
         left=2
         right=size(entries)+1
@@ -770,20 +813,22 @@ contains
             if (allocated(entries(right)%bindings)) n=n+size(entries(right)%bindings)
             right=right+1
         end do
+        ok=.true.
+        map%snapshot=view%snapshot
         if (n==0) return
         allocate(map%slot(size(view%lo)),source=0)
         allocate(map%answers(n))
         n=0
-        do i=left,right-1
+        units: do i=left,right-1
             if (.not.allocated(entries(i)%bindings)) cycle
             do j=1,size(entries(i)%bindings)
                 associate(site=>entries(i)%unit%sites(j))
                     t=site%token
-                    if (t>size(view%lo)) cycle
-                    if (view%source_lo(t)/=site%offset) cycle
+                    if (t<1.or.t>size(view%lo)) exit units
+                    if (view%source_lo(t)/=site%offset) exit units
                     associate(label=>entries(i)%unit%spellings(site%first:site%last))
-                        if (view%hi(t)-view%lo(t)/=len(label)) cycle
-                        if (transfer(view%text(view%lo(t)+1:view%hi(t)),label)/=label) cycle
+                        if (view%hi(t)-view%lo(t)/=len(label)) exit units
+                        if (transfer(view%text(view%lo(t)+1:view%hi(t)),label)/=label) exit units
                     end associate
                     n=n+1
                     map%slot(t)=n
@@ -795,7 +840,9 @@ contains
                     end associate
                 end associate
             end do
-        end do
+        end do units
+        ok=n==size(map%answers)
+        if (.not.ok) map=binding_map()
     end subroutine
 
     subroutine link_calls(entries,emit_edges,cache)
@@ -828,7 +875,7 @@ contains
         allocate(cache%results(256))
         do i=1,size(entries)
             associate(d=>entries(i)%unit)
-                if (entries(i)%root==0.or.entries(i)%root==i) then
+                if (entries(i)%root==0.or.(entries(i)%root==i.and.d%count==0)) then
                     allocate(entries(i)%calls(0),entries(i)%specifics(0))
                     cycle
                 end if
@@ -1075,6 +1122,7 @@ contains
                 end if
                 if (d%externals%has(name)) then
                     answer=binding_result(procedure_binding,child(entries,1,name,.true.))
+                    if (slot>0) answer%numeric=d%facts(slot)%numeric
                     return
                 end if
                 if (slot/=0) then
@@ -1097,13 +1145,13 @@ contains
                 end if
                 candidate=child(entries,scope,name,.false.,include_types=.true.)
                 if (candidate/=0) then
-                    answer=binding_result(procedure_binding,candidate)
+                    answer=binding_result(procedure_binding,candidate,numeric=entries(candidate)%unit%result_numeric)
                     if (entries(candidate)%unit%kind=='type') answer%kind=type_binding
                     return
                 end if
                 if (entries(scope)%key==name.and.entries(scope)%root/=scope.and. &
                     d%kind/='type'.and.d%kind/='interface') then
-                    answer=binding_result(procedure_binding,scope)
+                    answer=binding_result(procedure_binding,scope,numeric=d%result_numeric)
                     return
                 end if
                 wildcards=0
@@ -1193,7 +1241,7 @@ contains
             answer=binding_result(procedure_binding,candidate)
         else
             candidate=child(entries,1,name,.false.)
-            if (candidate/=0) answer=binding_result(procedure_binding,candidate)
+            if (candidate/=0) answer=binding_result(procedure_binding,candidate,numeric=entries(candidate)%unit%result_numeric)
         end if
     end function
 end module

@@ -2,7 +2,8 @@ module formatting
     use iso_fortran_env, only: error_unit, output_unit
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
-    use symbols, only: local_names, binding_result, binding_map, unbound, opaque_binding
+    use symbols, only: local_names, binding_result, binding_map, unbound, opaque_binding, projected
+    use expansion, only: occurrence_set
     use syntax, only: intrinsic_name, unit_cursor, statement_head, classify_head
     use frontend, only: source_index, token_view, analysis_tokens
     use source_edits, only: edit_batch
@@ -163,7 +164,11 @@ contains
                         argument = hash(j-1) /= 0
                         select case(prior)
                         case ('associate','do','else','elseif','forall','if','select','where','while')
-                            argument = .false.
+                            ! These spellings can name functions in expressions.
+                            ! Only the statement's own control group is syntax.
+                            if (j-1==code.and..not.head%assignment) argument=.false.
+                            if (prior=='if'.and.before=='else'.and.j-2==code) argument=.false.
+                            if (prior=='while'.and.loop.and.depth==0) argument=.false.
                         end select
                         if (argument .and. .not.decl_candidate .and. .not. header .and. enabled(commas)) then
                             if (call_stmt .and. depth == 0) then
@@ -290,19 +295,27 @@ contains
 
         logical function function_group(t) result(found)
             integer, intent(in) :: t
-            integer :: k
+            integer :: k,status
             type(binding_result) :: answer
-            found = .false.
+            type(occurrence_set) :: hits
+            ! Heuristics apply only to ordinary source names. Macro
+            ! arguments may disappear, repeat or acquire different roles.
             found = t > code .or. intrinsic_name(prior)
             select case(prior)
             case ('read','write','open','close','inquire','backspace','rewind','endfile','flush','wait', &
-                  'nullify','case','type','operator','assignment','result','bind')
+                  'nullify','case','type','operator','assignment','result','bind', &
+                  'associate','do','else','elseif','forall','if','select','where','while')
                 ! A keyword spelling can also be a resolved function in an expression.
                 found=.false.
             end select
             if (expanded) then
-                k=idx%view%token_at(s,lo(t),source_hi(t))
-                if (k==0) return
+                call idx%view%occurrences(s,lo(t),source_hi(t),hits)
+                if (hits%expanded.or.size(hits%tokens)/=1) then
+                    call linked%project_binding(hits,answer,status)
+                    found=status==projected.and.answer%callable()
+                    return
+                end if
+                k=hits%tokens(1)
             else
                 k=t+(position-first)
             end if

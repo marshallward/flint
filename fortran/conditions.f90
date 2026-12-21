@@ -1,16 +1,17 @@
 ! Integer condition evaluator for source selection, not Fortran token expansion.
 module conditions
     use iso_fortran_env, only: int64
+    use bulk_scanner, only: bucket
     implicit none
     private
-    public :: environment, identifier, evaluate, whitespace, argument, arguments
+    public :: environment, macro, identifier, evaluate, whitespace, argument, arguments
     character(*), parameter :: whitespace = ' ' // achar(9) // achar(13)
     character(*), parameter :: letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_'
     character(*), parameter :: digits = '0123456789'
 
     type macro
         character(:), allocatable :: name, replacement
-        logical :: function_like
+        logical :: function_like=.false.
     end type
     type argument
         character(:), allocatable :: text
@@ -21,6 +22,7 @@ module conditions
     end type
     type environment
         type(macro), allocatable :: items(:)
+        integer, allocatable :: head(:),next(:)
         integer :: used = 0
     contains
         procedure :: lookup, define, undefine
@@ -38,11 +40,39 @@ contains
     integer function lookup(env, name) result(i)
         class(environment), intent(in) :: env
         character(*), intent(in) :: name
-        do i = env%used, 1, -1
+        i=0
+        if (env%used==0) return
+        i=env%head(bucket(name,size(env%head)))
+        do while(i/=0)
             if (env%items(i)%name == name) return
+            i=env%next(i)
         end do
-        i = 0
     end function
+
+    subroutine link(env,i)
+        class(environment), intent(inout) :: env
+        integer, intent(in) :: i
+        integer :: h
+        h=bucket(env%items(i)%name,size(env%head))
+        env%next(i)=env%head(h)
+        env%head(h)=i
+    end subroutine
+
+    subroutine unlink(env,i)
+        class(environment), intent(inout) :: env
+        integer, intent(in) :: i
+        integer :: h,j
+        h=bucket(env%items(i)%name,size(env%head))
+        j=env%head(h)
+        if (j==i) then
+            env%head(h)=env%next(i)
+        else
+            do while(env%next(j)/=i)
+                j=env%next(j)
+            end do
+            env%next(j)=env%next(i)
+        end if
+    end subroutine
 
     subroutine undefine(env, name)
         class(environment), intent(inout) :: env
@@ -50,13 +80,20 @@ contains
         integer :: i
         i = env%lookup(name)
         if (i == 0) return
-        if (i /= env%used) env%items(i) = env%items(env%used)
+        call unlink(env,i)
+        if (i /= env%used) then
+            call unlink(env,env%used)
+            env%items(i) = env%items(env%used)
+            call link(env,i)
+        end if
+        env%items(env%used)=macro()
         env%used = env%used-1
     end subroutine
 
-    subroutine define(env, name, replacement)
+    subroutine define(env, name, replacement,slot)
         class(environment), intent(inout) :: env
         character(*), intent(in) :: name, replacement
+        integer, optional, intent(out) :: slot
         type(macro), allocatable :: larger(:)
         integer :: i
         i = env%lookup(name)
@@ -66,15 +103,24 @@ contains
                 allocate(larger(2*env%used))
                 larger(:env%used) = env%items
                 call move_alloc(larger, env%items)
+                deallocate(env%head,env%next)
+            end if
+            if (.not.allocated(env%head)) then
+                allocate(env%head(2*size(env%items)+1),env%next(size(env%items)),source=0)
+                do i=1,env%used
+                    call link(env,i)
+                end do
             end if
             env%used = env%used+1
             i = env%used
             env%items(i)%name = name
+            call link(env,i)
         end if
         ! Whitespace between a name and '(' distinguishes an object macro
         ! from a parameter list. Resolve identifiers at use, not definition.
         env%items(i)%function_like = index(replacement,'(')==1
         env%items(i)%replacement = trim(adjustl(replacement))
+        if (present(slot)) slot=i
     end subroutine
 
     ! Return one preprocessing token, retaining multi-character operators.
