@@ -211,7 +211,7 @@ contains
 
         recursive integer function primary(depth) result(root)
             integer, intent(in) :: depth
-            integer :: t,left,right,part
+            integer :: t,left,right,part,tail
             character :: ch
             logical :: designator
             root=0
@@ -274,21 +274,38 @@ contains
                 end select
             end select
             left=node(merge(name_node,literal_node,designator),t,t)
-            do while(pos<=last)
-                t=pos
-                select case(word(t))
-                case ('%')
-                    if (.not.designator.or..not.named(t+1)) return
+            if (.not.designator) then
+                root=left
+                return
+            end if
+            if (word(pos)=='(') then
+                left=reference(left,depth)
+                if (left==0) return
+            end if
+            ! R911-R912: keep the parts in source order. Each part owns
+            ! its own list. A final list can also supply actual arguments
+            ! to a type-bound procedure (R1520, R1522).
+            if (word(pos)=='%') then
+                tail=0
+                part=left
+                left=node(component_node,tree%nodes(part)%first,pos)
+                call attach(left,part,tail)
+                do while(word(pos)=='%')
+                    if (.not.named(pos+1)) return
                     pos=pos+2
-                    part=node(name_node,t+1,t+1)
-                    left=combine(component_node,t,left,part)
-                case ('(')
-                    if (.not.designator) return
-                    left=reference(left,depth)
-                    if (left==0) return
-                case default
-                    exit
-                end select
+                    part=node(name_node,pos-1,pos-1)
+                    if (word(pos)=='(') then
+                        part=reference(part,depth)
+                        if (part==0) return
+                    end if
+                    call attach(left,part,tail)
+                end do
+            end if
+            ! A further list, e.g. the substring in obj%names(i)(j:k),
+            ! applies to the result of the entire designator.
+            do while(word(pos)=='(')
+                left=reference(left,depth)
+                if (left==0) return
             end do
             root=left
         end function
@@ -521,7 +538,7 @@ contains
         type(binding_map), optional, intent(in) :: linked
         type(entity_ref) :: ref
         type(binding_result) :: answer
-        integer :: i,base,t,j
+        integer :: i,base,t,j,parent
         logical :: covered
         if (tree%count==0) return
         tree%nodes(:tree%count)%binding=unbound
@@ -530,6 +547,10 @@ contains
         end if
         do i=1,tree%count
             if (tree%nodes(i)%kind/=reference_node) cycle
+            parent=tree%nodes(i)%parent
+            if (parent/=0) then
+                if (tree%nodes(parent)%kind==component_node.and.tree%nodes(parent)%child/=i) cycle
+            end if
             base=tree%nodes(i)%child
             if (tree%nodes(base)%kind/=name_node) cycle
             t=tree%nodes(base)%token

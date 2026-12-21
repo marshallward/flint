@@ -93,7 +93,12 @@ The enclosing production determines how to read each item:
 * ``a(i+1:j-1:2)``: a triplet has lower, upper and stride slots (R922).
   Preserve omitted endpoints in ``a(:j)`` and ``a(i:)``.
 * ``ocean%grid(i,j)%temperature(k+1)``: attach each list to its own
-  component. Keep the ``%`` tokens.
+  part in one flat chain (R911–R912). The component node points to the
+  first ``%``; subsequent separators precede each later part. The final
+  list in ``obj%f(i)`` can supply actual arguments to a type-bound call
+  (R1520–R1522). Resolve ``f`` in the context of the preceding parts.
+  A further list as in ``obj%names(i)(j:k)`` applies to the entire
+  preceding designator.
 * ``(1,2)`` can be a complex literal (R718). In ``[(f(i), i=1,n)]``,
   the inner parentheses delimit an implied DO in an array constructor
   (R777). Neither pair denotes ordinary expression grouping.

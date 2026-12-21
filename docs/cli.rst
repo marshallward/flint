@@ -557,7 +557,9 @@ the region's ``first`` from ``token`` to index its spellings from zero.
 For example, both ``.EQ.`` and ``==`` produce ``eq`` nodes.
 
 The first child of a ``reference`` is the base; remaining children are
-list items. The CLI uses same-scope declarations to annotate some
+list items. A ``component`` node lists the parts of a ``%`` chain in order.
+For example, ``CS%h_u(I,j,k)`` gives ``component(CS, reference(h_u, I, j, k))``.
+The three subscripts are siblings. The CLI uses same-scope declarations to annotate some
 references with ``binding`` values ``data`` or ``procedure``. Others
 remain ``unresolved``, including component references. Triplet children
 have a ``slot`` of ``lower``, ``upper`` or ``stride``; omitted bounds
