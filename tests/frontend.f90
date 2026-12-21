@@ -13,7 +13,7 @@ program test_frontend
     type(source_file) :: source
     type(options) :: config
     type(analysis_request) :: request
-    character(*), parameter :: path='fixtures/geometry.F90'
+    character(*), parameter :: path='tests/fixtures/geometry.F90'
     logical :: ok
     integer :: t,active
 

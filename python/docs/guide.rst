@@ -4,8 +4,8 @@ Flint Python CLI and API guide
 
 This guide covers ``flint-py``, the Python library and its parser.
 For the standalone ``flint`` command, see the
-`native CLI reference <../fortran/README.rst>`_. The
-`documentation index <index.rst>`_ covers both tools.
+`native CLI reference <../../docs/cli.rst>`_. The
+`documentation index <../../docs/index.rst>`_ covers both tools.
 
 .. contents:: On this page
    :depth: 2
@@ -17,14 +17,14 @@ Installation
 
 The optional Python package installs ``flint-py`` and the ``flint``
 library. To build the standalone ``flint`` executable, follow the
-`native installation instructions <../README.rst#build-and-install>`_.
-For the Python tools, use Python 3.10 or newer from a source checkout:
+`native installation instructions <../../README.rst#build-and-install>`_.
+For the Python tools, use Python 3.10 or newer from the repository root:
 
 .. code:: sh
 
    python -m venv .venv
    source .venv/bin/activate
-   python -m pip install .
+   python -m pip install ./python
    flint-py --help
 
 On Windows, activate the environment with ``.venv\Scripts\activate`` in
@@ -35,8 +35,8 @@ without reinstalling:
 
 .. code:: sh
 
-   python -m pip install -e . docutils
-   python -m unittest discover -s test -v
+   python -m pip install -e ./python docutils
+   python -m unittest discover -s python/tests -v
 
 
 Basic usage
@@ -80,7 +80,7 @@ Commands
 --------
 
 Use ``flint-py`` or ``python -m flint`` to invoke the Python CLI.
-The separate `native CLI <../fortran/README.rst>`_ is installed as ``flint``.
+The separate `native CLI <../../docs/cli.rst>`_ is installed as ``flint``.
 
 Both CLIs accept ``gendoc`` and ``check-docs`` as aliases for
 ``docs generate`` and ``docs check`` in existing scripts.
@@ -252,7 +252,7 @@ the parent resolves links and writes the pages. More workers use more memory.
 
 On Linux, build the optional Fortran scanner from a checkout::
 
-    make -C fortran
+    make scanner
     python -m flint docs generate --native -j 6 src/ -o reference/
 
 ``--native`` scans top-level source files in Fortran. Python handles
@@ -260,7 +260,7 @@ preprocessing, statement and unit analysis, and rendering. Included files
 and inputs requiring Python scanner handling (such as CRLF, BOM or
 multiline macro definitions) use the original scanner. For an installed
 Flint, set ``FLINT_SCAN_LIBRARY`` to the absolute path of the built
-``build/fortran/libflint_scan.so``. The corresponding ``generate_docs``
+``build/libflint_scan.so``. The corresponding ``generate_docs``
 keywords are ``native=True`` and ``jobs=6``.
 
 Select the source comment format explicitly with ``--markup`` (or the
@@ -771,7 +771,7 @@ its derived types.
        for dtype in mod.derived_types:
            print(dtype.name)
 
-For more examples, inspect the ``flint/tools`` directory, which describes the
+For more examples, inspect the ``python/flint/tools`` directory, which describes the
 command line tools.
 
 
@@ -857,7 +857,7 @@ Flint is broken into three stages, which closely resemble compiler frontends.
    required to interact with the parser.
 
     Parsing is structural rather than full compiler validation. See
-    `Supported scope and limitations <limitations.rst>`_ for the current bounds.
+    `Supported scope and limitations <../../docs/limitations.rst>`_ for the current bounds.
 
 
 Streaming source locations
@@ -964,5 +964,5 @@ J3/24-007 R703 and R801-R805.
 Supported scope
 ===============
 
-See `Supported scope and limitations <limitations.rst>`_ for parser,
+See `Supported scope and limitations <../../docs/limitations.rst>`_ for parser,
 preprocessor, formatting, and documentation-generation boundaries.

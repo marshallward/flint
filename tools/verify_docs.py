@@ -7,7 +7,7 @@ from time import perf_counter
 
 
 def verify(cli, root):
-    checkout = Path(__file__).resolve().parents[1]
+    checkout = Path(__file__).resolve().parents[1] / 'python'
     root = root.resolve()
     source = root / 'src'
     args = [source, '-I', root / 'config_src/memory/dynamic_symmetric']

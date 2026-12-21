@@ -72,10 +72,10 @@ compilation. Both configured paths use the dynamic symmetric memory header.
 
 From the repository root with the local MOM6 sample present::
 
-    make -C fortran
+    make cli scanner
     export OMP_NUM_THREADS=6 OMP_DYNAMIC=FALSE
-    python fortran/compare.py
-    python fortran/project.py samples/mom6/src -I samples/mom6/config_src/memory/dynamic_symmetric --verify
+    python tools/compare.py
+    python tools/project.py samples/mom6/src -I samples/mom6/config_src/memory/dynamic_symmetric --verify
 
 Documentation generation
 ------------------------
@@ -97,7 +97,7 @@ semantic analysis and rendering. It does not use the structural index.
 
 To reproduce the last row, excluding the sample's broken CVmix symlink::
 
-    python -m flint docs generate --native -j 6 samples/mom6/src \
+    PYTHONPATH=python python -m flint docs generate --native -j 6 samples/mom6/src \
         --exclude samples/mom6/src/parameterizations/CVmix \
         -I samples/mom6/config_src/memory/dynamic_symmetric -o build/mom6-docs
 

@@ -15,10 +15,11 @@ Upgrading from 0.0.1
 
 * **The ``flint`` command now runs the native executable.** On Linux
   with glibc, build it with GNU Make, GNU Fortran 12 or newer or Intel
-  ``ifx``, OpenMP and a C compiler. Run ``make``, ``make check-native``
+  ``ifx``, OpenMP and a C compiler. Run ``make``, ``make check``
   and ``make install``. These steps require no Python installation.
   The default install location is ``~/.local/bin/flint``.
-* The optional Python package installs ``flint-py``. Use that name or
+* Install the optional Python package with ``python -m pip install ./python``
+  from the repository root. It installs ``flint-py``. Use that name or
   ``python -m flint`` in scripts that depend on the Python implementation.
   An older Python installation may still supply a ``flint`` launcher.
   Check ``command -v flint`` if you see the old interface.
@@ -94,7 +95,7 @@ Optional Python package
   documentation views and traversal helpers for custom checks.
 * Added reusable documentation snapshots, separate rendering APIs and
   optional SVG call graphs through Graphviz. Review custom integrations
-  against the `Python guide <docs/guide.rst>`_.
+  against the `Python guide <python/docs/guide.rst>`_.
 
 Known limitations
 -----------------

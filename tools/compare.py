@@ -47,7 +47,7 @@ def main():
         print('Threads:', threads, flush=True)
         subprocess.run([sys.executable, HERE / 'bulk.py', root], env=env, check=True)
         measure('Standalone raw CLI', lambda: subprocess.run(
-            ['build/fortran/flint', *paths], env=env, capture_output=True, check=True))
+            ['build/flint', *paths], env=env, capture_output=True, check=True))
     native()
     measure('Hybrid index', lambda: Project(root, inc))
     project = Project(root, inc)

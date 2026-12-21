@@ -12,10 +12,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y gfortran-12
-      - run: make -j2 check-native FC=gfortran-12
+      - run: make -j2 check FC=gfortran-12
 
   native:
-    name: Fast Flint / Fortran and Python / ${{ matrix.os }}
+    name: Native and integration tests / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: '3.14'
       - run: sudo apt-get update && sudo apt-get install -y gfortran
-      - run: make -C fortran check
+      - run: make check check-integration
         env:
           OMP_NUM_THREADS: '2'
 
@@ -50,17 +50,17 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install package and test dependencies
-        run: python -m pip install . docutils
+        run: python -m pip install ./python docutils
       - name: Install graph renderer
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.14'
         run: |
           sudo apt-get update
           sudo apt-get install -y graphviz
       - name: Run tests
-        run: python -m unittest discover -s test -v
+        run: python -m unittest discover -s python/tests -v
 
   package:
-    name: Build and check distributions
+    name: Build and check Python distributions
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -70,7 +70,7 @@ jobs:
       - name: Install build tools
         run: python -m pip install build twine
       - name: Build sdist and wheel
-        run: python -m build
+        run: python -m build python --outdir "$PWD/dist"
       - name: Validate metadata and README
         run: python -m twine check --strict dist/*
       - name: Install wheel
@@ -80,8 +80,9 @@ jobs:
         run: |
           flint-py --help
           python -m flint --help
+          flint-py format --explain operator-spacing
           python -c "import flint.docgen.model; import flint.formatting.rules"
       - name: Check editable installation
         run: |
-          python -m pip install -e .
+          python -m pip install -e ./python
           flint-py --version

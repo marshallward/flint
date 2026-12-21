@@ -26,7 +26,7 @@ def compiler(*, scanner=False, check=False):
 def build(directory, check):
     lib = directory / 'bulk.so'
     subprocess.run([*compiler(scanner=True, check=check), '-fPIC', '-shared', '-I.',
-                    HERE / 'bulk.f90', '-o', lib], cwd=directory, check=True)
+                    HERE.parent / 'src/bulk.f90', '-o', lib], cwd=directory, check=True)
     library = ct.CDLL(str(lib))
     scan = library.scan_files
     scan.restype = None

@@ -104,7 +104,7 @@ def parse():
     gendoc_cmd.add_argument(*arg_incdirs['flags'], **arg_incdirs['parameters'])
     gendoc_cmd.add_argument(*arg_exclude['flags'], **arg_exclude['parameters'])
     gendoc_cmd.add_argument('--native', action='store_true',
-                            help='Scan source files with the Fortran library (make -C fortran)')
+                            help='Scan source files with the Fortran library (make scanner)')
     gendoc_cmd.add_argument('-j', '--jobs', type=int, default=1,
                             help='Number of parallel documentation extraction workers')
     gendoc_cmd.add_argument('--link-format', choices=('html',), default=None,

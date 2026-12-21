@@ -36,15 +36,16 @@ From the repository root, build and install without Python::
 ``~/.local/share``. Use ``make uninstall`` to remove them. Override ``PREFIX``
 for both commands to choose another installation prefix, or use ``DESTDIR``
 for package staging. To run directly from the checkout, substitute
-``build/fortran/flint`` for ``flint``.
+``build/flint`` for ``flint``.
 
-``make check-native`` builds the executable, runs the Fortran tests and
-indexes the bundled fixtures without Python. ``make check`` adds the
-Python integration and comparison tests. To choose a compiler when
+``make check`` (also available as ``make check-native``) builds the
+executable, runs the Fortran tests and indexes the bundled fixtures
+without Python. Run ``make check-integration`` for the Python integration
+and comparison tests. To choose a compiler when
 several versions are installed, for example::
 
     export FC=gfortran-12
-    make -j4 check-native
+    make -j4 check
     make install
 
 For Intel Fortran (tested with ``ifx`` 2026.0 on x86-64 Linux), load your
@@ -52,7 +53,7 @@ site's oneAPI compiler module or initialize the environment in Bash::
 
     source /opt/intel/oneapi/setvars.sh
     export FC=ifx
-    make -j4 check-native
+    make -j4 check
     make install
 
 The installed executable needs the Intel runtime libraries, including
@@ -64,7 +65,7 @@ override environment settings for that invocation. The build checks
 OpenMP and quiet termination by compiling and linking a small program.
 It rebuilds objects and module files when the selected compiler, version
 or compile flags change. Use a distinct ``OUT`` directory for concurrent
-builds; relative paths are resolved from ``fortran/``.
+builds; relative paths are resolved from the repository root.
 
 Use ``make -j install`` to compile independent modules in parallel and
 install in one step. Subsequent builds recompile changed sources and
@@ -72,10 +73,15 @@ their dependents. For example, editing ``help.inc`` rebuilds the CLI
 and its entry point before linking. Run ``make clean`` to remove native build
 products while keeping the installed executable and shell completions.
 
+``flint --version`` reports the version in the root ``VERSION`` file.
+Development builds from Git append the abbreviated revision and mark
+changes to tracked files with ``-dirty``. Use ``make VERSION=...`` to
+override the version string when packaging.
+
 Frontend library
 ----------------
 
-``make -C fortran frontend`` builds just the internal ``libflint_frontend.a`` archive
+``make frontend`` builds just the internal ``libflint_frontend.a`` archive
 and its Fortran modules. ``frontend.f90`` owns per-file analysis. A
 ``source_file`` retains the original bytes, preprocessing history and
 index. Callers request physical units, a semantic view or captured include
@@ -216,7 +222,7 @@ Finding names
 Search for an identifier or a chain of components, optionally showing
 surrounding lines or emitting one JSON object per match::
 
-    flint find area --json fortran/fixtures/
+    flint find area --json tests/fixtures/
     flint find 'grid%area' -C 2 src/
 
 The second command also matches ``GRID % area`` and chains split over
@@ -231,7 +237,7 @@ Project navigation
 
 Give Flint the directory containing both the definitions and the code
 that uses them. For example, from the top of a `MOM6 checkout
-<../docs/tracing-a-call.rst>`_::
+<tracing-a-call.rst>`_::
 
     flint calls remapping_core_h src/
     flint callers remapping_core_h --depth 2 src/
@@ -321,10 +327,10 @@ Reading an outline
 ------------------
 
 ``flint outline`` shows each file once, with line numbers and nested
-scopes in source order. For example, ``flint outline fortran/fixtures/geometry.F90``
+scopes in source order. For example, ``flint outline tests/fixtures/geometry.F90``
 prints::
 
-    fortran/fixtures/geometry.F90
+    tests/fixtures/geometry.F90
     1  module geometry
     5  └── function area
 
@@ -402,7 +408,7 @@ for continuation lines and intervening comments. Like the other native
 commands it defaults to all branches; select a configuration when comparing
 against ``flint-py tag``::
 
-    flint tag --cpp fortran/fixtures/geometry.F90
+    flint tag --cpp tests/fixtures/geometry.F90
     flint tag --json -I samples/mom6/src/framework \
         -I samples/mom6/config_src/memory/dynamic_symmetric samples/mom6/src/core/MOM.F90
 
@@ -477,8 +483,8 @@ The include search checks selected source directories after explicit
 Repeat ``--exclude PATH`` to omit files or directory trees from discovery.
 For example, from the repository root::
 
-    flint docs check --strict --arguments fortran/fixtures/
-    flint docs generate fortran/fixtures/ -o reference/
+    flint docs check --strict --arguments tests/fixtures/
+    flint docs generate tests/fixtures/ -o reference/
     flint docs generate samples/mom6/src -o reference/mom6 \
         -I samples/mom6/config_src/memory/dynamic_symmetric \
         --exclude samples/mom6/src/parameterizations/CVmix \
@@ -546,7 +552,7 @@ their own diagrams. Generic interfaces remain distinct nodes. Unresolved
 calls are omitted. Use a fresh output directory to avoid stale diagrams.
 
 With the Python package and the MOM6 sample installed, run
-``make -C fortran mom6-docs`` to compare all three markup modes, HTML links,
+``make mom6-docs`` to compare all three markup modes, HTML links,
 index, reports and DOT files byte for byte and verify relaxed and strict
 argument diagnostics.
 
@@ -672,13 +678,13 @@ syntax for the formatting schema, including quoted and dotted keys,
 inline tables, multiline strings, Unicode escapes and decimal, binary,
 octal or hexadecimal widths. Unknown settings, duplicate definitions
 and invalid values are rejected before edits. See the
-`format configuration example <../docs/guide.rst>`_ for continuation widths.
+`format configuration example <../python/docs/guide.rst>`_ for continuation widths.
 
 By default searches cover all conditional branches. To select a build
 configuration, use ``--cpp`` or supply ``-D``, ``-U`` or ``-I`` before
 the file names::
 
-    flint find print -DDEBUG fortran/fixtures/geometry.F90
+    flint find print -DDEBUG tests/fixtures/geometry.F90
     flint index -I samples/mom6/src/framework \
         -I samples/mom6/config_src/memory/dynamic_symmetric samples/mom6/src/
 
@@ -705,7 +711,7 @@ Locations are one-based lines and byte columns. The
 scanner table in ``states.inc`` ships with the Fortran sources. After
 changing the Python grammar, regenerate it from the repository root::
 
-    python fortran/generate_states.py
+    python tools/generate_states.py
 
 Lossless source and liminals
 -----------------------------
@@ -713,7 +719,7 @@ Lossless source and liminals
 The native index retains the complete lexeme stream by default. Inspect
 the zero-based, half-open byte spans and kinds directly::
 
-    build/fortran/flint --cpp --lexemes fortran/fixtures/geometry.F90
+    build/flint --cpp --lexemes tests/fixtures/geometry.F90
 
 ``index_source`` returns the lexeme count in ``counts(4)``. Lexeme ``i``
 ends at ``ends(i)`` and begins immediately after the previous lexeme.
@@ -736,7 +742,7 @@ Python interface
 ----------------
 
 For the local MOM6 checkout used in the `performance comparison
-<performance.rst>`_, run ``make -C fortran mom6``. This
+<performance.rst>`_, run ``make mom6``. This
 checks the corpus size, configured statement and unit counts, and Python
 parity. It also checks the median configured index time against 100 ms
 after warmup. Override ``MAX_MS`` or ``OMP_NUM_THREADS`` (default 6) for
@@ -746,11 +752,11 @@ as shown below, without the fixed counts or timing budget.
 Run from the checkout on Linux with Python and an OpenMP Fortran compiler::
 
     export OMP_NUM_THREADS=6
-    python fortran/bulk.py samples/mom6/src --check
-    python fortran/project.py samples/mom6/src \
+    python tools/bulk.py samples/mom6/src --check
+    python tools/project.py samples/mom6/src \
         -I samples/mom6/config_src/memory/dynamic_symmetric --verify
-    make -C fortran check
-    PYTHONPATH=fortran python
+    make check-integration
+    PYTHONPATH=tools python
 
 In the shell::
 

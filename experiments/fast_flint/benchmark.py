@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from timeit import repeat
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / 'fortran'))
+sys.path.insert(0, str(HERE.parents[1] / 'tools'))
 from generate_states import write_states
 import flint
 from flint.scanner import Scanner

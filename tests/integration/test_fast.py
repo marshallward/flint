@@ -775,7 +775,7 @@ contains
 end module
 ''')
             cli = os.environ['FLINT_NATIVE']
-            for source in (HERE / 'fixtures', root):
+            for source in (HERE.parent / 'tests/fixtures', root):
                 expected, actual = root / source.name / 'python', root / source.name / 'native'
                 subprocess.run([sys.executable, '-m', 'flint', 'gendoc', source, '-o', expected],
                                cwd=HERE.parent, check=True)
@@ -1198,7 +1198,7 @@ end module
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_native_tag(self):
-        fixtures = HERE / 'fixtures'
+        fixtures = HERE.parent / 'tests/fixtures'
         expected = subprocess.check_output([sys.executable, '-m', 'flint', 'tag', fixtures], cwd=HERE.parent)
         actual = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--cpp', fixtures])
         self.assertEqual(actual, expected)
@@ -2204,7 +2204,7 @@ end module user
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_native_cli(self):
-        files = sorted((HERE / 'fixtures').glob('*.[fF]90'))
+        files = sorted((HERE.parent / 'tests/fixtures').glob('*.[fF]90'))
 
         def run(*args, threads='2'):
             return subprocess.check_output(
@@ -2222,7 +2222,7 @@ end module user
     def test_native_scanner_table(self):
         with tempfile.TemporaryDirectory() as tmp:
             write_states(Path(tmp))
-            self.assertEqual((HERE / 'states.inc').read_text(),
+            self.assertEqual((HERE.parent / 'src/states.inc').read_text(),
                              (Path(tmp) / 'states.inc').read_text())
 
     def test_host_and_import_bindings(self):

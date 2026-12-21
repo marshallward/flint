@@ -19,16 +19,16 @@ OpenMP, a C compiler and the usual system development tools. From the
 root of this checkout::
 
    make -j4
-   make check-native
+   make check
    make install
    export PATH="$HOME/.local/bin:$PATH"
    flint --help
 
-To try Flint without installing it, run ``./build/fortran/flint`` after
+To try Flint without installing it, run ``./build/flint`` after
 the first step. To select a different compiler, set ``export FC=gfortran-12``
 or load the Intel oneAPI environment and set ``export FC=ifx`` before
-building. See `installation options <fortran/README.rst#standalone-fortran-cli>`_
-and `shell completion <fortran/README.rst#tab-completion>`_.
+building. See `installation options <docs/cli.rst#standalone-fortran-cli>`_
+and `shell completion <docs/cli.rst#tab-completion>`_.
 
 
 Try it on the included example
@@ -36,19 +36,19 @@ Try it on the included example
 
 Start with a directory containing a program and the module it uses::
 
-   $ flint outline fortran/fixtures/
-   fortran/fixtures/demo.f90
+   $ flint outline tests/fixtures/
+   tests/fixtures/demo.f90
    1  program demo
 
-   fortran/fixtures/geometry.F90
+   tests/fixtures/geometry.F90
    1  module geometry
    5  └── function area
 
 Find where the program uses ``area``::
 
-   $ flint find area fortran/fixtures/demo.f90
-   fortran/fixtures/demo.f90:2:23:   use geometry, only: area
-   fortran/fixtures/demo.f90:4:24:   if (x.gt.1) print *, AREA(x, 3) ! area
+   $ flint find area tests/fixtures/demo.f90
+   tests/fixtures/demo.f90:2:23:   use geometry, only: area
+   tests/fixtures/demo.f90:4:24:   if (x.gt.1) print *, AREA(x, 3) ! area
 
 Flint finds the import and the uppercase call. The comment on line 4
 and the word inside a continued string don't count as matches. ``find``
@@ -58,12 +58,12 @@ To ask about a particular definition, give Flint both the program
 and its module. These commands show who calls ``area`` and where the
 program imports and calls it::
 
-   flint callers area fortran/fixtures/
-   flint uses geometry::area fortran/fixtures/
+   flint callers area tests/fixtures/
+   flint uses geometry::area tests/fixtures/
 
 Preview a change to the comparison on line 4::
 
-   flint format --only operator-spacing --diff fortran/fixtures/
+   flint format --only operator-spacing --diff tests/fixtures/
 
 The relevant lines of the patch are::
 
@@ -92,7 +92,7 @@ Replace ``src/`` with a source file or directory. For example::
 
 ``find`` recognizes component chains even when spaces or continuation
 lines separate their parts. ``-C 2`` shows two lines of context on each side.
-Use `calls, callers and extends <fortran/README.rst#project-navigation>`_
+Use `calls, callers and extends <docs/cli.rst#project-navigation>`_
 to follow procedure calls and type inheritance across files.
 
 For projects with conditional compilation, compare all occurrences with
@@ -113,7 +113,7 @@ real addition grouping report findings without rewriting the source.
 
 ``docs generate`` writes reStructuredText pages, one per module. Use a
 dedicated output directory because matching pages are replaced.
-See the `native CLI reference <fortran/README.rst>`_ or run
+See the `native CLI reference <docs/cli.rst>`_ or run
 ``flint COMMAND --help`` for more examples.
 
 
@@ -122,13 +122,13 @@ Documentation
 
 See the `documentation index <docs/index.rst>`_ for detailed usage:
 
-* `Source selection <fortran/README.rst#source-selection>`_ and
-  `statement tags <fortran/README.rst#statement-tags-and-declaration-spans>`_.
-* `Formatting and configuration <fortran/README.rst#native-formatter>`_.
-* `Documentation checks and generation <fortran/README.rst#native-documentation>`_.
-* `MOM6 benchmarks <fortran/performance.rst>`_.
-* `Fortran frontend library <fortran/README.rst#frontend-library>`_.
-* `Optional Python package and flint-py <docs/guide.rst>`_.
+* `Source selection <docs/cli.rst#source-selection>`_ and
+  `statement tags <docs/cli.rst#statement-tags-and-declaration-spans>`_.
+* `Formatting and configuration <docs/cli.rst#native-formatter>`_.
+* `Documentation checks and generation <docs/cli.rst#native-documentation>`_.
+* `MOM6 benchmarks <docs/performance.rst>`_.
+* `Fortran frontend library <docs/cli.rst#frontend-library>`_.
+* `Optional Python package and flint-py <python/docs/guide.rst>`_.
 * `Changelog and upgrading from 0.0.1 <CHANGELOG.rst>`_.
 * `Supported scope and limitations <docs/limitations.rst>`_.
 
@@ -140,9 +140,18 @@ type checking, overload selection, or dynamic-dispatch resolution.
 Development
 ===========
 
-The executable and its analysis library live in ``fortran/``.
-Run ``make check-native`` for the standalone tests. ``make check`` adds
-Python integration tests and comparisons with the Python implementation.
+The executable and its analysis library live in ``src/``. Run these
+targets from the repository root:
+
+* ``make check`` runs the standalone tests in ``tests/`` without Python.
+* ``make check-integration`` exercises the CLI and compares results with
+  the Python implementation.
+* ``make check-python`` runs the optional package's own tests.
+* ``make check-all`` runs all three suites.
+
+See the `Python guide <python/docs/guide.rst#installation>`_ for test
+dependencies. The scripts in ``tools/`` regenerate scanner tables,
+benchmark the frontend and compare results on larger projects.
 
 
 License

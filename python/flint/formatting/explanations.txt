@@ -1,0 +1,147 @@
+# assignment-spacing
+Fixable with --write
+
+Put a space on each side of an assignment. Keep the equals sign tight
+in a named argument.
+
+    x=1                   ->  x = 1
+    call step(dt = 1)     ->  call step(dt=1)
+
+Extra spaces used for alignment are preserved unless you use --strict.
+DO controls are left alone unless you use --do-controls (do i=1,n).
+
+flint.toml defaults:
+    [format.assignment-spacing]
+    strict = false
+    do-controls = false
+
+# operator-spacing
+Fixable with --write
+
+Space binary operators on both sides. Keep unary signs next to their
+operand and put a space after .not.
+
+    x = a+b*c             ->  x = a + b * c
+    x = - a               ->  x = -a
+    if (.not.GV%wet)      ->  if (.not. GV%wet)
+
+Leave ** and // alone. Arithmetic inside calls, subscripts and DO
+controls can stay compact, as in a(i+1). Assignment uses a separate
+rule, assignment-spacing.
+
+Use --strict to require exactly one space where spacing is required.
+By default, extra spaces used for alignment are preserved.
+
+flint.toml default:
+    [format.operator-spacing]
+    strict = false
+
+# callable-comma-spacing
+Fixable with --write
+
+Put a space after each comma in a procedure's argument list.
+
+    call step(x,y)        ->  call step(x, y)
+    x = max(a,b)          ->  x = max(a, b)
+
+Known array subscripts are left alone. An imported array may look like
+a function call. Use --exclude-function NAME to exempt a name, or
+--strict to require exactly one space after commas.
+
+flint.toml example:
+    [format.callable-comma-spacing]
+    strict = false
+    excluded-functions = ["max", "min"]
+
+# indentation
+Diagnostic only
+
+Check block bodies and continuation lines. The default is four spaces
+per level. Module, submodule and program bodies start at column one.
+
+    subroutine step()
+        call advance()
+    end subroutine
+
+Continuations normally need at least two extra levels. Declarations
+need one unless --strict is set. Comments and directives are skipped.
+
+flint.toml example for two-space indentation:
+    [format.indentation]
+    width = 2
+    continuation-width = 4
+    declaration-continuation-width = 2
+    module-contents = false
+    strict = false
+
+# real-addition-parentheses
+Diagnostic only
+
+Flag three or more terms added in a real expression without explicit
+grouping. Floating-point rounding can depend on the order of addition.
+
+    x = a + b + c         flagged for real operands
+    x = (a + b) + c       groups the first two terms
+    x = a + (b + c)       groups the last two terms
+
+Parentheses around the entire sum do not specify its grouping.
+Integer sums are skipped. The type of x alone cannot establish the
+type of the sum. Choose the grouping appropriate to your calculation.
+
+# trailing-whitespace
+Diagnostic only
+
+Flag spaces or tabs at the end of a physical line, including blank
+lines, comments and the last line even if it has no newline.
+
+    x = 1[space][space]   flagged
+    x = 1                 clean
+
+Check includes inactive preprocessor branches.
+
+# statement-length
+Diagnostic only
+
+Flag physical lines with more than 132 characters of code. Indentation
+counts. Trailing whitespace and trailing comments do not.
+
+Split long statements at a suitable token boundary, for example:
+
+    call step(grid, state, &
+            & tendencies, dt)
+
+Each continuation line is checked separately, including in inactive
+branches. Use line-length to check the full line including comments.
+
+# line-length
+Diagnostic only
+
+Flag physical lines longer than 512 characters, including comments,
+trailing whitespace and inactive branches. Count characters, not bytes.
+
+For example, a comment beginning with ! followed by 512 characters
+is 513 characters long. Use statement-length for the 132-character
+limit on code alone.
+
+# mixed-indentation
+Diagnostic only
+
+Flag a mix of spaces and tabs in the indentation of a physical line.
+Check includes comments, blank lines and inactive branches.
+
+    [tab][space]x = 1     flagged
+    [tab]x = 1            allowed by this rule
+
+Use indentation to check block depth and statement-tabs to check tabs
+between tokens.
+
+# statement-tabs
+Diagnostic only
+
+Flag tabs used as whitespace between tokens, including in inactive
+branches. Ignore indentation and tabs inside strings or comments.
+
+    x[tab]= 1             flagged
+    [tab]x = 1            allowed by this rule
+
+Use mixed-indentation to check for spaces and tabs in the same indent.

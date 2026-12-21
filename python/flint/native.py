@@ -10,12 +10,12 @@ from flint.scanner import Scanner
 
 @cache
 def load_scanner():
-    default = Path(__file__).resolve().parents[1] / 'build/fortran/libflint_scan.so'
+    default = Path(__file__).resolve().parents[2] / 'build/libflint_scan.so'
     path = os.environ.get('FLINT_SCAN_LIBRARY', default)
     try:
         scan = ct.CDLL(str(path)).scan_source
     except (OSError, AttributeError) as exc:
-        raise ValueError('Build the native scanner with "make -C fortran" or set '
+        raise ValueError('Build the native scanner with "make scanner" or set '
                          f'FLINT_SCAN_LIBRARY to libflint_scan.so: {exc}') from exc
     scan.argtypes = [ct.c_int, ct.c_char_p, ct.POINTER(ct.c_int)]
     scan.restype = ct.c_int

@@ -47,8 +47,8 @@ label-terminated DO loops.
 
 The addition rule skips unresolved expressions. It does not infer an
 expression's type from its assignment target. The `native formatter
-<../fortran/README.rst#native-formatter>`_ can use declarations from other
-selected files. The `Python formatter <guide.rst#commands>`_ uses local
+<cli.rst#native-formatter>`_ can use declarations from other
+selected files. The `Python formatter <../python/docs/guide.rst#commands>`_ uses local
 type evidence.
 
 Documentation generation
@@ -66,7 +66,7 @@ Site-wide reference and citation roles require a resolver such as Sphinx.
 Documentation checks assess the presence of explicit descriptions under a
 defined policy; they do not assess prose quality or function-result
 descriptions. See the
-`native documentation options <../fortran/README.rst#native-documentation>`_
-and `Python check policy <guide.rst#documentation-presence-checks>`_.
+`native documentation options <cli.rst#native-documentation>`_
+and `Python check policy <../python/docs/guide.rst#documentation-presence-checks>`_.
 
 Back to the `documentation index <index.rst>`_.
