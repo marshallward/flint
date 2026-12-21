@@ -220,6 +220,47 @@ end subroutine
             self.assertEqual(result.stdout.count('indentation:'), 1)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_equivalent_spellings_in_diagnostics(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'spellings.f90')
+            source = '''subroutine work(x)
+    class(*) :: x
+    integer :: i, selectcase(2), selecttype, doubleprecision
+    double precision :: &
+        a, b, c
+    selectcase(1) = 1
+    selecttype = 2
+    doubleprecision = 3
+    select type (x)
+        type is (integer)
+            select case (x)
+                case (1)
+                    print *, a + b + c
+            end select
+        class default
+            print *, selecttype + doubleprecision + selectcase(1)
+    end select
+    do 10 i=1,3
+        print *, i
+    10 continue
+    print *, i
+end
+'''
+            joined = source.replace('select case', 'selectCase').replace('select type', 'SelectType')
+            joined = joined.replace('double precision', 'DoublePrecision').replace('do 10', 'do 010')
+            for code in (source, joined):
+                path.write_text(code)
+                rows = list(map(json.loads, subprocess.check_output([cli, 'tag', '--json', path]).splitlines()))
+                self.assertEqual([r['kind'] for r in rows[4:7]], ['assignment'] * 3)
+                self.assertEqual([rows[i]['closing'] for i in (7, 9, 16)], [16, 13, 19])
+                result = subprocess.run([cli, 'format', '--only', 'indentation,real-addition-parentheses', path],
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, f'{path}:13: real-addition-parentheses: 3 terms in an '
+                                 'unparenthesized real addition chain\n  print *, a + b + c\n')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_declared_arrays_and_procedures_in_expressions(self):
         cli = os.environ['FLINT_NATIVE']
         with tempfile.TemporaryDirectory() as tmp:

@@ -314,7 +314,7 @@ contains
                 do while (items(container)%kind=='do')
                     t=items(container)%code+1
                     if (t>stmt(container+1)) exit
-                    if (token(t)/=token(label)) exit
+                    if (label_key(t)/=label_key(label)) exit
                     items(container)%closing=s
                     items(s)%parent=container
                     items(s)%tag = 'C'
@@ -331,6 +331,9 @@ contains
                 items(s)%kind = 'assignment'
                 cycle
             end if
+            ! SELECT CASE and SELECT TYPE allow the separating blank to
+            ! be omitted. Keep the original token for offsets and names.
+            if (word=='selectcase'.or.word=='selecttype') word='select'
             if (opening) then
                 call begin_scope(units(u)%kind,units(u)%name)
                 items(s)%closing=units(u)%closing
@@ -372,7 +375,7 @@ contains
                 cycle
             end if
             select case(word)
-            case ('integer','real','logical','complex','double','character','class','type','procedure')
+            case ('integer','real','logical','complex','double','doubleprecision','character','class','type','procedure')
                 allocate(items(s)%decl)
                 call parse_declaration(text,lo,hi,hash,p,last,items(s)%decl)
                 if (allocated(items(s)%decl%entities)) then
@@ -457,6 +460,14 @@ contains
             integer, intent(in) :: i
             character(keyword_length) :: value
             value = spelling(text,lo,hi,i)
+        end function
+
+        function label_key(i) result(key)
+            integer, intent(in) :: i
+            character(keyword_length) :: key
+            ! A statement label is a number: DO 010 and 10 CONTINUE match.
+            key=token(i)
+            key=key(max(1,verify(key,'0')):)
         end function
 
         subroutine begin_scope(kind,name)

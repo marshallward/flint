@@ -198,7 +198,8 @@ contains
             if (text(lo(first)+1) >= '0' .and. text(lo(first)+1) <= '9') first = first+1
             if (first > last) cycle
             if (word(first,'integer') .or. word(first,'real') .or. word(first,'complex') .or. &
-                word(first,'double') .or. word(first,'logical') .or. word(first,'character') .or. &
+                word(first,'double') .or. word(first,'doubleprecision') .or. &
+                word(first,'logical') .or. word(first,'character') .or. &
                 word(first,'type') .or. word(first,'class') .or. word(first,'procedure')) candidate(s) = 1
             if (word(first,'interface').or.word(first,'abstract')) then
                 if (first==last) then

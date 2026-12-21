@@ -248,6 +248,8 @@ contains
                 p = p+1
                 if (.not. at('precision')) return
                 p = p+1
+            case ('doubleprecision')
+                p = p+1
             case ('type','class')
                 p = p+1
                 if (.not. at('(')) return

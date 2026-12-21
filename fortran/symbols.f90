@@ -66,7 +66,7 @@ contains
         select case(spec)
         case ('integer')
             ty=integer_type
-        case ('real','double')
+        case ('real','double','doubleprecision')
             ty=real_type
         case default
             ty=0
