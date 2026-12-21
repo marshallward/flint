@@ -155,6 +155,7 @@ subroutine usage(unit)
             '                 With --json add regions and coverage to each statement.', &
             '  --tree         Show source statements and expression trees (experimental).', &
             '                 Implies --expressions. Unsupported regions keep their tokens.', &
+            '  --types        Annotate --tree with inferred types, kinds and ranks.', &
             '  --compact      Print one line per expression with --tree.', &
             '  --ascii        Draw --tree branches with ASCII characters.', &
             '  --json         Emit one JSON object per statement with scope, declaration', &

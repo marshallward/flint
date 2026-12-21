@@ -7,11 +7,13 @@ module tagging
     use expressions, only: expression_tree, read_expression, bind_references, node_label, name_node, literal_node, &
                            reference_node, keyword_node, control_node, defined_unary, defined_binary
     use symbols, only: local_names, data_binding, procedure_binding
+    use expression_types, only: type_fact, infer_types, type_label, derived, unknown
+    use expressions, only: triplet_node, type_spec_node, implied_do_node
     implicit none
     private
     public :: tag_source, tag_options, quoted
     type tag_options
-        logical :: expressions=.false., trees=.false., compact=.false., ascii=.false.
+        logical :: expressions=.false., trees=.false., compact=.false., ascii=.false., types=.false.
         integer :: first=0,last=huge(0)
     end type
 contains
@@ -48,6 +50,7 @@ contains
         type(statement), allocatable :: items(:)
         type(region_list) :: regions
         type(expression_tree) :: tree
+        type(type_fact), allocatable :: facts(:)
         type(local_names) :: names
         character(6), parameter :: slots(3)=[character(6)::'lower','upper','stride']
         character(:), allocatable :: json_path
@@ -217,6 +220,7 @@ contains
                     if (options%trees) then
                         call read_expression(view,r,tree)
                         call bind_references(view,tree,items,items(s)%scope,names)
+                        if (options%types) call infer_types(view,tree,items,items(s)%scope,names,facts)
                     end if
                     if (json) then
                         if (k>1) write(output_unit,'(a)',advance='no') ','
@@ -265,6 +269,47 @@ contains
             end select
         end function
 
+        subroutine show_type(id)
+            integer, intent(in) :: id
+            character(12) :: rank
+            character(:), allocatable :: label
+            if (tree%nodes(id)%kind==triplet_node) return
+            if (tree%nodes(id)%kind==name_node.and.tree%nodes(id)%parent/=0) then
+                if (tree%nodes(tree%nodes(id)%parent)%kind==type_spec_node) return
+            end if
+            associate(f=>facts(id))
+                label=trim(type_label(f%category))
+                if (json) then
+                    if (f%index_token/=0) write(output_unit,'(a,i0)',advance='no') ',"index_token":',f%index_token
+                    write(output_unit,'(a)',advance='no') ',"type":{"category":"'//label//'"'
+                    if (f%type_name/=0) write(output_unit,'(a)',advance='no') ',"name":'//quoted(token(f%type_name))
+                    if (f%kind/='') write(output_unit,'(a)',advance='no') ',"kind":'//quoted(trim(f%kind))
+                    if (f%rank>=0) write(output_unit,'(a,i0)',advance='no') ',"rank":',f%rank
+                    write(output_unit,'(a)',advance='no') '}'
+                else
+                    if (f%category==derived) then
+                        label='type('//token(f%type_name)//')'
+                    else if (f%category/=unknown.and.f%kind/='default') then
+                        if (f%kind=='') then
+                            label=label//'(?)'
+                        else
+                            label=label//'('//trim(f%kind)//')'
+                        end if
+                    end if
+                    if (tree%nodes(id)%kind==implied_do_node) then
+                        label=label//' sequence'
+                    else if (f%rank>0) then
+                        write(rank,'(i0)') f%rank
+                        label=label//' rank='//trim(rank)
+                    else if (f%rank<0.and.f%category/=unknown.and.tree%nodes(id)%kind/=type_spec_node) then
+                        label=label//' rank=?'
+                    end if
+                    if (f%index_token/=0.and.tree%nodes(id)%kind==name_node) label=label//' [index]'
+                    write(output_unit,'(a)',advance='no') ' : '//label
+                end if
+            end associate
+        end subroutine
+
         ! Walk parent links instead of recursing down long left-associative chains.
         subroutine print_tree()
             ! Switch to compact subtrees past this depth to bound output
@@ -292,6 +337,7 @@ contains
                         do t=n%first,n%last
                             write(output_unit,'(a)',advance='no') token(t)
                         end do
+                        if (options%types) call show_type(i)
                     case default
                         write(output_unit,'(a)',advance='no') trim(node_label(n%kind))
                         select case(n%kind)
@@ -300,6 +346,7 @@ contains
                         case (reference_node)
                             if (n%binding/=0) write(output_unit,'(a)',advance='no') '['//trim(binding(i))//']'
                         end select
+                        if (options%types) call show_type(i)
                         if (.not.branches.or.depth==levels-1) write(output_unit,'(a)',advance='no') '('
                         if (n%child/=0) then
                             if (branches) then
@@ -344,6 +391,7 @@ contains
                     write(output_unit,'(a,i0,a,i0,a,i0)',advance='no') '{"kind":"'//trim(node_label(n%kind))// &
                         '","first":',n%first,',"last":',n%last,',"token":',n%token
                     if (n%kind==reference_node) write(output_unit,'(a)',advance='no') ',"binding":"'//trim(binding(i))//'"'
+                    if (options%types) call show_type(i)
                     if (n%slot/=0) write(output_unit,'(a)',advance='no') ',"slot":"'//trim(slots(n%slot))//'"'
                     c=n%child
                     write(output_unit,'(a)',advance='no') ',"children":['

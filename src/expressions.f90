@@ -23,7 +23,7 @@ module expressions
         'name','literal','group','reference','component','keyword','triplet','array','complex','implied_do', &
         'defined_unary','defined_binary','pos','neg','pow','mul','div','add','sub','concat', &
         'eq','ne','lt','le','gt','ge','not','and','or','eqv','neqv','control','type_spec']
-    integer, parameter :: max_depth=128
+    integer, parameter, public :: max_depth=128
 
     type expression_node
         integer :: kind, first, last, token
@@ -415,10 +415,11 @@ contains
         ! Only an array constructor value can start an ac-implied-do.
         ! Look for the control at this level; ignore nested keyword lists.
         integer function control_start() result(control)
-            integer :: t,level
+            integer :: t,level,start
             control=0
             if (word(pos)/='(') return
             level=0
+            start=0
             do t=pos+1,last
                 select case(word(t))
                 case ('(','[','(/')
@@ -428,8 +429,15 @@ contains
                     level=level-1
                 case (',')
                     if (level/=0) cycle
+                    start=t+1
                     if (named(t+1).and.word(t+2)=='=') then
                         control=t+1
+                        return
+                    end if
+                case ('::')
+                    if (level/=0.or.start==0) cycle
+                    if (word(start)=='integer'.and.named(t+1).and.word(t+2)=='=') then
+                        control=start
                         return
                     end if
                 end select
@@ -460,9 +468,19 @@ contains
                 if (pos==control) exit
                 if (pos>control) return
             end do
-            j=node(control_node,control,control)
             link=0
-            pos=control+2
+            j=node(control_node,control,control)
+            if (word(pos+1)/='=') then
+                part=primary(depth+1)
+                if (part==0.or.word(pos)/='::') return
+                part=as_type_spec(part)
+                if (part==0) return
+                call attach(j,part,link)
+                pos=pos+1
+                tree%nodes(j)%token=pos
+            end if
+            if (.not.named(pos).or.word(pos+1)/='=') return
+            pos=pos+2
             do k=1,3
                 part=expression(1,depth+1)
                 if (part==0) return
@@ -477,9 +495,27 @@ contains
             root=i
         end function
 
+        integer function as_type_spec(part) result(spec)
+            integer, intent(in) :: part
+            integer :: base
+            spec=0
+            select case(tree%nodes(part)%kind)
+            case (name_node)
+                spec=node(type_spec_node,tree%nodes(part)%first,tree%nodes(part)%first)
+                base=0
+                call attach(spec,part,base)
+            case (reference_node)
+                base=tree%nodes(part)%child
+                if (tree%nodes(base)%kind/=name_node) return
+                spec=part
+                tree%nodes(spec)%kind=type_spec_node
+                tree%nodes(spec)%token=tree%nodes(spec)%first
+            end select
+        end function
+
         recursive integer function constructor(depth) result(root)
             integer, intent(in) :: depth
-            integer :: i,tail,part,spec,base
+            integer :: i,tail,part,spec
             character(2) :: close
             root=0
             close=merge('] ','/)',word(pos)=='[')
@@ -491,20 +527,8 @@ contains
             ! R778: the first name and optional parameters belong to a
             ! type-spec only when followed by the constructor's own ::.
             if (word(pos)=='::') then
-                select case(tree%nodes(part)%kind)
-                case (name_node)
-                    spec=node(type_spec_node,tree%nodes(part)%first,tree%nodes(part)%first)
-                    base=0
-                    call attach(spec,part,base)
-                case (reference_node)
-                    base=tree%nodes(part)%child
-                    if (tree%nodes(base)%kind/=name_node) return
-                    spec=part
-                    tree%nodes(spec)%kind=type_spec_node
-                    tree%nodes(spec)%token=tree%nodes(spec)%first
-                case default
-                    return
-                end select
+                spec=as_type_spec(part)
+                if (spec==0) return
                 pos=pos+1
                 call attach(i,spec,tail)
                 part=0

@@ -275,10 +275,11 @@ subroutine run_cli()
         case ('--extended')
             if (command /= 'index') call usage()
             extended = .true.
-        case ('--expressions','--tree')
+        case ('--expressions','--tree','--types')
             if (.not.show_tags) call usage()
             tags%expressions=.true.
-            if (arg=='--tree') tags%trees=.true.
+            if (arg/='--expressions') tags%trees=.true.
+            if (arg=='--types') tags%types=.true.
         case ('--compact')
             if (.not.show_tags) call usage()
             tags%compact=.true.

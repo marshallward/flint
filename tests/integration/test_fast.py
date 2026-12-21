@@ -1369,6 +1369,86 @@ end
                 self.assertEqual(result.returncode, 2, value)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_expression_types(self):
+        source = '''module fields
+integer, parameter :: wp=8
+type :: point
+  real(kind=wp), dimension(3) :: coords
+end type
+type(point) :: points(10)
+contains
+subroutine check(i)
+integer :: i, indices(2)
+real(4) :: a(10, max(1,3))
+logical :: coords
+x = points(i)%coords(:)
+x = points(:)%coords(i)
+x = points(i)%coords(i) + 1.0_wp
+x = a(indices,i) * 2
+x = a(:,i) > 0.0
+x = a(i,i) + 1.d0
+x = missing%coords
+x = .true. .and. .false.
+x = external_fn(i)
+end subroutine
+end module
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'types.f90')
+            path.write_text(source)
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--tree', '--json', path]
+            raw = subprocess.check_output(cmd).splitlines()
+            typed = subprocess.check_output([*cmd, '--types']).splitlines()
+            self.assertEqual(len(raw), len(typed))
+            roots = []
+            for line, original in zip(typed, raw):
+                record = json.loads(line)
+                for region in record['expressions']:
+                    tree = region['tree']
+                    if region['role'] == 'rhs':
+                        root = tree['nodes'][tree['root']-1]['type']
+                        roots.append((root['category'], root.get('kind'), root.get('rank')))
+                    for node in tree['nodes']:
+                        node.pop('type', None)
+                self.assertEqual(record, json.loads(original))
+            self.assertEqual(roots, [
+                ('real', 'wp', 1), ('real', 'wp', 1), ('real', 'wp', 0),
+                ('real', '4', 1), ('logical', 'default', 1), ('real', None, 0),
+                ('unknown', None, None), ('logical', 'default', 0), ('unknown', None, None)])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_implied_do_types(self):
+        source = '''integer(8) :: i
+integer :: j,n
+x = [i, (I**2,i=1,n), i]
+x = [((I+j,integer(kind=4) :: i=1,J),j=1,n)]
+x = [(i,integer :: i=1,n), (i,integer :: i=1,n)]
+x = i
+print *, (i,i=1,n)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'scopes.f90')
+            path.write_text(source)
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', path]
+            rows = [json.loads(line) for line in subprocess.check_output([*cmd, '--json']).splitlines()]
+            self.assertEqual(rows[-1]['expressions'], [])
+            def indices(row):
+                tree = row['expressions'][0]['tree']
+                nodes = tree['nodes']
+                controls = [node['token'] for node in nodes if node['kind'] == 'control']
+                return [(node['type'].get('kind'), controls.index(node['index_token'])
+                         if 'index_token' in node else None) for node in nodes
+                        if node['kind'] == 'name' and 'type' in node]
+            self.assertEqual(indices(rows[2]), [('8', None), ('8', 0), ('default', None), ('8', None)])
+            self.assertEqual(indices(rows[3]), [('4', 0), ('default', 1), ('default', 1), ('default', None)])
+            self.assertEqual(indices(rows[4]), [('default', 0), ('default', None),
+                                                ('default', 1), ('default', None)])
+            self.assertEqual(indices(rows[5]), [('8', None)])
+            output = subprocess.check_output([*cmd, '-L', '3'], text=True)
+            self.assertIn('array : integer(8) rank=1', output)
+            self.assertIn('I : integer(8) [index]', output)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_expression_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'tree.f90')

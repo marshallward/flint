@@ -129,3 +129,73 @@ switching to regions alone could silently lose findings. Track missing
 regions, unsupported expressions and unresolved bindings separately.
 Verify that spacing-only edits preserve tree structure and token spellings
 even when byte offsets move.
+
+Grammar survey
+--------------
+
+The first type pass uses ``expression_types:infer_types`` after a
+successful read. Its reusable array of facts has the same indices and
+lifetime as the tree. The reader can recognize syntax without these
+facts. For example, ``axes(i)%dimid`` has a component path even if the
+declaration of ``axes`` is unavailable.
+
+Scopes inside expressions
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+J3/24-007 §19.4 distinguishes statement entities from construct entities.
+In this array constructor (R782–R784), the first ``i`` refers to the
+enclosing variable. The ``i`` in ``i**2`` refers to the statement entity
+introduced by the control to its right::
+
+    integer(8) :: i
+    x = [i, (i**2, i=1,n)]
+
+The index is a distinct scalar. It inherits the enclosing integer kind
+here; ``integer(4) :: i=1,n`` instead specifies its own kind. If the
+implicit typing rules would be needed, Flint leaves the kind unknown.
+The type pass enters the control before visiting the value list and
+leaves it after the bounds. In ``[((i+j, i=1,j), j=1,n)]`` the inner
+upper bound refers to the outer control. Component names in ``a%i`` are
+looked up in the component's type even inside an implied DO over ``i``.
+
+An I/O implied DO (R1218–R1220) uses an ordinary DO variable. A DATA
+implied DO introduces a statement entity but its objects and values
+obey DATA syntax. Neither belongs in the array-constructor reader.
+
+Where extensions belong
+~~~~~~~~~~~~~~~~~~~~~~~
+
+These observations come from the configured MOM6 and LFortran sample
+trees used during development. Statement counts below use the leading
+source words of active statements; macro calls and single-line IF actions
+can hide further examples. They measure the sample mix, not conformance.
+
+* **Statement regions.** MOM6 had 1,601 unsupported statements beginning
+  with ALLOCATE, 608 with DEALLOCATE and 155 with SELECT CASE. Shape
+  bounds, CASE ranges (R1148), and single-line WHERE masks (R1042)
+  can reuse the expression reader. Preserve the difference between an
+  allocation object, a bound, a status variable and a value expression.
+* **Expression grammar.** Of 281 unread regions in the LFortran samples,
+  132 contained ``?``. Conditional expressions (R1002) and conditional
+  arguments (R1526) need ordered conditions and alternatives. An absent
+  argument is meaningful; an empty expression would lose that fact.
+  Character literal substrings can extend primary handling locally.
+* **Names spanning statements.** The samples contained 2,264 unsupported
+  DO CONCURRENT headers, 447 ASSOCIATE headers, 553 SELECT TYPE headers
+  and 162 SELECT RANK headers. Concurrent controls and locality clauses
+  (R1125–R1130) introduce names. ASSOCIATE needs a link to the selector.
+  SELECT TYPE and SELECT RANK narrow facts in individual branches. Use
+  construct and guard boundaries, leaving the original declaration
+  unchanged. See ``MOM_EOS.F90:1782`` for a SELECT TYPE example.
+* **Declaration and binding evidence.** Separate DIMENSION statements,
+  function result specifications, statement functions (R1547), type
+  parameters, inherited components and generic interfaces can all change
+  the interpretation of an already parsed tree. In particular,
+  ``f(i)=...`` in a specification part can define a statement function.
+  Resolving that ambiguity requires context beyond the assignment tokens.
+
+For the next scope extension, test the same index spelling in a one-line
+FORALL, a FORALL construct and a DO CONCURRENT loop. The first introduces
+a statement entity, the others construct entities. In every case verify
+which declaration is visible immediately before, inside and after the
+construct or statement.

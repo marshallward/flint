@@ -9,7 +9,7 @@ module symbols
     private
     public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
     public :: argument_lists
-    public :: local_names, entity_ref, declared_entity
+    public :: local_names, entity_ref, declared_entity, same_name
     public :: binding_result, binding_map, unbound, data_binding, procedure_binding, intrinsic_binding, &
               indirect_binding, type_binding, ambiguous_binding, opaque_binding, numeric_type, integer_type, real_type
     integer, parameter :: unbound=0, data_binding=1, procedure_binding=2, intrinsic_binding=3, &

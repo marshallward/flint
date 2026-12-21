@@ -587,6 +587,49 @@ remain ``unresolved``, including component references. Triplet children
 have a ``slot`` of ``lower``, ``upper`` or ``stride``; omitted bounds
 have no child.
 
+Expression types
+----------------
+
+``tag --types`` implies ``--tree``. For example::
+
+    $ flint tag --types -L 4 tests/fixtures/demo.f90
+    tests/fixtures/demo.f90:4: if (x.gt.1) print *, AREA(x, 3)
+      condition
+      └── gt : logical
+          ├── x : integer
+          └── 1 : integer
+      output
+      └── reference : unknown
+          ├── AREA : unknown
+          ├── x : integer
+          └── 3 : integer
+
+The experimental pass follows parsed declarations in the file and
+enclosing scopes, including locally defined derived types. It propagates
+category, kind and rank through common intrinsic operators, sections and
+array constructors. Supply the same CPP options used to build the file
+when macros contribute to declarations.
+
+``real`` means default real; ``real(wp)`` preserves a simple kind selector
+without evaluating it. ``real(?)`` means the kind is unknown. ``rank=1``
+denotes a vector, ``rank=?`` an unknown rank. Scalars omit the rank.
+``unknown`` means the category could not be established. Type inference
+does not check conformance or resolve project imports, generic dispatch,
+intrinsic calls, implicit typing or all forms of shadowing. For example,
+an undeclared local alias can still look like a host variable.
+
+With ``--json``, typed nodes carry a ``type`` object with ``category``
+and optional ``kind``, derived type ``name`` and integer ``rank`` (zero
+for scalar). Unknown kind and rank are omitted. The ``binding`` field
+retains the ordinary tree's separate reference classification.
+
+In ``[i, (i**2, i=1,n)]``, only the second ``i`` in the values is marked
+``[index]``. Its ``index_token`` and the control's ``index_token`` both
+identify the semantic token introducing that index. An ``implied_do``
+reports the element type of its sequence. The enclosing ``array`` has
+rank one. See the `grammar survey <expression-grammar.rst#grammar-survey>`_
+for scope rules and limits.
+
 Native documentation
 --------------------
 
