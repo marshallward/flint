@@ -637,17 +637,18 @@ class Unit(object):
         stmt.tag = 'N'
         self.statements.append(stmt)
 
-    def refresh_call_tree(self, host_variables=(), *, graph=None):
+    def refresh_call_tree(self, host_variables=(), *, graph=None, host_imports=()):
         """Analyze contained scopes after all sibling declarations are known."""
-        visible_variables = self.refresh_callees(host_variables)
-        self.callees.difference_update(intrinsic_fns)
+        imports = set(host_imports)
+        visible_variables = self.refresh_callees(host_variables, imports=imports)
+        self.callees.difference_update(name for name in intrinsic_fns if name not in imports)
         if graph is not None:
             for name in self.callees:
                 graph.setdefault(name, set()).add(self.name)
         for child in self.subprograms:
-            child.refresh_call_tree(visible_variables, graph=graph)
+            child.refresh_call_tree(visible_variables, graph=graph, host_imports=imports)
 
-    def refresh_callees(self, host_variables=()):
+    def refresh_callees(self, host_variables=(), *, imports=None):
         """Collect calls from this scope's executable statements only."""
         local_variables, declared_procedures = set(), set()
         for variable in self.variables:
@@ -693,6 +694,8 @@ class Unit(object):
                 for word in [*rest, ',']:
                     if word == ',':
                         if group and (only or '=>' in group) and group[0].isidentifier():
+                            if imports is not None and 'intrinsic' not in words[:start]:
+                                imports.add(group[0])
                             if group[0] not in local_variables:
                                 variable_names.discard(group[0])
                         group = []

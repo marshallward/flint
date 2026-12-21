@@ -165,6 +165,6 @@ contains
         if (physical_units) call collect_units(tokens%text,tokens%lo,tokens%hi,tokens%stmt,events(:counts(3)),idx%units)
         ok=.true.
         if (present(macros)) call expand_source(path,tokens%text,tokens%lo,tokens%hi,tokens%hash,tokens%stmt, &
-                                                macros,idx%view,ok,idx%joined%source_hi)
+                                                macros,idx%view,ok,idx%joined%source_hi,idx%lo,idx%hi)
     end subroutine
 end module

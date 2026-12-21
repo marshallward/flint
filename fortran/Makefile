@@ -81,7 +81,7 @@ $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
                         $(OUT)/paths.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o $(OUT)/frontend.o $(OUT)/project.o
 $(OUT)/project.o: $(OUT)/frontend.o $(OUT)/symbols.o $(OUT)/syntax.o $(OUT)/bulk.o $(OUT)/declarations.o
 $(OUT)/rst.o: markup.inc $(OUT)/documentation.o $(OUT)/project.o $(OUT)/graphs.o $(OUT)/paths.o
-$(OUT)/format.o: $(OUT)/bulk.o $(OUT)/frontend.o $(OUT)/syntax.o $(OUT)/symbols.o $(OUT)/edits.o
+$(OUT)/format.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/frontend.o $(OUT)/syntax.o $(OUT)/symbols.o $(OUT)/edits.o
 $(OUT)/diff.o: $(OUT)/edits.o
 $(OUT)/format_output.o: $(OUT)/edits.o $(OUT)/diff.o $(OUT)/format.o
 $(OUT)/line_checks.o: $(OUT)/bulk.o $(OUT)/format.o $(OUT)/edits.o

@@ -6,12 +6,24 @@ module preprocessing
     implicit none
     private
     public :: options, string, preprocess, read_source, macro_history, macro_table
-    public :: validate_extensions, validate_macro
+    public :: validate_extensions, validate_macro, header_cache
 
     type string
         character(:), allocatable :: value
     end type
+    ! Share only within one immutable set of input files. By default,
+    ! independent library calls read includes afresh.
+    type header_entry
+        character(:), allocatable :: path
+        character, allocatable :: bytes(:)
+    end type
+    type header_cache
+        private
+        type(header_entry) :: headers(32)
+        integer :: cached=0
+    end type
     type options
+        type(header_cache), pointer :: cache=>null()
         integer :: log_unit=0
         type(environment) :: initial
         type(string), allocatable :: dirs(:)
@@ -42,13 +54,6 @@ module preprocessing
         integer :: included = 0, insertion = 0
         logical :: capture_headers = .false.
     end type
-    ! One CLI invocation. Cache bytes only; macro state varies at each include.
-    type header_entry
-        character(:), allocatable :: path
-        character, allocatable :: bytes(:)
-    end type
-    type(header_entry), save :: headers(32)
-    integer, save :: cached = 0
 contains
     ! Only syntax consumers request snapshots. A nested include contributes
     ! its final environment at the following line of the original source.
@@ -435,18 +440,21 @@ contains
 
     ! Called under file_io. Return a private copy so recursive processing
     ! runs outside the lock. Bound the cache to 32 small headers.
-    subroutine load_header(path, header, found)
+    subroutine load_header(path, header, found, cache)
+        type(header_cache), optional, intent(inout) :: cache
         character(*), intent(in) :: path
         character, allocatable, intent(out) :: header(:)
         logical, intent(out) :: found
         integer :: i
 
-        do i = 1, cached
-            if (headers(i)%path /= path) cycle
-            found = allocated(headers(i)%bytes)
-            if (found) header = headers(i)%bytes
-            return
-        end do
+        if (present(cache)) then
+            do i = 1, cache%cached
+                if (cache%headers(i)%path /= path) cycle
+                found = allocated(cache%headers(i)%bytes)
+                if (found) header = cache%headers(i)%bytes
+                return
+            end do
+        end if
         inquire(file=path,exist=found)
         if (found) then
             call read_source(path,header)
@@ -454,10 +462,12 @@ contains
             if (size(header) > 65536) return
         end if
         ! Remember failed probes too, e.g. an earlier -I directory.
-        if (cached == size(headers)) return
-        cached = cached+1
-        headers(cached)%path = path
-        if (found) headers(cached)%bytes = header
+        if (.not.present(cache)) return
+        if (cache%cached == size(cache%headers)) return
+        i=cache%cached+1
+        cache%cached=i
+        cache%headers(i)%path = path
+        if (found) cache%headers(i)%bytes = header
     end subroutine
 
     recursive subroutine include_header(config, env, path, arg, level, ok, history)
@@ -492,7 +502,7 @@ contains
                 candidate = config%dirs(i)%value//'/'//name
             end if
             !$omp critical(file_io)
-            call load_header(candidate,header,found)
+            call load_header(candidate,header,found,config%cache)
             !$omp end critical(file_io)
             if (.not. found) cycle
             if (.not.allocated(header)) return

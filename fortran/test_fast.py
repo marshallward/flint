@@ -660,6 +660,20 @@ end module
                 self.assertEqual(pages(expected), pages(actual))
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_diamond_imports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, 'diamond.f90')
+            src.write_text('module base; contains; subroutine work; end; end module\n' +
+                           ''.join(f'module m{i}{c}\n' +
+                                   (f'use m{i-1}a\nuse m{i-1}b\n' if i else 'use base\n') +
+                                   'end module\n' for i in range(32) for c in 'ab') +
+                           'subroutine run; use m31a; call work; print *,max(1,2); end\n')
+            subprocess.run([os.environ['FLINT_NATIVE'], 'docs', 'generate', src, '-o', tmp,
+                            '--call-graphs', 'dot'], check=True, timeout=10)
+            graph = Path(tmp, 'callees-flint-external-1run.dot').read_text()
+            self.assertEqual(graph.count('"External::run" -> "base::work"'), 1)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_project_import_resolution(self):
         cli = os.environ['FLINT_NATIVE']
         with tempfile.TemporaryDirectory() as tmp:
@@ -1352,6 +1366,37 @@ end
                 expected = expected.replace(b'i.e&', b'i .e&').replace(b'&q.1', b'&q. 1')
                 self.assertEqual(path.read_bytes(), expected.replace(b'max(1,2)', b'max(1, 2)'))
                 subprocess.run(cmd, check=True, capture_output=True)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_preprocess_before_joining_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, 'split.F90')
+            src.write_text('#define VAL 8\n#define PRE longer\ninteger :: VA&\n&L,PRE&\n&fix\nend\n')
+            rows = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--cpp', '--json', src])
+            decl = json.loads(rows.splitlines()[0])
+            self.assertEqual([e['name'] for e in decl['entities']], ['VAL', 'longerfix'])
+            self.assertEqual(src.read_bytes()[slice(*decl['expansions'][0]['span'])], b'PRE&\n&fix')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_quoted_macro_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, 'quoted.F90')
+            original = ('#define STR(x) "x"\n#define F(x) STR(x)\nprogram demo\n'
+                        'print *, F(max(1,2)), STR(1==2), STR(key = val), max(3,4)\nend\n')
+            src.write_text(original)
+            def run():
+                subprocess.run(['gfortran', '-std=f2018', src, '-o', 'demo'], cwd=tmp, check=True)
+                return subprocess.check_output(['./demo'], cwd=tmp)
+            before = run()
+            for flags in ([], ['--cpp']):
+                for rule in ('callable-comma-spacing', 'operator-spacing', 'assignment-spacing'):
+                    src.write_text(original)
+                    subprocess.run([os.environ['FLINT_NATIVE'], 'format', *flags, '--only', rule,
+                                    '--write', '--diff', src], check=True, capture_output=True)
+                    expected = original.replace('max(3,4)', 'max(3, 4)') if rule == 'callable-comma-spacing' else original
+                    self.assertEqual(src.read_text(), expected)
+                    if rule == 'callable-comma-spacing':
+                        self.assertEqual(run(), before)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_split_tokens_with_expansion(self):

@@ -39,7 +39,64 @@ program test_frontend
     if (source%index%statements/=active+1) error stop 'Expected both branches'
     call check_references()
     call check_project()
+    call check_headers()
+    call check_scopes()
 contains
+    subroutine check_headers()
+        integer :: clock,src,h,i,stat
+        character(48) :: base
+        character(:), allocatable :: header,main
+        type(options) :: opts
+        call system_clock(clock)
+        write(base,'(a,i0)') 'test-include-',clock
+        header=trim(base)//'.h'
+        main=trim(base)//'.F90'
+        opts%enabled=.true.
+        open(newunit=src,file=main,status='new')
+        write(src,'(a)') '#include "'//header//'"','#if FLAG','integer i','#endif','end'
+        close(src)
+        do i=1,0,-1
+            open(newunit=h,file=header,status='new')
+            write(h,'(a,i0)') '#define FLAG ',i
+            close(h)
+            call analyze_file(main,opts,analysis_request(),source,ok)
+            stat=source%index%statements
+            open(newunit=h,file=header,status='old')
+            close(h,status='delete')
+            if (.not.ok.or.stat/=1+i) error stop 'Stale header contents'
+        end do
+        open(newunit=src,file=main,status='old')
+        close(src,status='delete')
+    end subroutine
+
+    subroutine check_scopes()
+        type(project_file), target :: files(2)
+        type(unit_model), target :: external
+        type(project_unit), allocatable :: units(:)
+        integer :: i
+        call summarize_buffer('module api; contains; subroutine work; end; end module; '// &
+            'subroutine work; end; integer function max(a,b); integer a,b; max=-1; end',files(1))
+        call summarize_buffer('use api, other=>work; call work; call other; print *, max(1,2); end; '// &
+            'subroutine run; call work; block; use api, only: work; call work; end block; end; '// &
+            'subroutine explicit; integer, external :: max; print *, max(1,2); end',files(2))
+        call collect_project(files,external,units,ok)
+        if (.not.ok) error stop 'Scope linking failed'
+        if (units(6)%unit%kind/='program') error stop 'Lost unnamed program'
+        do i=6,7
+            if (size(units(i)%calls)/=2) error stop 'Lost scoped call or linked intrinsic'
+            if (.not.any(units(i)%calls%target==3)) error stop 'Missing module work'
+            if (.not.any(units(i)%calls%target==4)) error stop 'Missing external work'
+        end do
+        if (size(units(9)%calls)/=1) error stop 'Lost explicit external'
+        if (units(9)%calls(1)%target/=5) error stop 'Wrong explicit external'
+        deallocate(units)
+        call summarize_buffer('subroutine run; call max; end; subroutine max; end',files(1))
+        call collect_project(files(:1),external,units,ok)
+        if (.not.ok) error stop 'Subroutine linking failed'
+        if (size(units(2)%calls)/=1) error stop 'Mistook subroutine for intrinsic function'
+        if (units(2)%calls(1)%target/=3) error stop 'Wrong MAX subroutine'
+    end subroutine
+
     subroutine summarize_buffer(code,file)
         character(*), intent(in) :: code
         type(project_file), intent(out) :: file

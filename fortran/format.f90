@@ -1,6 +1,7 @@
 module formatting
     use iso_fortran_env, only: error_unit
-    use bulk_scanner, only: fold_span
+    use bulk_scanner, only: fold_span, directive, lower
+    use conditions, only: environment, identifier, whitespace
     use symbols, only: local_names, entity_ref
     use syntax, only: intrinsic_name, unit_cursor, statement_head, classify_head
     use frontend, only: source_index, token_view, analysis_tokens
@@ -26,6 +27,7 @@ module formatting
     end type
     type group
         logical :: callable, compact, generic, arguments
+        logical :: protected=.false.
     end type
 contains
     subroutine select_rules(names,selected)
@@ -67,7 +69,8 @@ contains
         type(local_names) :: names
         type(statement_head) :: head,semantic
         type(unit_cursor) :: cursor
-        logical :: header,decl_candidate,expanded
+        logical :: header,decl_candidate,expanded,unknown_macros
+        type(environment) :: raw_macros
 
         ok = .true.
         enabled = opts%enabled
@@ -79,6 +82,8 @@ contains
         stmt=>tokens%stmt
         source_hi=>tokens%source_hi
         call analysis_tokens(idx,tokens,v)
+        unknown_macros=.false.
+        if (.not.idx%view%configured) call raw_definitions()
         next=1
         allocate(stack(0:maxval(stmt(2:)-stmt(:size(stmt)-1))))
         nt=stmt(size(stmt))
@@ -167,6 +172,10 @@ contains
                     end if
                     compact = stack(depth)%compact .or. argument .or. word /= '('
                     stack(depth+1) = group(callable,compact,prior == 'operator' .or. prior == 'assignment',argument)
+                    stack(depth+1)%protected=stack(depth)%protected.or.unknown_macros
+                    if (raw_macros%used>0.and.j>code) then
+                        if (raw_macros%lookup(prior)>0) stack(depth+1)%protected=.true.
+                    end if
                     depth = depth+1
                 case (')',']','/)', '}')
                     depth = max(0,depth-1)
@@ -225,6 +234,38 @@ contains
             end do
         end do
     contains
+        ! Raw mode sees all branches. Keep the union of possible macro
+        ! names, including aliases. An unread include can define any name.
+        subroutine raw_definitions()
+            integer :: i,a,b,p,n
+            character(:), allocatable :: line
+            do i=1,idx%lexemes
+                if (idx%kinds(i)/=directive) cycle
+                a=1
+                if (i>1) a=idx%ends(i-1)+1
+                b=idx%ends(i)
+                line=transfer(text(a:b),repeat(' ',b-a+1))
+                p=verify(line,'#'//whitespace)
+                if (p==0) cycle
+                n=identifier(line(p:))
+                select case(line(p:p+n-1))
+                case('include','include_next')
+                    unknown_macros=.true.
+                    return
+                case('define')
+                    line=line(p+n:)
+                    p=verify(line,whitespace)
+                    if (p==0) cycle
+                    n=identifier(line(p:))
+                    if (n==0) then
+                        unknown_macros=.true.
+                        return
+                    end if
+                    call raw_macros%define(lower(line(p:p+n-1)),'')
+                end select
+            end do
+        end subroutine
+
         ! A continuation can split 1.0Q-2 immediately before the Q or
         ! immediately after it. Never space that sign as a binary operator.
         logical function exponent_sign() result(found)
@@ -275,6 +316,18 @@ contains
             if (.not. enabled(rule) .or. t < first .or. t >= last) return
             a = source_hi(t)
             b = lo(t+1)
+            ! Without macro history an apparent argument list may be
+            ! stringified. With history, protect just opaque invocations.
+            if (stack(depth)%protected) return
+            if (text(b+1)==achar(92)) return
+            if (expanded) then
+                do p=next,idx%view%count
+                    associate(site=>idx%view%expansions(p))
+                        if (site%left>=a) exit
+                        if (site%opaque.and.a<site%right) return
+                    end associate
+                end do
+            end if
             if (len(replacement) > 0 .and. b > a .and. .not. opts%strict(rule)) return
             ! Never replace comments, directive lines or continuation markers.
             do p = a+1,b

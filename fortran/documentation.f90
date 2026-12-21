@@ -154,6 +154,18 @@ contains
             allocate(doc%notes(i)%vars(capacity(i)))
         end do
         doc%notes(0)%qualified=''
+        do s=size(stmt),ubound(st,1)
+            u=owner(s)
+            if (u==0) cycle
+            associate(d=>doc%notes(u))
+                d%qualified=doc%units(u)%name
+                d%signature='program '//d%qualified
+                d%summary=''
+                d%footer=''
+                d%line=lines(st(s)%code)
+                d%documented=.true.
+            end associate
+        end do
         group=''
         do s=1,size(stmt)-1
             p=owner(st(s)%scope)

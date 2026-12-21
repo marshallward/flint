@@ -49,10 +49,17 @@ index. Callers request physical units, a semantic view or captured include
 files as needed. ``tests/frontend.f90`` uses the archive directly.
 The optional Python scanner uses the separate ``libflint_scan.so``.
 
+By default ``analyze_file`` reads includes afresh on every call. To share
+header bytes and failed probes across workers, point ``options%cache`` at
+a ``header_cache`` target for one immutable set of inputs. Use a fresh
+cache after changing files or include search paths. The CLI shares a cache
+for read-only operations.
+
 The physical index keeps every lexeme, including fragments separated by
 continuations. ``logical_tokens`` borrows this storage unless rescanning a
 continued statement changes its token boundaries. The returned view must
-not outlive its source. Use ``lo`` and ``hi`` for spelling in the view,
+not outlive its source; declare the owning ``source_file`` with ``target``.
+Use ``lo`` and ``hi`` for spelling in the view,
 and ``lo`` and ``source_hi`` for the covering range in the original file.
 That range can contain continuation markers, comments and line breaks.
 
@@ -72,6 +79,9 @@ the source buffer. ``collect_project`` links summaries into project-wide
 units, including resolved calls and generic specifics. Its unit pointers
 borrow the input summaries and the external group; keep both targets alive
 while using the linked index.
+Each procedure retains individual call sites with physical offsets and
+lexical scopes. A BLOCK can introduce a binding without becoming the
+caller. Module export lookups are cached only during linking.
 
 ``source_edits`` in ``edits.f90`` applies a batch to the original byte
 array without modifying it. Each ``edit(first,last,replacement)`` uses a
@@ -268,7 +278,10 @@ vanishes keeps its original statement number and has kind ``empty``.
 
 The original lexemes, inactive branches and gaps remain the source of
 truth for display and formatting edits. ``index`` and ``outline`` use
-logical tokens before macro expansion. Token pasting, stringification,
+logical tokens before macro expansion. In the semantic view, a name split
+as ``VA&`` and ``&L`` does not invoke a macro named ``VAL``. Object macros
+on the individual fragments can contribute to a continued identifier.
+Token pasting, stringification,
 variadic macros and replacements generating multiple statements are
 outside the supported source macro subset.
 
@@ -404,7 +417,11 @@ By default all branches are checked. Use ``--cpp`` or ``-D``, ``-U``,
 With preprocessing enabled, comma spacing uses expanded declarations
 and scopes even when run alone. For example, if ``GRID(a)`` expands to
 ``real :: a(2,2)``, ``a(1,2)`` is an array reference. Edits target only
-gaps between tokens in the original source. The formatter preserves comments, line
+gaps between tokens in the original source. Spacing skips invocations
+whose expansion uses quoted macro bodies or stringification, including
+forwarded arguments. Without preprocessing, it conservatively protects
+argument lists of locally defined macros and nested groups in files
+with unread includes. The formatter preserves comments, line
 endings and unrelated bytes. ``--write`` replaces changed files individually
 and requires owned, writable regular files without symbolic or hard links.
 Exit status is 1 for diagnostic findings (even with ``--write``) or unapplied

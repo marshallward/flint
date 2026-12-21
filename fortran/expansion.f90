@@ -13,6 +13,7 @@ module expansion
 
     type invocation
         integer :: statement, left, right, first, last
+        logical :: opaque=.false.
     end type
     type semantic_source
         ! Logical spellings precede macro bodies. source_lo/source_hi
@@ -23,6 +24,7 @@ module expansion
         integer, allocatable :: source_lo(:),source_hi(:)
         type(invocation), allocatable :: expansions(:)
         integer :: count=0
+        logical :: configured=.false.
     contains
         procedure :: expanded_statement
         procedure :: token_at
@@ -83,20 +85,25 @@ contains
         end do
     end function
 
-    subroutine expand_source(path,text,lo,hi,hash,stmt,history,view,ok,physical_hi)
+    subroutine expand_source(path,text,lo,hi,hash,stmt,history,view,ok,physical_hi,raw_lo,raw_hi)
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)
         integer, optional, intent(in) :: physical_hi(:)
+        integer, intent(in) :: raw_lo(:),raw_hi(:)
         class(macro_table), intent(in) :: history
         type(semantic_source), intent(out) :: view
         logical, intent(out) :: ok
         type(definition), allocatable :: defs(:)
         type(sequence) :: output
         type(piece), allocatable :: input(:)
+        type(piece), allocatable :: fragments(:)
+        integer, allocatable :: starts(:)
         integer, allocatable :: events(:)
         integer :: buckets(0:1023),epoch,used,s,nt,ns,i,j,k,h,code,first,last,ne,budget,where
 
+        logical :: opaque
+        view%configured=history%used>0
         nt=stmt(size(stmt))
         ns=size(stmt)-1
         used=size(text)
@@ -109,6 +116,10 @@ contains
         epoch=0
         buckets=0
         ok=.true.
+        if (present(physical_hi).and.history%used>0) then
+            call split_names()
+            if (.not.ok) return
+        end if
         do s=1,ns
             first=stmt(s)+1
             last=stmt(s+1)
@@ -185,6 +196,103 @@ contains
         call outline(view%text,view%lo,view%hi,view%stmt,events,view%candidate,ne)
         call collect_units(view%text,view%lo,view%hi,view%stmt,events(:ne),view%units)
     contains
+        ! CPP sees the individual names before Fortran removes ampersands.
+        ! Keep original offsets on input (even inside a macro argument).
+        ! A sparse table suppresses lookup of the newly joined spelling.
+        subroutine split_names()
+            integer :: t,r,p,q,e,idx,h,code,n,depth,f
+            character(:), allocatable :: name,part
+            r=1
+            e=0
+            f=count(hash(:nt)/=0.and.hi(:nt)/=physical_hi(:nt))
+            if (f==0) return
+            allocate(fragments(f),starts(f))
+            f=0
+            do t=1,nt
+                if (hash(t)==0.or.hi(t)==physical_hi(t)) cycle
+                f=f+1
+                starts(f)=lo(t)
+                where=lo(t)
+                do while(raw_hi(r)<=lo(t))
+                    r=r+1
+                end do
+                name=''
+                p=lo(t)
+                do while(p<hi(t))
+                    do while(e<history%used)
+                        if (history%entries(e+1)%offset>raw_lo(r)) exit
+                        e=e+1
+                    end do
+                    q=min(hi(t),p+raw_hi(r)-max(raw_lo(r),lo(t)))
+                    part=transfer(text(p+1:q),repeat(' ',q-p))
+                    if (e>0) then
+                        associate(env=>history%entries(e)%env)
+                            do depth=1,64
+                                idx=env%lookup(part)
+                                if (idx==0) exit
+                                if (env%items(idx)%function_like.or.env%items(idx)%replacement==part) exit
+                                part=env%items(idx)%replacement
+                            end do
+                        end associate
+                        if (depth>64) then
+                            call fail('recursive macro in continued identifier')
+                            return
+                        end if
+                    end if
+                    name=name//part
+                    p=q
+                    r=r+1
+                end do
+                n=len(name)
+                if (n==0.or.identifier(name)/=n) then
+                    call fail('unsupported macro replacement in continued identifier')
+                    return
+                end if
+                if (is(input(t),name)) then
+                    fragments(f)=input(t)
+                else
+                    h=0
+                    do p=1,n
+                        code=iachar(name(p:p))
+                        if (code>=65.and.code<=90) code=code+32
+                        h=ieor(ishftc(h,5),code)
+                    end do
+                    call reserve(n)
+                    view%text(used+1:used+n)=transfer(name,[' '])
+                    fragments(f)=piece(used,used+n,merge(h,1,h/=0))
+                    used=used+n
+                end if
+            end do
+        end subroutine
+
+        integer function split_index(token) result(f)
+            type(piece), intent(in) :: token
+            integer :: a,b
+            f=0
+            if (.not.allocated(starts).or.token%hash==0) return
+            a=1
+            b=size(starts)
+            do while(a<=b)
+                f=(a+b)/2
+                if (starts(f)==token%lo) return
+                if (starts(f)<token%lo) then
+                    a=f+1
+                else
+                    b=f-1
+                end if
+            end do
+            f=0
+        end function
+
+        subroutine reserve(m)
+            integer, intent(in) :: m
+            character, allocatable :: larger(:)
+            if (used+m<=size(view%text)) return
+            allocate(larger(used+max(m,4096,used/4)))
+            larger(:used)=view%text(:used)
+            call move_alloc(larger,view%text)
+        end subroutine
+
         subroutine fail(message)
             character(*), intent(in) :: message
             if (ok) write(error_unit,'(a,i0,a)') path//': byte ',where,': '//message
@@ -244,7 +352,6 @@ contains
             integer :: p,m,n,x,counts(4)
             integer, allocatable :: a(:),b(:),keys(:),bounds(:),ev(:),cand(:),ends(:)
             integer(int8), allocatable :: kinds(:)
-            character, allocatable :: larger(:)
             logical :: parsed
             if (allocated(defs(idx)%body)) return
             associate(macro=>history%entries(epoch)%env%items(idx),d=>defs(idx))
@@ -269,11 +376,7 @@ contains
                     allocate(d%body(0))
                     return
                 end if
-                if (used+m>size(view%text)) then
-                    allocate(larger(used+max(m,4096,used/4)))
-                    larger(:used)=view%text(:used)
-                    call move_alloc(larger,view%text)
-                end if
+                call reserve(m)
                 view%text(used+1:used+m)=transfer(macro%replacement(p:),[' '])
                 allocate(a(m),b(m),keys(m),bounds(m+1),ev(m),cand(m),ends(2*m+1),kinds(2*m+1))
                 call index_source(view%text(used+1:used+m),a,b,bounds,keys,ev,cand,ends,kinds,counts)
@@ -299,24 +402,39 @@ contains
             type(sequence), intent(inout) :: dest
             integer, intent(in) :: depth
             type(invocation), allocatable :: more(:)
-            integer :: pos,start,idx,begin,left,run
+            integer :: pos,start,idx,begin,left,run,f
             if (depth>64) call fail('macro expansion exceeds nesting limit')
             if (.not.ok) return
             pos=1
             run=1
             do while(pos<=size(tokens))
                 start=pos
-                idx=lookup(tokens(pos))
+                f=split_index(tokens(pos))
+                idx=0
+                if (f==0) idx=lookup(tokens(pos))
                 pos=pos+1
-                if (idx==0) cycle
-                if (depth==0) where=tokens(start)%lo
-                if (history%entries(epoch)%env%items(idx)%function_like) then
-                    if (pos>size(tokens)) cycle
-                    if (.not.is(tokens(pos),'(')) cycle
+                if (idx==0.and.f==0) cycle
+                if (depth==0) then
+                    where=tokens(start)%lo
+                    opaque=.false.
+                end if
+                if (idx/=0) then
+                    if (history%entries(epoch)%env%items(idx)%function_like) then
+                        if (pos>size(tokens)) cycle
+                        if (.not.is(tokens(pos),'(')) cycle
+                    end if
                 end if
                 call append(dest,tokens(run:start-1))
                 begin=dest%n+1
-                call invoke(idx,tokens,pos,dest,depth)
+                if (idx==0) then
+                    call append(dest,fragments(f:f))
+                    if (fragments(f)%lo==tokens(start)%lo.or.depth>0) then
+                        run=pos
+                        cycle
+                    end if
+                else
+                    call invoke(idx,tokens,pos,dest,depth)
+                end if
                 if (.not.ok) return
                 if (depth==0) then
                     left=tokens(start)%lo
@@ -326,7 +444,7 @@ contains
                         call move_alloc(more,view%expansions)
                     end if
                     view%count=view%count+1
-                    view%expansions(view%count)=invocation(s,left,tokens(pos-1)%hi,begin,dest%n)
+                    view%expansions(view%count)=invocation(s,left,tokens(pos-1)%hi,begin,dest%n,opaque)
                 end if
                 run=pos
             end do
@@ -346,6 +464,9 @@ contains
             if (.not.ok) return
             prior=dest%n
             if (allocated(defs(idx)%params)) then
+                ! Traditional CPP can substitute parameters inside quotes.
+                ! Propagate spelling sensitivity through aliases and nested calls.
+                if (scan(history%entries(epoch)%env%items(idx)%replacement,'''#"')/=0) opaque=.true.
                 call substitute(idx,tokens,pos,substituted,depth)
                 if (.not.ok) return
                 defs(idx)%busy=.true.
@@ -358,7 +479,8 @@ contains
             ! parentheses still belong to the caller's input stream.
             if (ok.and.dest%n>prior.and.pos<=size(tokens)) then
                 if (is(tokens(pos),'(')) then
-                    alias=lookup(dest%tokens(dest%n))
+                    alias=0
+                    if (split_index(dest%tokens(dest%n))==0) alias=lookup(dest%tokens(dest%n))
                     if (alias>0) then
                         if (history%entries(epoch)%env%items(alias)%function_like) then
                             dest%n=dest%n-1

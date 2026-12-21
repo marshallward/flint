@@ -2,7 +2,7 @@
 module flint_cli
     use iso_fortran_env, only: error_unit, output_unit, int64
     use bulk_scanner, only: kind_names, inactive_bit, matches_key
-    use preprocessing, only: options, string, validate_macro
+    use preprocessing, only: options, string, validate_macro, header_cache
     use frontend, only: source_file, analysis_request, analyze_file, token_view, logical_tokens
     use conditions, only: identifier
     use paths, is_source_file => source_file
@@ -44,6 +44,7 @@ subroutine run_cli()
     character(:), allocatable :: markup
     integer :: omissions
     type(options) :: config
+    type(header_cache), target :: cache
     type(analysis_request) :: request
     type(graph_options) :: graph
     type(doc_options) :: output
@@ -335,7 +336,8 @@ subroutine run_cli()
     do i = 1, nfiles
         call move_alloc(files(i)%value,results(i)%path)
     end do
-    request%semantic=show_tags.or.diagnostics.or.(formatting_mode.and.config%enabled.and.style%enabled(commas))
+    if (.not.style%write_file) config%cache=>cache
+    request%semantic=show_tags.or.diagnostics.or.(formatting_mode.and.config%enabled.and.any(style%enabled(1:commas)))
     request%physical_units=command=='index'.or.show_units.or.(formatting_mode.and..not.request%semantic)
     request%capture_headers=checking.or.generating
     ! Keep printed locations in input order; summary mode parallelizes files.

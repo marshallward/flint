@@ -89,6 +89,8 @@ def get_callable_symbols(line, variables, *, variable_names=None):
         # distinguished from array/data components like obj%field(i,j).
         if c == '(' and a != '%' and b[0].isalpha() and index not in keyword_indices
     ]
+    if len(line) == start + 2 and line[start] == 'call' and line[-1].isidentifier():
+        candidates.append(line[-1])
     if not candidates:
         return []
     if variable_names is None:
