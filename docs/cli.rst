@@ -650,6 +650,22 @@ category, kind and rank through common intrinsic operators, sections and
 array constructors. Supply the same CPP options used to build the file
 when macros contribute to declarations.
 
+For a directory or multiple files, ``tag --types`` also looks up imported
+objects in the selected sources. A single file uses local declarations.
+Compare the same line with and without the module providing the array::
+
+    flint tag --types -L 4 tests/imports/client.f90
+    flint tag --types -L 4 tests/imports
+
+The client imports ``temp => temperature``. With the provider selected,
+``temp`` is a rank-one ``real(wp)`` array, ``temp(2)`` is a scalar data
+reference and ``temp(2) + 1`` is scalar ``real(wp)``. The kind selector
+comes from the provider. Line selection limits output; it does not
+restrict which declarations are available. ``-I`` supplies include
+paths, not modules. Select the module source explicitly or include its
+directory. An explicit import hides a host variable of the same name
+even if the provider is missing.
+
 ``tag --types`` uses the same `project include rules <#included-procedures>`_
 as navigation. A declaration included inside a subroutine is local to
 that subroutine. For example, if the module declares ``integer :: x``
@@ -670,14 +686,15 @@ the body with ``-L`` preserves these links.
 without evaluating it. ``real(?)`` means the kind is unknown. ``rank=1``
 denotes a vector, ``rank=?`` an unknown rank. Scalars omit the rank.
 ``unknown`` means the category could not be established. Type inference
-does not check conformance or resolve project imports, generic dispatch,
-intrinsic calls, implicit typing or all forms of shadowing. SELECT TYPE
+does not check conformance or resolve components through imported types,
+generic dispatch, imported procedure results, intrinsic calls, implicit
+typing or all forms of shadowing. SELECT TYPE
 and SELECT RANK guards do not yet refine types or ranks.
 
 With ``--json``, typed nodes carry a ``type`` object with ``category``
 and optional ``kind``, derived type ``name`` and integer ``rank`` (zero
 for scalar). Unknown kind and rank are omitted. The ``binding`` field
-retains the ordinary tree's separate reference classification.
+can additionally identify an imported array reference as ``data``.
 
 In ``[i, (i**2, i=1,n)]``, only the second ``i`` in the values is marked
 ``[index]``. Its ``index_token`` and the control's ``index_token`` both

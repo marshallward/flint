@@ -125,7 +125,7 @@ $(OUT)/symbols.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/syntax.o $(OUT)/exp
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
 $(OUT)/regions.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o
 $(OUT)/expressions.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/symbols.o
-$(OUT)/expression_types.o: $(OUT)/expressions.o $(OUT)/regions.o $(OUT)/bulk.o $(OUT)/symbols.o $(OUT)/declarations.o
+$(OUT)/expression_types.o: $(OUT)/expressions.o $(OUT)/regions.o $(OUT)/bulk.o $(OUT)/symbols.o $(OUT)/declarations.o $(OUT)/project.o
 $(OUT)/tag.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/regions.o $(OUT)/expression_types.o $(OUT)/inclusion.o
 $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
                         $(OUT)/paths.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o $(OUT)/frontend.o $(OUT)/project.o

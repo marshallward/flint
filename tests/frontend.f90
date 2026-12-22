@@ -7,7 +7,7 @@ program test_frontend
     use expressions, only: expression_tree, read_expression, multiply, literal_node
     use expression_types, only: association_table, collect_associations, type_fact, infer_types, floating, whole
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names, file_bindings
-    use project, only: linked_type
+    use project, only: linked_type, project_lookup
     use symbols, only: boolean, unknown
     use bulk_scanner, only: inactive_bit, matches_key
     use syntax, only: statement, classify
@@ -157,7 +157,8 @@ contains
 
     subroutine check_refresh()
         type(project_file), target :: files(1)
-        type(unit_model), target :: external
+        type(unit_model), target :: external,import_group
+        type(project_lookup) :: imports
         type(project_unit), allocatable :: units(:)
         type(binding_map) :: map
         type(source_file) :: file
@@ -171,12 +172,18 @@ contains
         call analyze_buffer('memory',opts,req,file,ok)
         if (.not.ok) error stop 'Initial analysis failed'
         call summarize(file%index%view,files(1),ok)
+        call imports%link(files,import_group,ok)
+        if (.not.ok) error stop 'Cannot link imports'
+        call imports%select_view(1,file%index%view,ok)
+        if (.not.ok) error stop 'Rejected current import view'
         call collect_project(files,external,units,ok,bindings_only=.true.)
         if (.not.ok) error stop 'Cannot link snapshot'
         ! Same token count, spelling and offset at the use, different binding.
         file%text=transfer(b,[' '])
         call analyze_buffer('memory',opts,req,file,ok)
         if (.not.ok) error stop 'Changed source analysis failed'
+        call imports%select_view(1,file%index%view,ok)
+        if (ok) error stop 'Accepted stale import view'
         call file_bindings(units,1,file%index%view,map,ok)
         if (ok.or.allocated(map%slot)) error stop 'Projected stale binding'
         file%text=transfer(a,[' '])

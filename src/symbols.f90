@@ -8,7 +8,7 @@ module symbols
     implicit none
     private
     public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
-    public :: argument_lists
+    public :: argument_lists, use_head
     public :: local_names, entity_ref, declared_entity, same_name
     public :: declaration_facts, facts_for, declared_shape, declared_rank, type_specification, read_specification
     integer, parameter, public :: unknown=0, whole=1, floating=2, cmplx_type=3, boolean=4, string_type=5, derived=6
@@ -210,7 +210,7 @@ contains
         type(span) :: shape
         integer :: a,b,j
         if (present(rank_unknown)) rank_unknown=.false.
-        if (ref%entity==0) return
+        if (ref%entity<=0) return
         associate(d=>items(ref%statement)%decl)
             a=ref%name+1
             b=d%entities(ref%entity)%tokens%last
@@ -238,7 +238,7 @@ contains
         type(statement), intent(in) :: items(0:)
         type(entity_ref), intent(in) :: ref
         type(declaration_facts) :: f
-        if (ref%entity==0) return
+        if (ref%entity<=0) return
         associate(s=>items(ref%statement)%decl%spec)
             f%spec=read_specification(v,s%first,s%last)
         end associate
@@ -254,7 +254,7 @@ contains
         integer :: a,b,j,level
         logical :: rank_unknown
         rank=-1
-        if (ref%callable.or.ref%entity==0) return
+        if (ref%callable.or.ref%entity<=0) return
         shape=declared_shape(v,items,ref,rank_unknown)
         if (present(bounds)) bounds=shape
         if (rank_unknown) return
@@ -376,11 +376,48 @@ contains
         end do
     end subroutine
 
-    subroutine build(self,items,hash)
+    ! The local spellings in an explicit USE list hide host declarations
+    ! even when the module is unavailable. Intrinsic modules have no
+    ! project provider, but still introduce explicit local names.
+    subroutine use_head(v,first,finish,module_token,list,all_names)
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: first,finish
+        integer, intent(out) :: module_token,list
+        logical, intent(out) :: all_names
+        integer :: t
+        logical :: intrinsic
+        module_token=0
+        list=finish+1
+        all_names=.false.
+        intrinsic=.false.
+        t=first+1
+        if (t>finish) return
+        if (spelling(v%text,v%lo,v%hi,t)==',') then
+            if (t+2>finish) return
+            intrinsic=spelling(v%text,v%lo,v%hi,t+1)=='intrinsic'
+            t=t+2
+        end if
+        if (spelling(v%text,v%lo,v%hi,t)=='::') t=t+1
+        if (t>finish) return
+        if (v%hash(t)==0) return
+        if (.not.intrinsic) module_token=t
+        list=t+2
+        if (list<finish) then
+            if (spelling(v%text,v%lo,v%hi,list)=='only'.and.spelling(v%text,v%lo,v%hi,list+1)==':') then
+                list=list+2
+                return
+            end if
+        end if
+        all_names=.not.intrinsic
+    end subroutine
+
+    subroutine build(self,items,hash,imports)
         class(local_names), intent(out) :: self
         type(statement), intent(in) :: items(0:)
         integer, intent(in) :: hash(:)
-        integer :: s,j
+        type(semantic_source), optional, intent(in) :: imports
+        integer :: s,j,m,last
+        logical :: wildcard
         call self%init(ubound(items,1))
         do s=1,ubound(items,1)
             self%parent(s)=items(s)%scope
@@ -390,6 +427,20 @@ contains
                 end do
             else if (items(s)%kind=='type'.and.items(s)%name>0) then
                 call self%add(hash,entity_ref(items(s)%scope,s,0,items(s)%name))
+            else if (present(imports).and.items(s)%kind=='use') then
+                last=imports%stmt(s+1)
+                call use_head(imports,items(s)%code,last,m,j,wildcard)
+                do while(j<=last)
+                    if (hash(j)/=0) then
+                        ! A zero statement stops local lookup without
+                        ! manufacturing a declarator for the imported name.
+                        call self%add(hash,entity_ref(items(s)%scope,0,-1,j))
+                        if (j+2<=last) then
+                            if (spelling(imports%text,imports%lo,imports%hi,j+1)=='=>') j=j+2
+                        end if
+                    end if
+                    j=j+1
+                end do
             end if
         end do
     end subroutine

@@ -431,7 +431,7 @@ for the returned selector. A derived object's ``definition`` is the
 project unit of the type, or zero if unresolved. Each link resolves
 the shared declaration site independently, so reusing a summary without
 its former provider cannot retain a stale target. Member lookup must
-still enforce accessibility. ``tag --types`` continues to use local facts.
+still enforce accessibility.
 
 A serial native probe composed includes, discarded the views, linked
 with ``bindings_only=.true.`` and queried every object. On configured
@@ -443,3 +443,23 @@ from 19.9 to 21.7 MiB with typed summaries and queries enabled. The
 same comparison on all 260 FMS files was 258 to 268 ms and 39.9 to
 40.9 MiB. These timings include file analysis and linking; the structural
 index does not request these tables.
+
+Imported objects in expressions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For directories and multiple files, ``tag --types`` requests declaration
+summaries without collecting executable call sites. ``project_lookup``
+owns linked units and the import cache, borrowing the file summaries and
+external group. A serial reader reconstructs one view at a time, checks
+its snapshot and maps scope openings to linked units. An incomplete
+summary supplies no project scopes. Ordinary local analysis can still
+run on that file.
+
+The reader queries base names as needed, including bare variables,
+declaration bounds and ASSOCIATE selectors. Member names stay in the
+component lookup path. Explicit USE lists block host fallback during
+local analysis too. The import scope determines whether a nested BLOCK
+hides an associate name. The defining unit accompanies a symbolic kind
+so equal spellings from unrelated providers do not establish equal kinds.
+This is conservative: proving equivalence of two selectors that refer
+to the same parameter through different modules remains separate work.

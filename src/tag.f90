@@ -4,6 +4,7 @@ module tagging
     use declarations, only: span
     use expansion, only: semantic_source
     use inclusion, only: primary_map
+    use project, only: project_lookup
     use expression_regions, only: region_list, collect_regions
     use expressions, only: expression_tree, read_expression, bind_references, node_label, name_node, literal_node, &
                            reference_node, keyword_node, control_node, defined_unary, defined_binary
@@ -41,11 +42,12 @@ contains
         value = value(:pos-1)//'"'
     end function
 
-    subroutine tag_source(json,options,path,text,lo,hi,stmt,view,joined,mapping)
+    subroutine tag_source(json,options,path,text,lo,hi,stmt,view,joined,mapping,lookup)
         logical, intent(in) :: json
         type(tag_options), intent(in) :: options
         type(semantic_source), target, intent(in) :: view,joined
         type(primary_map), intent(in) :: mapping
+        type(project_lookup), optional, intent(inout) :: lookup
         type(semantic_source), pointer :: context
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
@@ -75,8 +77,12 @@ contains
                 call classify(joined%text,joined%lo,joined%hi,joined%hash,joined%stmt,joined%units,combined)
                 scopes=>combined
             end if
-            call names%build(scopes,context%hash)
-            call collect_associations(context,scopes,names,aliases)
+            if (options%types) then
+                call names%build(scopes,context%hash,context)
+            else
+                call names%build(scopes,context%hash)
+            end if
+            call collect_associations(context,scopes,names,aliases,lookup)
         end if
         if (json) json_path=quoted(path)
         u=1
@@ -252,7 +258,7 @@ contains
                         else
                             call bind_references(context,tree,scopes,scopes(current)%scope,names)
                         end if
-                        if (options%types) call infer_types(context,tree,scopes,scopes(current)%scope,names,facts,aliases)
+                        if (options%types) call infer_types(context,tree,scopes,scopes(current)%scope,names,facts,aliases,lookup)
                     end if
                     if (json) then
                         if (k>1) write(output_unit,'(a)',advance='no') ','
@@ -295,6 +301,12 @@ contains
         function binding(i) result(label)
             integer, intent(in) :: i
             character(10) :: label
+            if (options%types) then
+                if (facts(tree%nodes(i)%child)%imported) then
+                    label='data'
+                    return
+                end if
+            end if
             select case(tree%nodes(i)%binding)
             case (data_binding)
                 label='data'
@@ -323,11 +335,15 @@ contains
                     if (alias/=0) write(output_unit,'(a,i0)',advance='no') ',"associate_token":',alias
                     write(output_unit,'(a)',advance='no') ',"type":{"category":"'//label//'"'
                     if (f%type_name/=0) write(output_unit,'(a)',advance='no') ',"name":'//quoted(type_spelling(f%type_name))
+                    if (f%project_definition/=0) write(output_unit,'(a)',advance='no') &
+                        ',"name":'//quoted(lookup%type_name(f%project_definition))
                     if (f%kind/='') write(output_unit,'(a)',advance='no') ',"kind":'//quoted(trim(f%kind))
                     if (f%rank>=0) write(output_unit,'(a,i0)',advance='no') ',"rank":',f%rank
                     write(output_unit,'(a)',advance='no') '}'
                 else
-                    if (f%category==derived) then
+                    if (f%project_definition/=0) then
+                        label='type('//lookup%type_name(f%project_definition)//')'
+                    else if (f%category==derived.and.f%type_name/=0) then
                         label='type('//type_spelling(f%type_name)//')'
                     else if (f%category/=unknown.and.f%kind/='default') then
                         if (f%kind=='') then
@@ -385,7 +401,7 @@ contains
                         case (keyword_node,control_node,defined_unary,defined_binary)
                             write(output_unit,'(a)',advance='no') '['//token(n%token-shift)//']'
                         case (reference_node)
-                            if (n%binding/=0) write(output_unit,'(a)',advance='no') '['//trim(binding(i))//']'
+                            if (binding(i)/='unresolved') write(output_unit,'(a)',advance='no') '['//trim(binding(i))//']'
                         end select
                         if (options%types) call show_type(i)
                         if (.not.branches.or.depth==levels-1) write(output_unit,'(a)',advance='no') '('

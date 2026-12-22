@@ -139,18 +139,22 @@ contains
         end do
     end function
 
-    subroutine collect(root, failed,roots)
+    subroutine collect(root, failed,roots,directory)
         character(*), intent(in) :: root
         logical, intent(inout) :: failed
         type(exclusions), optional, intent(inout) :: roots
+        logical, optional, intent(out) :: directory
         integer :: before,pos
         character(:), allocatable :: dir
         before=nfiles
+        if (present(directory)) directory=.false.
         if (walk_path(root//c_null_char,merge(1,0,doc_discovery)) /= 0) failed = .true.
         if (.not.present(roots).or.failed) return
         dir=canonical(root)
+        if (present(directory)) directory=.true.
         if (nfiles==before+1) then
             if (canonical(files(nfiles)%value)==dir) then
+                if (present(directory)) directory=.false.
                 pos=index(dir,'/',back=.true.)
                 dir=dir(:max(1,pos-1))
             end if

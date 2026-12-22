@@ -8,14 +8,14 @@ module project
     use expansion, only: semantic_source, expansion_workspace
     use syntax, only: statement, classify, intrinsic_name
     use declarations, only: spelling, group_end, span
-    use symbols, only: declared_entity, declared_rank, type_specification, read_specification, unknown
+    use symbols, only: declared_entity, declared_rank, type_specification, read_specification, unknown, use_head
     use symbols, only: argument_lists, binding_result, binding_map, unbound, data_binding, procedure_binding, &
                        intrinsic_binding, indirect_binding, ambiguous_binding, type_binding, opaque_binding, numeric_type
     implicit none
     private
     public :: project_file, unit_model, project_unit, summarize, collect_project, published
     public :: names, visible, sort_names, project_map, source_map, call_ref
-    public :: file_bindings, linked_type
+    public :: file_bindings, linked_type, project_lookup
     ! Optional source correspondence for consumers attaching annotations.
     type source_map
         type(statement), allocatable :: st(:)
@@ -67,7 +67,7 @@ module project
         type(snapshot_id), allocatable :: snapshots(:)
         integer :: result_numeric=0,offset=0
         character(16) :: kind
-        integer :: parent=0
+        integer :: parent=0,opening=0
         logical :: abstract=.false., default_public=.true., body=.false.
         type(names) :: args, exports, hidden, specifics, imports
         type(use_edge), allocatable :: uses(:)
@@ -106,6 +106,7 @@ module project
         integer, allocatable :: head(:),next(:)
     end type
     type lookup_cache
+        logical :: typing=.false.
         integer :: heads(0:4095)=0, count=0, cycles=0
         logical, allocatable :: visiting(:)
         type(lookup_result), allocatable :: results(:)
@@ -128,7 +129,91 @@ module project
     contains
         procedure :: type_of
     end type
+    ! One serial reader borrows the summaries and reuses the linker's
+    ! export cache. Only the active view needs a statement-to-unit map.
+    type project_lookup
+        private
+        type(project_unit), allocatable :: entries(:)
+        type(lookup_cache), allocatable :: cache
+        integer, allocatable :: base(:),owner(:)
+        type(snapshot_id) :: snapshot
+    contains
+        procedure :: link => link_types
+        procedure :: select_view
+        procedure :: imported_object
+        procedure :: type_name
+    end type
 contains
+    subroutine link_types(self,files,external,ok)
+        class(project_lookup), intent(out) :: self
+        class(project_file), target, intent(in) :: files(:)
+        type(unit_model), target, intent(out) :: external
+        logical, intent(out) :: ok
+        integer :: i,n
+        call collect_project(files,external,self%entries,ok,bindings_only=.true.,saved_cache=self%cache)
+        if (.not.ok) return
+        allocate(self%base(size(files)+1))
+        n=1
+        do i=1,size(files)
+            self%base(i)=n
+            if (files(i)%complete) n=n+ubound(files(i)%units,1)
+        end do
+        self%base(size(files)+1)=n
+    end subroutine
+
+    subroutine select_view(self,file,view,ok)
+        class(project_lookup), intent(inout) :: self
+        integer, intent(in) :: file
+        type(semantic_source), intent(in) :: view
+        logical, intent(out) :: ok
+        integer :: i,first,last
+        ok=.false.
+        if (allocated(self%owner)) deallocate(self%owner)
+        if (.not.allocated(self%base)) return
+        if (file<1.or.file>=size(self%base)) return
+        if (.not.self%entries(1)%unit%snapshots(file)%matches(view%snapshot)) return
+        first=self%base(file)+1
+        last=self%base(file+1)
+        allocate(self%owner(0:size(view%stmt)+last-first+1),source=0)
+        do i=first,last
+            self%owner(self%entries(i)%unit%opening)=i
+        end do
+        self%snapshot=view%snapshot
+        ok=.true.
+    end subroutine
+
+    subroutine imported_object(self,v,scope,t,opening,owner,info)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,t
+        integer, intent(out) :: opening,owner
+        type(linked_type), intent(out) :: info
+        type(binding_result) :: answer
+        character(:), allocatable :: source,symbol
+        character(v%hi(t)-v%lo(t)) :: name
+        integer :: idx,via
+        opening=0
+        owner=0
+        if (.not.allocated(self%owner)) return
+        if (.not.self%snapshot%matches(v%snapshot)) return
+        idx=self%owner(scope)
+        if (idx==0) return
+        name=transfer(v%text(v%lo(t)+1:v%hi(t)),name)
+        answer=resolve(self%entries,self%cache,idx,lower(name),source,symbol,import_scope=via)
+        if (via==0) return
+        opening=self%entries(via)%unit%opening
+        if (answer%kind/=data_binding) return
+        owner=answer%owner
+        info=self%entries(owner)%type_of(answer%entity)
+    end subroutine
+
+    function type_name(self,definition) result(name)
+        class(project_lookup), intent(in) :: self
+        integer, intent(in) :: definition
+        character(:), allocatable :: name
+        name=self%entries(definition)%unit%name
+    end function
+
     ! Query the declaring unit, including for a renamed import. Never
     ! interpret a declaration statement number in the caller's view.
     function type_of(self,slot) result(info)
@@ -255,14 +340,14 @@ contains
         visible=unit%exports%has(key).or.(unit%default_public.and..not.unit%hidden%has(key))
     end function
 
-    subroutine summarize(view,file,ok,map,history,operands,navigation,types)
+    subroutine summarize(view,file,ok,map,history,operands,navigation,types,declarations_only)
         type(semantic_source), intent(in) :: view
         class(project_file), intent(out) :: file
         logical, intent(out) :: ok
         type(project_map), optional, intent(out) :: map
         type(macro_history), optional, intent(in) :: history
         logical, optional, intent(in) :: operands
-        logical, optional, intent(in) :: navigation,types
+        logical, optional, intent(in) :: navigation,types,declarations_only
         type(project_map) :: work
         type(expansion_workspace) :: scratch
         type(header_map) :: temporary
@@ -276,7 +361,7 @@ contains
         if (present(types)) then
             if (types.and.n>0) return
         end if
-        call summarize_source(view,file,ok,work%source_map,.true.,operands,navigation,types)
+        call summarize_source(view,file,ok,work%source_map,.true.,operands,navigation,types,declarations_only)
         if (.not.ok) return
         if (present(map)) allocate(work%headers(n))
         s=1
@@ -380,9 +465,9 @@ contains
         end if
     end subroutine
 
-    subroutine summarize_source(view,file,ok,map,main_file,operands,navigation,types)
+    subroutine summarize_source(view,file,ok,map,main_file,operands,navigation,types,declarations_only)
         logical, intent(in) :: main_file
-        logical, optional, intent(in) :: operands,navigation,types
+        logical, optional, intent(in) :: operands,navigation,types,declarations_only
         type(semantic_source), target, intent(in) :: view
         class(project_file), intent(inout) :: file
         logical, intent(out) :: ok
@@ -394,7 +479,7 @@ contains
         integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:)
         integer :: n,s,p,a,b,j,k,last,implicit_mains
         character(:), allocatable :: word,key
-        logical :: unrestricted,include_operands,relations,typed
+        logical :: unrestricted,include_operands,relations,typed,executable
 
         ok=.false.
         file%snapshot=view%snapshot
@@ -402,6 +487,8 @@ contains
         relations=.false.
         typed=.false.
         if (present(types)) typed=types
+        executable=.true.
+        if (present(declarations_only)) executable=.not.declarations_only
         if (present(navigation)) relations=navigation
         if (present(operands)) include_operands=operands
         text=>view%text
@@ -433,7 +520,7 @@ contains
         allocate(wildcards(0:n),source=0)
         do s=1,size(stmt)-1
             if (st(s)%kind/='use') cycle
-            call use_head(st(s)%code,stmt(s+1),j,k,unrestricted)
+            call use_head(view,st(s)%code,stmt(s+1),j,k,unrestricted)
             if (.not.unrestricted) cycle
             p=owner(st(s)%scope)
             wildcards(p)=wildcards(p)+1
@@ -443,6 +530,7 @@ contains
         end do
         wildcards=0
         do j=1,implicit_mains
+            file%units(j)%opening=size(stmt)+j-1
             file%units(j)%name='(unnamed)'
             file%units(j)%kind='program'
             file%units(j)%offset=view%source_lo(st(size(stmt)+j-1)%code)
@@ -456,6 +544,7 @@ contains
             if (a>last) cycle
             if (owner(s)>0) then
                 associate(d=>file%units(owner(s)))
+                    d%opening=s
                     d%parent=p
                     d%offset=view%source_lo(a)
                     d%kind=st(s)%kind
@@ -527,7 +616,7 @@ contains
                         end if
                     end do
                 case ('use')
-                    call use_head(a,last,j,k,unrestricted)
+                    call use_head(view,a,last,j,k,unrestricted)
                     if (j==0) cycle
                     key=lower(token(j))
                     if (unrestricted) then
@@ -602,7 +691,7 @@ contains
                             end do
                         end select
                     end if
-                    if (index('EeC',st(s)%tag)==0.or.st(s)%kind=='format') cycle
+                    if (.not.executable.or.index('EeC',st(s)%tag)==0.or.st(s)%kind=='format') cycle
                     call collect_sites(a+1,last)
                 end select
             end associate
@@ -612,35 +701,6 @@ contains
         call move_alloc(owner,map%owner)
         ok=.true.
     contains
-        ! Both passes must agree on ONLY lists and ignored intrinsic modules.
-        subroutine use_head(first,finish,module_token,list,all_names)
-            integer, intent(in) :: first,finish
-            integer, intent(out) :: module_token,list
-            logical, intent(out) :: all_names
-            integer :: t
-            module_token=0
-            all_names=.false.
-            t=first+1
-            if (t>finish) return
-            if (token(t)==',') then
-                if (t+2>finish) return
-                if (spelling(text,lo,hi,t+1)=='intrinsic') return
-                t=t+2
-            end if
-            if (token(t)=='::') t=t+1
-            if (t>finish) return
-            if (hash(t)==0) return
-            module_token=t
-            list=t+2
-            if (list<finish) then
-                if (spelling(text,lo,hi,list)=='only'.and.token(list+1)==':') then
-                    list=list+2
-                    return
-                end if
-            end if
-            all_names=.true.
-        end subroutine
-
         function token(idx) result(value)
             integer, intent(in) :: idx
             character(hi(idx)-lo(idx)) :: value
@@ -833,16 +893,19 @@ contains
         end function
     end subroutine
 
-    subroutine collect_project(files,external,entries,ok,bindings_only)
+    subroutine collect_project(files,external,entries,ok,bindings_only,saved_cache)
         class(project_file), target, intent(in) :: files(:)
         type(unit_model), target, intent(out) :: external
         type(project_unit), allocatable, intent(out) :: entries(:)
+        type(lookup_cache), optional, allocatable, intent(out) :: saved_cache
         logical, intent(out) :: ok
         logical, optional, intent(in) :: bindings_only
         logical :: edges
         integer :: f,i,j,k,n,base,slot
         integer, allocatable :: counts(:)
-        type(lookup_cache) :: cache
+        type(lookup_cache), allocatable :: cache
+        allocate(cache)
+        cache%typing=present(saved_cache)
         edges=.true.
         if (present(bindings_only)) edges=.not.bindings_only
         ok=.false.
@@ -950,6 +1013,7 @@ contains
             end if
         end do
         call link_calls(entries,edges,cache)
+        if (present(saved_cache)) call move_alloc(cache,saved_cache)
         ok=.true.
     end subroutine
 
@@ -1052,6 +1116,7 @@ contains
         allocate(cache%results(256))
         do i=1,size(entries)
             associate(d=>entries(i)%unit)
+                if (cache%typing.and.d%count==0.and..not.emit_edges) cycle
                 ! Navigation retains imports and type references inside BLOCK.
                 if ((entries(i)%root==0.and.d%kind/='block').or. &
                     (d%count==0.and.(entries(i)%root==i.or.d%kind=='block'))) then
@@ -1269,13 +1334,14 @@ contains
         cache%count=i
     end function
 
-    recursive function resolve(entries,cache,idx,name,source,symbol,called) result(answer)
+    recursive function resolve(entries,cache,idx,name,source,symbol,called,import_scope) result(answer)
         type(project_unit), intent(in) :: entries(:)
         type(lookup_cache), intent(inout) :: cache
         integer, intent(in) :: idx
         character(*), intent(in) :: name
         character(:), allocatable, intent(out) :: source,symbol
         logical, optional, intent(in) :: called
+        integer, optional, intent(out) :: import_scope
         type(binding_result) :: answer,imported
         integer :: scope,h,m,b,c,candidate,wildcards,slot,next
         character(:), allocatable :: module_name,via,remote_name
@@ -1283,6 +1349,7 @@ contains
         source=''
         symbol=''
         scope=idx
+        if (present(import_scope)) import_scope=0
         do while(scope>1)
             associate(d=>entries(scope)%unit)
                 slot=d%objects%locate(name)
@@ -1368,28 +1435,39 @@ contains
                     m=cache%modules%locate(module_name)
                     if (m==0) then
                         if (h>d%imports%n) cycle
+                        if (present(import_scope)) import_scope=scope
                         source=module_name
                         answer=binding_result(opaque_binding)
                         return
                     end if
                     m=cache%module_id(m)
                     if (m==0) then
+                        if (present(import_scope)) import_scope=scope
                         answer=binding_result(ambiguous_binding)
                         return
                     end if
-                    if (.not.visible(entries(m)%unit,symbol)) cycle
+                    if (.not.visible(entries(m)%unit,symbol)) then
+                        if (.not.cache%typing.or.h>d%imports%n) cycle
+                        if (present(import_scope)) import_scope=scope
+                        answer=binding_result(opaque_binding)
+                        return
+                    end if
                     if (cache%visiting(m)) then
                         cache%cycles=cache%cycles+1
                         cycle
                     end if
                     imported=exported(entries,cache,m,symbol,via,remote_name)
-                    if (len(via)>0) then
+                    if (len(via)>0.and..not.cache%typing) then
                         source=via
                         symbol=remote_name
                         answer=imported
                         return
                     end if
-                    if (imported%kind==unbound) cycle
+                    if (imported%kind==unbound) then
+                        if (.not.cache%typing.or.h>d%imports%n) cycle
+                        imported=binding_result(opaque_binding)
+                    end if
+                    if (present(import_scope)) import_scope=scope
                     if (answer%kind/=unbound) then
                         if (answer%kind/=imported%kind.or.answer%owner/=imported%owner.or.answer%entity/=imported%entity) then
                             answer=binding_result(ambiguous_binding)

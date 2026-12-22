@@ -24,7 +24,7 @@ module flint_cli
     use navigation, only: navigate
     use macro_inventory, only: report_macros
     use syntax, only: unit
-    use project, only: project_file, unit_model, project_unit, summarize, collect_project, file_bindings
+    use project, only: project_file, unit_model, project_unit, project_lookup, summarize, collect_project, file_bindings
     use symbols, only: binding_map
     use iso_c_binding, only: c_int
     implicit none
@@ -50,7 +50,8 @@ subroutine run_cli()
     type(project_file), allocatable, target :: summaries(:)
     type(unit_model), target :: external_group
     type(project_unit), allocatable :: linked_units(:)
-    logical :: bind_names,linked_ok
+    type(project_lookup), allocatable :: imports
+    logical :: bind_names,linked_ok,project_types,directory_input
     logical :: checking=.false., arguments=.false., strict=.false., generating=.false., generated
     character(:), allocatable :: destination
     character(:), allocatable :: markup
@@ -80,6 +81,7 @@ subroutine run_cli()
     include 'version.inc'
 
     n = command_argument_count()
+    directory_input=.false.
     if (n==0) call usage(output_unit)
     if (n>0) then
         if (argument(1)=='completion') then
@@ -431,7 +433,8 @@ subroutine run_cli()
         policy_includes%omit=omit
     end if
     linked_ok=.false.
-    if (bind_names.and.nfiles>1) then
+    project_types=tags%types.and.nfiles>0.and.(directory_input.or.nfiles>1)
+    if ((bind_names.and.nfiles>1).or.project_types) then
         ! Keep source bytes and include probes, not project-wide token tables.
         cache%pinned=.true.
         config%cache=>cache
@@ -443,8 +446,16 @@ subroutine run_cli()
         end do
         !$omp end parallel do
         if (any(results%failed)) call exit_status(2)
-        request%capture_headers=.false.
-        call collect_project(summaries,external_group,linked_units,linked_ok,bindings_only=.true.)
+        if (project_types) then
+            allocate(imports)
+            call imports%link(summaries,external_group,linked_ok)
+            if (.not.linked_ok) call exit_status(2)
+        else
+            request%capture_headers=.false.
+            call collect_project(summaries,external_group,linked_units,linked_ok,bindings_only=.true.)
+        end if
+    end if
+    if (bind_names.and.nfiles>1) then
         ! Each worker owns at most one reconstructed view. Retire all
         ! iterations in input order, including failed preparations.
         !$omp parallel do ordered schedule(dynamic,1) num_threads(workers)
@@ -504,8 +515,10 @@ contains
 
     subroutine select_source(path)
         character(*), intent(in) :: path
+        logical :: directory
         if (navigating.or.show_tags) then
-            call collect(path,failed,roots)
+            call collect(path,failed,roots,directory)
+            directory_input=directory_input.or.directory
         else
             call collect(path,failed)
         end if
@@ -729,11 +742,23 @@ contains
     subroutine summarize_path(i)
         integer, intent(in) :: i
         type(source_file) :: source
+        type(semantic_source) :: joined
         logical :: ok
         call analyze_file(results(i)%path,config,request,source,ok)
         results(i)%failed=.not.ok
         if (.not.ok) return
-        call summarize(source%index%view,summaries(i),ok,history=source%history,operands=style%enabled(addition))
+        if (project_types) then
+            call compose_includes(results(i)%path,source,config,policy_includes,joined,ok)
+            results(i)%failed=.not.ok
+            if (.not.ok) return
+            if (allocated(joined%stmt)) then
+                call summarize(joined,summaries(i),ok,types=.true.,declarations_only=.true.)
+            else
+                call summarize(source%index%view,summaries(i),ok,types=.true.,declarations_only=.true.)
+            end if
+        else
+            call summarize(source%index%view,summaries(i),ok,history=source%history,operands=style%enabled(addition))
+        end if
         call move_alloc(source%text,results(i)%snapshot)
     end subroutine
 
@@ -804,7 +829,12 @@ contains
         character(:), allocatable :: name,failure
         logical :: ok
 
-        call analyze_file(info%path,config,request,source,ok)
+        if (project_types) then
+            call move_alloc(info%snapshot,source%text)
+            call analyze_buffer(info%path,config,request,source,ok)
+        else
+            call analyze_file(info%path,config,request,source,ok)
+        end if
         info%failed=.not.ok
         if (.not.ok) return
         info%tokens=source%index%tokens
@@ -837,7 +867,19 @@ contains
                 info%failed=.not.ok
                 if (.not.ok) return
             end if
-            call tag_source(json,tags,info%path,raw,lo,finish,stmt,view,joined,mapping)
+            if (project_types) then
+                if (allocated(joined%stmt)) then
+                    call imports%select_view(file_index,joined,ok)
+                else
+                    call imports%select_view(file_index,view,ok)
+                end if
+                if (.not.ok) then
+                    write(error_unit,'(a)') info%path//': project source changed during type analysis'
+                    info%failed=.true.
+                    return
+                end if
+            end if
+            call tag_source(json,tags,info%path,raw,lo,finish,stmt,view,joined,mapping,imports)
         else if (show_lexemes) then
             start = 0
             do j = 1, size(kinds)

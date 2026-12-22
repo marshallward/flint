@@ -1455,6 +1455,120 @@ end module
                 ('unknown', None, None), ('logical', 'default', 0), ('unknown', None, None)])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_project_object_types(self):
+        root = Path(__file__).resolve().parents[1] / 'imports'
+        cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '-L', '4']
+        local = subprocess.check_output([*cmd, root / 'client.f90'], text=True)
+        self.assertIn('add : unknown', local)
+        project = subprocess.check_output([*cmd, root], text=True)
+        self.assertIn('add : real(wp)', project)
+        self.assertIn('reference[data] : real(wp)', project)
+        self.assertIn('temp : real(wp) rank=1', project)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fields = root / 'fields.f90'
+            fields.write_text('''module fields
+private
+integer, parameter, public :: WP=8
+real(WP), public :: a(3), b(2,2)
+integer :: hidden
+type, public :: box
+integer :: n
+end type
+type(box), public :: obj
+end module
+module api
+use fields, only: alias => a, b, wp, obj
+end module
+''')
+            src = root / 'client.F90'
+            src.write_text('''module host
+integer :: x
+contains
+subroutine run
+use api, only: x => alias, b, wp, obj
+#include "local.inc"
+print *, x, x(1), b(:,2), wp, obj
+associate(y => x(2))
+print *, y+1
+end associate
+block
+logical :: x
+print *, x
+end block
+end subroutine
+subroutine sibling
+print *, x
+end subroutine
+subroutine other
+use fields
+print *, a, hidden
+end subroutine
+end module
+''')
+            (root / 'local.inc').write_text('real(wp) :: z\n')
+
+            def rows(*args):
+                output = subprocess.check_output([*cmd[:3], '--cpp', '--json', *args])
+                return {r['line']: [e['tree']['nodes'][e['tree']['root']-1]['type']
+                                    for e in r['expressions']] for r in map(json.loads, output.splitlines())
+                        if r['path'] == str(src)}
+
+            data = rows(src, fields)
+            self.assertEqual(data, rows(fields, src))
+            self.assertEqual(data, rows(root))
+            vector = {'category': 'real', 'kind': 'wp', 'rank': 1}
+            scalar = dict(vector, rank=0)
+            self.assertEqual(data[7][:3], [vector, scalar, vector])
+            self.assertEqual(data[7][3]['category'], 'integer')
+            self.assertEqual(data[7][4], {'category': 'derived', 'name': 'box', 'rank': 0})
+            self.assertEqual(data[9], [scalar])
+            self.assertEqual(rows(root, '-L', '9')[9], [scalar])
+            self.assertEqual(data[13][0]['category'], 'logical')
+            self.assertEqual(data[17][0]['category'], 'integer')
+            self.assertEqual(data[21], [vector, {'category': 'unknown'}])
+            for args in [(src,), (root, '--exclude', fields)]:
+                self.assertEqual(rows(*args)[7][0], {'category': 'unknown'})
+            (root / 'duplicate.f90').write_text('module api; integer :: alias; end module\n')
+            self.assertEqual(rows(root)[7][0], {'category': 'unknown'})
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_import_environments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / 'project.f90'
+            src.write_text('''module first
+integer, parameter :: wp=4
+real(wp) :: a
+end module
+module second
+integer, parameter :: wp=8
+real(wp) :: b
+end module
+use first, only: a
+use second, only: b
+print *, a+b
+associate (x => a)
+block
+use second, only: x => wp
+print *, x
+end block
+print *, x
+end associate
+end
+''')
+            out = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', root])
+            rows = {r['line']: r['expressions'][0]['tree'] for r in map(json.loads, out.splitlines())
+                    if r['line'] in (11, 15, 17)}
+            nodes = {line: tree['nodes'][tree['root']-1] for line, tree in rows.items()}
+            self.assertEqual(nodes[11]['type'], {'category': 'real', 'rank': 0})
+            self.assertEqual(nodes[15]['type']['category'], 'integer')
+            self.assertNotIn('associate_token', nodes[15])
+            self.assertEqual(nodes[17]['type']['kind'], 'wp')
+            self.assertIn('associate_token', nodes[17])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_implied_do_types(self):
         source = '''integer(8) :: i
 integer :: j,n

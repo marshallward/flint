@@ -156,6 +156,7 @@ subroutine usage(unit)
             '  --tree         Show source statements and expression trees (experimental).', &
             '                 Implies --expressions. Unsupported regions keep their tokens.', &
             '  --types        Annotate --tree with inferred types, kinds and ranks.', &
+            '                 Directories and multiple files resolve imported objects.', &
             '  --compact      Print one line per expression with --tree.', &
             '  --ascii        Draw --tree branches with ASCII characters.', &
             '  --json         Emit one JSON object per statement with scope, declaration', &

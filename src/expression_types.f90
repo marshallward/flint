@@ -4,11 +4,12 @@ module expression_types
     use expressions
     use expression_regions, only: region_list, collect_regions
     use expansion, only: semantic_source
+    use project, only: project_lookup, linked_type
     use declarations, only: spelling
     use syntax, only: statement
     use symbols, only: local_names, entity_ref, same_name, declaration_facts, facts_for, &
                        type_specification, read_specification, unknown, whole, floating, cmplx_type, boolean, string_type, derived
-    use bulk_scanner, only: fold_span
+    use bulk_scanner, only: fold_span, lower
     implicit none
     private
     public :: type_fact, infer_types, type_label
@@ -23,6 +24,9 @@ module expression_types
         integer :: index_token=0, associate_token=0
         ! Symbolic selectors are source spellings, not target kind numbers.
         character(63) :: kind=''
+        ! Never dereference a project identity as a local statement/token.
+        integer :: project_definition=0, kind_owner=0
+        logical :: imported=.false.
     end type
     type association_table
         type(association_name), allocatable :: names(:)
@@ -32,11 +36,12 @@ module expression_types
 contains
     ! Resolve each selector once, in the enclosing environment. Store only
     ! the result and its visibility interval, never a borrowed tree node.
-    subroutine collect_associations(v,st,names,table)
+    subroutine collect_associations(v,st,names,table,lookup)
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: st(0:)
         type(local_names), intent(in) :: names
         type(association_table), intent(out) :: table
+        type(project_lookup), optional, intent(inout) :: lookup
         type(association_table) :: more
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
@@ -61,7 +66,7 @@ contains
                     table%names(n+k)=association_name(r%associate_name,s,st(s)%closing)
                     call read_expression(v,r%tokens,tree)
                     if (tree%root==0) cycle
-                    call infer_types(v,tree,st,st(s)%scope,names,facts,table)
+                    call infer_types(v,tree,st,st(s)%scope,names,facts,table,lookup)
                     table%values(n+k)=facts(tree%root)
                 end associate
             end do
@@ -69,7 +74,7 @@ contains
         end do
     end subroutine
 
-    subroutine infer_types(v,tree,st,scope,names,facts,aliases)
+    subroutine infer_types(v,tree,st,scope,names,facts,aliases,lookup)
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
         type(statement), intent(in) :: st(0:)
@@ -77,6 +82,7 @@ contains
         type(local_names), intent(in) :: names
         type(type_fact), allocatable, intent(inout) :: facts(:)
         type(association_table), optional, intent(in) :: aliases
+        type(project_lookup), optional, intent(inout) :: lookup
         integer :: i,p,nested,controls(max_depth)
 
         if (tree%root==0) return
@@ -135,13 +141,11 @@ contains
             end if
         end function
 
-        function declared(t,owner,host) result(f)
-            integer, intent(in) :: t,owner
-            logical, intent(in) :: host
+        function declared(ref) result(f)
+            type(entity_ref), intent(in) :: ref
             type(type_fact) :: f
-            type(entity_ref) :: ref,def
+            type(entity_ref) :: def
             type(declaration_facts) :: info
-            ref=names%find(v%text,v%lo,v%hi,v%hash,t,owner,host)
             if (ref%statement==0) return
             info=facts_for(v,st,ref)
             f=specification(info%spec)
@@ -225,7 +229,10 @@ contains
             else
                 outer=visible_name(t)
                 facts(j)%category=whole
-                if (outer%category==whole) facts(j)%kind=outer%kind
+                if (outer%category==whole) then
+                    facts(j)%kind=outer%kind
+                    facts(j)%kind_owner=outer%kind_owner
+                end if
             end if
             facts(j)%rank=0
             facts(j)%index_token=t
@@ -234,10 +241,19 @@ contains
         function visible_name(t) result(f)
             integer, intent(in) :: t
             type(type_fact) :: f
-            integer :: k
+            type(entity_ref) :: ref
+            type(linked_type) :: info
+            integer :: k,opening,owner
+            ref=names%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.)
+            opening=0
+            if (present(lookup).and.(ref%scope/=scope.or.ref%statement==0)) &
+                call lookup%imported_object(v,scope,t,opening,owner,info)
             if (present(aliases)) then
                 if (aliases%count>0) then
                     k=association_at(v,t,scope,names,aliases%names(:aliases%count))
+                    if (k/=0) then
+                        if (opening>aliases%names(k)%opening.and.opening<aliases%names(k)%closing) k=0
+                    end if
                     if (k/=0) then
                         f=aliases%values(k)
                         f%associate_token=aliases%names(k)%token
@@ -245,7 +261,24 @@ contains
                     end if
                 end if
             end if
-            f=declared(t,scope,.true.)
+            if (opening==0) then
+                f=declared(ref)
+                return
+            end if
+            ! Even an unresolved explicit import hides a host declaration.
+            if (owner==0) return
+            f%imported=.true.
+            f%category=info%category
+            f%rank=info%rank
+            f%project_definition=info%definition
+            if (info%default_kind) f%kind='default'
+            if (info%double_precision) f%kind='double'
+            if (allocated(info%selector)) then
+                if (len(info%selector)<=len(f%kind).and.index(info%selector,' ')==0) then
+                    f%kind=lower(info%selector)
+                    if (index('0123456789',f%kind(:1))==0) f%kind_owner=owner
+                end if
+            end if
         end function
 
         function name_type(id) result(f)
@@ -264,7 +297,8 @@ contains
             end if
             if (parent/=0) then
                 if (tree%nodes(parent)%kind==component_node.and.tree%nodes(parent)%child/=part) then
-                    if (facts(parent)%definition/=0) f=declared(t,facts(parent)%definition,.false.)
+                    if (facts(parent)%definition/=0) &
+                        f=declared(names%find(v%text,v%lo,v%hi,v%hash,t,facts(parent)%definition,.false.))
                     return
                 end if
             end if
@@ -288,11 +322,11 @@ contains
             j=tree%nodes(a)%next
             do while(j/=0)
                 if (tree%nodes(j)%kind==control_node) exit
-                if (f%category/=facts(j)%category.or.f%definition/=facts(j)%definition) then
+                if (.not.same_type(f,facts(j))) then
                     f=type_fact(rank=1)
                     return
                 end if
-                if (f%kind/=facts(j)%kind) f%kind=''
+                if (.not.same_kind(f,facts(j))) f%kind=''
                 j=tree%nodes(j)%next
             end do
         end function
@@ -312,17 +346,11 @@ contains
                         f=facts(j)
                         seen=.true.
                     else
-                        if (f%category/=facts(j)%category.or.f%definition/=facts(j)%definition) then
+                        if (.not.same_type(f,facts(j))) then
                             f=type_fact()
                             return
                         end if
-                        if (f%category==derived.and.f%definition==0) then
-                            if (.not.same_name(v%text,v%lo,v%hi,v%hash,f%type_name,facts(j)%type_name)) then
-                                f=type_fact()
-                                return
-                            end if
-                        end if
-                        if (f%kind/=facts(j)%kind) f%kind=''
+                        if (.not.same_kind(f,facts(j))) f%kind=''
                         if (f%rank/=facts(j)%rank) f%rank=-1
                     end if
                 end if
@@ -331,6 +359,21 @@ contains
                 j=tree%nodes(k)%next
                 if (j==0) j=k
             end do
+        end function
+
+        logical function same_type(a,b)
+            type(type_fact), intent(in) :: a,b
+            same_type=a%category==b%category.and.a%definition==b%definition.and. &
+                a%project_definition==b%project_definition
+            if (.not.same_type.or.a%category/=derived.or.a%definition/=0.or.a%project_definition/=0) return
+            same_type=.false.
+            if (a%type_name/=0.and.b%type_name/=0) &
+                same_type=same_name(v%text,v%lo,v%hi,v%hash,a%type_name,b%type_name)
+        end function
+
+        logical function same_kind(a,b)
+            type(type_fact), intent(in) :: a,b
+            same_kind=a%kind==b%kind.and.a%kind_owner==b%kind_owner
         end function
 
         function selected(base) result(f)
@@ -371,9 +414,13 @@ contains
             case (power,multiply,divide,add,subtract)
                 if (x>cmplx_type.or.y>cmplx_type) return
                 f%category=max(x,y)
-                if (a%kind==b%kind) f%kind=a%kind
-                if (x==whole.and.y/=whole) f%kind=b%kind
-                if (y==whole.and.(x/=whole.or.op==power)) f%kind=a%kind
+                if (same_kind(a,b).or.(y==whole.and.(x/=whole.or.op==power))) then
+                    f%kind=a%kind
+                    f%kind_owner=a%kind_owner
+                else if (x==whole.and.y/=whole) then
+                    f%kind=b%kind
+                    f%kind_owner=b%kind_owner
+                end if
             case (eq,ne,lt,le,gt,ge)
                 if (x==boolean.or.y==boolean) return
                 if ((x==string_type).neqv.(y==string_type)) return
@@ -383,11 +430,17 @@ contains
             case (concat)
                 if (x/=string_type.or.y/=string_type) return
                 f%category=string_type
-                if (a%kind==b%kind) f%kind=a%kind
+                if (same_kind(a,b)) then
+                    f%kind=a%kind
+                    f%kind_owner=a%kind_owner
+                end if
             case (logical_and,logical_or,equivalent,inequivalent)
                 if (x/=boolean.or.y/=boolean) return
                 f%category=boolean
-                if (a%kind==b%kind) f%kind=a%kind
+                if (same_kind(a,b)) then
+                    f%kind=a%kind
+                    f%kind_owner=a%kind_owner
+                end if
             case default
                 return
             end select
