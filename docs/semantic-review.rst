@@ -408,5 +408,38 @@ Reference binding uses ``declared_shape`` alone. This lets an assumed-rank
 dummy with ``(..)`` supply evidence of data syntax even though its rank is
 unknown. Expression typing uses the full query and resolves a derived
 name in the declaring scope. Neither path yet combines a separate
-DIMENSION statement with the declarator. The project summary still
-retains only the limited facts described above.
+DIMENSION statement with the declarator.
+
+Optional project facts
+~~~~~~~~~~~~~~~~~~~~~~
+
+``summarize(view, file, ok, types=.true.)`` retains declared types for
+the unit's existing object slots. For project-owned includes, call
+``compose_includes`` first and summarize the joined view if present.
+The separate header merge used for annotations has independent token
+numbers; combining it with typed sites is rejected.
+
+The optional table uses four integers per slot: category, rank, kind
+and declaration type site. A separate DIMENSION statement leaves rank
+unknown in either order. The declaring unit owns a pool of symbolic
+selectors; multi-token selectors use a space between tokens. Default
+kind and double precision have distinct markers. No selector is evaluated.
+
+After ``collect_project``, query ``units(owner)%type_of(slot)`` with
+the linked object's owner and slot. Retain that owner as the environment
+for the returned selector. A derived object's ``definition`` is the
+project unit of the type, or zero if unresolved. Each link resolves
+the shared declaration site independently, so reusing a summary without
+its former provider cannot retain a stale target. Member lookup must
+still enforce accessibility. ``tag --types`` continues to use local facts.
+
+A serial native probe composed includes, discarded the views, linked
+with ``bindings_only=.true.`` and queried every object. On configured
+MOM6 it found definitions for 6,660 of 7,362 derived objects and traced
+``ale_init``'s ``GV`` to ``verticalGrid_type`` and its scalar real
+``H_subroundoff``. These counts are per object, not expression coverage.
+Median elapsed time over five runs went from 233 to 258 ms and peak RSS
+from 19.9 to 21.7 MiB with typed summaries and queries enabled. The
+same comparison on all 260 FMS files was 258 to 268 ms and 39.9 to
+40.9 MiB. These timings include file analysis and linking; the structural
+index does not request these tables.

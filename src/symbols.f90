@@ -10,7 +10,7 @@ module symbols
     public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
     public :: argument_lists
     public :: local_names, entity_ref, declared_entity, same_name
-    public :: declaration_facts, facts_for, declared_shape, type_specification, read_specification
+    public :: declaration_facts, facts_for, declared_shape, declared_rank, type_specification, read_specification
     integer, parameter, public :: unknown=0, whole=1, floating=2, cmplx_type=3, boolean=4, string_type=5, derived=6
     public :: binding_result, binding_map, unbound, data_binding, procedure_binding, intrinsic_binding, &
               indirect_binding, type_binding, ambiguous_binding, opaque_binding, numeric_type, integer_type, real_type
@@ -238,19 +238,30 @@ contains
         type(statement), intent(in) :: items(0:)
         type(entity_ref), intent(in) :: ref
         type(declaration_facts) :: f
-        integer :: a,b,j,level
-        logical :: rank_unknown
         if (ref%entity==0) return
         associate(s=>items(ref%statement)%decl%spec)
             f%spec=read_specification(v,s%first,s%last)
         end associate
-        if (ref%callable) return
-        f%shape=declared_shape(v,items,ref,rank_unknown)
+        f%rank=declared_rank(v,items,ref,f%shape)
+    end function
+
+    integer function declared_rank(v,items,ref,bounds) result(rank)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        type(entity_ref), intent(in) :: ref
+        type(span), optional, intent(out) :: bounds
+        type(span) :: shape
+        integer :: a,b,j,level
+        logical :: rank_unknown
+        rank=-1
+        if (ref%callable.or.ref%entity==0) return
+        shape=declared_shape(v,items,ref,rank_unknown)
+        if (present(bounds)) bounds=shape
         if (rank_unknown) return
-        a=f%shape%first
-        b=f%shape%last
+        a=shape%first
+        b=shape%last
         if (a==0) then
-            f%rank=0
+            rank=0
             return
         end if
         if (a+1>=b) return
@@ -259,7 +270,7 @@ contains
             return
         end select
         level=0
-        f%rank=1
+        rank=1
         do j=a+1,b-1
             select case(spelling(v%text,v%lo,v%hi,j))
             case ('(','[','(/')
@@ -267,7 +278,7 @@ contains
             case (')',']','/)')
                 level=level-1
             case (',')
-                if (level==0) f%rank=f%rank+1
+                if (level==0) rank=rank+1
             end select
         end do
     end function

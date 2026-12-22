@@ -7,6 +7,8 @@ program test_frontend
     use expressions, only: expression_tree, read_expression, multiply, literal_node
     use expression_types, only: association_table, collect_associations, type_fact, infer_types, floating, whole
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names, file_bindings
+    use project, only: linked_type
+    use symbols, only: boolean, unknown
     use bulk_scanner, only: inactive_bit, matches_key
     use syntax, only: statement, classify
     use symbols, only: declared_entity, declaration_facts, facts_for, derived
@@ -49,6 +51,7 @@ program test_frontend
     call check_declaration_facts()
     call check_associations()
     call check_project()
+    call check_linked_types()
     call check_headers()
     call check_scopes()
     call check_imports()
@@ -249,6 +252,8 @@ contains
         if (.not.ok) error stop 'Header refresh failed'
         call file_bindings(units,1,file%index%view,map,ok)
         if (ok) error stop 'Stale header binding accepted'
+        call summarize(file%index%view,files(1),ok,history=file%history,types=.true.)
+        if (ok.or.files(1)%complete) error stop 'Typed sites accepted separate header snapshots'
         opts%cache=>cache
         open(newunit=u,file=path,status='old')
         close(u,status='delete')
@@ -456,9 +461,10 @@ contains
         end do
     end subroutine
 
-    subroutine summarize_buffer(code,file)
+    subroutine summarize_buffer(code,file,types)
         character(*), intent(in) :: code
         type(project_file), intent(out) :: file
+        logical, optional, intent(in) :: types
         type(source_index) :: idx
         type(macro_table) :: macros
         character :: text(len(code))
@@ -466,8 +472,65 @@ contains
         text=transfer(code,text)
         call index_buffer('memory',text,idx,ok,standard=.true.,physical_units=.false.,macros=macros)
         if (.not.ok) error stop 'Project source analysis failed'
-        call summarize(idx%view,file,ok)
+        call summarize(idx%view,file,ok,types=types)
         if (.not.ok) error stop 'Project summary failed'
+    end subroutine
+
+    subroutine check_linked_types()
+        character(*), parameter :: provider='module api; integer, parameter :: wp=8; '// &
+            'type :: box; real(kind=WP), dimension(3) :: a,b(max(1,2),2); logical :: active; '// &
+            'double precision :: d; real(kind=kind(1.0)) :: e; end type; end module'
+        character(*), parameter :: client='module user; use api, only: grid=>box; integer, parameter :: wp=4; '// &
+            'type(grid) :: x,y(2); dimension first(2); real first,last; dimension last(3); end module'
+        type(project_file), target :: files(3)
+        type(unit_model), target :: external
+        type(project_unit), allocatable :: units(:)
+        type(linked_type) :: info
+        integer :: box,i
+        ! Each source view is destroyed on return from summarize_buffer.
+        call summarize_buffer(client,files(1),types=.true.)
+        call summarize_buffer(provider,files(2),types=.true.)
+        call collect_project(files(:2),external,units,ok,bindings_only=.true.)
+        if (.not.ok) error stop 'Typed project failed'
+        if (units(2)%unit%count/=1) error stop 'Expected one shared declaration type site'
+        info=units(2)%type_of(units(2)%unit%objects%locate('x'))
+        box=info%definition
+        if (info%category/=derived.or.info%rank/=0.or.box==0) error stop 'Missing renamed type'
+        if (units(box)%key/='box'.or.units(box)%file/=2) error stop 'Wrong type owner'
+        info=units(2)%type_of(units(2)%unit%objects%locate('y'))
+        if (info%definition/=box.or.info%rank/=1) error stop 'Lost shared type identity'
+        do i=1,2
+            info=units(box)%type_of(i)
+            if (info%category/=floating.or.info%rank/=i) error stop 'Lost member rank'
+            if (.not.allocated(info%selector)) error stop 'Missing member kind'
+            if (info%selector/='WP') error stop 'Reinterpreted provider selector'
+        end do
+        info=units(box)%type_of(3)
+        if (info%category/=boolean.or..not.info%default_kind) error stop 'Lost logical component'
+        info=units(box)%type_of(4)
+        if (.not.info%double_precision) error stop 'Lost double precision'
+        info=units(box)%type_of(5)
+        if (info%selector/='kind ( 1.0 )') error stop 'Lost selector on table growth'
+        do i=4,5
+            info=units(2)%type_of(i)
+            if (info%rank/=-1.or.info%category/=floating) error stop 'Guessed separate DIMENSION rank'
+        end do
+        ! Link the same summary again with its provider absent.
+        call collect_project(files(:1),external,units,ok,bindings_only=.true.)
+        if (.not.ok) error stop 'Incomplete typed project failed'
+        info=units(2)%type_of(2)
+        if (info%category/=derived.or.info%definition/=0) error stop 'Stale type definition'
+        call summarize_buffer(provider,files(3),types=.true.)
+        call collect_project(files,external,units,ok,bindings_only=.true.)
+        if (.not.ok) error stop 'Ambiguous typed project failed'
+        info=units(2)%type_of(2)
+        if (info%definition/=0) error stop 'Ambiguous type resolved to one provider'
+        call summarize_buffer(provider,files(2))
+        if (allocated(files(2)%units(2)%types)) error stop 'Unrequested type table'
+        call collect_project(files(2:2),external,units,ok)
+        if (.not.ok) error stop 'Untyped project failed'
+        info=units(3)%type_of(1)
+        if (info%category/=unknown.or.info%rank/=-1) error stop 'Unrequested facts'
     end subroutine
 
     subroutine check_project()

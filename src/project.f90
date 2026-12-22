@@ -8,13 +8,14 @@ module project
     use expansion, only: semantic_source, expansion_workspace
     use syntax, only: statement, classify, intrinsic_name
     use declarations, only: spelling, group_end, span
+    use symbols, only: declared_entity, declared_rank, type_specification, read_specification, unknown
     use symbols, only: argument_lists, binding_result, binding_map, unbound, data_binding, procedure_binding, &
                        intrinsic_binding, indirect_binding, ambiguous_binding, type_binding, opaque_binding, numeric_type
     implicit none
     private
     public :: project_file, unit_model, project_unit, summarize, collect_project, published
     public :: names, visible, sort_names, project_map, source_map, call_ref
-    public :: file_bindings
+    public :: file_bindings, linked_type
     ! Optional source correspondence for consumers attaching annotations.
     type source_map
         type(statement), allocatable :: st(:)
@@ -43,6 +44,22 @@ module project
         integer :: numeric=0,declaration=0
         logical :: scalar_type_only=.false.,indirect=.false.
     end type
+    ! Optional, indexed by the same object slots as facts. Positive kind
+    ! indices refer to spellings owned by the declaring unit. A type site
+    ! is local to this summary; its binding belongs to one project link.
+    integer, parameter :: default_kind=-1, double_kind=-2
+    type object_type
+        integer :: category=unknown, rank=-1, kind=0, site=0
+    end type
+    type type_table
+        type(object_type), allocatable :: objects(:)
+        type(names) :: selectors
+    end type
+    type linked_type
+        integer :: category=unknown, rank=-1, definition=0
+        character(:), allocatable :: selector
+        logical :: default_kind=.false., double_precision=.false.
+    end type
     type unit_model
         character(:), allocatable :: name, host
         ! The synthetic external group owns one identity per input, even
@@ -59,6 +76,7 @@ module project
         integer :: count=0
         type(names) :: objects, externals, intrinsics
         type(object_info), allocatable :: facts(:)
+        type(type_table), allocatable :: types
     end type
     type project_file
         type(snapshot_id) :: snapshot
@@ -107,8 +125,32 @@ module project
         integer :: parent=0,root=0
         integer :: first_child=0, next_sibling=0
         type(name_index), allocatable :: children
+    contains
+        procedure :: type_of
     end type
 contains
+    ! Query the declaring unit, including for a renamed import. Never
+    ! interpret a declaration statement number in the caller's view.
+    function type_of(self,slot) result(info)
+        class(project_unit), intent(in) :: self
+        integer, intent(in) :: slot
+        type(linked_type) :: info
+        if (.not.associated(self%unit)) return
+        if (.not.allocated(self%unit%types)) return
+        if (slot<1.or.slot>self%unit%objects%n) return
+        associate(t=>self%unit%types%objects(slot))
+            info%category=t%category
+            info%rank=t%rank
+            info%default_kind=t%kind==default_kind
+            info%double_precision=t%kind==double_kind
+            if (t%kind>0) info%selector=self%unit%types%selectors%list(t%kind)%value
+            if (t%site==0.or..not.allocated(self%bindings)) return
+            associate(answer=>self%bindings(t%site))
+                if (answer%kind==type_binding) info%definition=answer%owner
+            end associate
+        end associate
+    end function
+
     logical function has(self,name)
         class(names), intent(in) :: self
         character(*), intent(in) :: name
@@ -213,23 +255,29 @@ contains
         visible=unit%exports%has(key).or.(unit%default_public.and..not.unit%hidden%has(key))
     end function
 
-    subroutine summarize(view,file,ok,map,history,operands,navigation)
+    subroutine summarize(view,file,ok,map,history,operands,navigation,types)
         type(semantic_source), intent(in) :: view
         class(project_file), intent(out) :: file
         logical, intent(out) :: ok
         type(project_map), optional, intent(out) :: map
         type(macro_history), optional, intent(in) :: history
         logical, optional, intent(in) :: operands
-        logical, optional, intent(in) :: navigation
+        logical, optional, intent(in) :: navigation,types
         type(project_map) :: work
         type(expansion_workspace) :: scratch
         type(header_map) :: temporary
         integer :: i,s,p,n
 
-        call summarize_source(view,file,ok,work%source_map,.true.,operands,navigation)
-        if (.not.ok) return
         n=0
         if (present(history)) n=history%included
+        ! Typed sites must all refer to the same snapshot. Use
+        ! compose_includes before requesting types for included sources.
+        ok=.false.
+        if (present(types)) then
+            if (types.and.n>0) return
+        end if
+        call summarize_source(view,file,ok,work%source_map,.true.,operands,navigation,types)
+        if (.not.ok) return
         if (present(map)) allocate(work%headers(n))
         s=1
         do i=1,n
@@ -295,13 +343,15 @@ contains
         end subroutine
     end subroutine
 
-    subroutine add_object(d,key,facts)
+    subroutine add_object(d,key,facts,info)
         type(unit_model), intent(inout) :: d
         character(*), intent(in) :: key
         type(object_info), intent(in) :: facts
+        type(object_type), optional, intent(in) :: info
         type(object_info), allocatable :: larger(:)
+        type(object_type), allocatable :: more(:)
         integer :: slot,prior
-        logical :: shaped
+        logical :: shaped,dimension_only
         prior=d%objects%n
         call d%objects%add(key,slot)
         if (.not.allocated(d%facts)) allocate(d%facts(4))
@@ -312,13 +362,27 @@ contains
         end if
         ! DIMENSION can precede the type declaration.
         shaped=slot<=prior.and..not.d%facts(slot)%scalar_type_only
+        dimension_only=slot<=prior.and.d%facts(slot)%declaration==0
         d%facts(slot)=facts
         if (shaped) d%facts(slot)%scalar_type_only=.false.
+        if (allocated(d%types)) then
+            if (.not.allocated(d%types%objects)) then
+                allocate(d%types%objects(size(d%facts)))
+            else if (size(d%types%objects)<slot) then
+                allocate(more(size(d%facts)))
+                more(:prior)=d%types%objects
+                call move_alloc(more,d%types%objects)
+            end if
+            if (present(info)) d%types%objects(slot)=info
+            ! Separate DIMENSION bounds aren't collected yet. Avoid
+            ! reporting a scalar when the shape appeared first.
+            if (dimension_only) d%types%objects(slot)%rank=-1
+        end if
     end subroutine
 
-    subroutine summarize_source(view,file,ok,map,main_file,operands,navigation)
+    subroutine summarize_source(view,file,ok,map,main_file,operands,navigation,types)
         logical, intent(in) :: main_file
-        logical, optional, intent(in) :: operands,navigation
+        logical, optional, intent(in) :: operands,navigation,types
         type(semantic_source), target, intent(in) :: view
         class(project_file), intent(inout) :: file
         logical, intent(out) :: ok
@@ -330,12 +394,14 @@ contains
         integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:)
         integer :: n,s,p,a,b,j,k,last,implicit_mains
         character(:), allocatable :: word,key
-        logical :: unrestricted,include_operands,relations
+        logical :: unrestricted,include_operands,relations,typed
 
         ok=.false.
         file%snapshot=view%snapshot
         include_operands=.false.
         relations=.false.
+        typed=.false.
+        if (present(types)) typed=types
         if (present(navigation)) relations=navigation
         if (present(operands)) include_operands=operands
         text=>view%text
@@ -482,12 +548,6 @@ contains
                     end do
                 case ('declaration')
                     call declare(d)
-                    if (relations.and.a+2<=last) then
-                        select case(spelling(text,lo,hi,a))
-                        case ('type','class')
-                            if (token(a+1)=='('.and.hash(a+2)/=0) call add_site(d,a+2,'T')
-                        end select
-                    end if
                     if (include_operands) then
                         do k=1,size(st(s)%decl%entities)
                             associate(init=>st(s)%decl%entities(k)%initialization)
@@ -523,6 +583,7 @@ contains
                                 end if
                             end do
                         case ('dimension')
+                            if (typed.and..not.allocated(d%types)) allocate(d%types)
                             j=a+1
                             do while(j<last)
                                 if (hash(j)/=0.and.token(j+1)=='(') then
@@ -532,6 +593,7 @@ contains
                                         call add_object(d,key,object_info())
                                     else
                                         d%facts(k)%scalar_type_only=.false.
+                                        if (typed) d%types%objects(k)%rank=-1
                                     end if
                                     j=group_end(text,lo,hi,j+1,last)
                                     if (j==0) exit
@@ -587,14 +649,31 @@ contains
 
         subroutine declare(d)
             type(unit_model), intent(inout) :: d
-            integer :: h
+            integer :: h,t
             character(16) :: access,attr
             logical :: external,intrinsic
             type(object_info) :: facts
+            type(object_type) :: info
+            type(type_specification) :: spec
             access=''
             external=.false.
             intrinsic=.false.
             associate(decl=>st(s)%decl)
+                if (typed.or.relations) then
+                    spec=read_specification(view,decl%spec%first,decl%spec%last)
+                    if (spec%type_name/=0) then
+                        call add_site(d,spec%type_name,'T')
+                        info%site=d%count
+                    end if
+                end if
+                if (typed) then
+                    if (.not.allocated(d%types)) allocate(d%types)
+                    info%category=spec%category
+                    if (spec%default_kind) info%kind=default_kind
+                    if (spec%double_precision) info%kind=double_kind
+                    t=spec%selector%first
+                    if (t>0) call d%types%selectors%add(selector(t,spec%selector%last),info%kind)
+                end if
                 facts%numeric=numeric_type(spelling(text,lo,hi,decl%spec%first))
                 if (main_file) facts%declaration=s
                 facts%indirect=decl%is_procedure
@@ -605,22 +684,42 @@ contains
                     if (attr=='intrinsic') intrinsic=.true.
                 end do
                 do h=1,size(decl%entities)
+                    if (typed) info%rank=declared_rank(view,st,declared_entity(st,s,h))
                     key=lower(token(decl%entities(h)%tokens%first))
                     if (access=='public') call d%exports%add(key)
                     if (access=='private') call d%hidden%add(key)
                     if (external) then
                         call d%externals%add(key)
-                        call add_object(d,key,facts)
+                        call add_object(d,key,facts,info)
                     else if (intrinsic) then
                         call d%intrinsics%add(key)
                     else
                         facts%scalar_type_only=size(decl%attributes)==0.and..not.decl%is_procedure.and. &
                             decl%entities(h)%tokens%first==decl%entities(h)%tokens%last
-                        call add_object(d,key,facts)
+                        call add_object(d,key,facts,info)
                     end if
                 end do
             end associate
         end subroutine
+
+        ! Preserve token boundaries even when expansion packed spellings
+        ! together. This is a symbolic expression, never a target kind value.
+        function selector(first,finish) result(value)
+            integer, intent(in) :: first,finish
+            character(:), allocatable :: value
+            integer :: i,pos,width
+            allocate(character(sum(hi(first:finish)-lo(first:finish))+finish-first) :: value)
+            pos=1
+            do i=first,finish
+                if (i>first) then
+                    value(pos:pos)=' '
+                    pos=pos+1
+                end if
+                width=hi(i)-lo(i)
+                value(pos:pos+width-1)=token(i)
+                pos=pos+width
+            end do
+        end function
 
         subroutine collect_sites(left,right)
             integer, intent(in) :: left,right
