@@ -9,6 +9,7 @@ program test_frontend
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names, file_bindings
     use bulk_scanner, only: inactive_bit, matches_key
     use syntax, only: statement, classify
+    use symbols, only: declared_entity, declaration_facts, facts_for, derived
     use symbols, only: entity_ref, local_names, data_binding, procedure_binding, intrinsic_binding, indirect_binding, &
                         ambiguous_binding, type_binding, real_type, binding_map, binding_result, &
                         projected, uncovered, unresolved, conflicting, nonprojectable, unbound
@@ -45,6 +46,7 @@ program test_frontend
     if (size(source%index%units)/=2) error stop 'Missing physical units'
     if (source%index%statements/=active+1) error stop 'Expected both branches'
     call check_references()
+    call check_declaration_facts()
     call check_associations()
     call check_project()
     call check_headers()
@@ -57,6 +59,40 @@ program test_frontend
     call check_projection()
     call check_edges()
 contains
+    subroutine check_declaration_facts()
+        character(*), parameter :: code='subroutine demo(arg); integer, parameter :: wp=8; '// &
+            'real(kind=wp), dimension(3) :: a, b(max(1,2),2); real :: arg(..); '// &
+            'real(kind=kind(1.0)) :: c; type(box) :: obj; end'
+        type(source_file) :: file
+        type(statement), allocatable :: st(:)
+        type(entity_ref) :: a,b
+        type(declaration_facts) :: x,y
+        integer :: k
+        file%text=transfer(code,[' '])
+        call analyze_buffer('memory',options(),analysis_request(semantic=.true.),file,ok)
+        if (.not.ok) error stop 'Declaration input failed'
+        associate(v=>file%index%view)
+            call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,st)
+            a=declared_entity(st,3,1)
+            b=declared_entity(st,3,2)
+            x=facts_for(v,st,a)
+            y=facts_for(v,st,b)
+            if (x%spec%category/=floating.or.y%spec%category/=floating) error stop 'Lost shared type'
+            k=x%spec%selector%first
+            if (k==0.or.k/=y%spec%selector%first.or.k/=x%spec%selector%last) error stop 'Lost kind selector'
+            if (.not.matches_key(v%text,v%lo(k),v%hi(k),'wp')) error stop 'Wrong kind token'
+            if (x%rank/=1.or.x%shape%first/=st(3)%decl%attributes(1)%first+1) error stop 'Shared shape'
+            if (y%rank/=2.or.y%shape%first/=b%name+1) error stop 'Entity shape override'
+            x=facts_for(v,st,declared_entity(st,4,1))
+            if (x%rank/=-1.or.x%shape%first==0) error stop 'Assumed rank'
+            x=facts_for(v,st,declared_entity(st,5,1))
+            if (x%rank/=0.or.x%shape%first/=0) error stop 'Scalar shape'
+            if (x%spec%selector%last-x%spec%selector%first/=3) error stop 'Lost selector expression'
+            x=facts_for(v,st,declared_entity(st,6,1))
+            if (x%spec%category/=derived.or.x%spec%type_name/=st(6)%decl%spec%first+2) error stop 'Derived name'
+        end associate
+    end subroutine
+
     subroutine check_regions()
         type(statement), allocatable :: st(:)
         type(region_list) :: regions

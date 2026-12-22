@@ -4,15 +4,16 @@ module expression_types
     use expressions
     use expression_regions, only: region_list, collect_regions
     use expansion, only: semantic_source
-    use declarations, only: spelling, group_end
+    use declarations, only: spelling
     use syntax, only: statement
-    use symbols, only: local_names, entity_ref, same_name
+    use symbols, only: local_names, entity_ref, same_name, declaration_facts, facts_for, &
+                       type_specification, read_specification, unknown, whole, floating, cmplx_type, boolean, string_type, derived
     use bulk_scanner, only: fold_span
     implicit none
     private
     public :: type_fact, infer_types, type_label
     public :: association_table, collect_associations
-    integer, parameter, public :: unknown=0, whole=1, floating=2, cmplx_type=3, boolean=4, string_type=5, derived=6
+    public :: unknown, whole, floating, cmplx_type, boolean, string_type, derived
     character(10), parameter :: type_label(0:6)=[character(10):: &
         'unknown','integer','real','complex','logical','character','derived']
 
@@ -118,54 +119,19 @@ contains
             if (b>a.and.b-a<=len(key)) call fold_span(v%text,a,b,key)
         end function
 
-        integer function dimensions(a,b) result(rank)
-            integer, intent(in) :: a,b
-            integer :: j,level
-            rank=-1
-            if (a+1>=b) return
-            if (word(a+1)=='..'.or.word(a+1)=='.') return
-            level=0
-            rank=1
-            do j=a+1,b-1
-                select case(word(j))
-                case ('(','[','(/')
-                    level=level+1
-                case (')',']','/)')
-                    level=level-1
-                case (',')
-                    if (level==0) rank=rank+1
-                end select
-            end do
-        end function
-
-        function specification(a,b) result(f)
-            integer, intent(in) :: a,b
+        function specification(spec) result(f)
+            type(type_specification), intent(in) :: spec
             type(type_fact) :: f
             integer :: k
-            select case(word(a))
-            case ('integer')
-                f%category=whole
-            case ('real','double','doubleprecision')
-                f%category=floating
-            case ('complex')
-                f%category=cmplx_type
-            case ('logical')
-                f%category=boolean
-            case ('character')
-                f%category=string_type
-            case default
-                return
-            end select
-            if (word(a)=='double'.or.word(a)=='doubleprecision') then
+            f%category=spec%category
+            f%type_name=spec%type_name
+            k=spec%selector%first
+            if (spec%double_precision) then
                 f%kind='double'
-            else if (a==b) then
+            else if (spec%default_kind) then
                 f%kind='default'
-            else if (f%category/=string_type) then
-                k=a+2
-                if (k+2<b) then
-                    if (word(k)=='kind'.and.word(k+1)=='=') k=k+2
-                end if
-                if (k==b-1) f%kind=selector(v%lo(k),v%hi(k))
+            else if (k/=0.and.k==spec%selector%last) then
+                f%kind=selector(v%lo(k),v%hi(k))
             end if
         end function
 
@@ -174,42 +140,19 @@ contains
             logical, intent(in) :: host
             type(type_fact) :: f
             type(entity_ref) :: ref,def
-            integer :: j,a,b
+            type(declaration_facts) :: info
             ref=names%find(v%text,v%lo,v%hi,v%hash,t,owner,host)
             if (ref%statement==0) return
-            associate(d=>st(ref%statement)%decl)
-                a=d%spec%first
-                b=d%spec%last
-                if (word(a)=='type'.or.word(a)=='class') then
-                    if (b<a+3) return
-                    if (v%hash(a+2)==0) return
-                    f%category=derived
-                    f%type_name=a+2
-                    ! Resolve in the declaring scope, even when a local
-                    ! type of the same name shadows it at the use site.
-                    def=names%find(v%text,v%lo,v%hi,v%hash,a+2,ref%scope,.true.,derived=.true.)
-                    f%definition=def%statement
-                else
-                    f=specification(a,b)
-                    if (f%category==unknown) return
-                end if
-                if (ref%callable) return
-                f%rank=0
-                do j=1,size(d%attributes)
-                    a=d%attributes(j)%first
-                    select case(word(a))
-                    case ('dimension')
-                        f%rank=dimensions(a+1,d%attributes(j)%last)
-                    case ('rank')
-                        f%rank=-1
-                    end select
-                end do
-                a=ref%name+1
-                b=d%entities(ref%entity)%tokens%last
-                if (a<=b) then
-                    if (word(a)=='(') f%rank=dimensions(a,group_end(v%text,v%lo,v%hi,a,b))
-                end if
-            end associate
+            info=facts_for(v,st,ref)
+            f=specification(info%spec)
+            if (f%category==unknown) return
+            f%rank=info%rank
+            if (f%category==derived) then
+                ! Resolve the type in the declaring scope, even when a
+                ! local type shadows it at the use site.
+                def=names%find(v%text,v%lo,v%hi,v%hash,f%type_name,ref%scope,.true.,derived=.true.)
+                f%definition=def%statement
+            end if
         end function
 
         function literal(t,last) result(f)
@@ -278,7 +221,7 @@ contains
             controls(nested)=j
             t=tree%nodes(j)%token
             if (tree%nodes(j)%first<t) then
-                facts(j)=specification(tree%nodes(j)%first,t-2)
+                facts(j)=specification(read_specification(v,tree%nodes(j)%first,t-2))
             else
                 outer=visible_name(t)
                 facts(j)%category=whole
@@ -477,7 +420,7 @@ contains
                     ! An implied DO contributes values, not an array expression.
                     if (node%kind==implied_do_node) f%rank=-1
                 case (type_spec_node)
-                    f=specification(node%first,node%last)
+                    f=specification(read_specification(v,node%first,node%last))
                 case (complex_node)
                     f=type_fact(cmplx_type,0)
                 case (power,multiply,divide,add,subtract,concat,eq,ne,lt,le,gt,ge, &

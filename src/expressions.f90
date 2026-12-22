@@ -5,7 +5,7 @@ module expressions
     use expansion, only: semantic_source
     use syntax, only: statement
     use symbols, only: local_names, entity_ref, same_name, binding_map, binding_result, unbound, data_binding, &
-                       procedure_binding, intrinsic_binding, indirect_binding, type_binding
+                       procedure_binding, intrinsic_binding, indirect_binding, type_binding, declared_shape
     implicit none
     private
     public :: expression_tree, expression_node, read_expression, bind_references, node_label
@@ -657,7 +657,8 @@ contains
         type(association_name), optional, intent(in) :: aliases(:)
         type(entity_ref) :: ref
         type(binding_result) :: answer
-        integer :: i,base,t,j,parent
+        type(span) :: shape
+        integer :: i,base,t,parent
         logical :: covered
         if (tree%count==0) return
         tree%nodes(:tree%count)%binding=unbound
@@ -696,14 +697,8 @@ contains
                 cycle
             end if
             ! A scalar type declaration alone can also type an external.
-            associate(d=>st(ref%statement)%decl)
-                if (ref%name<d%entities(ref%entity)%tokens%last) then
-                    if (spelling(v%text,v%lo,v%hi,ref%name+1)=='(') tree%nodes(i)%binding=data_binding
-                end if
-                do j=1,size(d%attributes)
-                    if (spelling(v%text,v%lo,v%hi,d%attributes(j)%first)=='dimension') tree%nodes(i)%binding=data_binding
-                end do
-            end associate
+            shape=declared_shape(v,st,ref)
+            if (shape%first/=0) tree%nodes(i)%binding=data_binding
         end do
     end subroutine
 end module

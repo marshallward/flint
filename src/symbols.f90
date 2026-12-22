@@ -10,6 +10,8 @@ module symbols
     public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
     public :: argument_lists
     public :: local_names, entity_ref, declared_entity, same_name
+    public :: declaration_facts, facts_for, declared_shape, type_specification, read_specification
+    integer, parameter, public :: unknown=0, whole=1, floating=2, cmplx_type=3, boolean=4, string_type=5, derived=6
     public :: binding_result, binding_map, unbound, data_binding, procedure_binding, intrinsic_binding, &
               indirect_binding, type_binding, ambiguous_binding, opaque_binding, numeric_type, integer_type, real_type
     integer, parameter :: unbound=0, data_binding=1, procedure_binding=2, intrinsic_binding=3, &
@@ -43,6 +45,18 @@ module symbols
     type entity_ref
         integer :: scope=0, statement=0, entity=0, name=0
         logical :: callable=.false.
+    end type
+    ! Borrow token spans from the same view as the entity_ref. The selector
+    ! may be an expression; its meaning belongs to the declaring scope.
+    type type_specification
+        integer :: category=unknown, type_name=0
+        type(span) :: selector
+        logical :: default_kind=.false., double_precision=.false.
+    end type
+    type declaration_facts
+        type(type_specification) :: spec
+        type(span) :: shape
+        integer :: rank=-1
     end type
     type binding
         type(entity_ref) :: ref
@@ -127,16 +141,135 @@ contains
         callable=self%kind==procedure_binding.or.self%kind==intrinsic_binding.or.self%kind==indirect_binding
     end function
 
-    pure integer function numeric_type(spec) result(ty)
+    pure integer function intrinsic_category(spec) result(category)
         character(*), intent(in) :: spec
         select case(spec)
         case ('integer')
-            ty=integer_type
+            category=whole
         case ('real','double','doubleprecision')
+            category=floating
+        case ('complex')
+            category=cmplx_type
+        case ('logical')
+            category=boolean
+        case ('character')
+            category=string_type
+        case default
+            category=unknown
+        end select
+    end function
+
+    pure integer function numeric_type(spec) result(ty)
+        character(*), intent(in) :: spec
+        select case(intrinsic_category(spec))
+        case (whole)
+            ty=integer_type
+        case (floating)
             ty=real_type
         case default
             ty=0
         end select
+    end function
+
+    function read_specification(v,a,b) result(spec)
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: a,b
+        type(type_specification) :: spec
+        character(16) :: word
+        integer :: k
+        word=spelling(v%text,v%lo,v%hi,a)
+        if (word=='type'.or.word=='class') then
+            if (b<a+3) return
+            if (v%hash(a+2)==0) return
+            spec%category=derived
+            spec%type_name=a+2
+            return
+        end if
+        spec%category=intrinsic_category(word)
+        if (spec%category==unknown) return
+        if (word=='double'.or.word=='doubleprecision') then
+            spec%double_precision=.true.
+        else if (a==b) then
+            spec%default_kind=.true.
+        else if (spec%category/=string_type) then
+            k=a+2
+            if (k+2<b) then
+                if (spelling(v%text,v%lo,v%hi,k)=='kind'.and.spelling(v%text,v%lo,v%hi,k+1)=='=') k=k+2
+            end if
+            if (k<b) spec%selector=span(k,b-1)
+        end if
+    end function
+
+    ! Binding only needs the presence of array syntax, even for assumed
+    ! rank. Avoid reading the type or counting dimensions on that path.
+    function declared_shape(v,items,ref,rank_unknown) result(shape)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        type(entity_ref), intent(in) :: ref
+        logical, optional, intent(out) :: rank_unknown
+        type(span) :: shape
+        integer :: a,b,j
+        if (present(rank_unknown)) rank_unknown=.false.
+        if (ref%entity==0) return
+        associate(d=>items(ref%statement)%decl)
+            a=ref%name+1
+            b=d%entities(ref%entity)%tokens%last
+            if (a<=b) then
+                if (spelling(v%text,v%lo,v%hi,a)=='(') then
+                    shape=span(a,group_end(v%text,v%lo,v%hi,a,b))
+                    return
+                end if
+            end if
+            do j=1,size(d%attributes)
+                a=d%attributes(j)%first
+                select case(spelling(v%text,v%lo,v%hi,a))
+                case ('dimension')
+                    shape=span(a+1,d%attributes(j)%last)
+                    if (present(rank_unknown)) rank_unknown=.false.
+                case ('rank')
+                    if (present(rank_unknown)) rank_unknown=.true.
+                end select
+            end do
+        end associate
+    end function
+
+    function facts_for(v,items,ref) result(f)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        type(entity_ref), intent(in) :: ref
+        type(declaration_facts) :: f
+        integer :: a,b,j,level
+        logical :: rank_unknown
+        if (ref%entity==0) return
+        associate(s=>items(ref%statement)%decl%spec)
+            f%spec=read_specification(v,s%first,s%last)
+        end associate
+        if (ref%callable) return
+        f%shape=declared_shape(v,items,ref,rank_unknown)
+        if (rank_unknown) return
+        a=f%shape%first
+        b=f%shape%last
+        if (a==0) then
+            f%rank=0
+            return
+        end if
+        if (a+1>=b) return
+        select case(spelling(v%text,v%lo,v%hi,a+1))
+        case ('..','.')
+            return
+        end select
+        level=0
+        f%rank=1
+        do j=a+1,b-1
+            select case(spelling(v%text,v%lo,v%hi,j))
+            case ('(','[','(/')
+                level=level+1
+            case (')',']','/)')
+                level=level-1
+            case (',')
+                if (level==0) f%rank=f%rank+1
+            end select
+        end do
     end function
 
     function lookup(self,text,lo,hi,hash,t,owner,host,linked) result(answer)

@@ -228,3 +228,185 @@ and the two scanner failures ``lapack_02.f90`` and
 Of these, 153,733 had a known root category. Both excluded files use
 fixed form. These counts describe the reader's output; they do not
 measure correctness of known answers.
+
+Declaration and symbol review
+-----------------------------
+
+At ``f3430a9`` the frontend already has a suitable identity for an
+explicit declarator in a live view, and another for a linked object.
+The missing pieces are a way to read the same facts through either
+identity and a way to request bindings for the names an expression uses.
+These are independent: a correct binding can still lack rank, and a
+complete type description can belong to the wrong object.
+
+Tracing a declaration
+~~~~~~~~~~~~~~~~~~~~~
+
+Put these declarations inside a module named ``provider``::
+
+    integer, parameter :: wp = kind(1.d0)
+    real(wp), dimension(3) :: a, b(2,2)
+    real(wp) :: c
+    dimension :: c(4)
+
+GNU Fortran accepts this with ``-std=f2018``. In a contained subroutine,
+``tag --types --json`` on ``print *, a, b, c, c(1)`` reports ranks 1, 2,
+0 and unknown. The last two should be 1 and 0. A native probe followed
+these objects through ``summarize``, ``collect_project`` and
+``file_bindings``:
+
+* ``syntax::classify`` owns the parsed ``declaration`` on the statement.
+  ``spec`` and ``attributes`` are shared token spans. Each ``entity``
+  has its own tokens and initialization span. The shape of ``b``
+  overrides the shared shape. The separate ``dimension`` is an X
+  statement outside the declaration.
+* ``symbols::declared_entity`` gives ``a`` and ``b`` the same scope and
+  statement but distinct entity ordinals and name tokens. ``local_names``
+  indexes these and type definitions (ordinal zero). ``entity_role``
+  uses the owner and argument list to distinguish components and dummies;
+  a procedure can be either. Documentation uses this distinction and
+  separately reads ``intent``. Regions need the actual bounds and
+  initializer spans even when their values are unknown.
+* ``expression_types::declared`` reads the specification and counts
+  dimensions at lookup. ``expressions::bind_references`` independently
+  checks for array syntax to distinguish data from a call. Neither
+  consults the separate ``dimension``. The project does notice it, in
+  either order, but only rules out a type-only external declaration.
+  ``scalar_type_only`` is a call-resolution hint: even an unrelated
+  attribute can clear it. It cannot encode rank.
+* ``project::declare`` gives ``a`` and ``b`` different object slots
+  with identical ``object_info``: real, same declaration statement,
+  neither indirect nor type-only. No kind, shape or declarator ordinal
+  survives there. ``numeric_type`` only distinguishes integer and real;
+  a logical component and an unknown type both give zero. The addition
+  diagnostic can use this limited answer without a complete type.
+* In the client, ``use provider, only: x => a, b, c`` resolved ``x(1)``
+  to the provider's slot for ``a``. ``file_bindings`` correctly cleared
+  the foreign statement number. A client parameter also named ``wp``
+  must never supply the meaning of the provider's selector. Keep spelling
+  for display and a defining environment for lookup.
+
+One further split occurs at function results. In ``function make()
+result(out)`` with ``real(wp) :: out(3)``, the probe found a real object
+slot for ``out`` and a procedure binding for ``make()``. The function's
+``result_numeric`` was zero: the prefix scan had no type to read. Link
+the procedure to its result entity, accounting for both explicit and
+implicit result names. Keep the procedure and result identities distinct.
+
+When a known answer is wrong
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Supply the provider above and this second module to ``tag --types``::
+
+    module host
+      implicit none
+      integer :: x
+    contains
+      subroutine run
+        use provider, only: x => a
+        print *, x, x(1), x+x+x
+      end subroutine
+      subroutine sibling
+        print *, x, x+x+x
+      end subroutine
+    end module
+
+Flint reports integer in both procedures. In ``run``, ``x`` and the sum
+are rank-one real and ``x(1)`` is scalar real. The sibling correctly
+sees the host integer. ``format --only real-addition-parentheses``
+flags only the first sum. Local declaration lookup walks straight to
+the host because it has no entry for the rename.
+
+Even with both ``operands`` and ``navigation`` enabled, a probe of
+``print *, x, b, c, g%weight, make()`` found a site for ``make()`` but
+none for the bare objects or component. ``project::candidates`` requests
+ordinary operands only for potential addition chains. A separate
+``type(grid) :: g`` did have a type site resolving ``grid => box``.
+Use that definition to look up ``weight`` in ``box``. Looking up
+``weight`` in the caller's lexical scope could select an unrelated name.
+
+There are also two meanings of ``binding_result%owner`` and ``%entity``.
+For local data, ``local_names%lookup`` can return a scope statement and
+name token. For linked data the pair indexes a project unit and object
+slot. Both can have ``data_binding``. A nonzero declaration need not
+mean local lookup: a linked same-file object can retain it. Keep
+``entity_ref`` and linked references separate at the lookup boundary.
+Distinguish an unrequested site from a requested but unresolved import.
+An explicit rename must block host fallback even without its provider.
+
+How common are these cases?
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A disposable native probe counted classified primary statements,
+excluding statements brought in by include composition. ``Multi`` counts
+declarations with several entities; ``Shared`` counts entities on those
+lines. ``Mixed`` counts declarations with different syntactic ranks,
+counting top-level dimensions after applying each entity override.
+``DIM`` counts standalone DIMENSION statements. ``RESULT`` counts
+function headers with an explicit result clause, including interfaces.
+These are syntax counts, not counts of incorrect answers.
+
+============= ======== ======== ====== ====== ===== ==== ===========
+Corpus           Decls Entities  Multi Shared Mixed  DIM RESULT/func
+============= ======== ======== ====== ====== ===== ==== ===========
+MOM6            35,504   46,972  3,899 15,367    33    0     162/594
+LFortran        58,200   73,964  9,404 25,168 2,045   73 3,368/6,395
+FMS library      6,809    8,761    834  2,786    15    0     187/414
+stdlib source    1,811    2,106    136    431     1    0     137/204
+============= ======== ======== ====== ====== ===== ==== ===========
+
+MOM6 and LFortran use the refreshed selections above. FMS excludes
+``test_fms`` and uses its include directories, ``constants`` and
+``constants4`` without MPI/YAML defines. stdlib covers only the 24
+Fortran files under ``src`` available without Fypp generation.
+See ``MOM_regridding.F90:254`` (``integer :: i, j, k, nzf(4)``) and
+LFortran's ``attr_dim_09.f90`` (a DIMENSION preceding the declaration
+must leave like-named components alone).
+
+First implementation boundary
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+1. Add a frontend query taking a live view, classified statements and
+   ``entity_ref``. Share specification and shape decoding between
+   reference binding and typing. Preserve the selector and shape spans;
+   distinguish scalar, known array rank and unknown rank. Collect
+   separate DIMENSION contributions in the declaring scope before
+   answering queries. Test both orders, entity overrides, nested bounds
+   and unrelated components. Keep roles and callability independent.
+2. Make explicit imports participate in shadowing. Request type sites
+   and expression base names independently of formatter heuristics.
+   Test the two modules above with and without the provider, reversed
+   file order, ambiguous providers and a local construct alias. Resolve
+   in the composed view when includes are present. Validate the snapshot
+   before consulting any token-indexed map.
+3. For linked consumers, retain compact facts by existing object slot,
+   with a shared specification index and per-object rank. Resolve a
+   derived definition in its declaring environment, then check member
+   accessibility. Copy needed selector spellings into summary-owned
+   storage before releasing the view. A token span alone cannot outlive
+   it. Add result links after the object path works.
+
+On GNU Fortran 16 here, ``storage_size`` gave 16 bytes for ``object_info``,
+20 for ``entity_ref`` and 88 for the expression ``type_fact`` including
+its inline kind string. These exclude separately allocated storage.
+Avoid copying the latter into every project slot. Measure the optional
+tables on typed queries, especially FMS's repeated includes. Keep the
+structural index and consumers needing only declaration spans independent
+of project typing.
+
+Local query implementation
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``symbols::facts_for(view, items, ref)`` now reads an explicit declarator
+on demand. The caller keeps the ``entity_ref`` for identity and scope.
+The result contains the category, type-name token or intrinsic kind
+information, effective shape span and rank. Selector expressions retain
+their token spans; the expression renderer still uses only simple kind
+names and literals. All indices refer to the supplied view.
+
+Reference binding uses ``declared_shape`` alone. This lets an assumed-rank
+dummy with ``(..)`` supply evidence of data syntax even though its rank is
+unknown. Expression typing uses the full query and resolves a derived
+name in the declaring scope. Neither path yet combines a separate
+DIMENSION statement with the declarator. The project summary still
+retains only the limited facts described above.
