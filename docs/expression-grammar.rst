@@ -188,7 +188,8 @@ can hide further examples. They measure the sample mix, not conformance.
 * **Expression grammar.** Of 281 unread regions in the LFortran samples,
   132 contained ``?``. The reader now handles conditional expressions
   and arguments as described above.
-  Character literal substrings can extend primary handling locally.
+  Character literal substrings such as ``"abcdef"(i:)`` now use a
+  reference with a single range. A stride is invalid here.
 * **Names spanning statements.** The samples contained 2,264 unsupported
   DO CONCURRENT headers, 447 ASSOCIATE headers, 553 SELECT TYPE headers
   and 162 SELECT RANK headers. Concurrent controls and locality clauses

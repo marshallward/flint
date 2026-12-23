@@ -1,6 +1,7 @@
 ! Feature history and project policy are independent of recognition.
 ! Years denote editions (including the informal names F90 and F95).
 module flint_standards
+    use flint_lexical, only: lexical_form, describe_atom, name_rule
     use flint_semantics, only: semantic_index, concurrent_header, region_list
     use expressions, only: expression_tree, read_expression, conditional_node
     use syntax, only: action_kind, classify_head
@@ -33,7 +34,8 @@ module flint_standards
         feature('event-wait',2018),feature('fail-image',2018),feature('quiet',2018), &
         feature('conditional',2023), &
         feature('reduce-locality',2023),feature('notify-wait',2023),feature('enumeration',2023), &
-        feature('typeof',2023),feature('classof',2023)]
+        feature('typeof',2023),feature('classof',2023), &
+        feature('long-name',2003),feature('boz-literal',1990),feature('literal-kind',1990)]
 
     type language_profile
         private
@@ -114,6 +116,7 @@ contains
         type(concurrent_header) :: h
         type(region_list) :: regions
         type(expression_tree) :: tree
+        type(lexical_form) :: atom
         character(16) :: kind
         integer :: p,q,last,i,terminal
         list%count=0
@@ -127,6 +130,23 @@ contains
                 else
                     call add('free-form',p)
                 end if
+            end if
+            ! Avoid scanning ordinary short names and unkinded numbers twice.
+            if (item%kind/='format') then
+                i=p
+                do while(i<=last)
+                    associate(a=>v%text(v%lo(i)+1:v%hi(i)))
+                        if (size(a)>31.or.any(a=='_').or.index('bBoOzZ.',a(1))/=0) then
+                            call describe_atom(v%text,v%lo,v%hi,i,last,atom)
+                            if (atom%rule==name_rule.and.size(a)>31.and.size(a)<=63.and..not.atom%extension) &
+                                call add('long-name',i)
+                            if (atom%rule/=0.and.atom%radix/=0) call add('boz-literal',i)
+                            if (atom%rule/=0.and.atom%kind_param%token/=0) call add('literal-kind',i)
+                            i=atom%last
+                        end if
+                    end associate
+                    i=i+1
+                end do
             end if
             kind=item%kind
             if (item%action/=0.and.kind/='forall-stmt'.and.kind/='where-stmt') then

@@ -1,6 +1,7 @@
 ! Statement numbers and regions refer to the primary file. Tree nodes
 ! refer to the composed context when project-owned includes participate.
 module flint_semantics
+    use flint_lexical, only: lexical_form, describe_token
     use flint_analysis, only: analysis_file, analysis_set
     use bulk_scanner, only: folded_code, lower
     use flint_source, only: line_map
@@ -20,6 +21,7 @@ module flint_semantics
     public :: access_label, reason_label, dependency_kind
     public :: name_node, reference_node, literal_node, add, subtract, data_binding, span
     public :: concurrent_header, concurrent_control, locality_spec
+    public :: lexical_form
 
     type semantic_index
         type(analysis_file), pointer :: file=>null()
@@ -37,6 +39,7 @@ module flint_semantics
         procedure :: resolve_declarations
         procedure :: count
         procedure :: spelling
+        procedure :: lexical
         procedure :: read_token
         procedure :: location
         procedure :: entity_count
@@ -132,6 +135,16 @@ contains
         class(semantic_index), intent(in) :: self
         count=size(self%file%source%index%view%stmt)-1
     end function
+
+    subroutine lexical(self,t,form,label)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: t
+        type(lexical_form), intent(out) :: form
+        logical, optional, intent(in) :: label
+        associate(v=>self%context)
+            call describe_token(v%text,v%lo,v%hi,v%stmt,t,form,label)
+        end associate
+    end subroutine
 
     function spelling(self,t) result(word)
         class(semantic_index), intent(in) :: self

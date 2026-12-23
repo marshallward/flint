@@ -1,6 +1,8 @@
 ! Read one expression from the expanded token stream. Node indices are
 ! local to the reusable tree; token indices always refer to the input view.
 module expressions
+    use flint_lexical, only: lexical_form, describe_atom, defined_operator, name_rule, integer_rule, real_rule, &
+                             character_rule, logical_rule, binary_rule, octal_rule, hex_rule
     use declarations, only: span, spelling
     use expansion, only: semantic_source
     use syntax, only: statement
@@ -181,7 +183,7 @@ contains
                 return
             case default
                 if (v%hi(t)-v%lo(t)<3) return
-                if (v%text(v%lo(t)+1)=='.'.and.v%text(v%hi(t))=='.') then
+                if (defined_operator(v%text(v%lo(t)+1:v%hi(t)))) then
                     op=defined_binary; level=1
                 end if
             end select
@@ -242,13 +244,10 @@ contains
         recursive integer function primary(depth) result(root)
             integer, intent(in) :: depth
             integer :: t,left,right,part,tail
-            character :: ch
-            logical :: designator
+            type(lexical_form) :: form
             root=0
             if (pos>last) return
             t=pos
-            ch=v%text(v%lo(t)+1)
-            designator=.false.
             select case(word(t))
             case ('(')
                 pos=pos+1
@@ -273,43 +272,34 @@ contains
             case ('[','(/')
                 root=constructor(depth)
                 return
-            case ('.true.','.false.')
-                pos=pos+1
-                if (pos<=last) then
-                    if (v%text(v%lo(pos)+1)=='_') pos=pos+1
-                end if
             case default
-                pos=pos+1
-                select case(ch)
-                case ('0':'9', "'", '"')
-                    continue
-                case ('.')
-                    if (v%hi(t)-v%lo(t)<2) return
-                    ch=v%text(v%lo(t)+2)
-                    if (ch<'0'.or.ch>'9') return
+                call describe_atom(v%text,v%lo,v%hi,t,last,form)
+                pos=form%last+1
+                select case(form%rule)
+                case (name_rule)
+                    left=node(name_node,t,t)
+                case (integer_rule,real_rule,logical_rule,character_rule,binary_rule,octal_rule,hex_rule)
+                    left=node(literal_node,t,t)
+                    if (form%rule==character_rule.and.word(pos)=='(') then
+                        ! R908-R910: one substring range, no stride.
+                        right=reference(left,depth)
+                        if (right==0) return
+                        part=tree%nodes(left)%next
+                        if (part==0) return
+                        if (tree%nodes(part)%kind/=triplet_node.or.tree%nodes(part)%next/=0) return
+                        part=tree%nodes(part)%child
+                        do while(part/=0)
+                            if (tree%nodes(part)%slot==3) return
+                            part=tree%nodes(part)%next
+                        end do
+                        left=right
+                    end if
+                    root=left
+                    return
                 case default
-                    if (.not.named(t)) return
-                    designator=.true.
-                    ! A kind-prefixed string may start like an identifier.
-                    ch=v%text(v%hi(t))
-                    if (ch=="'".or.ch=='"') designator=.false.
-                    select case(word(t))
-                    case ('b','o','z')
-                        if (pos<=last) then
-                            ch=v%text(v%lo(pos)+1)
-                            if (ch=="'".or.ch=='"') then
-                                designator=.false.
-                                pos=pos+1
-                            end if
-                        end if
-                    end select
+                    return
                 end select
             end select
-            left=node(merge(name_node,literal_node,designator),t,t)
-            if (.not.designator) then
-                root=left
-                return
-            end if
             if (word(pos)=='(') then
                 left=reference(left,depth)
                 if (left==0) return
@@ -384,7 +374,7 @@ contains
         logical function complex_part(i)
             integer, intent(in) :: i
             integer :: j
-            character :: ch
+            type(lexical_form) :: form
             complex_part=.true.
             j=i
             select case(tree%nodes(i)%kind)
@@ -393,12 +383,10 @@ contains
             case (negative,positive)
                 j=tree%nodes(i)%child
             end select
-            ch=v%text(v%lo(tree%nodes(j)%first)+1)
-            complex_part=tree%nodes(j)%kind==literal_node.and.(ch>='0'.and.ch<='9')
-            if (ch=='.'.and.tree%nodes(j)%kind==literal_node) then
-                ch=v%text(v%lo(tree%nodes(j)%first)+2)
-                complex_part=ch>='0'.and.ch<='9'
-            end if
+            complex_part=.false.
+            if (tree%nodes(j)%kind/=literal_node) return
+            call describe_atom(v%text,v%lo,v%hi,tree%nodes(j)%first,tree%nodes(j)%last,form)
+            complex_part=form%rule==integer_rule.or.form%rule==real_rule
         end function
 
         recursive integer function reference(base,depth) result(root)
@@ -677,6 +665,8 @@ contains
                 if (tree%nodes(parent)%kind==component_node.and.tree%nodes(parent)%child/=i) cycle
             end if
             base=tree%nodes(i)%child
+            ! A literal can only be followed by a substring range.
+            if (tree%nodes(base)%kind==literal_node) tree%nodes(i)%binding=data_binding
             if (tree%nodes(base)%kind/=name_node) cycle
             t=tree%nodes(base)%token
             if (present(aliases)) then

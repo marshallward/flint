@@ -2,6 +2,7 @@ module tagging
     use iso_fortran_env, only: output_unit
     use syntax, only: statement, statement_head, classify_head, action_kind
     use flint_semantics, only: semantic_index, analysis_file, dependency_cursor
+    use flint_lexical, only: lexical_form, spelling_part
     use flint_standards, only: language_profile, feature_list, collect_features, catalog, feature
     use frontend, only: token_view
     use declarations, only: span
@@ -16,7 +17,7 @@ module tagging
     use expression_types, only: reference_binding
     use expression_access, only: access_label
     use expression_access, only: statement_access, access_part, reason_label, dependency_kind
-    use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node
+    use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node, complex_node
     implicit none
     private
     public :: tag_source, tag_options, quoted, list_features
@@ -640,6 +641,28 @@ contains
             end do
         end subroutine
 
+        function part_text(part) result(value)
+            type(spelling_part), intent(in) :: part
+            character(part%last-part%first+1) :: value
+            integer :: a
+            a=context%lo(part%token)
+            value=transfer(context%text(a+part%first:a+part%last),value)
+        end function
+
+        subroutine literal_record(t)
+            integer, intent(in) :: t
+            type(lexical_form) :: form
+            call idx%lexical(t,form)
+            write(output_unit,'(a,i0)',advance='no') ',"rule":',form%rule
+            if (form%constraint/=0) write(output_unit,'(a,i0)',advance='no') ',"constraint":',form%constraint
+            if (form%extension) write(output_unit,'(a)',advance='no') ',"extension":true'
+            if (form%radix/=0) write(output_unit,'(a,i0)',advance='no') ',"radix":',form%radix
+            if (form%kind_param%token/=0) write(output_unit,'(a)',advance='no') &
+                ',"kind_param":'//quoted(part_text(form%kind_param))
+            if (form%exponent%token/=0) write(output_unit,'(a)',advance='no') &
+                ',"exponent_letter":'//quoted(part_text(form%exponent_letter))//',"exponent":'//quoted(part_text(form%exponent))
+        end subroutine
+
         subroutine tree_record()
             integer :: i,c
             write(output_unit,'(a)',advance='no') ',"parse":"'//trim(tree%status)//'"'
@@ -651,6 +674,8 @@ contains
                     write(output_unit,'(a,i0,a,i0,a,i0)',advance='no') '{"kind":"'//trim(node_label(n%kind))// &
                         '","first":',n%first-shift,',"last":',n%last-shift,',"token":',n%token-shift
                     if (n%kind==reference_node) write(output_unit,'(a)',advance='no') ',"binding":"'//trim(binding(i))//'"'
+                    if (n%kind==literal_node) call literal_record(n%first)
+                    if (n%kind==complex_node) write(output_unit,'(a)',advance='no') ',"rule":718'
                     if (options%types) call show_type(i)
                     if (n%slot/=0) write(output_unit,'(a)',advance='no') ',"slot":"'//trim(slots(n%slot))//'"'
                     c=n%child

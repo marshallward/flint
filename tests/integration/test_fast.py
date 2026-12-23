@@ -1824,6 +1824,36 @@ end
                     self.assertEqual(e['tokens'][root['token']-e['first']], source.split()[1])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_literal_grammar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'atoms.f90')
+            path.write_text("""print *, 12_4, .25E-03_Wp, .false._LK, my_kind_'a''b', B'101', O"17", z'Af', (-1,+2.)
+print *, 1D0_8, B'12', O'8', 'abc'(1:), 'abc'(:2), 'abc'(:)
+print *, Z'gg', B'', 'abc'(1), 'abc'(::2), 'abc'(1:,2:), (.true.,1)
+""" + 'x=' + 'a'*32 + '\n')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--json', path]
+            rows = list(map(json.loads, subprocess.check_output([*cmd, '--types']).splitlines()))
+
+            def roots(row):
+                return [t['nodes'][t['root']-1] for e in row['expressions'] for t in [e['tree']]]
+
+            first = roots(rows[0])
+            self.assertEqual([r['rule'] for r in first], [708, 714, 725, 724, 773, 774, 775, 718])
+            self.assertEqual([r['kind_param'] for r in first[:4]], ['4', 'Wp', 'LK', 'my_kind'])
+            self.assertEqual((first[1]['exponent_letter'], first[1]['exponent']), ('E', '-03'))
+            self.assertEqual([r['radix'] for r in first[4:7]], [2, 8, 16])
+            second = roots(rows[1])
+            self.assertEqual([r['constraint'] for r in second[:3]], [721, 7117, 7118])
+            self.assertEqual([r['type']['category'] for r in second[3:]], ['character']*3)
+            self.assertEqual([r['binding'] for r in second[3:]], ['data']*3)
+            self.assertEqual([e['parse'] for e in rows[2]['expressions']], ['unsupported']*6)
+            features = subprocess.check_output([*cmd, '--std=f95']).splitlines()
+            self.assertEqual([json.loads(f)['feature'] for f in features], ['long-name'])
+            features = subprocess.check_output([*cmd, '--std=f77', '-L', '1']).splitlines()
+            self.assertEqual([json.loads(f)['feature'] for f in features],
+                             ['free-form'] + ['literal-kind']*4 + ['boz-literal']*3)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_tree_inspection(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'inspect.F90')

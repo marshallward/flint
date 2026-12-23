@@ -66,7 +66,7 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 	mkdir -p $(OUT)/shared
 	$(FC) -O3 $(RECURSIVE_FLAG) -fPIC -shared $(call module_dir,$(OUT)/shared) $< -o $@
 
-FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 syntax.f90 expansion.f90 \
+FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 flint_lexical.f90 syntax.f90 expansion.f90 \
                    symbols.f90 continuations.f90 fixed.f90 frontend.f90 concurrent.f90 regions.f90 expressions.f90 type_facts.f90 \
                    intrinsic_types.f90 expression_types.f90 access.f90 \
                    project.f90 inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
@@ -122,7 +122,8 @@ $(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o $(OUT)
 $(OUT)/continuations.o: $(OUT)/bulk.o
 $(OUT)/fixed.o: $(OUT)/bulk.o $(OUT)/continuations.o $(OUT)/preprocess.o
 $(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/continuations.o $(OUT)/fixed.o
-$(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/statistics.o $(OUT)/expansion.o $(OUT)/conditions.o
+$(OUT)/flint_lexical.o: $(OUT)/bulk.o $(OUT)/declarations.o
+$(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/statistics.o $(OUT)/expansion.o $(OUT)/conditions.o $(OUT)/flint_lexical.o
 $(OUT)/flint_analysis.o: $(OUT)/inclusion.o $(OUT)/diagnostics.o $(OUT)/line_checks.o $(OUT)/documentation.o
 $(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/regions.o $(OUT)/access.o $(OUT)/expression_types.o
 $(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/graphs.o
@@ -135,7 +136,7 @@ $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/
 $(OUT)/index_output.o: $(OUT)/flint_source.o
 $(OUT)/concurrent.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o
 $(OUT)/regions.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/concurrent.o
-$(OUT)/expressions.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/symbols.o
+$(OUT)/expressions.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/symbols.o $(OUT)/flint_lexical.o
 $(OUT)/type_facts.o: $(OUT)/symbols.o $(OUT)/bulk.o $(OUT)/expansion.o
 $(OUT)/intrinsic_types.o: $(OUT)/type_facts.o $(OUT)/expressions.o $(OUT)/project.o
 $(OUT)/expression_types.o: $(OUT)/intrinsic_types.o $(OUT)/regions.o $(OUT)/bulk.o $(OUT)/symbols.o $(OUT)/declarations.o $(OUT)/project.o

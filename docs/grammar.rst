@@ -32,6 +32,61 @@ extensions require separate tests. Important gaps include coindexed
 designators, DATA and I/O implied DOs, FORMAT items and statement
 functions.
 
+Names, operators and literals
+-----------------------------
+
+``call t%lexical(form)`` describes a ``flint_source`` token. For an
+expanded token number use ``call idx%lexical(i,form)`` with the same
+context numbering as ``idx%spelling``. Both return a ``lexical_form``
+from ``flint_lexical``. For example, given a built semantic index and
+the token number of ``1.25E-02_Wp``::
+
+    use flint_lexical, only: lexical_form, real_rule
+    ! ... declarations of idx and i ...
+    type(lexical_form) :: form
+    character(:), allocatable :: word
+
+    call idx%lexical(i,form)
+    if (form%rule==real_rule) then
+        associate(k=>form%kind_param)
+            if (k%token/=0) then
+                word=idx%spelling(k%token)
+                print *, word(k%first:k%last) ! Wp
+            end if
+        end associate
+    end if
+
+``first`` and ``last`` on the form delimit the scanner tokens consumed.
+Start at the first token: a BOZ prefix and quoted digits, or a logical
+value and kind suffix, can occupy two entries. Each part has its own
+token number (zero for absent) and one-based inclusive byte positions
+within that spelling. Use logical spelling even for continued tokens.
+``body`` covers the digits or significand, the quoted contents without
+delimiters (including doubled quotes), or the whole name or operator.
+An empty string has a present body of length zero. ``exponent_letter``
+and ``exponent`` preserve ``E`` and ``-02`` separately.
+
+``rule`` is the specific syntax rule number, or zero for an unrecognized
+form. Pass ``label=.true.`` to interpret digits as a statement label.
+Keywords have name syntax. Lexical analysis alone cannot establish
+whether a name denotes a constant or an intrinsic operator is extended.
+``constraint`` reports selected violations: C601 (name length), C603
+(zero label), C721 (exponent letter with explicit kind) and C7117–C7118
+(binary and octal digits). ``extension`` flags leading underscores and
+Q exponents. No numeric conversion or processor kind lookup is involved.
+
+``flint tag --tree --json`` includes rule numbers on literal nodes,
+plus kind, exponent, radix and constraint fields when present. Leading
+signs are unary nodes. Complex literals (R718) have two child expressions;
+whether a named part is a suitable constant requires binding. See
+``tests/inquiry.f90`` and ``test_literal_grammar`` in the integration tests.
+
+Profiles track ``literal-kind`` and ``boz-literal`` from Fortran 90
+and ``long-name`` for 32–63 character names from Fortran 2003
+(compare N1191, R405 and R407 and its 31-character limit with
+J3/04-007 C301). These checks describe spellings outside FORMAT.
+They do not check where each edition permits BOZ literals.
+
 Concurrent headers
 ------------------
 

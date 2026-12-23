@@ -1,4 +1,5 @@
 program test_inquiry
+    use flint_lexical, only: lexical_form
     use flint_source, only: source_file, token, liminal, source_fragment, options, name_search, name_match
     use flint_source, only: source_outline, outline_entry
     implicit none
@@ -12,6 +13,50 @@ program test_inquiry
     type(options) :: config
     logical :: ok
     integer :: comments,i
+    type(lexical_form) :: form
+
+    call check('lex.f90',"00001 x=1.25E&"//nl//"&-02_Wp; b; '101'; .TRUE._LK; Z'Af'; ''")
+    t=file%token(1)
+    call t%lexical(form,label=.true.)
+    if (form%rule/=611.or.form%constraint/=0) error stop 'Label'
+    call t%lexical(form)
+    if (form%rule/=708) error stop 'Integer in non-label context'
+    t=file%token(4)
+    call t%lexical(form)
+    if (form%rule/=714.or.form%body%last/=4.or.form%exponent_letter%first/=5.or. &
+        form%exponent%first/=6.or.form%exponent%last/=8.or.form%kind_param%first/=10.or. &
+        form%kind_param%last/=11) error stop 'Continued real parts'
+    t=file%token(5)
+    call t%lexical(form)
+    if (form%rule/=603.or.form%last/=5) error stop 'BOZ across statements'
+    t=file%token(7)
+    call t%lexical(form)
+    if (form%rule/=725.or.form%kind_param%token/=8.or.form%kind_param%first/=2) error stop 'Logical kind'
+    t=file%token(9)
+    call t%lexical(form)
+    if (form%rule/=775.or.form%body%token/=10.or.form%radix/=16) error stop 'Hex body'
+    t=file%token(11)
+    call t%lexical(form)
+    if (form%rule/=724.or.form%body%first<=form%body%last) error stop 'Empty string'
+    call check('names.f90','00000; 123456; '//repeat('a',64)//'; _CPP; .foo.; .NE.; **')
+    do i=1,7
+        t=file%token(i)
+        call t%lexical(form,label=i<=2)
+        select case(i)
+        case(1)
+            if (form%constraint/=603) error stop 'Zero label'
+        case(2)
+            if (form%rule/=0) error stop 'Long label'
+        case(3)
+            if (form%constraint/=601) error stop 'Name length'
+        case(4)
+            if (.not.form%extension) error stop 'CPP identifier'
+        case(5)
+            if (form%rule/=609) error stop 'Defined operator'
+        case default
+            if (form%rule/=608) error stop 'Intrinsic operator'
+        end select
+    end do
 
     call check('empty.f90','')
     if (file%line_count()/=0) error stop 'Empty file'

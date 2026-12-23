@@ -1,6 +1,7 @@
 ! Direct inquiries over one unexpanded file. Handles borrow the owner;
 ! keep it TARGET and do not reload it while using any of its handles.
 module flint_source
+    use flint_lexical, only: lexical_form, describe_token
     use iso_fortran_env, only: int8
     use bulk_scanner, only: kind_names, inactive_bit, comment, lower, matches_key
     use frontend, only: file_data => source_file, analysis_request, analyze_file, analyze_buffer, logical_tokens, token_view
@@ -15,6 +16,7 @@ module flint_source
     public :: name_search, name_match
     public :: source_outline, outline_entry
     public :: metrics, index_file, line_map, lower
+    public :: lexical_form
 
     type line_map
         private
@@ -66,6 +68,7 @@ module flint_source
         integer :: index
     contains
         procedure :: spelling
+        procedure :: lexical
         procedure :: is_name
         procedure :: matches
         procedure :: before
@@ -314,6 +317,15 @@ contains
             end if
         end associate
     end function
+
+    subroutine lexical(self,form,label)
+        class(token), intent(in) :: self
+        type(lexical_form), intent(out) :: form
+        logical, optional, intent(in) :: label
+        type(token_view) :: v
+        call logical_tokens(self%file%data%text,self%file%data%index,v)
+        call describe_token(v%text,v%lo,v%hi,v%stmt,self%index,form,label)
+    end subroutine
 
     function before(self) result(g)
         class(token), intent(in) :: self

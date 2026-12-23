@@ -1,6 +1,8 @@
 ! Optional facts indexed by expression node. The syntax tree stays reusable
 ! even when a declaration or the meaning of an operator is unknown.
 module expression_types
+    use flint_lexical, only: lexical_form, describe_atom, integer_rule, real_rule, character_rule, logical_rule, &
+                             binary_rule, octal_rule, hex_rule
     use expressions
     use type_facts, only: type_fact, reference_binding, same_kind, selector
     use intrinsic_types, only: resolve_intrinsic, intrinsic_result
@@ -198,12 +200,6 @@ contains
             i=tree%nodes(i)%next
         end do
     contains
-        function word(t) result(key)
-            integer, intent(in) :: t
-            character(16) :: key
-            key=spelling(v%text,v%lo,v%hi,t)
-        end function
-
         function declared(ref) result(f)
             type(entity_ref), intent(in) :: ref
             type(type_fact) :: f
@@ -226,49 +222,35 @@ contains
         function literal(t,last) result(f)
             integer, intent(in) :: t,last
             type(type_fact) :: f
-            integer :: j
-            character :: ch
-            if (word(t)=='.true.'.or.word(t)=='.false.') then
+            type(lexical_form) :: form
+            call describe_atom(v%text,v%lo,v%hi,t,last,form)
+            if (form%constraint/=0) return
+            select case(form%rule)
+            case (logical_rule)
                 f=type_fact(boolean,0,kind='default')
-                if (last>t) then
-                    f%kind=selector(v,v%lo(last)+1,v%hi(last))
-                    f%kind_owner=names%kind_origin(v,scope,f%kind)
-                end if
-                return
-            end if
-            if (last/=t) then
+            case (binary_rule,octal_rule,hex_rule)
                 ! BOZ literals have no intrinsic category, but conversions
                 ! of these bit strings are scalar.
                 f%rank=0
                 return
-            end if
-            ch=v%text(v%hi(t))
-            if (ch=="'".or.ch=='"') then
+            case (character_rule)
                 f=type_fact(string_type,0,kind='default')
-                do j=v%lo(t)+1,v%hi(t)
-                    if (v%text(j)=='"'.or.v%text(j)=="'") exit
-                    if (v%text(j)=='_') f%kind=selector(v,v%lo(t),j-1)
-                end do
-                if (j>v%lo(t)+1) f%kind_owner=names%kind_origin(v,scope,f%kind)
+            case (integer_rule)
+                f=type_fact(whole,0,kind='default')
+            case (real_rule)
+                f=type_fact(floating,0,kind='default')
+                if (form%extension) f%kind=''
+                if (form%exponent_letter%token/=0) then
+                    if (index('Dd',v%text(v%lo(t)+form%exponent_letter%first))/=0) f%kind='double'
+                end if
+            case default
                 return
-            end if
-            f=type_fact(whole,0,kind='default')
-            do j=v%lo(t)+1,v%hi(t)
-                select case(v%text(j))
-                case ('_')
-                    f%kind=selector(v,j,v%hi(t))
-                    f%kind_owner=names%kind_origin(v,scope,f%kind)
-                    exit
-                case ('.','e','E')
-                    f%category=floating
-                case ('d','D')
-                    f%category=floating
-                    f%kind='double'
-                case ('q','Q')
-                    f%category=floating
-                    f%kind=''
-                end select
-            end do
+            end select
+            associate(k=>form%kind_param)
+                if (k%token==0) return
+                f%kind=selector(v,v%lo(k%token)+k%first-1,v%lo(k%token)+k%last)
+                f%kind_owner=names%kind_origin(v,scope,f%kind)
+            end associate
         end function
 
         subroutine append_part(chain,part)

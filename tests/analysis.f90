@@ -38,6 +38,7 @@ contains
 end module
 
 program test_analysis
+    use flint_lexical, only: lexical_form, name_rule
     use analysis_visitors, only: references, directives
     use flint_source, only: source_file, metrics, index_file
     use flint_analysis, only: analysis_file, options, document, doc_issue, policy
@@ -51,6 +52,7 @@ program test_analysis
     type(source_file) :: source
     type(analysis_file), target :: file
     type(semantic_index), target :: idx
+    type(lexical_form) :: atom
     type(project_index), target :: project
     type(options) :: config
     type(metrics) :: stats,bulk
@@ -92,6 +94,8 @@ program test_analysis
     end do
     if (uses%count/=3.or.uses%destination==0.or.uses%unresolved/=0) error stop 'Assignment dependencies'
     if (idx%spelling(uses%items(uses%destination)%token)/='area') error stop 'Destination spelling'
+    call idx%lexical(uses%items(uses%destination)%token,atom)
+    if (atom%rule/=name_rule.or.atom%body%last/=4) error stop 'Destination lexical form'
     call macros%build(paths,ok,cpp)
     if (.not.ok.or.cpp%count/=2.or.macros%keys%n/=2) error stop 'Macro inventory'
     if (macros%totals(2)%before_set/=1) error stop 'Before-set test'
