@@ -1,5 +1,5 @@
 program test_inquiry
-    use flint_source, only: source_file, token, liminal, source_fragment, options
+    use flint_source, only: source_file, token, liminal, source_fragment, options, name_search, name_match
     implicit none
     character(*), parameter :: nl=achar(10),crlf=achar(13)//nl
     character(*), parameter :: inside='a& ! in name'//crlf//'! inside'//crlf//'  &bc'
@@ -13,13 +13,16 @@ program test_inquiry
     integer :: comments,i
 
     call check('empty.f90','')
+    if (file%line_count()/=0) error stop 'Empty file'
     call check('notes.f90','! only'//crlf)
+    if (file%line_count()/=1.or.file%line_text(1)/='! only') error stop 'CRLF ending'
     if (file%token_count()/=0) error stop 'Unexpected code'
     call check('sample.f90',sample)
     if (file%token_count()/=6.or.file%statement_count()/=2) error stop 'Logical counts'
     t=file%token(1)
     if (t%line()/=2.or.t%column()/=3) error stop 'CRLF location'
     if (t%spelling()/='abc'.or.t%text()/=inside) error stop 'Continued name'
+    if (.not.t%matches('AbC').or.t%matches('ab')) error stop 'Whole name matching'
     g=t%before()
     if (g%count()/=3) error stop 'Leading gap'
     part=g%fragment(1)
@@ -29,6 +32,7 @@ program test_inquiry
     comments=0
     call file%visit_comments(visit)
     if (comments/=4) error stop 'Missing physical comments'
+    call check_search()
     call check('cards.f',"      S='a"//nl//"     +b'"//nl//'      END')
     t=file%token(3)
     if (t%spelling()/="'a"//repeat(' ',62)//"b'") error stop 'Padded spelling'
@@ -46,6 +50,38 @@ program test_inquiry
     call file%visit_comments(visit)
     if (comments/=2) error stop 'Fixed comments'
 contains
+    subroutine check_search()
+        type(name_search) :: search
+        type(name_match) :: hit,prior
+        character(*), parameter :: chain='A % a % &'//crlf//'  A'
+        call search%compile('a%%b',ok)
+        if (ok) error stop 'Empty component accepted'
+        call search%compile('a%',ok)
+        if (ok) error stop 'Trailing percent accepted'
+        call search%compile(' a % A ',ok)
+        if (.not.ok) error stop 'Component query'
+        call check('names.f90',chain//'; a; %a'//achar(13)//"print *, 'a%a' ! a%a")
+        if (file%line_count()/=3.or.file%line_text(2)/='  A; a; %a') error stop 'Mixed endings'
+        call search%start(file)
+        if (.not.search%next(prior)) error stop 'First hit'
+        if (.not.search%next(hit)) error stop 'Overlapping hit'
+        if (prior%text()/='A % a'.or.prior%spelling()/='A%a') error stop 'Lost previous hit'
+        if (hit%text()/=chain(5:).or.hit%spelling()/='a%A') error stop 'Continued chain'
+        if (hit%component_count()/=2) error stop 'Component count'
+        t=hit%component(2)
+        if (t%line()/=2.or.t%column()/=3.or..not.t%matches('a')) error stop 'Component token'
+        if (search%next(hit)) error stop 'Crossed statement or matched string/comment'
+        if (search%next(hit)) error stop 'Exhausted search restarted'
+        call check('next.f','      a % A = 0')
+        call search%start(file)
+        if (.not.search%next(hit)) error stop 'Restart on fixed form'
+        if (hit%column()/=7.or.hit%text()/='a % A') error stop 'Fixed component cover'
+        t=file%token(2)
+        if (t%is_name().or.t%matches('%')) error stop 'Matched punctuation'
+        call check('unfinished.f90',"x = 'unfinished"//crlf//'y = 2'//nl)
+        if (file%line_count()/=2.or.file%line_text(2)/='y = 2') error stop 'Physical lines in partial input'
+    end subroutine
+
     subroutine visit(piece)
         type(source_fragment), intent(in) :: piece
         if (piece%kind()/='comment') error stop 'Visitor filter'

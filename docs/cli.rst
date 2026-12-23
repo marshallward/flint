@@ -1213,6 +1213,38 @@ takes one ``type(source_fragment), intent(in)`` argument. It receives
 every physical fragment classified as a comment, in source order; use
 ``inactive()`` to check CPP selection. Opaque disabled lines remain opaque.
 
+For a single token, ``word%is_name()`` tests for an identifier (including
+keyword spellings) and ``word%matches('total')`` ignores case. To search
+the whole file, use the same iterator as ``flint find``::
+
+    use flint_source, only: source_file, name_search, name_match, token
+    implicit none
+    type(source_file), target :: file
+    type(name_search) :: search
+    type(name_match) :: hit
+    type(token) :: field
+    logical :: ok
+
+    call search%compile('grid%area',ok)
+    if (.not.ok) error stop 'Invalid query'
+    call file%load_string('demo.f90','x = Grid % AREA + grid%area',ok)
+    if (.not.ok) error stop 'Cannot read source'
+    call search%start(file)
+    do while (search%next(hit))
+        field=hit%component(2)
+        print '(i0,4a)', field%column(), ': ', field%spelling(), ' in ', hit%text()
+    end do
+
+Compile an identifier or a ``%``-separated chain once. Call ``start``
+for each loaded file or to rewind. ``next`` yields overlapping matches
+in source order within individual statements. It overwrites its output
+argument; a saved copy remains valid while the file is unchanged.
+``hit%component_count()`` counts names, excluding separators. For the
+first hit above, ``hit%spelling()`` is ``Grid%AREA`` and ``hit%text()``
+is ``Grid % AREA``. Matching is lexical and does not require resolved
+declarations. ``file%line_text(i)`` returns the original bytes of line
+``i`` without its line ending, for ``1`` through ``file%line_count()``.
+
 The native index retains the complete lexeme stream by default. Inspect
 the zero-based, half-open byte spans and kinds directly::
 

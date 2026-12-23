@@ -2,12 +2,15 @@
 ! keep it TARGET and do not reload it while using any of its handles.
 module flint_source
     use iso_fortran_env, only: int8
-    use bulk_scanner, only: kind_names, inactive_bit, newline, comment
-    use frontend, only: file_data => source_file, analysis_request, analyze_file, analyze_buffer
-    use preprocessing, only: options
+    use bulk_scanner, only: kind_names, inactive_bit, comment, lower, matches_key
+    use frontend, only: file_data => source_file, analysis_request, analyze_file, analyze_buffer, logical_tokens, token_view
+    use preprocessing, only: options, string
+    use conditions, only: identifier
+    use expansion, only: name_hash
     implicit none
     private
     public :: source_file, token, liminal, source_fragment, options
+    public :: name_search, name_match
 
     type source_file
         private
@@ -16,6 +19,8 @@ module flint_source
     contains
         procedure :: load
         procedure :: load_string
+        procedure :: line_count
+        procedure :: line_text
         procedure :: statement_count
         procedure :: unit_header_count
         procedure :: token_fragment_count
@@ -43,8 +48,32 @@ module flint_source
         integer :: index
     contains
         procedure :: spelling
+        procedure :: is_name
+        procedure :: matches
         procedure :: before
         procedure :: after
+    end type
+
+    ! Compile once, then restart the cursor for each file. A match borrows
+    ! only the file, so advancing the cursor does not invalidate it.
+    type name_search
+        private
+        type(string), allocatable :: parts(:)
+        integer :: key, statement, position
+        type(source_file), pointer :: file=>null()
+    contains
+        procedure :: compile
+        procedure :: start
+        procedure :: next
+    end type
+
+    type, extends(source_span) :: name_match
+        private
+        integer :: first,last
+    contains
+        procedure :: spelling => match_spelling
+        procedure :: component_count
+        procedure :: component
     end type
 
     type, extends(source_span) :: liminal
@@ -77,6 +106,31 @@ contains
         if (ok) call index_lines(self)
     end subroutine
 
+    integer function line_count(self)
+        class(source_file), intent(in) :: self
+        line_count=0
+        if (.not.allocated(self%starts)) return
+        line_count=size(self%starts)
+        if (self%starts(line_count)==size(self%data%text)) line_count=line_count-1
+    end function
+
+    function line_text(self,i) result(value)
+        class(source_file), intent(in) :: self
+        integer, intent(in) :: i
+        character(:), allocatable :: value
+        integer :: a,b
+        if (i<1.or.i>self%line_count()) error stop 'flint_source: line index out of range'
+        a=self%starts(i)
+        b=size(self%data%text)
+        if (i<size(self%starts)) then
+            b=self%starts(i+1)-1
+            if (b>a) then
+                if (self%data%text(b)==achar(13)) b=b-1
+            end if
+        end if
+        value=transfer(self%data%text(a+1:b),repeat(' ',b-a))
+    end function
+
     subroutine load_string(self,path,bytes,ok,config)
         class(source_file), intent(out) :: self
         character(*), intent(in) :: path,bytes
@@ -94,15 +148,21 @@ contains
     subroutine index_lines(self)
         class(source_file), intent(inout) :: self
         integer :: i,j
-        associate(idx=>self%data%index)
-            allocate(self%starts(1+count(iand(idx%kinds(:idx%lexemes),inactive_bit-1_int8)==newline)))
+        ! Even an incomplete string can absorb its record terminator.
+        ! Source locations must remain independent of tokenization.
+        associate(raw=>self%data%text)
+            allocate(self%starts(1+count(raw==achar(10).or.raw==achar(13))))
             j=1
             self%starts(j)=0
-            do i=1,idx%lexemes
-                if (iand(idx%kinds(i),inactive_bit-1_int8)/=newline) cycle
+            do i=1,size(raw)
+                if (raw(i)/=achar(10).and.raw(i)/=achar(13)) cycle
+                if (raw(i)==achar(13).and.i<size(raw)) then
+                    if (raw(i+1)==achar(10)) cycle
+                end if
                 j=j+1
-                self%starts(j)=idx%ends(i)
+                self%starts(j)=i
             end do
+            if (j<size(self%starts)) self%starts=self%starts(:j)
         end associate
     end subroutine
 
@@ -202,6 +262,122 @@ contains
         class(token), intent(in) :: self
         type(liminal) :: g
         g=self%file%gap(self%index-1)
+    end function
+
+    logical function is_name(self)
+        class(token), intent(in) :: self
+        is_name=self%file%data%index%hash(self%index)/=0
+    end function
+
+    logical function matches(self,name)
+        class(token), intent(in) :: self
+        character(*), intent(in) :: name
+        type(token_view) :: v
+        matches=self%is_name()
+        if (.not.matches) return
+        call logical_tokens(self%file%data%text,self%file%data%index,v)
+        matches=matches_key(v%text,v%lo(self%index),v%hi(self%index),lower(trim(name)))
+    end function
+
+    subroutine compile(self,pattern,ok)
+        class(name_search), intent(out) :: self
+        character(*), intent(in) :: pattern
+        logical, intent(out) :: ok
+        integer :: i,n,a,b
+        n=1
+        do i=1,len(pattern)
+            if (pattern(i:i)=='%') n=n+1
+        end do
+        allocate(self%parts(n))
+        a=1
+        ok=.false.
+        do i=1,n
+            b=index(pattern(a:),'%')+a-2
+            if (i==n) b=len(pattern)
+            associate(part=>self%parts(i))
+                part%value=lower(trim(adjustl(pattern(a:b))))
+                if (len(part%value)==0.or.identifier(part%value)/=len(part%value)) then
+                    deallocate(self%parts)
+                    return
+                end if
+            end associate
+            a=b+2
+        end do
+        self%key=name_hash(self%parts(1)%value)
+        ok=.true.
+    end subroutine
+
+    subroutine start(self,file)
+        class(name_search), intent(inout) :: self
+        type(source_file), target, intent(in) :: file
+        if (.not.allocated(self%parts)) error stop 'flint_source: compile a valid name first'
+        self%file=>file
+        self%statement=1
+        self%position=1
+    end subroutine
+
+    logical function next(self,hit) result(found)
+        class(name_search), intent(inout) :: self
+        type(name_match), intent(out) :: hit
+        type(token_view) :: v
+        integer :: i,j,k,width,last
+        if (.not.associated(self%file)) error stop 'flint_source: start the search first'
+        found=.false.
+        call logical_tokens(self%file%data%text,self%file%data%index,v)
+        width=2*size(self%parts)-1
+        do while(self%statement<size(v%stmt))
+            last=v%stmt(self%statement+1)
+            candidates: do i=self%position,last-width+1
+                if (v%hash(i)/=self%key) cycle
+                do k=1,size(self%parts)
+                    j=i+2*(k-1)
+                    if (k>1) then
+                        if (v%hash(j)==0) cycle candidates
+                        if (.not.matches_key(v%text,v%lo(j-1),v%hi(j-1),'%')) cycle candidates
+                    end if
+                    if (.not.matches_key(v%text,v%lo(j),v%hi(j),self%parts(k)%value)) cycle candidates
+                end do
+                hit%file=>self%file
+                hit%first=i
+                hit%last=i+width-1
+                hit%left=v%source_lo(i)
+                hit%right=v%source_hi(hit%last)
+                self%position=i+1
+                found=.true.
+                return
+            end do candidates
+            self%statement=self%statement+1
+            self%position=last+1
+        end do
+    end function
+
+    integer function component_count(self)
+        class(name_match), intent(in) :: self
+        component_count=(self%last-self%first)/2+1
+    end function
+
+    function component(self,i) result(t)
+        class(name_match), intent(in) :: self
+        integer, intent(in) :: i
+        type(token) :: t
+        if (i<1.or.i>self%component_count()) error stop 'flint_source: component index out of range'
+        t=self%file%token(self%first+2*(i-1))
+    end function
+
+    function match_spelling(self) result(value)
+        class(name_match), intent(in) :: self
+        character(:), allocatable :: value
+        type(token_view) :: v
+        integer :: j,n,p
+        call logical_tokens(self%file%data%text,self%file%data%index,v)
+        n=sum(v%hi(self%first:self%last)-v%lo(self%first:self%last))
+        allocate(character(n) :: value)
+        p=0
+        do j=self%first,self%last
+            n=v%hi(j)-v%lo(j)
+            value(p+1:p+n)=transfer(v%text(v%lo(j)+1:v%hi(j)),repeat(' ',n))
+            p=p+n
+        end do
     end function
 
     function after(self) result(g)

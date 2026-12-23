@@ -120,7 +120,7 @@ $(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o $(OUT)
 $(OUT)/continuations.o: $(OUT)/bulk.o
 $(OUT)/fixed.o: $(OUT)/bulk.o $(OUT)/continuations.o $(OUT)/preprocess.o
 $(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/continuations.o $(OUT)/fixed.o
-$(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/bulk.o $(OUT)/preprocess.o
+$(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/conditions.o
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/syntax.o: src/intrinsics.inc $(OUT)/declarations.o

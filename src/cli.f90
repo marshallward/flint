@@ -2,7 +2,8 @@
 module flint_cli
     use termination, only: exit_status
     use iso_fortran_env, only: error_unit, output_unit, int64
-    use bulk_scanner, only: matches_key, fixed_form
+    use bulk_scanner, only: fixed_form
+    use flint_source, only: input_file => source_file, source_fragment, name_search, name_match
     use preprocessing, only: options, string, validate_macro, header_cache
     use frontend, only: source_file, analysis_request, analyze_file, analyze_buffer, token_view, logical_tokens
     use conditions, only: identifier
@@ -67,7 +68,7 @@ subroutine run_cli()
     integer :: jobs=0,log_unit,workers
     character(:), allocatable :: config_file
     logical :: diagnostics=.false., valid
-    type(string), allocatable :: components(:)
+    type(name_search) :: search
     character(:), allocatable :: query, arg, value, label
     character(16) :: command=''
     integer :: first, n, i, k
@@ -267,8 +268,12 @@ subroutine run_cli()
             end select
             modern = arg == 'find'
             first = first+1
-            query = lower(argument(first))
-            call parse_query()
+            query = argument(first)
+            call search%compile(query,valid)
+            if (.not.valid) then
+                write(error_unit,'(a)') 'flint: expected an identifier or component chain such as GV%ke'
+                call exit_status(2)
+            end if
         case ('--flat','--ascii')
             if (show_tags.and.arg=='--ascii') then
                 tags%ascii=.true.
@@ -630,27 +635,6 @@ contains
         end select
     end function
 
-    subroutine parse_query()
-        integer :: j, p, last, parts
-        parts = 1
-        do j = 1,len(query)
-            if (query(j:j) == '%') parts = parts+1
-        end do
-        allocate(components(parts))
-        p = 1
-        do j = 1,parts
-            last = index(query(p:),'%')+p-2
-            if (j == parts) last = len(query)
-            components(j)%value = trim(adjustl(query(p:last)))
-            if (len(components(j)%value) == 0 .or. &
-                identifier(components(j)%value) /= len(components(j)%value)) then
-                write(error_unit,'(a)') 'flint: expected an identifier or component chain such as GV%ke'
-                call exit_status(2)
-            end if
-            p = last+2
-        end do
-    end subroutine
-
     subroutine find_help(out)
         integer, intent(in) :: out
         write(out,'(a)') 'Usage: flint find NAME [OPTIONS] [PATH...]', '', &
@@ -678,53 +662,42 @@ contains
 
     include 'help.inc'
 
-    subroutine show_match(path,text,a,b,line,start,next_match,shown,name)
-        character(*), intent(in) :: path,name
-        character, intent(in) :: text(:)
-        integer, intent(in) :: a,b,line,start,next_match
+    subroutine show_match(path,input,hit,next_line,shown)
+        character(*), intent(in) :: path
+        type(input_file), intent(in) :: input
+        type(name_match), intent(in) :: hit
+        integer, intent(in) :: next_line
         integer, intent(inout) :: shown
-        integer :: left,right,number
+        integer :: line,column,number,last,span(2),right
+        character(:), allocatable :: text
         character(*), parameter :: red = achar(27)//'[1;31m', reset = achar(27)//'[0m'
 
-        if (json) then
-            print '(3a,i0,a,i0,3a)', '{"path":',quoted(path),',"line":',line,',"column":',a-start+1, &
-                ',"name":"',name,'"}'
+        line=hit%line()
+        column=hit%column()
+        if (.not.modern) then
+            print '(a,i0,a,i0,2a)',path//':',line,':',column,': ',hit%text()
+            return
+        else if (json) then
+            print '(3a,i0,a,i0,3a)', '{"path":',quoted(path),',"line":',line,',"column":',column, &
+                ',"name":"',hit%spelling(),'"}'
             return
         end if
-        left = start
-        number = line
-        do while (line-number < context .and. left > 1 .and. number > shown+1)
-            left = left-1
-            if (left > 1) then
-                if (text(left) == achar(10) .and. text(left-1) == achar(13)) left = left-1
-            end if
-            do while (left > 1)
-                if (text(left-1) == achar(10) .or. text(left-1) == achar(13)) exit
-                left = left-1
-            end do
-            number = number-1
-        end do
-        do while (left <= size(text) .and. number-line <= context)
-            right = left
-            do while (right <= size(text))
-                if (text(right) == achar(10) .or. text(right) == achar(13)) exit
-                right = right+1
-            end do
-            if (number /= line .and. right > next_match) exit
+        ! Never print the next hit as context. Multiple hits on one
+        ! line each retain their own column and highlighted occurrence.
+        last=line+min(context,max(0,next_line-line-1))
+        do number=min(line,max(line-context,shown+1)),last
+            text=input%line_text(number)
             if (number /= line) then
-                print '(a,i0,a,*(a))',path//'-',number,'- ',text(left:right-1)
+                print '(a,i0,2a)',path//'-',number,'- ',text
             else if (color) then
-                print '(a,i0,a,i0,a,*(a))',path//':',line,':',a-start+1,': ', &
-                    text(left:a-1),red,text(a:min(b,right-1)),reset,text(min(b+1,right):right-1)
+                span=hit%offsets()
+                right=min(len(text),column-1+span(2)-span(1))
+                print '(a,i0,a,i0,6a)',path//':',line,':',column,': ', &
+                    text(:column-1),red,text(column:right),reset,text(right+1:)
             else
-                print '(a,i0,a,i0,a,*(a))',path//':',line,':',a-start+1,': ',text(left:right-1)
+                print '(a,i0,a,i0,2a)',path//':',line,':',column,': ',text
             end if
             shown = number
-            left = right+1
-            if (right < size(text)) then
-                if (text(right) == achar(13) .and. text(right+1) == achar(10)) left = left+1
-            end if
-            number = number+1
         end do
     end subroutine
 
@@ -832,12 +805,12 @@ contains
         end associate
     end subroutine
 
-    subroutine show_fragments(info)
-        use flint_source, only: input_file => source_file, source_fragment
+    subroutine inspect_source(info)
         type(result), intent(inout) :: info
         type(input_file), target :: input
         type(source_fragment) :: part
-        integer :: j,span(2)
+        type(name_match) :: hit,pending
+        integer :: j,span(2),shown
         logical :: ok
 
         call input%load(info%path,ok,config)
@@ -846,6 +819,17 @@ contains
         info%tokens=input%token_fragment_count()
         info%statements=input%statement_count()
         info%units=input%unit_header_count()
+        if (.not.show_lexemes) then
+            shown=0
+            call search%start(input)
+            do while(search%next(hit))
+                if (info%matches>0) call show_match(info%path,input,pending,hit%line(),shown)
+                pending=hit
+                info%matches=info%matches+1
+            end do
+            if (info%matches>0) call show_match(info%path,input,pending,input%line_count()+1,shown)
+            return
+        end if
         do j=1,input%fragment_count()
             part=input%fragment(j)
             span=part%offsets()
@@ -863,12 +847,12 @@ contains
         type(token_view) :: tokens
         type(edit_batch) :: changes
         type(diagnostic_batch) :: report
-        integer :: k, j, cursor, line, start, pending, shown, s, last, t, width
-        character(:), allocatable :: name,failure
+        integer :: k, j, cursor, line, start, t
+        character(:), allocatable :: failure
         logical :: ok
 
-        if (show_lexemes) then
-            call show_fragments(info)
+        if (show_lexemes.or.len(query)>0) then
+            call inspect_source(info)
             return
         end if
         if (project_types) then
@@ -936,36 +920,6 @@ contains
                     call display(info%path,raw,begin(j)+1,finish(idx%units(k)%name),cursor,line,start)
                 end if
             end do
-        else if (len(query) > 0) then
-            ! One hit of lookahead keeps context from swallowing the next match.
-            pending = 0
-            shown = 0
-            width = 2*size(components)-1
-            do s = 1,size(stmt)-1
-                ! Whitespace and continuations are gaps, but a statement
-                ! boundary must never join unrelated identifiers.
-                hits: do j = stmt(s)+1,stmt(s+1)-width+1
-                    last = j+width-1
-                    do t = j,last,2
-                        if (hash(t) == 0) cycle hits
-                        k = (t-j)/2+1
-                        if (.not. matches_key(text,lo(t),hi(t),components(k)%value)) cycle hits
-                        if (t == last) exit
-                        if (hi(t+1)-lo(t+1) /= 1 .or. text(hi(t+1)) /= '%') cycle hits
-                    end do
-                    if (pending > 0) call display(info%path,raw,begin(pending)+1,finish(pending+width-1), &
-                        cursor,line,start,begin(j)+1,shown,name)
-                    pending = j
-                    name = transfer(text(lo(j)+1:hi(j)),components(1)%value)
-                    do k = 2,size(components)
-                        t = j+2*(k-1)
-                        name = name//'%'//transfer(text(lo(t)+1:hi(t)),components(k)%value)
-                    end do
-                    info%matches = info%matches+1
-                end do hits
-            end do
-            if (pending > 0) call display(info%path,raw,begin(pending)+1,finish(pending+width-1), &
-                cursor,line,start,size(raw)+1,shown,name)
         end if
         end associate
     end subroutine
@@ -1074,20 +1028,13 @@ contains
         end do
     end subroutine
 
-    subroutine display(path, text, a, b, cursor, line, start, next_match, shown, name)
+    subroutine display(path, text, a, b, cursor, line, start)
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
         integer, intent(in) :: a, b
         integer, intent(inout) :: cursor, line, start
-        integer, optional, intent(in) :: next_match
-        integer, optional, intent(inout) :: shown
-        character(*), optional, intent(in) :: name
         call advance_line(text,a,cursor,line,start)
-        if (modern .and. len(query) > 0) then
-            call show_match(path,text,a,b,line,start,next_match,shown,name)
-        else
-            print '(a,i0,a,i0,a,*(a))', path//':', line, ':', a-start+1, ': ', text(a:b)
-        end if
+        print '(a,i0,a,i0,a,*(a))', path//':', line, ':', a-start+1, ': ', text(a:b)
     end subroutine
 end subroutine run_cli
 end module flint_cli
