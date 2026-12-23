@@ -100,7 +100,12 @@ contains
                         e%root = n
                         cycle
                     end if
-                    if (d%abstract .and. d%kind /= 'type') cycle
+                    if (d%abstract .and. d%kind /= 'type') then
+                        ! An abstract body can import host names without
+                        ! becoming a callable child of the host.
+                        if (d%body .and. d%parent > 0) e%parent = base + d%parent
+                        cycle
+                    end if
                     if (d%kind == 'interface' .and. (len(d%name) == 0 .or. d%specifics%n == 0)) cycle
                     e%parent = base + d%parent
                     if (d%parent == 0) then
@@ -454,6 +459,9 @@ contains
 
             call resolve_imports(entries, cache, scope, name, answer, source, symbol, import_scope, incomplete)
             if (answer%kind /= unbound .or. len(source) > 0) return
+            if (allocated(entries(scope)%unit%host_names)) then
+                if (.not. entries(scope)%unit%host_names%has(name)) exit
+            end if
             scope = entries(scope)%parent
         end do
 

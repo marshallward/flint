@@ -3,17 +3,19 @@ module symbols
     use array_specs, only: array_spec_rank
     use type_selectors, only: type_selector, read_selector
     use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
+    use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, &
+                                 import_spec, read_import, isolated_interface, restricts_host, import_none
     use bulk_scanner, only: folded_code, fold_span
     use declarations, only: span, spelling, group_end, declared_names, attr_intrinsic
     use syntax, only: statement
     use expansion, only: occurrence_set, semantic_source, name_hash
     use preprocessing, only: snapshot_id, initial_snapshot
     use flint_statements, only: stmt_assignment, stmt_common, stmt_dimension, stmt_external, stmt_function, &
-        stmt_interface, stmt_intrinsic, stmt_subroutine, stmt_type, stmt_use
+        stmt_interface, stmt_intrinsic, stmt_subroutine, stmt_type, stmt_use, stmt_import
     implicit none
     private
     public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
-    public :: argument_lists, use_head, function_header
+    public :: argument_lists, function_header
     public :: local_names, entity_ref, declared_entity, same_name
     public :: declaration_facts, facts_for, declared_shape, declared_rank, type_specification, read_specification
     integer, parameter, public :: unknown=0, whole=1, floating=2, cmplx_type=3, boolean=4, string_type=5, derived=6
@@ -81,6 +83,9 @@ module symbols
         ! USE statements are never scopes, so one array can hold both
         ! the head at each scope and the previous USE at each statement.
         integer, allocatable :: wildcard(:)
+        ! Zero allows the host, -1 excludes it, positive values link
+        ! imported name tokens in entries, separate from local buckets.
+        integer, allocatable :: host(:)
         type(binding), allocatable :: entries(:)
         integer :: used=0
     contains
@@ -351,17 +356,24 @@ contains
         class(local_names), intent(inout) :: self
         integer, intent(in) :: hash(:)
         type(entity_ref), intent(in) :: ref
-        type(binding), allocatable :: more(:)
         integer :: bucket
+        bucket=modulo(ieor(hash(ref%name),ref%scope),size(self%head))
+        call append_binding(self, ref, self%head(bucket))
+        self%head(bucket)=self%used
+    end subroutine
+
+    subroutine append_binding(self, ref, previous)
+        class(local_names), intent(inout) :: self
+        type(entity_ref), intent(in) :: ref
+        integer, intent(in) :: previous
+        type(binding), allocatable :: more(:)
         if (self%used==size(self%entries)) then
             allocate(more(2*self%used))
             more(:self%used)=self%entries
             call move_alloc(more,self%entries)
         end if
-        bucket=modulo(ieor(hash(ref%name),ref%scope),size(self%head))
         self%used=self%used+1
-        self%entries(self%used)=binding(ref,self%head(bucket))
-        self%head(bucket)=self%used
+        self%entries(self%used)=binding(ref,previous)
     end subroutine
 
     ! A single-pass consumer can publish names without retaining all spans.
@@ -378,60 +390,73 @@ contains
         end do
     end subroutine
 
-    ! The local spellings in an explicit USE list hide host declarations
-    ! even when the module is unavailable. Intrinsic modules have no
-    ! project provider, but still introduce explicit local names.
-    subroutine use_head(v,first,finish,module_token,list,all_names,standard)
-        type(semantic_source), intent(in) :: v
-        integer, intent(in) :: first,finish
-        integer, intent(out) :: module_token,list
-        logical, intent(out) :: all_names
-        logical, optional, intent(out) :: standard
+    subroutine record_import(self, scope, spec)
+        class(local_names), intent(inout) :: self
+        integer, intent(in) :: scope
+        type(import_spec), intent(in) :: spec
         integer :: t
-        logical :: intrinsic
-        module_token=0
-        list=finish+1
-        all_names=.false.
-        if (present(standard)) standard=.false.
-        intrinsic=.false.
-        t=first+1
-        if (t>finish) return
-        if (spelling(v%text,v%lo,v%hi,t)==',') then
-            if (t+2>finish) return
-            intrinsic=spelling(v%text,v%lo,v%hi,t+1)=='intrinsic'
-            t=t+2
+
+        if (.not. allocated(self%host)) allocate(self%host(0:ubound(self%parent,1)), source=0)
+        if (.not. restricts_host(spec, self%host(scope) /= 0)) then
+            self%host(scope) = 0
+            return
         end if
-        if (spelling(v%text,v%lo,v%hi,t)=='::') t=t+1
-        if (t>finish) return
-        if (v%hash(t)==0) return
-        ! Without NON_INTRINSIC or a selected provider, standard modules
-        ! cannot supply a conflicting generic for the supported intrinsics.
-        if (present(standard)) then
-            if (spelling(v%text,v%lo,v%hi,first+1)/=',') then
-                select case(spelling(v%text,v%lo,v%hi,t))
-                case ('iso_c_binding','iso_fortran_env','ieee_arithmetic','ieee_exceptions','ieee_features')
-                    standard=.true.
-                end select
+        if (spec%mode == import_none .or. self%host(scope) == 0) self%host(scope) = -1
+        if (spec%names%first == 0) return
+        do t = spec%names%first, spec%names%last, 2
+            call append_binding(self, entity_ref(name=t), self%host(scope))
+            self%host(scope) = self%used
+        end do
+    end subroutine record_import
+
+    logical function host_visible(self, scope, text, lo, hi, key) result(visible)
+        class(local_names), intent(in) :: self
+        integer, intent(in) :: scope, lo(:), hi(:)
+        character, intent(in) :: text(:)
+        character(*), intent(in) :: key
+        integer :: j, t
+        character(len(key)) :: candidate
+
+        visible = .true.
+        j = self%host(scope)
+        if (j == 0) return
+        do while (j > 0)
+            t = self%entries(j)%ref%name
+            if (hi(t)-lo(t) == len_trim(key)) then
+                call fold_span(text, lo(t), hi(t), candidate)
+                if (candidate == key) return
             end if
-        end if
-        if (.not.intrinsic) module_token=t
-        list=t+2
-        if (list<finish) then
-            if (spelling(v%text,v%lo,v%hi,list)=='only'.and.spelling(v%text,v%lo,v%hi,list+1)==':') then
-                list=list+2
-                return
-            end if
-        end if
-        all_names=.not.intrinsic
-    end subroutine
+            j = self%entries(j)%next
+        end do
+        visible = .false.
+    end function host_visible
+
+    logical function host_token(self, scope, text, lo, hi, hash, t) result(visible)
+        class(local_names), intent(in) :: self
+        integer, intent(in) :: scope, lo(:), hi(:), hash(:), t
+        character, intent(in) :: text(:)
+        integer :: j
+
+        visible = .true.
+        if (.not. allocated(self%host)) return
+        j = self%host(scope)
+        if (j == 0) return
+        do while (j > 0)
+            if (same_name(text, lo, hi, hash, t, self%entries(j)%ref%name)) return
+            j = self%entries(j)%next
+        end do
+        visible = .false.
+    end function host_token
 
     subroutine build(self,items,hash,imports)
         class(local_names), intent(out) :: self
         type(statement), intent(in) :: items(0:)
         integer, intent(in) :: hash(:)
         type(semantic_source), optional, intent(in) :: imports
-        integer :: s,j,m,last,p,a,b,role
-        logical :: wildcard,standard,elemental
+        integer :: s,j,last,p,a,b,role
+        logical :: elemental
+        type(use_spec) :: use_stmt
+        type(use_item) :: item
         type(type_specification) :: spec
         type(entity_ref) :: prior
         call self%init(ubound(items,1))
@@ -445,23 +470,19 @@ contains
                 call self%add(hash,entity_ref(items(s)%scope,s,0,items(s)%name))
             else if (present(imports) .and. items(s)%kind == stmt_use) then
                 last=imports%stmt(s+1)
-                call use_head(imports,items(s)%code,last,m,j,wildcard,standard)
-                if (wildcard.and..not.standard) then
+                use_stmt = read_use(imports, items(s)%code, last)
+                if (use_stmt%wildcard() .and. .not. use_stmt%standard) then
                     if (.not.allocated(self%wildcard)) allocate(self%wildcard(0:ubound(items,1)),source=0)
                     p=items(s)%scope
                     self%wildcard(s)=self%wildcard(p)
                     self%wildcard(p)=s
                 end if
-                do while(j<=last)
-                    if (hash(j)/=0) then
-                        ! A zero statement stops local lookup without
-                        ! manufacturing a declarator for the imported name.
-                        call self%add(hash,entity_ref(items(s)%scope,0,imported_name,j))
-                        if (j+2<=last) then
-                            if (spelling(imports%text,imports%lo,imports%hi,j+1)=='=>') j=j+2
-                        end if
-                    end if
-                    j=j+1
+                j = use_stmt%list%first
+                do while (next_use_item(imports, use_stmt, j, item))
+                    if (item%kind /= use_name .and. item%kind /= use_rename) cycle
+                    ! A zero statement hides a host declaration even when
+                    ! the module providing the local name is unavailable.
+                    call self%add(hash, entity_ref(items(s)%scope, 0, imported_name, item%local%first))
                 end do
             else if (present(imports)) then
                 ! Synthetic main scopes have no source statement.
@@ -471,6 +492,8 @@ contains
                 last=imports%stmt(s+1)
                 if (a>last) cycle
                 select case(items(s)%kind)
+                case (stmt_import)
+                    call record_import(self, p, read_import(imports, a, last))
                 case (stmt_assignment)
                     ! A statement function has the same surface form as
                     ! an array assignment. Either excludes an intrinsic.
@@ -491,7 +514,11 @@ contains
                 case (stmt_function, stmt_subroutine, stmt_interface)
                     b=items(s)%name
                     if (b==0) cycle
-                    if (items(p)%kind == stmt_interface) p = items(p)%scope
+                    if (items(p)%kind == stmt_interface) then
+                        if (isolated_interface(imports, items(s), s)) &
+                            call record_import(self, s, import_spec(mode=import_none))
+                        p = items(p)%scope
+                    end if
                     ! An external definition is not visible in unrelated
                     ! program units merely because they share a file.
                     if (p==0) p=s
@@ -574,6 +601,7 @@ contains
                 j=self%entries(j)%next
             end do
             if (.not.host.or.p==0) return
+            if (.not. host_token(self, p, text, lo, hi, hash, t)) return
             p=self%parent(p)
         end do
     end function
@@ -628,8 +656,10 @@ contains
         integer, intent(in) :: t,scope
         logical, intent(in) :: linked
         type(entity_ref) :: ref
-        integer :: j,p,s,m,last
-        logical :: wildcard,excluded
+        integer :: j,p,s,last
+        logical :: excluded
+        type(use_spec) :: use_stmt
+        type(use_item) :: item
         ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.,procedures=.true.)
         ok=ref%name==0.or.ref%entity==explicit_intrinsic
         if (ref%name==0) then
@@ -643,13 +673,12 @@ contains
                     ! In a local view only an explicit rename can exclude
                     ! the original name from a wildcard import.
                     last=v%stmt(s+1)
-                    call use_head(v,items(s)%code,last,m,j,wildcard)
+                    use_stmt = read_use(v, items(s)%code, last)
+                    j = use_stmt%list%first
                     excluded=.false.
-                    do while(j+2<=last)
-                        if (spelling(v%text,v%lo,v%hi,j+1)=='=>') then
-                            if (same_name(v%text,v%lo,v%hi,v%hash,t,j+2)) excluded=.true.
-                        end if
-                        j=j+1
+                    do while (next_use_item(v, use_stmt, j, item))
+                        if (item%kind /= use_rename) cycle
+                        if (same_name(v%text, v%lo, v%hi, v%hash, t, item%remote%first)) excluded = .true.
                     end do
                     if (.not.excluded) then
                         ok=.false.
@@ -658,6 +687,7 @@ contains
                     s=self%wildcard(s)
                 end do
                 if (p==0) exit
+                if (.not. host_token(self, p, v%text, v%lo, v%hi, v%hash, t)) exit
                 p=self%parent(p)
             end do
             return
@@ -693,6 +723,9 @@ contains
                 j=self%entries(j)%next
             end do
             if (p==0) exit
+            if (allocated(self%host)) then
+                if (.not. host_visible(self, p, v%text, v%lo, v%hi, key)) return
+            end if
             if (allocated(self%wildcard)) then
                 if (self%wildcard(p)/=0) return
             end if

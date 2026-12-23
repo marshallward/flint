@@ -14,7 +14,7 @@ module procedure_headers
         type(span) :: prefix, arguments, binding, generic, body
         logical :: complete=.false., candidate=.false.
         type(span) :: result_type, bind_name
-        logical :: elemental=.false.
+        logical :: elemental=.false., module_prefix=.false.
     end type
 contains
     ! The scope index only needs the written argument group, without
@@ -175,7 +175,9 @@ contains
             select case (word(i))
             case ('elemental')
                 h%elemental = .true.
-            case ('impure', 'module', 'non_recursive', 'pure', 'recursive', 'simple')
+            case ('module')
+                h%module_prefix = .true.
+            case ('impure', 'non_recursive', 'pure', 'recursive', 'simple')
             case default
                 modifier = .false.
             end select

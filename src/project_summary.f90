@@ -9,13 +9,15 @@ module project_summary
     use declarations, only: spelling, group_end, span
     use declarations, only: attr_unknown, attr_public, attr_private, attr_external, attr_intrinsic
     use symbols, only: declared_entity, declared_rank, type_specification, read_specification, &
-                       unknown, use_head, function_header, argument_lists, numeric_type
+                       unknown, function_header, argument_lists, numeric_type
+    use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, &
+                                 import_spec, read_import, isolated_interface, restricts_host, import_none
     use project_names, only: names
     use project_model, only: project_file, unit_model, call_site, object_info, object_type, default_kind, double_kind
     use project_model, only: site_call, site_designator, site_operand, site_import, site_extends, site_type, site_dispatch
     use flint_statements, only: stmt_block, stmt_call, stmt_contains, stmt_declaration, stmt_dimension, stmt_external, &
         stmt_final, stmt_format, stmt_generic, stmt_interface, stmt_intrinsic, stmt_label, stmt_private, &
-        stmt_procedure, stmt_public, stmt_use
+        stmt_procedure, stmt_public, stmt_use, stmt_import
     implicit none
     private
     public :: summarize, project_map, source_map
@@ -227,6 +229,8 @@ contains
                     end do
                 case (stmt_use)
                     call record_use(d, a, last, wildcards(p))
+                case (stmt_import)
+                    call record_import(d, read_import(view, a, last))
                 case (stmt_declaration)
                     call declare(d)
                     if (include_operands) then
@@ -286,8 +290,8 @@ contains
         ! have synthetic scope IDs beyond the physical statement table.
         subroutine prepare_units(complete)
             logical, intent(out) :: complete
-            integer :: i, scope, module_token, first_item, implicit_mains, n
-            logical :: unrestricted
+            integer :: i, scope, implicit_mains, n
+            type(use_spec) :: spec
 
             complete = .false.
             allocate(owner(0:ubound(st, 1)), source=0)
@@ -312,8 +316,8 @@ contains
             allocate(wildcards(0:n), source=0)
             do i=1,size(stmt)-1
                 if (st(i)%kind /= stmt_use) cycle
-                call use_head(view, st(i)%code, stmt(i+1), module_token, first_item, unrestricted)
-                if (.not. unrestricted) cycle
+                spec = read_use(view, st(i)%code, stmt(i+1))
+                if (.not. spec%wildcard()) cycle
                 scope = owner(st(i)%scope)
                 wildcards(scope) = wildcards(scope) + 1
             end do
@@ -385,6 +389,7 @@ contains
                 end if
                 if (file%units(parent)%kind == 'interface') then
                     d%body = .true.
+                    if (isolated_interface(view, st(statement_id), statement_id)) allocate(d%host_names)
                     d%abstract = file%units(parent)%abstract
                     call file%units(parent)%specifics%add(lower(d%name))
                     d%parent = file%units(parent)%parent
@@ -397,35 +402,52 @@ contains
             end associate
         end subroutine record_opening
 
+        subroutine record_import(d, spec)
+            type(unit_model), intent(inout) :: d
+            type(import_spec), intent(in) :: spec
+            integer :: t
+
+            if (.not. restricts_host(spec, allocated(d%host_names))) then
+                if (allocated(d%host_names)) deallocate(d%host_names)
+                return
+            end if
+            if (spec%mode == import_none .and. allocated(d%host_names)) deallocate(d%host_names)
+            if (.not. allocated(d%host_names)) allocate(d%host_names)
+            if (spec%names%first == 0) return
+            do t = spec%names%first, spec%names%last, 2
+                call d%host_names%add(lower(token(t)))
+            end do
+        end subroutine record_import
+
         ! An unrestricted USE with renames excludes the remote spellings
         ! from wildcard lookup. Explicit imports keep both spellings.
         subroutine record_use(d, first, finish, count_used)
             type(unit_model), intent(inout) :: d
             integer, intent(in) :: first, finish
             integer, intent(inout) :: count_used
-            integer :: module_token, item
-            logical :: unrestricted, standard_module
-            character(:), allocatable :: module_name, local_name
+            integer :: cursor
+            type(use_spec) :: spec
+            type(use_item) :: item
+            logical :: unrestricted
+            character(:), allocatable :: module_name, local_name, remote_name
 
-            call use_head(view, first, finish, module_token, item, unrestricted, standard_module)
-            if (module_token == 0) return
-            module_name = lower(token(module_token))
+            spec = read_use(view, first, finish)
+            if (spec%module_token == 0 .or. spec%intrinsic) return
+            module_name = lower(token(spec%module_token))
+            unrestricted = spec%wildcard()
             if (unrestricted) then
                 count_used = count_used + 1
                 d%uses(count_used)%module_name = module_name
-                d%uses(count_used)%standard = standard_module
+                d%uses(count_used)%standard = spec%standard
             end if
-            do while(item <= finish)
-                if (hash(item) /= 0) then
-                    local_name = lower(token(item))
-                    if (relations) call add_site(d, item, site_import)
-                    if (item + 2 <= finish) then
-                        if (token(item+1) == '=>') item = item + 2
-                    end if
-                    call d%imports%add(local_name//':'//module_name//':'//lower(token(item)))
-                    if (unrestricted) call d%uses(count_used)%excluded%add(lower(token(item)))
-                end if
-                item = item + 1
+            cursor = spec%list%first
+            do while (next_use_item(view, spec, cursor, item))
+                if (item%kind /= use_name .and. item%kind /= use_rename) cycle
+                local_name = lower(token(item%local%first))
+                remote_name = lower(token(item%remote%first))
+                if (relations) call add_site(d, item%local%first, site_import)
+                call d%imports%add(local_name//':'//module_name//':'//remote_name)
+                if (unrestricted) call d%uses(count_used)%excluded%add(remote_name)
             end do
         end subroutine record_use
 

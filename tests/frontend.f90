@@ -580,11 +580,12 @@ contains
         !$omp parallel do
         do i=1,size(files)
             call summarize_buffer('subroutine run; use, intrinsic :: iso_fortran_env; '// &
-                'use :: a, local=>remote; use b, only: x; use, non_intrinsic :: c; '// &
+                'use :: a, local=>remote; use b, only: x, operator(+), read(formatted); use, non_intrinsic :: c; '// &
                 'block; use d, only:; use e, other=>remote; end block; end',files(i))
         end do
         !$omp end parallel do
         do i=1,size(files)
+            if (files(i)%units(1)%imports%n /= 2) error stop 'Generic syntax introduced an ordinary name'
             associate(outer=>files(i)%units(1)%uses,inner=>files(i)%units(2)%uses)
                 if (size(outer)/=2.or.size(inner)/=1) error stop 'Wrong wildcard scope or count'
                 if (outer(1)%module_name/='a'.or.outer(2)%module_name/='c'.or.inner(1)%module_name/='e') &

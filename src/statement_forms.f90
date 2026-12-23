@@ -5,6 +5,8 @@ module statement_forms
     use expansion, only: semantic_source
     use declarations, only: span, spelling, group_end
     use procedure_headers, only: language_binding
+    use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_generic, &
+                                 use_rename, use_operator_rename, import_spec, read_import
     use declarations, only: attribute_kind, attr_abstract, attr_extends, attr_public, attr_private, attr_bind, &
                            attr_pass, attr_nopass, attr_deferred, attr_non_overridable, attr_intent, attr_rank
     use scope_syntax, only: construct_link, read_link
@@ -189,25 +191,7 @@ contains
             end if
         case (stmt_use)
             f%rule=1409
-            if (word(i)==',') then
-                if (word(i+2)/='::') return
-                if (word(i+1)/='intrinsic'.and.word(i+1)/='non_intrinsic') return
-                call add('nature',1410,i+1,i+1)
-                i=i+2
-            end if
-            if (word(i)=='::') i=i+1
-            if (.not.name(i)) return
-            call add('module',0,i,i)
-            if (i<b) then
-                if (word(i+1)/=',') return
-                i=i+2
-                if (word(i)=='only'.and.word(i+1)==':') then
-                    call add('only',0,i,i+1)
-                    if (i+2<=b) call list(i+2,b,'imported',1412)
-                else
-                    call list(i,b,'rename',1411)
-                end if
-            end if
+            call use_parts()
         case (stmt_public, stmt_private)
             f%rule=830
             if (in_type .and. kind == stmt_private .and. a == b) then
@@ -233,25 +217,17 @@ contains
             end if
         case (stmt_import)
             f%rule=870
-            if (word(i)==',') then
-                select case(word(i+1))
-                case ('all','none')
-                    if (i+1/=b) return
-                    call add('import_mode',0,b,b)
-                    i=b+1
-                case ('only')
-                    if (word(i+2)/=':'.or.i+2>=b) return
-                    call add('import_mode',0,i+1,i+1)
-                    i=i+3
-                case default
-                    return
-                end select
-            end if
-            if (word(i)=='::') then
-                if (i==b) return
-                i=i+1
-            end if
-            if (i<=b) call list(i,b,'name',0)
+            block
+                type(import_spec) :: spec
+                spec = read_import(v, a, b)
+                if (spec%mode == 0) return
+                if (spec%keyword /= 0) call add('import_mode', 0, spec%keyword, spec%keyword)
+                if (spec%names%first /= 0) then
+                    do j = spec%names%first, spec%names%last, 2
+                        call add('name', 0, j, j)
+                    end do
+                end if
+            end block
         case (stmt_namelist)
             f%rule=871
             do
@@ -434,6 +410,39 @@ contains
                 end if
             end if
         end subroutine
+        subroutine use_parts()
+            type(use_spec) :: spec
+            type(use_item) :: item
+            integer :: cursor
+
+            spec = read_use(v, a, b)
+            if (spec%module_token == 0) then
+                ok = .false.
+                return
+            end if
+            if (spec%nature /= 0) call add('nature', 1410, spec%nature, spec%nature)
+            call add('module', 0, spec%module_token, spec%module_token)
+            if (spec%only /= 0) call add('only', 0, spec%only, spec%only+1)
+            cursor = spec%list%first
+            do while (next_use_item(v, spec, cursor, item))
+                associate (local => item%local, remote => item%remote)
+                    select case (item%kind)
+                    case (use_name)
+                        call add('imported', 1412, local%first, local%last)
+                    case (use_generic)
+                        call generic(local%first, local%last)
+                    case (use_rename, use_operator_rename)
+                        call add('rename', 1411, local%first, remote%last, remote%first, remote%last)
+                        if (item%kind == use_operator_rename) then
+                            call add('local_operator', 1414, local%first+2, local%last-1)
+                            call add('use_operator', 1415, remote%first+2, remote%last-1)
+                        end if
+                    end select
+                end associate
+            end do
+            if (cursor < 0) ok = .false.
+        end subroutine use_parts
+
         subroutine generic(x,y)
             integer, intent(in) :: x,y
             if (.not.name(x)) ok=.false.
@@ -557,21 +566,8 @@ contains
                     else
                         call add(role,id,x,y)
                     end if
-                case ('imported','rename','access_id')
-                    m=find(x,y,'=>')
-                    if (m<=y) then
-                        if (role=='access_id') ok=.false.
-                        call add('rename',1411,x,y,m+1,y)
-                        if (word(x)=='operator'.and.m>x+1) then
-                            if (ending(x+1)/=m-1.or.word(m+1)/='operator'.or.ending(m+2)/=y) ok=.false.
-                            call add('local_operator',1414,x+2,m-2)
-                            call add('use_operator',1415,m+3,y-1)
-                        else if (m/=x+1.or.m+1/=y.or..not.name(x).or..not.name(y)) then
-                            ok=.false.
-                        end if
-                    else if (role=='rename') then
-                        ok=.false.
-                    else if (x<y) then
+                case ('access_id')
+                    if (x<y) then
                         call generic(x,y)
                     else
                         if (.not.name(x)) ok=.false.

@@ -2992,6 +2992,102 @@ end program
             self.assertEqual(ranks(linked[str(client), 3]), [2, 2, 0, 3])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_use_and_import_visibility(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'provider.f90').write_text('''module provider
+real :: exported
+integer, parameter :: extent=3
+end module
+''')
+            path = root / 'client.f90'
+            path.write_text('''module host
+use, non_intrinsic :: provider, only: via => exported
+integer :: x, y, operator, formatted
+interface
+subroutine isolated(a)
+integer :: a(x)
+end subroutine
+subroutine named(a,b)
+import :: x
+integer :: a(x), b(y)
+end subroutine
+module subroutine inherited(a)
+integer :: a(y)
+end subroutine
+end interface
+contains
+subroutine inner()
+import, only: X
+import, only: via
+print *,x,y,via
+end subroutine
+subroutine hidden()
+import, none
+print *,x,y,via
+end subroutine
+subroutine full()
+import, all
+print *,x,y,via
+end subroutine
+subroutine generics()
+use ops, only: operator(+), read(formatted), operator(.op.)=>operator(.other.)
+print *,operator,formatted
+end subroutine
+end module
+module callbacks
+use provider, only: extent
+abstract interface
+subroutine allowed(a)
+import :: extent
+real :: a(extent)
+end subroutine
+subroutine excluded(b)
+real :: b(extent)
+end subroutine
+end interface
+end module
+''')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--grammar', '--json']
+            for source, via in [(path, 'unknown'), (root, 'real')]:
+                rows = {r['line']: r for r in map(json.loads, subprocess.check_output(
+                    [*cmd, source]).splitlines()) if r['path'] == str(path)}
+
+                def categories(line):
+                    return [e['tree']['nodes'][e['tree']['root']-1]['type']['category']
+                            for e in rows[line]['expressions']]
+
+                self.assertEqual(categories(6), ['unknown'])
+                self.assertEqual(categories(10), ['integer', 'unknown'])
+                self.assertEqual(categories(13), ['integer'])
+                self.assertEqual(categories(20), ['integer', 'unknown', via])
+                self.assertEqual(categories(24), ['unknown'] * 3)
+                self.assertEqual(categories(28), ['integer', 'integer', via])
+                self.assertEqual(categories(32), ['integer', 'integer'])
+                self.assertEqual(categories(40), ['integer' if source == root else 'unknown'])
+                self.assertEqual(categories(43), ['unknown'])
+                for line in (9, 18, 19, 23, 27):
+                    self.assertEqual(rows[line]['grammar']['rule'], 870)
+                    self.assertTrue(rows[line]['grammar']['complete'])
+                self.assertEqual([p.get('rule') for p in rows[31]['grammar']['parts']],
+                                 [None, None, 1508, 1509, 1411, 1414, 1415])
+
+            path.write_text('''subroutine probe()
+use :: m, only:
+use m, only => original
+use m, only: broken =>
+use, intrinsic m
+import
+import, only:
+import, none, extra
+import ::
+end
+''')
+            rows = list(map(json.loads, subprocess.check_output([*cmd, path]).splitlines()))
+            self.assertEqual([r['grammar']['complete'] for r in rows[1:-1]],
+                             [True, True, False, False, True, False, False, False])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_procedure_headers(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'headers.f90')

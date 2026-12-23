@@ -212,6 +212,29 @@ size it cannot establish, such as an implied DO. It does not evaluate
 bound values or processor kinds. Named vectors and array-valued function
 results are not yet distinguished from ordinary scalar bounds.
 
+USE and IMPORT
+--------------
+
+``idx%form`` reports the module name, optional nature, ONLY delimiter
+and list items of a USE statement (R1409). In ``use m, only: a => b``,
+the rename spans ``a => b`` and its value spans ``b``. Without ONLY,
+the rename excludes ``b`` from unrestricted lookup through this USE.
+An empty ONLY list imports nothing. Generic specifications such as
+``operator(+)`` and ``read(formatted)`` retain their grammar spans.
+Their keywords do not introduce ordinary names. Resolving overloaded
+operators and defined I/O remains separate.
+
+IMPORT (R870) controls lookup in the host scope. Ordinary interface
+bodies start with host access disabled; module procedure interfaces
+inherit host access. ``import :: x`` makes ``x`` available in an
+ordinary interface body. ``import, only: x`` restricts access to the
+listed names, combining multiple ONLY lists in the same scope.
+``import, none`` closes host lookup, while bare IMPORT and
+``import, all`` open it. Local declarations and USE associations in
+the current scope are considered before this check. Flint does not
+diagnose conflicting IMPORT statements or enforce the restrictions
+on shadowing an explicitly imported name.
+
 Context and expression requirements
 -----------------------------------
 

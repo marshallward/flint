@@ -62,6 +62,8 @@ module project_model
         integer :: parent = 0,opening = 0
         logical :: abstract = .false., default_public = .true., body = .false.
         type(names) :: args, exports, hidden, specifics, imports
+        ! Absent permits all host names. An allocated empty set permits none.
+        type(names), allocatable :: host_names
         type(use_edge), allocatable :: uses(:)
         type(call_site), allocatable :: sites(:)
         character(:), allocatable :: spellings
