@@ -581,3 +581,33 @@ declarations and subscripts on category and rank. Examples include
 and ``G%isd`` from the expansion of ``SZI_(G)`` at
 ``MOM_tracer_advect.F90:474`` (scalar integer, ``MOM_grid.F90:39``).
 This check did not validate kind equivalence or operator resolution.
+
+Intrinsic binding and result characteristics
+---------------------------------------------
+
+The follow-up to ``0ceb58c`` separates three questions for each
+parenthesized reference:
+
+* Which name does the designator denote? ``resolve_intrinsic`` checks
+  local and linked scopes and returns the generic name when supported.
+  A missing wildcard provider can hide an implicit intrinsic. Cached
+  module exports retain this uncertainty, including through re-exports.
+* What is known about the value? ``intrinsic_result`` matches actual
+  arguments and computes category, kind and rank independently. For
+  example, ``null()`` has a known binding and context-dependent result.
+  ``int(z'ff')`` has a scalar integer result without requiring a numeric
+  interpretation of the bit string.
+* Which occurrence owns the binding? ``infer_types`` can return a
+  parallel array of binding categories for the current tree. The
+  array starts with the syntax reader's binding annotations and is
+  reused between expressions. Copying ``type_fact`` through a group or
+  ASSOCIATE selector never transfers the procedure binding. In
+  ``associate (v => abs(a))``, ``v(1)`` refers to data.
+
+Kind spelling and identity also differ. A symbolic selector on a local
+declaration, literal or conversion is looked up in its own lexical
+environment. Negative IDs identify local scopes, positive IDs identify
+linked providers, and zero needs no scope. When a block redeclares
+``wp``, the host variable and ``real(1,wp)`` can have different kinds
+despite identical spelling. The analysis does not evaluate the two
+parameters or order their precision.

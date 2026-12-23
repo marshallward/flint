@@ -333,7 +333,7 @@ contains
             end if
             ! SELECT CASE and SELECT TYPE allow the separating blank to
             ! be omitted. Keep the original token for offsets and names.
-            if (word=='selectcase'.or.word=='selecttype') word='select'
+            if (word=='selectcase'.or.word=='selecttype'.or.word=='selectrank') word='select'
             if (opening) then
                 call begin_scope(units(u)%kind,units(u)%name)
                 items(s)%closing=units(u)%closing

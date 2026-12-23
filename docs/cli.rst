@@ -666,6 +666,14 @@ paths, not modules. Select the module source explicitly or include its
 directory. An explicit import hides a host variable of the same name
 even if the provider is missing.
 
+An unrestricted ``use provider`` can also hide an intrinsic. When Flint
+cannot inspect the provider, it leaves implicit intrinsic references
+unresolved. This includes wildcard re-exports. Select the provider's
+source to enable project lookup. An explicit ``intrinsic`` declaration
+or a rename excluding the original spelling can disambiguate a call.
+Standard modules such as ``iso_c_binding`` are assumed intrinsic when
+no project definition is found and ``non_intrinsic`` is absent.
+
 With the defining module selected, ``--types`` also follows data
 components through imported types. For example, in ``g%box%values(2)``,
 Flint looks up ``box`` in the declared type of ``g``, then looks up
@@ -694,15 +702,21 @@ the body with ``-L`` preserves these links.
 without evaluating it. ``real(?)`` means the kind is unknown. ``rank=1``
 denotes a vector, ``rank=?`` an unknown rank. Scalars omit the rank.
 ``unknown`` means the category could not be established.
+Two parameters called ``wp`` in different local scopes can have different
+values. For example, adding a host ``real(wp)`` variable to
+``real(1,wp)`` inside a block that redeclares ``wp`` gives ``real(?)``.
 
 ``--types`` recognizes the intrinsic inquiries ``present``, ``associated``
 and ``allocated``. Their references report ``reference[intrinsic] : logical``
 (scalar default logical), even when the argument type is unknown. JSON
-uses ``"binding":"intrinsic"`` on the reference. The result belongs to
-the call; the procedure name itself has no data type. Flint checks the
-argument count and keywords but does not validate argument attributes.
-For example, ``associated(p)`` has a known result even when ``p`` was
-initialized with ``null()``, whose type depends on context.
+uses ``"binding":"intrinsic"`` on the reference. The binding identifies
+the generic independently of the result. For example, ``null()`` reports
+``reference[intrinsic] : unknown`` because the pointer characteristics
+depend on context. In ``real, pointer :: p => null()``, ``p`` still
+has its declared type and ``associated(p)`` returns scalar logical.
+The result belongs to the call; the procedure name itself has no data
+type. Flint checks argument count and keywords for result inference
+but does not validate argument attributes.
 
 For ``trim``, the scalar character result preserves the string's kind.
 ``size`` returns a scalar integer even with DIM. An explicit KIND such
@@ -717,7 +731,8 @@ the input rank. For a complex array ``z``, ``sqrt(z)`` is complex,
 while ``abs(z)`` and ``real(z)`` are real with the component kind.
 For integer or real input, ``real`` uses default real unless KIND is
 specified. ``int`` likewise defaults to default integer. Explicit KIND
-arguments follow the same rules as ``size``.
+arguments follow the same rules as ``size``. A BOZ literal such as
+``z'ff'`` has no intrinsic category; ``int(z'ff')`` is scalar integer.
 
 ``any(mask)`` returns a scalar of the mask's logical kind.
 ``any(mask,dim=1)`` reduces the rank by one. If the mask rank is
@@ -726,7 +741,8 @@ unknown, the latter result has unknown rank.
 Type inference does not check conformance or resolve inherited components, dynamic
 dispatch, generic calls, imported procedure results, other intrinsic calls, implicit
 typing or all forms of shadowing. SELECT TYPE
-and SELECT RANK guards do not yet refine types or ranks.
+and SELECT RANK associate names hide outer declarations and intrinsics,
+but their guards do not yet refine types or ranks.
 
 With ``--json``, typed nodes carry a ``type`` object with ``category``
 and optional ``kind``, derived type ``name`` and integer ``rank`` (zero

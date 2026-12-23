@@ -1,9 +1,9 @@
 ! Entity roles depend on the declaring scope as well as the declaration.
 module symbols
-    use bulk_scanner, only: folded_code
+    use bulk_scanner, only: folded_code, fold_span
     use declarations, only: span, spelling, group_end, declared_names
     use syntax, only: statement
-    use expansion, only: occurrence_set, semantic_source
+    use expansion, only: occurrence_set, semantic_source, name_hash
     use preprocessing, only: snapshot_id, initial_snapshot
     implicit none
     private
@@ -71,6 +71,9 @@ module symbols
     type local_names
         private
         integer, allocatable :: head(:), parent(:)
+        ! USE statements are never scopes, so one array can hold both
+        ! the head at each scope and the previous USE at each statement.
+        integer, allocatable :: wildcard(:)
         type(binding), allocatable :: entries(:)
         integer :: used=0
     contains
@@ -81,6 +84,7 @@ module symbols
         procedure :: build
         procedure :: find
         procedure :: allows_intrinsic
+        procedure :: kind_origin
         procedure :: lookup
         procedure, private :: add
     end type
@@ -414,16 +418,18 @@ contains
     ! The local spellings in an explicit USE list hide host declarations
     ! even when the module is unavailable. Intrinsic modules have no
     ! project provider, but still introduce explicit local names.
-    subroutine use_head(v,first,finish,module_token,list,all_names)
+    subroutine use_head(v,first,finish,module_token,list,all_names,standard)
         type(semantic_source), intent(in) :: v
         integer, intent(in) :: first,finish
         integer, intent(out) :: module_token,list
         logical, intent(out) :: all_names
+        logical, optional, intent(out) :: standard
         integer :: t
         logical :: intrinsic
         module_token=0
         list=finish+1
         all_names=.false.
+        if (present(standard)) standard=.false.
         intrinsic=.false.
         t=first+1
         if (t>finish) return
@@ -435,6 +441,16 @@ contains
         if (spelling(v%text,v%lo,v%hi,t)=='::') t=t+1
         if (t>finish) return
         if (v%hash(t)==0) return
+        ! Without NON_INTRINSIC or a selected provider, standard modules
+        ! cannot supply a conflicting generic for the supported intrinsics.
+        if (present(standard)) then
+            if (spelling(v%text,v%lo,v%hi,first+1)/=',') then
+                select case(spelling(v%text,v%lo,v%hi,t))
+                case ('iso_c_binding','iso_fortran_env','ieee_arithmetic','ieee_exceptions','ieee_features')
+                    standard=.true.
+                end select
+            end if
+        end if
         if (.not.intrinsic) module_token=t
         list=t+2
         if (list<finish) then
@@ -452,7 +468,7 @@ contains
         integer, intent(in) :: hash(:)
         type(semantic_source), optional, intent(in) :: imports
         integer :: s,j,m,last,p,a,b,role
-        logical :: wildcard
+        logical :: wildcard,standard
         call self%init(ubound(items,1))
         do s=1,ubound(items,1)
             self%parent(s)=items(s)%scope
@@ -464,7 +480,13 @@ contains
                 call self%add(hash,entity_ref(items(s)%scope,s,0,items(s)%name))
             else if (present(imports).and.items(s)%kind=='use') then
                 last=imports%stmt(s+1)
-                call use_head(imports,items(s)%code,last,m,j,wildcard)
+                call use_head(imports,items(s)%code,last,m,j,wildcard,standard)
+                if (wildcard.and..not.standard) then
+                    if (.not.allocated(self%wildcard)) allocate(self%wildcard(0:ubound(items,1)),source=0)
+                    p=items(s)%scope
+                    self%wildcard(s)=self%wildcard(p)
+                    self%wildcard(p)=s
+                end if
                 do while(j<=last)
                     if (hash(j)/=0) then
                         ! A zero statement stops local lookup without
@@ -482,7 +504,25 @@ contains
                 p=items(s)%scope
                 a=items(s)%code
                 last=imports%stmt(s+1)
+                if (a>last) cycle
                 select case(items(s)%kind)
+                case ('assignment')
+                    ! A statement function has the same surface form as
+                    ! an array assignment. Either excludes an intrinsic.
+                    if (items(s)%parent/=p.or.a+3>last.or.hash(a)==0) cycle
+                    if (spelling(imports%text,imports%lo,imports%hi,a+1)/='(') cycle
+                    ! Only a list of bare dummy names is possible here.
+                    b=a+2
+                    do while(b+1<last)
+                        if (hash(b)==0) exit
+                        b=b+1
+                        if (spelling(imports%text,imports%lo,imports%hi,b)/=',') exit
+                        b=b+1
+                    end do
+                    if (b>=last) cycle
+                    if (spelling(imports%text,imports%lo,imports%hi,b)/=')') cycle
+                    if (spelling(imports%text,imports%lo,imports%hi,b+1)/='=') cycle
+                    call self%add(hash,entity_ref(p,s,hides_intrinsic,a))
                 case ('function','subroutine','interface')
                     b=items(s)%name
                     if (b==0) cycle
@@ -498,9 +538,9 @@ contains
                         if (hash(j)/=0) call self%add(hash,entity_ref(s,s,hides_intrinsic,j))
                     end do
                 case default
-                    if (items(s)%tag/='X'.or.a>last) cycle
+                    if (items(s)%tag/='X'.and.items(s)%kind/='other') cycle
                     select case(spelling(imports%text,imports%lo,imports%hi,a))
-                    case ('external','dimension')
+                    case ('external','dimension','common')
                         role=hides_intrinsic
                     case ('intrinsic')
                         role=explicit_intrinsic
@@ -509,6 +549,16 @@ contains
                     end select
                     j=a+1
                     do while(j<=last)
+                        if (spelling(imports%text,imports%lo,imports%hi,j)=='/') then
+                            ! Skip the COMMON block name.
+                            j=j+1
+                            do while(j<=last)
+                                if (spelling(imports%text,imports%lo,imports%hi,j)=='/') exit
+                                j=j+1
+                            end do
+                            j=j+1
+                            cycle
+                        end if
                         if (hash(j)/=0) call self%add(hash,entity_ref(p,s,role,j))
                         if (spelling(imports%text,imports%lo,imports%hi,j)=='(') then
                             j=group_end(imports%text,imports%lo,imports%hi,j,last)
@@ -556,18 +606,45 @@ contains
         end do
     end function
 
-    logical function allows_intrinsic(self,v,items,t,scope) result(ok)
+    logical function allows_intrinsic(self,v,items,t,scope,linked) result(ok)
         class(local_names), intent(in) :: self
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: items(0:)
         integer, intent(in) :: t,scope
+        logical, intent(in) :: linked
         type(entity_ref) :: ref
-        integer :: j
+        integer :: j,p,s,m,last
+        logical :: wildcard,excluded
         ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.,procedures=.true.)
         ok=ref%name==0.or.ref%entity==explicit_intrinsic
         if (ref%name==0) then
             ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.,derived=.true.)
             ok=ref%name==0
+            if (linked.or..not.ok.or..not.allocated(self%wildcard)) return
+            p=scope
+            do
+                s=self%wildcard(p)
+                do while(s/=0)
+                    ! In a local view only an explicit rename can exclude
+                    ! the original name from a wildcard import.
+                    last=v%stmt(s+1)
+                    call use_head(v,items(s)%code,last,m,j,wildcard)
+                    excluded=.false.
+                    do while(j+2<=last)
+                        if (spelling(v%text,v%lo,v%hi,j+1)=='=>') then
+                            if (same_name(v%text,v%lo,v%hi,v%hash,t,j+2)) excluded=.true.
+                        end if
+                        j=j+1
+                    end do
+                    if (.not.excluded) then
+                        ok=.false.
+                        return
+                    end if
+                    s=self%wildcard(s)
+                end do
+                if (p==0) exit
+                p=self%parent(p)
+            end do
             return
         end if
         if (.not.ref%callable) return
@@ -576,6 +653,40 @@ contains
                 if (spelling(v%text,v%lo,v%hi,attrs(j)%first)=='intrinsic') ok=.true.
             end do
         end associate
+    end function
+
+    ! Match both selector tokens and literal suffixes (part of a token).
+    ! Negative scopes cannot collide with positive linked unit IDs.
+    integer function kind_origin(self,v,scope,key) result(origin)
+        class(local_names), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope
+        character(*), intent(in) :: key
+        integer :: p,h,j,t
+        character(63) :: candidate
+        origin=0
+        if (len_trim(key)==0.or.index('0123456789',key(:1))/=0) return
+        h=name_hash(trim(key))
+        p=scope
+        do
+            origin=-1-p
+            j=self%head(modulo(ieor(h,p),size(self%head)))
+            do while(j/=0)
+                associate(ref=>self%entries(j)%ref)
+                    t=ref%name
+                    if (ref%scope==p.and.v%hash(t)==h.and.v%hi(t)-v%lo(t)==len_trim(key)) then
+                        call fold_span(v%text,v%lo(t),v%hi(t),candidate)
+                        if (candidate==key) return
+                    end if
+                end associate
+                j=self%entries(j)%next
+            end do
+            if (p==0) exit
+            if (allocated(self%wildcard)) then
+                if (self%wildcard(p)/=0) return
+            end if
+            p=self%parent(p)
+        end do
     end function
 
     ! Index by scope, including slot zero and headerless main programs.

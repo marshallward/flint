@@ -1499,6 +1499,11 @@ end module
                    'abs(s)', 'sqrt(1)', 'sqrt(a=a)', 'real(m)', 'int(kind=ik)',
                    'any(.true.)', 'any(a)', 'any(m,1,dim=2)']
         cases.extend((expr, 'unknown', None, None) for expr in invalid)
+        # Exercise indexed keyword lookup and a sparse suffix without
+        # allocating storage proportional to the suffix.
+        many = ','.join(f'a{i}={i}' for i in range(20, 0, -1))
+        cases.extend([(f'max({many},a9999999999=0)', 'integer', 'default', 0),
+                      (f'min({many},A19=0)', 'unknown', None, None)])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'intrinsics.f90')
             path.write_text('''program test
@@ -1598,6 +1603,129 @@ end subroutine
                 logical = {'category': 'logical', 'kind': 'default', 'rank': 0}
                 self.assertEqual([r['type'] for r in roots], [logical]*7 + [{'category': 'unknown'}]*8)
                 self.assertEqual([r['binding'] for r in roots[:5]], ['intrinsic']*5)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_intrinsic_binding_and_result_are_independent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'results.f90')
+            path.write_text('''program demo
+real, pointer :: p => null()
+associate (v => abs([-1,2]))
+  print *, v(1), min(unknown_fn(),2), int(z'ff')
+end associate
+end program
+''')
+            for source in (path, path.parent):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', source]
+                calls = {}
+                for line in subprocess.check_output(cmd).splitlines():
+                    for expr in json.loads(line)['expressions']:
+                        tree = expr['tree']
+                        for node in tree['nodes']:
+                            if node['kind'] == 'reference':
+                                name = expr['tokens'][node['first']-expr['first']]
+                                calls[name] = (node['binding'], node['type']['category'])
+                self.assertEqual(calls, {
+                    'null': ('intrinsic', 'unknown'), 'abs': ('intrinsic', 'integer'),
+                    'v': ('data', 'integer'), 'min': ('intrinsic', 'unknown'),
+                    'unknown_fn': ('unresolved', 'unknown'), 'int': ('intrinsic', 'integer')})
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_intrinsic_wildcard_providers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            caller = root / 'caller.f90'
+            caller.write_text('''program demo
+use api
+intrinsic abs
+print *, size([3]), size([4]), abs(-1)
+end program
+''')
+            (root / 'api.f90').write_text('module api\nuse provider\nend module\n')
+            def tags(source):
+                return subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--types',
+                                                '--compact', source], text=True)
+            for source in (caller, root):
+                text = tags(source)
+                self.assertNotIn('reference[intrinsic] : integer(size', text)
+                self.assertIn('reference[intrinsic] : integer(abs', text)
+            provider = root / 'provider.f90'
+            provider.write_text('module provider\nend module\n')
+            self.assertEqual(tags(root).count('reference[intrinsic] : integer(size'), 2)
+            provider.write_text('''module provider
+contains
+logical function size(i)
+integer :: i(:)
+size = i(1)>0
+end function
+end module
+''')
+            self.assertNotIn('reference[intrinsic] : integer(size', tags(root))
+            caller.write_text('program demo\nuse provider, test => size\nprint *, size([3])\nend program\n')
+            for source in (caller, root):
+                self.assertIn('reference[intrinsic] : integer(size', tags(source))
+            for use, implicit in [('use iso_c_binding', True), ('use, non_intrinsic :: iso_c_binding', False)]:
+                caller.write_text(f'program demo\n{use}\nprint *, size([3])\nend program\n')
+                for source in (caller, root):
+                    self.assertEqual('reference[intrinsic] : integer(size' in tags(source), implicit)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_intrinsic_scope_barriers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'scope.f90')
+            path.write_text('''subroutine ranked(x)
+real :: x(..)
+select rank (size => x)
+rank(1)
+  print *, size(1)
+end select
+print *, size([1])
+end subroutine
+subroutine typed(x)
+class(*) :: x(:)
+select type (abs => x)
+type is (real)
+  print *, abs(1)
+end select
+print *, abs(-1)
+end subroutine
+subroutine old
+integer :: i
+common /store/ int(10)
+size(i) = 1.0 / i
+print *, int(1), size(2)
+end subroutine
+''')
+            for source in (path, path.parent):
+                out = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--types',
+                                               '--compact', source], text=True)
+                self.assertEqual(out.count('reference[intrinsic]'), 2, out)
+                self.assertIn('reference[intrinsic] : integer(size', out)
+                self.assertIn('reference[intrinsic] : integer(abs', out)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_local_kind_origins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'kinds.f90')
+            path.write_text('''program demo
+integer, parameter :: wp=8
+real(wp) :: x
+block
+  integer, parameter :: wp=4
+  real(wp) :: y
+  print *, real(1,wp)+x, x+1.0_wp, y+1.0_wp
+  print *, real(1,wp)+y, int(z'ff'), real(z'3f800000')
+end block
+print *, x+1.0_wp
+end program
+''')
+            for source in (path, path.parent):
+                out = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--types',
+                                               '--compact', source], text=True)
+                self.assertEqual(out.count('add : real(?)'), 2, out)
+                self.assertEqual(out.count('add : real(wp)'), 3, out)
+                self.assertNotIn('rank=?', out)
+                self.assertIn('reference[intrinsic] : real(real', out)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_inquiry_shadowing(self):

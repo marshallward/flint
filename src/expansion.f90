@@ -9,7 +9,7 @@ module expansion
     use syntax, only: unit, collect_units
     implicit none
     private
-    public :: semantic_source, expand_source, occurrence_set, expansion_workspace
+    public :: semantic_source, expand_source, occurrence_set, expansion_workspace, name_hash
 
     ! Semantic occurrences of one physical name. An alias supplies lookup
     ! context only; its generated spelling is not a physical edit range.

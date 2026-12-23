@@ -39,6 +39,7 @@ module project
     type use_edge
         character(:), allocatable :: module_name
         type(names) :: excluded
+        logical :: standard=.false.
     end type
     type object_info
         integer :: numeric=0,declaration=0
@@ -101,6 +102,7 @@ module project
         character(:), allocatable :: name,via,remote
         type(binding_result) :: answer
         integer :: scope,next
+        logical :: incomplete
     end type
     type import_index
         integer, allocatable :: head(:),next(:)
@@ -290,12 +292,14 @@ contains
         type(binding_result) :: answer
         character(:), allocatable :: source,symbol
         integer :: idx
+        logical :: incomplete
         ok=.false.
         if (.not.allocated(self%owner)) return
         if (.not.self%snapshot%matches(v%snapshot)) return
         idx=self%owner(scope)
         if (idx==0) return
-        answer=resolve(self%entries,self%cache,idx,name,source,symbol,.false.)
+        answer=resolve(self%entries,self%cache,idx,name,source,symbol,.false.,incomplete=incomplete)
+        if (incomplete) return
         ! At a project root resolve stops before implicit intrinsic lookup.
         ok=answer%kind==intrinsic_binding.or.answer%kind==unbound
     end function
@@ -572,7 +576,7 @@ contains
         integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:)
         integer :: n,s,p,a,b,j,k,last,implicit_mains,binding_part
         character(:), allocatable :: word,key
-        logical :: unrestricted,include_operands,relations,typed,executable
+        logical :: unrestricted,standard_module,include_operands,relations,typed,executable
 
         ok=.false.
         file%snapshot=view%snapshot
@@ -714,12 +718,13 @@ contains
                         end if
                     end do
                 case ('use')
-                    call use_head(view,a,last,j,k,unrestricted)
+                    call use_head(view,a,last,j,k,unrestricted,standard_module)
                     if (j==0) cycle
                     key=lower(token(j))
                     if (unrestricted) then
                         wildcards(p)=wildcards(p)+1
                         d%uses(wildcards(p))%module_name=key
+                        d%uses(wildcards(p))%standard=standard_module
                     end if
                     do while(k<=last)
                         if (hash(k)/=0) then
@@ -1396,12 +1401,13 @@ contains
 
     ! A diamond of USE statements must not walk every path to the same
     ! export. Cache misses too, but never a cycle-truncated search.
-    recursive function exported(entries,cache,m,name,via,remote) result(answer)
+    recursive function exported(entries,cache,m,name,via,remote,incomplete) result(answer)
         type(project_unit), intent(in) :: entries(:)
         type(lookup_cache), intent(inout) :: cache
         integer, intent(in) :: m
         character(*), intent(in) :: name
         character(:), allocatable, intent(out) :: via,remote
+        logical, intent(out) :: incomplete
         type(binding_result) :: answer
         integer :: h,i,cycles
         type(lookup_result), allocatable :: more(:)
@@ -1417,6 +1423,7 @@ contains
                     answer=r%answer
                     via=r%via
                     remote=r%remote
+                    incomplete=r%incomplete
                     return
                 end if
                 i=r%next
@@ -1424,7 +1431,7 @@ contains
         end do
         cycles=cache%cycles
         cache%visiting(m)=.true.
-        answer=resolve(entries,cache,m,name,via,remote)
+        answer=resolve(entries,cache,m,name,via,remote,incomplete=incomplete)
         cache%visiting(m)=.false.
         if (cycles/=cache%cycles) return
         i=cache%count+1
@@ -1433,12 +1440,12 @@ contains
             more(:cache%count)=cache%results
             call move_alloc(more,cache%results)
         end if
-        cache%results(i)=lookup_result(name,via,remote,answer,m,cache%heads(h))
+        cache%results(i)=lookup_result(name,via,remote,answer,m,cache%heads(h),incomplete)
         cache%heads(h)=i
         cache%count=i
     end function
 
-    recursive function resolve(entries,cache,idx,name,source,symbol,called,import_scope) result(answer)
+    recursive function resolve(entries,cache,idx,name,source,symbol,called,import_scope,incomplete) result(answer)
         type(project_unit), intent(in) :: entries(:)
         type(lookup_cache), intent(inout) :: cache
         integer, intent(in) :: idx
@@ -1446,6 +1453,10 @@ contains
         character(:), allocatable, intent(out) :: source,symbol
         logical, optional, intent(in) :: called
         integer, optional, intent(out) :: import_scope
+        ! A missing wildcard provider may export the queried name. Keep
+        ! that uncertainty separate from positive data/navigation answers.
+        logical, optional, intent(out) :: incomplete
+        logical :: partial
         type(binding_result) :: answer,imported
         integer :: scope,h,m,b,c,candidate,wildcards,slot,next
         character(:), allocatable :: module_name,via,remote_name
@@ -1454,6 +1465,7 @@ contains
         symbol=''
         scope=idx
         if (present(import_scope)) import_scope=0
+        if (present(incomplete)) incomplete=.false.
         do while(scope>1)
             associate(d=>entries(scope)%unit)
                 slot=d%objects%locate(name)
@@ -1538,7 +1550,11 @@ contains
                     end if
                     m=cache%modules%locate(module_name)
                     if (m==0) then
-                        if (h>d%imports%n) cycle
+                        if (h>d%imports%n) then
+                            if (d%uses(h-d%imports%n)%standard) cycle
+                            if (present(incomplete)) incomplete=.true.
+                            cycle
+                        end if
                         if (present(import_scope)) import_scope=scope
                         source=module_name
                         answer=binding_result(opaque_binding)
@@ -1560,7 +1576,8 @@ contains
                         cache%cycles=cache%cycles+1
                         cycle
                     end if
-                    imported=exported(entries,cache,m,symbol,via,remote_name)
+                    imported=exported(entries,cache,m,symbol,via,remote_name,partial)
+                    if (present(incomplete).and.partial) incomplete=.true.
                     if (len(via)>0.and..not.cache%typing) then
                         source=via
                         symbol=remote_name

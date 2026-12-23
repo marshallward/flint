@@ -8,7 +8,7 @@ module tagging
     use expression_regions, only: region_list, collect_regions
     use expressions, only: expression_tree, read_expression, bind_references, node_label, name_node, literal_node, &
                            reference_node, keyword_node, control_node, defined_unary, defined_binary
-    use symbols, only: local_names, data_binding, procedure_binding
+    use symbols, only: local_names, data_binding, procedure_binding, intrinsic_binding
     use expression_types, only: type_fact, infer_types, type_label, derived, unknown, association_table, collect_associations
     use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node
     implicit none
@@ -58,6 +58,7 @@ contains
         type(region_list) :: regions
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
+        integer, allocatable :: bindings(:)
         type(association_table) :: aliases
         type(local_names) :: names
         character(6), parameter :: slots(3)=[character(6)::'lower','upper','stride']
@@ -258,7 +259,8 @@ contains
                         else
                             call bind_references(context,tree,scopes,scopes(current)%scope,names)
                         end if
-                        if (options%types) call infer_types(context,tree,scopes,scopes(current)%scope,names,facts,aliases,lookup)
+                        if (options%types) call infer_types(context,tree,scopes,scopes(current)%scope, &
+                                                          names,facts,aliases,lookup,bindings)
                     end if
                     if (json) then
                         if (k>1) write(output_unit,'(a)',advance='no') ','
@@ -301,17 +303,12 @@ contains
         function binding(i) result(label)
             integer, intent(in) :: i
             character(10) :: label
-            if (options%types) then
-                if (facts(i)%intrinsic_call) then
-                    label='intrinsic'
-                    return
-                end if
-                if (facts(tree%nodes(i)%child)%imported) then
-                    label='data'
-                    return
-                end if
-            end if
-            select case(tree%nodes(i)%binding)
+            integer :: kind
+            kind=tree%nodes(i)%binding
+            if (options%types) kind=bindings(i)
+            select case(kind)
+            case (intrinsic_binding)
+                label='intrinsic'
             case (data_binding)
                 label='data'
             case (procedure_binding)
