@@ -3,7 +3,8 @@
 program index_case
     use iso_fortran_env, only: error_unit
     use flint_source, only: lower
-    use flint_analysis, only: analysis_file, analysis_set, options
+    use flint_analysis, only: analysis_file, analysis_set, options, header_cache, project_lookup, analysis_request
+    use omp_lib, only: omp_get_max_threads, omp_get_num_procs
     use flint_semantics, only: semantic_index, span, region_list, expression_tree, type_fact, reference_binding, &
                                reference_node, name_node, literal_node, add, subtract, data_binding
     implicit none
@@ -16,16 +17,30 @@ program index_case
         type(field), allocatable :: fields(:)
         integer :: count=0
     end type
+    type finding
+        integer :: row,col,d,owner,h
+        character :: actual
+        character(:), allocatable :: name
+    end type
+    type report
+        type(finding), allocatable :: items(:)
+        integer :: count=0,checked(3)=0,problems(3)=0
+    end type
     type(input), allocatable :: files(:)
+    type(report), allocatable :: reports(:)
     type(analysis_set), target :: project
     type(options) :: config
+    type(header_cache), target :: cache
+    type(analysis_request), parameter :: request=analysis_request(semantic=.true.)
     character(:), allocatable :: arg
-    integer :: i,n,checked(3),problems(3)
+    integer :: i,n,checked(3),problems(3),workers
     logical :: ok
 
     n=command_argument_count()
     allocate(files(n),config%dirs(n))
     config%enabled=.true.
+    config%cache=>cache
+    cache%pinned=.true.
     n=0
     i=1
     do while(i<=command_argument_count())
@@ -50,13 +65,21 @@ program index_case
     problems=0
     ! Collect declarations before checking any clients, in either file order.
     call project%reserve(n)
+    workers=min(n,omp_get_max_threads(),omp_get_num_procs(),6)
+    !$omp parallel do schedule(dynamic) num_threads(workers)
     do i=1,n
         call collect(i)
     end do
+    !$omp end parallel do
     call project%link(.true.,ok)
     if (.not.ok) stop 2
+    allocate(reports(n))
+    !$omp parallel num_threads(workers)
+    call check_files()
+    !$omp end parallel
+    ! Retain only findings so a slow file never stalls the other workers.
     do i=1,n
-        call check_file(i)
+        call emit(i,reports(i))
     end do
     write(error_unit,'(3(i0,a))') sum(problems),' mismatches in ',sum(checked),' checked subscripts across ', &
         sum(files(:n)%count),' grid declarations'
@@ -85,14 +108,14 @@ contains
         type(span) :: shape
         integer :: s,k,t,line,col,total
         character(15) :: grid
-        call file%load(files(f)%path,ok,config)
+        logical :: ok
+        call file%load(files(f)%path,ok,config,request)
         if (.not.ok) stop 2
-        call project%capture(f,file,ok,types=.true.,operands=.false.)
+        call idx%capture_declarations(file,project,f,ok)
         if (.not.ok) then
             write(error_unit,'(a)') files(f)%path//': incomplete scope'
             stop 2
         end if
-        call idx%build(file,trees=.false.)
         total=0
         do s=1,idx%count()
             total=total+idx%entity_count(s)
@@ -118,12 +141,14 @@ contains
         type(span), intent(in) :: shape
         character(15) :: grid
         integer :: d,p,start,depth
+        character(:), allocatable :: token
         grid=''
         start=shape%first+1
         depth=0
         d=1
         do p=start,shape%last
-            select case(idx%spelling(p))
+            call idx%read_token(p,token)
+            select case(token)
             case ('(','[')
                 depth=depth+1
             case (')',']')
@@ -152,7 +177,8 @@ contains
         left=''
         right=''
         do p=first,last
-            word=lower(idx%spelling(p))
+            call idx%read_token(p,word)
+            word=lower(word)
             if (word==':') then
                 if (len(left)>0.or.len(right)==0) return
                 left=right
@@ -187,29 +213,44 @@ contains
         end select
     end function
 
-    subroutine check_file(f)
+    subroutine check_files()
+        type(project_lookup), target :: reader
+        integer :: f
+        ! The selected file and resolution cache are private to each reader.
+        reader=project%imports
+        !$omp do schedule(dynamic)
+        do f=1,n
+            call check_file(f,reader,reports(f))
+        end do
+        !$omp end do
+    end subroutine
+
+    subroutine check_file(f,reader,results)
         integer, intent(in) :: f
+        type(project_lookup), target, intent(inout) :: reader
         type(analysis_file), target :: file
         type(semantic_index), target :: idx
         type(region_list) :: list
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
         type(reference_binding), allocatable :: binding(:)
-        integer, allocatable :: access(:)
-        logical, allocatable :: selectors(:)
+        type(report), intent(out) :: results
+        logical :: ok
         integer :: s,k,r,base,sub,d,owner,t,h
-        call file%load(files(f)%path,ok,config)
+        call file%load(files(f)%path,ok,config,request)
         if (.not.ok) stop 2
-        call project%select_file(f,file,ok)
+        call file%select_view(reader,f,ok)
         if (.not.ok) then
             write(error_unit,'(a)') files(f)%path//': project changed during analysis'
             stop 2
         end if
-        call idx%build(file,lookup=project%imports)
+        call idx%build(file,lookup=reader)
         do s=1,idx%count()
+            if (.not.idx%may_subscript(s,'ijk')) cycle
             call idx%regions(s,list,access=.true.)
             do k=1,list%count
-                call idx%expression(s,list%items(k),tree,facts,binding,access,selectors)
+                if (.not.idx%may_subscript(s,'ijk',list%items(k))) cycle
+                call idx%expression(s,list%items(k),tree,facts,binding,resolve_data=.true.)
                 if (tree%root==0) cycle
                 do r=1,tree%count
                     if (tree%nodes(r)%kind/=reference_node.or.binding(r)%kind/=data_binding) cycle
@@ -223,7 +264,7 @@ contains
                     sub=tree%nodes(base)%next
                     do d=1,len_trim(files(owner)%fields(h)%grid)
                         if (sub==0) exit
-                        if (files(owner)%fields(h)%grid(d:d)/='?') call check_axis(f,idx,tree,base,sub,d,owner,h)
+                        if (files(owner)%fields(h)%grid(d:d)/='?') call check_axis(results,idx,tree,base,sub,d,owner,h)
                         sub=tree%nodes(sub)%next
                     end do
                 end do
@@ -251,11 +292,13 @@ contains
         end do
     end function
 
-    subroutine check_axis(f,idx,tree,base,sub,d,owner,h)
-        integer, intent(in) :: f,base,sub,d,owner,h
+    subroutine check_axis(results,idx,tree,base,sub,d,owner,h)
+        type(report), intent(inout) :: results
+        integer, intent(in) :: base,sub,d,owner,h
         type(semantic_index), intent(inout) :: idx
         type(expression_tree), intent(in) :: tree
-        character(:), allocatable :: actual,name
+        character(:), allocatable :: actual
+        type(finding), allocatable :: more(:)
         integer :: node,offset,t,row,col,axis
         logical :: exact
         node=sub
@@ -263,22 +306,51 @@ contains
             node=tree%nodes(sub)%child
             offset=tree%nodes(node)%next
             if (tree%nodes(offset)%kind/=literal_node) return
-            if (verify(idx%spelling(tree%nodes(offset)%token),'0123456789')/=0) return
+            call idx%read_token(tree%nodes(offset)%token,actual)
+            if (verify(actual,'0123456789')/=0) return
         end if
         if (tree%nodes(node)%kind/=name_node) return
         t=tree%nodes(node)%token
-        actual=idx%spelling(t)
+        call idx%read_token(t,actual)
         if (lower(actual)/=lower(files(owner)%fields(h)%grid(d:d))) return
         call idx%location(t,row,col,exact)
         if (.not.exact) return
         axis=index('ijk',lower(actual))
-        checked(axis)=checked(axis)+1
-        associate(decl=>files(owner)%fields(h))
-            if (actual==decl%grid(d:d)) return
-            problems(axis)=problems(axis)+1
-            name=idx%spelling(tree%nodes(base)%token)
-            print '(a,i0,a,i0,3a,i0,8a,i0,a)',files(f)%path//':',row,':',col,': ',name,' dimension ',d, &
-                ': saw ',actual,', expected ',decl%grid(d:d),' (',trim(decl%grid),' bounds at ',files(owner)%path//':',decl%line,')'
+        results%checked(axis)=results%checked(axis)+1
+        if (actual==files(owner)%fields(h)%grid(d:d)) return
+        results%problems(axis)=results%problems(axis)+1
+        if (.not.allocated(results%items)) allocate(results%items(16))
+        if (results%count==size(results%items)) then
+            allocate(more(2*results%count))
+            more(:results%count)=results%items
+            call move_alloc(more,results%items)
+        end if
+        results%count=results%count+1
+        associate(hit=>results%items(results%count))
+            hit%row=row
+            hit%col=col
+            hit%d=d
+            hit%owner=owner
+            hit%h=h
+            hit%actual=actual
+            call idx%read_token(tree%nodes(base)%token,hit%name)
         end associate
+    end subroutine
+
+    subroutine emit(f,results)
+        integer, intent(in) :: f
+        type(report), intent(in) :: results
+        integer :: j
+        checked=checked+results%checked
+        problems=problems+results%problems
+        do j=1,results%count
+            associate(hit=>results%items(j))
+                associate(decl=>files(hit%owner)%fields(hit%h))
+                    print '(a,i0,a,i0,3a,i0,8a,i0,a)',files(f)%path//':',hit%row,':',hit%col,': ', &
+                        hit%name,' dimension ',hit%d,': saw ',hit%actual,', expected ', &
+                        decl%grid(hit%d:hit%d),' (',trim(decl%grid),' bounds at ',files(hit%owner)%path//':',decl%line,')'
+                end associate
+            end associate
+        end do
     end subroutine
 end program

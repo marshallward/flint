@@ -2,11 +2,13 @@
 ! summaries and source bytes between passes, never all the token tables.
 module flint_analysis
     use frontend, only: source_file, analysis_request, analyze_file, analyze_buffer, logical_tokens, token_view
-    use preprocessing, only: options
+    use preprocessing, only: options, header_cache
     use inclusion, only: compose_includes, include_policy, primary_map
     use expansion, only: semantic_source
     use documentation, only: document, doc_issue, extract
-    use project, only: project_file, project_unit, unit_model, project_lookup, summarize, collect_project, file_bindings
+    use project, only: project_file, project_unit, unit_model, project_lookup, project_map
+    use project, only: summarize, collect_project, file_bindings
+    use syntax, only: statement
     use symbols, only: binding_map
     use formatting, only: policy, propose_spacing, commas, indentation, addition
     use format_diagnostics, only: diagnose, diagnostic_batch
@@ -15,7 +17,7 @@ module flint_analysis
     implicit none
     private
     public :: analysis_file, analysis_request, options, document, read_document, format_plan, policy, format_request
-    public :: analysis_set, doc_issue
+    public :: analysis_set, doc_issue, header_cache, project_lookup
 
     type analysis_file
         type(source_file) :: source
@@ -24,6 +26,7 @@ module flint_analysis
     contains
         procedure :: load
         procedure :: tokens
+        procedure :: select_view
         procedure :: documentation => get_document
         procedure :: prepare_format
         procedure :: check_format
@@ -113,12 +116,20 @@ contains
         allocate(self%summaries(n))
     end subroutine
 
-    subroutine capture(self,i,file,ok,types,operands)
+    subroutine capture(self,i,file,ok,types,operands,statements)
         class(analysis_set), intent(inout) :: self
         integer, intent(in) :: i
         type(analysis_file), intent(in) :: file
         logical, intent(out) :: ok
         logical, intent(in) :: types,operands
+        type(statement), allocatable, optional, intent(out) :: statements(:)
+        type(project_map) :: map
+        if (present(statements)) then
+            if (.not.types.or.allocated(file%joined%stmt)) error stop 'flint_analysis: expected primary type summary'
+            call summarize(file%source%index%view,self%summaries(i),ok,map,types=.true.,declarations_only=.true.)
+            if (ok) call move_alloc(map%st,statements)
+            return
+        end if
         associate(view=>file%source%index%view)
             if (types) then
                 if (allocated(file%joined%stmt)) then
@@ -150,10 +161,18 @@ contains
         integer, intent(in) :: i
         type(analysis_file), intent(in) :: file
         logical, intent(out) :: ok
-        if (allocated(file%joined%stmt)) then
-            call self%imports%select_view(i,file%joined,ok)
+        call file%select_view(self%imports,i,ok)
+    end subroutine
+
+    subroutine select_view(self,reader,i,ok)
+        class(analysis_file), intent(in) :: self
+        type(project_lookup), intent(inout) :: reader
+        integer, intent(in) :: i
+        logical, intent(out) :: ok
+        if (allocated(self%joined%stmt)) then
+            call reader%select_view(i,self%joined,ok)
         else
-            call self%imports%select_view(i,file%source%index%view,ok)
+            call reader%select_view(i,self%source%index%view,ok)
         end if
     end subroutine
 

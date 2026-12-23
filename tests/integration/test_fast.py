@@ -81,6 +81,27 @@ end subroutine
             self.assertEqual(bad.returncode, 1, bad.stderr)
             self.assertEqual(bad.stdout, f'{client}:9:8: slice dimension 2: saw K, expected k (Ik bounds at {client}:5)\n')
 
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the examples')
+    def test_index_case_workers(self):
+        checker = Path(os.environ['FLINT_NATIVE']).with_name('index_case')
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [Path(tmp, f'unit{i}.f90') for i in range(8)]
+            expected = []
+            for i, path in enumerate(paths):
+                name = 'field' + 'x' * i
+                # Exercise report growth and a candidate only in the last dimension.
+                path.write_text(f'subroutine work{i}(k,nz)\n  integer :: k,nz\n'
+                                f'  real :: {name}(3,nz+1)\n'
+                                + f'  print *, {name}(1,k+1)\n' * 20 + 'end subroutine\n')
+                expected.extend(f'{path}:{line}:{15 + len(name)}: {name} dimension 2: '
+                                f'saw k, expected K (?K bounds at {path}:3)' for line in range(4, 24))
+            for workers in (1, 6):
+                result = subprocess.run([checker, *paths], capture_output=True, text=True,
+                                        env=dict(os.environ, OMP_NUM_THREADS=str(workers)))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn('160 mismatches in 160 checked subscripts', result.stderr)
+                self.assertEqual(result.stdout.splitlines(), expected)
+
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_fixed_form_records(self):
         cli = os.environ['FLINT_NATIVE']

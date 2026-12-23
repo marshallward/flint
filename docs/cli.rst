@@ -198,6 +198,22 @@ and index spellings supplied by macro replacements are skipped. The tool
 never edits files. Exit status is 0 for no findings, 1 for findings and
 2 for a usage or analysis error. Counts go to standard error.
 
+The checker uses up to six OpenMP workers and prints findings in input
+order. Set ``OMP_NUM_THREADS=1`` to reduce peak memory. Each worker
+copies the linked ``project%imports`` into a private ``project_lookup``
+and selects a snapshot with ``call file%select_view(reader,i,ok)``.
+The project owns the shared declarations and must outlive all readers.
+
+``idx%capture_declarations`` reuses the statement classification from
+project summary collection for an uncomposed primary file. In the second
+pass, ``idx%may_subscript(s,'ijk')`` cheaply checks for a single-letter
+name following an opening parenthesis or comma, ignoring case. It also
+accepts an optional expression region. Calls can match this filter, so
+the checker still parses and binds each candidate. Passing
+``resolve_data=.true.`` to ``idx%expression`` requests declaration
+identities without classifying accesses. ``call idx%read_token(t,word)``
+copies a spelling into a caller-owned deferred-length allocatable string.
+
 The example collects declarations before checking references, so input
 order is immaterial. On a ``semantic_index``, ``entity_count(s)`` counts
 the declarators of statement ``s``. ``call idx%declarator(s,k,t,shape)``

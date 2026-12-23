@@ -1,7 +1,8 @@
 ! Statement numbers and regions refer to the primary file. Tree nodes
 ! refer to the composed context when project-owned includes participate.
 module flint_semantics
-    use flint_analysis, only: analysis_file
+    use flint_analysis, only: analysis_file, analysis_set
+    use bulk_scanner, only: folded_code, lower
     use flint_source, only: line_map
     use syntax, only: statement, classify
     use expansion, only: semantic_source
@@ -30,13 +31,16 @@ module flint_semantics
         type(line_map), allocatable, private :: lines
     contains
         procedure :: build
+        procedure :: capture_declarations
         procedure :: count
         procedure :: spelling
+        procedure :: read_token
         procedure :: location
         procedure :: entity_count
         procedure :: declarator
         procedure :: declaration
         procedure :: regions
+        procedure :: may_subscript
         procedure :: translate
         procedure :: expression
         procedure :: dependencies
@@ -52,6 +56,23 @@ module flint_semantics
         logical, allocatable :: selectors(:)
     end type
 contains
+    ! Reuse the classification already done by the summary pass. This is
+    ! the primary (uncomposed) declaration view, without expression trees.
+    subroutine capture_declarations(self,file,project,i,ok)
+        class(semantic_index), target, intent(out) :: self
+        type(analysis_file), target, intent(in) :: file
+        type(analysis_set), intent(inout) :: project
+        integer, intent(in) :: i
+        logical, intent(out) :: ok
+        call project%capture(i,file,ok,types=.true.,operands=.false.,statements=self%items)
+        if (.not.ok) return
+        self%file=>file
+        self%context=>file%source%index%view
+        self%scopes=>self%items
+        self%trees=.false.
+        self%typed=.false.
+    end subroutine
+
     subroutine build(self,file,trees,types,lookup)
         class(semantic_index), target, intent(out) :: self
         type(analysis_file), target, intent(in) :: file
@@ -94,11 +115,28 @@ contains
         class(semantic_index), intent(in) :: self
         integer, intent(in) :: t
         character(:), allocatable :: word
+        call self%read_token(t,word)
+    end function
+
+    ! Caller-owned storage avoids shared compiler-generated character
+    ! result lengths in threaded clients and can reuse equal-sized buffers.
+    subroutine read_token(self,t,word)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: t
+        character(:), allocatable, intent(inout) :: word
+        integer :: j,n
         associate(v=>self%context)
             if (t<1.or.t>size(v%lo)) error stop 'flint_semantics: token index out of range'
-            word=transfer(v%text(v%lo(t)+1:v%hi(t)),repeat(' ',v%hi(t)-v%lo(t)))
+            n=v%hi(t)-v%lo(t)
+            if (allocated(word)) then
+                if (len(word)/=n) deallocate(word)
+            end if
+            if (.not.allocated(word)) allocate(character(n) :: word)
+            do j=1,n
+                word(j:j)=v%text(v%lo(t)+j)
+            end do
         end associate
-    end function
+    end subroutine
 
     ! Locate a context token in the primary source. Exact means its
     ! physical cover spells the token verbatim, not that it is editable.
@@ -173,6 +211,37 @@ contains
             call self%lookup%object_origin(binding%object_owner,binding%object_slot,file,t)
     end subroutine
 
+    ! Cheap necessary condition for a subscript starting with a specified
+    ! single-letter name. Calls and other comma lists can also match.
+    logical function may_subscript(self,s,letters,region) result(found)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        character(*), intent(in) :: letters
+        type(expression_region), optional, intent(in) :: region
+        integer :: first,last,t
+        character(len(letters)) :: keys
+        found=.false.
+        keys=lower(letters)
+        associate(v=>self%file%source%index%view)
+            first=v%stmt(s)+1
+            last=v%stmt(s+1)
+            if (present(region)) then
+                first=region%tokens%first
+                last=region%tokens%last
+            end if
+            do t=first+1,last-1
+                if (v%hash(t)==0.or.v%hi(t)-v%lo(t)/=1) cycle
+                if (v%hi(t-1)-v%lo(t-1)/=1) cycle
+                select case(v%text(v%hi(t-1)))
+                case ('(',',')
+                    if (index(keys,achar(folded_code(v%text(v%hi(t)))))==0) cycle
+                    found=.true.
+                    return
+                end select
+            end do
+        end associate
+    end function
+
     subroutine regions(self,s,list,access)
         class(semantic_index), intent(in) :: self
         integer, intent(in) :: s
@@ -190,7 +259,7 @@ contains
         if (allocated(self%file%joined%stmt)) call self%file%mapping%translate(s,current,shift)
     end subroutine
 
-    subroutine expression(self,s,region,tree,facts,bindings,access,selectors)
+    subroutine expression(self,s,region,tree,facts,bindings,access,selectors,resolve_data)
         class(semantic_index), intent(in) :: self
         integer, intent(in) :: s
         type(expression_region), intent(in) :: region
@@ -199,10 +268,14 @@ contains
         type(reference_binding), allocatable, intent(inout) :: bindings(:)
         integer, allocatable, optional, intent(inout) :: access(:)
         logical, allocatable, optional, intent(inout) :: selectors(:)
+        logical, optional, intent(in) :: resolve_data
+        logical :: track
         integer :: current,shift,scope
         if (.not.self%trees) error stop 'flint_semantics: build with trees enabled'
         if (present(access).neqv.present(selectors)) error stop 'flint_semantics: pass both access and selectors'
-        if (present(access).and..not.self%typed) error stop 'flint_semantics: access requires types'
+        track=present(access)
+        if (present(resolve_data)) track=track.or.resolve_data
+        if (track.and..not.self%typed) error stop 'flint_semantics: resolving data requires types'
         call self%translate(s,current,shift)
         scope=self%scopes(current)%scope
         associate(v=>self%context,r=>region%tokens,role=>region%role,a=>self%aliases)
@@ -213,7 +286,7 @@ contains
                 call bind_references(v,tree,self%scopes,scope,self%names)
             end if
             if (self%typed) then
-                call infer_types(v,tree,self%scopes,scope,self%names,facts,a,self%lookup,bindings,present(access))
+                call infer_types(v,tree,self%scopes,scope,self%names,facts,a,self%lookup,bindings,track)
                 if (role=='callee'.and.associated(self%lookup).and.tree%root/=0) then
                     associate(root=>tree%nodes(tree%root))
                         if (root%kind==name_node) bindings(tree%root)%project_subroutine= &
