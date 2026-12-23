@@ -31,6 +31,8 @@ module expansion
         integer, allocatable :: lo(:),hi(:),hash(:),stmt(:),candidate(:)
         type(unit), allocatable :: units(:)
         integer, allocatable :: source_lo(:),source_hi(:)
+        ! Only needed for repeated macro arguments after implicit padding.
+        integer, allocatable :: argument_lo(:)
         type(invocation), allocatable :: expansions(:)
         integer :: count=0
         logical :: configured=.false.
@@ -174,13 +176,11 @@ contains
                         hits%tokens=[site%first]
                         return
                     end if
-                    allocate(hits%tokens(count(self%lo(site%first:site%last)==left)))
-                    n=0
-                    do k=site%first,site%last
-                        if (self%lo(k)/=left) cycle
-                        n=n+1
-                        hits%tokens(n)=k
-                    end do
+                    if (allocated(self%argument_lo)) then
+                        call arguments_at(self%argument_lo)
+                    else
+                        call arguments_at(self%lo)
+                    end if
                     return
                 end if
             end associate
@@ -202,12 +202,28 @@ contains
             end if
         end if
         allocate(hits%tokens(0))
+    contains
+        subroutine arguments_at(offset)
+            integer, intent(in) :: offset(:)
+            associate(site=>self%expansions(a))
+                allocate(hits%tokens(count(offset(site%first:site%last)==left)))
+                n=0
+                do k=site%first,site%last
+                    if (offset(k)/=left) cycle
+                    n=n+1
+                    hits%tokens(n)=k
+                end do
+            end associate
+        end subroutine
     end subroutine
 
-    subroutine expand_source(path,text,lo,hi,hash,stmt,history,view,ok,physical_hi,ends,kinds,timeline,workspace)
+    subroutine expand_source(path,text,lo,hi,hash,stmt,history,view,ok,physical_hi,ends,kinds,timeline,workspace,physical_lo)
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)
+        integer, target, intent(in) :: lo(:)
+        integer, intent(in) :: hi(:),hash(:),stmt(:)
+        integer, optional, target, intent(in) :: physical_lo(:)
+        integer, pointer :: loc(:)
         integer, optional, intent(in) :: physical_hi(:)
         integer, intent(in) :: ends(:)
         integer(int8), intent(in) :: kinds(:)
@@ -229,6 +245,8 @@ contains
 
         logical :: opaque
         view%configured=history%configured
+        loc=>lo
+        if (present(physical_lo)) loc=>physical_lo(:size(lo))
         nt=stmt(size(stmt))
         ns=size(stmt)-1
         used=size(text)
@@ -258,11 +276,11 @@ contains
             budget=1048576
             ! A directive may even occur between continuation lines.
             do while(first<=last)
-                call advance(lo(first))
+                call advance(loc(first))
                 j=last
-                if (lo(j)>=next_change) then
+                if (loc(j)>=next_change) then
                     do while(j>first)
-                        if (lo(j)<next_change) exit
+                        if (loc(j)<next_change) exit
                         j=j-1
                     end do
                 end if
@@ -308,11 +326,48 @@ contains
                 end do
                 view%expansions(i)%right=physical_hi(j)
             end do
+            if (present(physical_lo)) then
+                ! Implicit padding in a fixed-form literal can shift the
+                ! spellings of subsequent tokens beyond their source bytes.
+                j=1
+                do i=1,nt
+                    do while(lo(j)<view%source_lo(i))
+                        j=j+1
+                    end do
+                    view%source_lo(i)=loc(j)
+                end do
+                j=1
+                do i=1,view%count
+                    do while(lo(j)<view%expansions(i)%left)
+                        j=j+1
+                    end do
+                    view%expansions(i)%left=loc(j)
+                end do
+                if (view%count>0.and.any(lo/=loc)) call map_arguments()
+            end if
         end if
         allocate(events(ns),view%candidate(ns))
         call outline(view%text,view%lo,view%hi,view%stmt,events,view%candidate,ne)
         call collect_units(view%text,view%lo,view%hi,view%stmt,events(:ne),view%units)
     contains
+        subroutine map_arguments()
+            integer :: k,a,b,mid
+            allocate(view%argument_lo(nt),source=-1)
+            do k=1,nt
+                if (view%lo(k)>=size(text)) cycle
+                a=1
+                b=size(lo)+1
+                do while(a<b)
+                    mid=(a+b)/2
+                    if (lo(mid)<view%lo(k)) then
+                        a=mid+1
+                    else
+                        b=mid
+                    end if
+                end do
+                if (a<=size(lo)) view%argument_lo(k)=loc(a)
+            end do
+        end subroutine
         ! Header checkpoints jump directly to the global version, including
         ! when a parent resumes after a nested header.
         subroutine advance(offset)
@@ -360,12 +415,12 @@ contains
             integer :: t,r,p,q,idx,h,code,n,depth,f,left
             character(:), allocatable :: name,part
             r=1
-            f=count(hash(:nt)/=0.and.hi(:nt)/=physical_hi(:nt))
+            f=count(hash(:nt)/=0.and.hi(:nt)-lo(:nt)/=physical_hi(:nt)-loc(:nt))
             if (f==0) return
             allocate(fragments(f),starts(f))
             f=0
             do t=1,nt
-                if (hash(t)==0.or.hi(t)==physical_hi(t)) cycle
+                if (hash(t)==0.or.hi(t)-lo(t)==physical_hi(t)-loc(t)) cycle
                 f=f+1
                 starts(f)=lo(t)
                 where=lo(t)
@@ -373,7 +428,7 @@ contains
                 p=lo(t)
                 do while(p<hi(t))
                     do while(r<=size(ends))
-                        if (ends(r)>lo(t).and.kinds(r)==code_token) exit
+                        if (ends(r)>loc(t).and.kinds(r)==code_token) exit
                         r=r+1
                     end do
                     if (r>size(ends)) then
@@ -383,7 +438,7 @@ contains
                     left=0
                     if (r>1) left=ends(r-1)
                     call advance(left)
-                    q=min(hi(t),p+ends(r)-max(left,lo(t)))
+                    q=min(hi(t),p+ends(r)-max(left,loc(t)))
                     part=transfer(text(p+1:q),repeat(' ',q-p))
                     if (epoch>0) then
                         do depth=1,64

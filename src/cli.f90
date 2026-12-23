@@ -2,7 +2,7 @@
 module flint_cli
     use termination, only: exit_status
     use iso_fortran_env, only: error_unit, output_unit, int64
-    use bulk_scanner, only: kind_names, inactive_bit, matches_key
+    use bulk_scanner, only: kind_names, inactive_bit, matches_key, fixed_form
     use preprocessing, only: options, string, validate_macro, header_cache
     use frontend, only: source_file, analysis_request, analyze_file, analyze_buffer, token_view, logical_tokens
     use conditions, only: identifier
@@ -116,7 +116,8 @@ subroutine run_cli()
             k=index(arg,'=')
             if (k==0) k=len(arg)+1
             select case(arg(:k-1))
-            case ('--markup','--call-graphs','--graph-depth','--depth','--link-format','--index','--index-title', &
+            case ('--fixed-line-length','--markup','--call-graphs','--graph-depth','--depth','--link-format','--index', &
+                  '--index-title', &
                   '--reports','--jobs','-j','--defer-include','--exclude','--include','--output','-o','-L','--lines')
                 if (k<=len(arg)) then
                     value=arg(k+1:)
@@ -318,6 +319,13 @@ subroutine run_cli()
             if (status /= 0) call usage()
         case ('--cpp')
             config%enabled = .true.
+        case ('--fixed-form','--free-form')
+            config%form=arg(3:index(arg,'-form')-1)
+        case ('--fixed-line-length')
+            if (verify(value,'0123456789')/=0) call usage()
+            read(value,*,iostat=status) config%fixed_length
+            if (status/=0) call usage()
+            if (config%fixed_length/=0.and.(config%fixed_length<7.or.config%fixed_length>4096)) call usage()
         case ('--standard','--no-standard')
             config%standard=arg=='--standard'
         case ('--')
@@ -388,6 +396,11 @@ subroutine run_cli()
     if (failed .and. formatting_mode) call exit_status(2)
     if (formatting_mode) then
         call configure(style,config_file,omit)
+        do i=1,nfiles
+            if (.not.fixed_form(files(i)%value,config%form)) cycle
+            write(error_unit,'(a)') files(i)%value//': fixed-form formatting is unsupported; no files changed'
+            call exit_status(2)
+        end do
         if (.not.any(style%enabled)) stop
         diagnostics=any(style%enabled(indentation:addition))
     else if (allocated(output%reports)) then
@@ -846,6 +859,7 @@ contains
         call logical_tokens(source%text,source%index,tokens)
         associate(text=>tokens%text, idx=>source%index, view=>source%index%view, raw=>source%text, &
                   lo=>tokens%lo, hi=>tokens%hi, hash=>tokens%hash, stmt=>tokens%stmt, finish=>tokens%source_hi, &
+                  begin=>tokens%source_lo, &
                   ends=>source%index%ends(:source%index%lexemes), kinds=>source%index%kinds(:source%index%lexemes))
         cursor = 1
         line = 1
@@ -863,7 +877,7 @@ contains
             call prepare_format(file_index,source,report,changes,failure)
             call emit_format(info,source,report,changes,failure)
         else if (command == 'index') then
-            call measure(info%stats,text,kinds,lo,hi,hash,stmt,idx%units,extended)
+            call measure(info%stats,text,kinds,lo,hi,hash,stmt,idx%units,extended,raw)
         else if (show_tags) then
             if (tags%types) then
                 call compose_includes(info%path,source,config,policy_includes,joined,ok,mapping=mapping)
@@ -882,7 +896,7 @@ contains
                     return
                 end if
             end if
-            call tag_source(json,tags,info%path,raw,lo,finish,stmt,view,joined,mapping,imports)
+            call tag_source(json,tags,info%path,raw,begin,finish,stmt,view,joined,mapping,imports)
         else if (show_lexemes) then
             start = 0
             do j = 1, size(kinds)
@@ -892,16 +906,16 @@ contains
                 start = ends(j)
             end do
         else if (show_units .and. modern .and. .not. flat) then
-            call outline_tree(info%path,raw,text,lo,hi,hash,stmt,idx%units)
+            call outline_tree(info%path,raw,text,lo,hi,hash,stmt,idx%units,begin)
         else if (show_units) then
             do k = 1,size(idx%units)
                 j=idx%units(k)%keyword
                 if (j==0) then
-                    t=lo(stmt(idx%units(k)%first)+1)+1
+                    t=begin(stmt(idx%units(k)%first)+1)+1
                     call advance_line(raw,t,cursor,line,start)
                     print '(a,i0,a,i0,a)',info%path//':',line,':',t-start+1,': program (unnamed)'
                 else
-                    call display(info%path,raw,lo(j)+1,finish(idx%units(k)%name),cursor,line,start)
+                    call display(info%path,raw,begin(j)+1,finish(idx%units(k)%name),cursor,line,start)
                 end if
             end do
         else if (len(query) > 0) then
@@ -921,8 +935,8 @@ contains
                         if (t == last) exit
                         if (hi(t+1)-lo(t+1) /= 1 .or. text(hi(t+1)) /= '%') cycle hits
                     end do
-                    if (pending > 0) call display(info%path,raw,lo(pending)+1,finish(pending+width-1), &
-                        cursor,line,start,lo(j)+1,shown,name)
+                    if (pending > 0) call display(info%path,raw,begin(pending)+1,finish(pending+width-1), &
+                        cursor,line,start,begin(j)+1,shown,name)
                     pending = j
                     name = transfer(text(lo(j)+1:hi(j)),components(1)%value)
                     do k = 2,size(components)
@@ -932,15 +946,16 @@ contains
                     info%matches = info%matches+1
                 end do hits
             end do
-            if (pending > 0) call display(info%path,raw,lo(pending)+1,finish(pending+width-1), &
-                cursor,line,start,size(text)+1,shown,name)
+            if (pending > 0) call display(info%path,raw,begin(pending)+1,finish(pending+width-1), &
+                cursor,line,start,size(raw)+1,shown,name)
         end if
         end associate
     end subroutine
 
-    subroutine outline_tree(path,raw,text,lo,hi,hash,stmt,units)
+    subroutine outline_tree(path,raw,text,lo,hi,hash,stmt,units,begin)
         use syntax, only: classify, statement
         use declarations, only: spelling
+        integer, intent(in) :: begin(:)
         character(*), intent(in) :: path
         character, intent(in) :: raw(:),text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)
@@ -963,7 +978,7 @@ contains
                 if (lines(p)==0) then
                     nodes=nodes+1
                     order(nodes)=p
-                    call advance_line(raw,lo(items(p)%code)+1,cursor,line,start)
+                    call advance_line(raw,begin(items(p)%code)+1,cursor,line,start)
                     lines(p)=line
                 end if
             end if
@@ -976,7 +991,7 @@ contains
             last_child(items(s)%scope) = s
             nodes=nodes+1
             order(nodes)=s
-            call advance_line(raw,lo(items(s)%code)+1,cursor,line,start)
+            call advance_line(raw,begin(items(s)%code)+1,cursor,line,start)
             lines(s) = line
         end do
         if (nodes==0) return

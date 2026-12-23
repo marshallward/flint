@@ -67,7 +67,7 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 	$(FC) -O3 $(RECURSIVE_FLAG) -fPIC -shared $(call module_dir,$(OUT)/shared) $< -o $@
 
 FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 syntax.f90 expansion.f90 \
-                   symbols.f90 continuations.f90 frontend.f90 regions.f90 expressions.f90 type_facts.f90 \
+                   symbols.f90 continuations.f90 fixed.f90 frontend.f90 regions.f90 expressions.f90 type_facts.f90 \
                    intrinsic_types.f90 expression_types.f90 access.f90 \
                    project.f90 inclusion.f90 edits.f90 diff.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
@@ -118,7 +118,8 @@ $(OUT)/conditions.o: $(OUT)/bulk.o
 $(OUT)/preprocess.o: $(OUT)/bulk.o $(OUT)/conditions.o
 $(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o $(OUT)/syntax.o
 $(OUT)/continuations.o: $(OUT)/bulk.o
-$(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/continuations.o
+$(OUT)/fixed.o: $(OUT)/bulk.o $(OUT)/continuations.o $(OUT)/preprocess.o
+$(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/continuations.o $(OUT)/fixed.o
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/syntax.o: src/intrinsics.inc $(OUT)/declarations.o
@@ -175,16 +176,18 @@ $(OUT)/test_liminals: src/bulk.f90 src/states.inc tests/liminals.f90 Makefile
 	mkdir -p $(OUT)/tests
 	$(FC) -g $(CHECK_FLAGS) $(call module_dir,$(OUT)/tests) $< tests/liminals.f90 -o $@
 
-$(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_recognition: $(OUT)/test_%: tests/%.f90 $(FRONTEND)
+$(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_recognition $(OUT)/test_fixed: $(OUT)/test_%: tests/%.f90 $(FRONTEND)
 	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
 $(OUT)/test_consumers: tests/consumers.f90 $(OUT)/diagnostics.o $(OUT)/format.o $(OUT)/termination.o $(FRONTEND)
 	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
 check: check-native
-check-native: cli $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers $(OUT)/test_recognition
+check-native: cli $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers $(OUT)/test_recognition \
+              $(OUT)/test_fixed
 	$(OUT)/test_liminals
 	$(OUT)/test_recognition
+	$(OUT)/test_fixed
 	$(OUT)/test_frontend
 	$(OUT)/test_edits
 	$(OUT)/test_consumers

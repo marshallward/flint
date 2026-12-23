@@ -124,12 +124,12 @@ when source annotations need all the header views.
 The physical index keeps every lexeme, including fragments separated by
 continuations, in ``ends`` and ``kinds``. ``tokens`` counts physical token
 fragments. Rescanning compacts the assembly arrays in place; use the size
-of ``logical_tokens``'s ``lo`` array for the logical token count. Only a
-change in token boundaries requires a spelling copy and a separate array
-of physical end offsets. The returned view must
+of ``logical_tokens``'s ``lo`` array for the logical token count. Fixed
+form uses a separate spelling buffer because blanks within a token
+can disappear and continued literals can gain implicit blanks. The returned view must
 not outlive its source; declare the owning ``source_file`` with ``target``.
 Use ``lo`` and ``hi`` for spelling in the view,
-and ``lo`` and ``source_hi`` for the covering range in the original file.
+and ``source_lo`` and ``source_hi`` for the covering range in the original file.
 That range can contain continuation markers, comments and line breaks.
 
 ``classify`` allocates ``statement%decl`` only for recognized declarations.
@@ -405,17 +405,59 @@ Source selection
 
 Paths default to the current directory. Directory searches visit files
 in name order, skipping hidden entries and symlinks. They select free-form
-``.f90``, ``.f95``, ``.f03``, ``.f08``, ``.f18`` and ``.f23`` files
+``.f90``, ``.f95``, ``.f03``, ``.f08``, ``.f18`` and ``.f23`` files and
+fixed-form ``.f``, ``.for``, ``.ftn`` and ``.f77`` files
 case-insensitively. Explicit file arguments bypass extension filtering.
 Use ``--`` before paths beginning with a dash.
+
+The native frontend selects the form per file, defaulting to free form
+for unfamiliar extensions. ``--fixed-form`` and ``--free-form`` override
+the form for the entire invocation. Neither changes file discovery.
+Included Fortran inherits the including file's form and line length.
+CPP selection is independent: use ``--cpp`` or the usual ``-D``, ``-U``
+and ``-I`` options, including for capitalized suffixes. Examples::
+
+    flint index --extended src/
+    flint outline tests/fixed/loops.f
+    flint tag --json -L 6:8 tests/fixed/loops.f
+    flint tag --fixed-form --access --json legacy.f90
+    flint lexemes --fixed-line-length=132 solver.for
+    flint find residual --free-form generated.f
+
+In fixed form, columns 1–5 hold the label. A nonblank other than zero
+in column 6 continues a statement, even across comments and blank lines.
+The statement field ends at column 72. ``--fixed-line-length N`` accepts
+7 through 4096, or 0 for unlimited lines without implicit padding.
+Short records in continued character literals are padded to the selected
+width. A tab in the first six columns advances to the statement field;
+a nonzero digit immediately following it marks a continuation.
+``lexemes`` retains ignored trailing bytes as ``sequence`` and a zero
+in column 6 as ``initial``. Column-one ``C``, ``c``, ``*`` and ``!``
+introduce comments. An exclamation mark in column 6 is a continuation.
+
+Blanks outside literals can occur inside names, numbers and keywords.
+For example, ``DO 10 I = 1,10`` starts a loop and ``DO 10 I = 1.10``
+assigns to ``DO10I``. The scanner uses statement context to distinguish
+common forms. It preserves Hollerith text in FORMAT descriptors and
+recognizes legacy declarations such as ``COMPLEX*16`` without assuming
+that a storage size is a Fortran kind number. Vendor dialects, debug
+lines beginning with ``D``, and arbitrary macro-generated statement
+boundaries are outside this support. ``format`` stops before writing
+if the selection contains fixed-form files. Exclude those files when
+formatting a mixed project.
+
+For native callers, set ``options%form`` to ``'auto'``, ``'fixed'`` or
+``'free'`` and ``options%fixed_length`` to the desired record width.
+The optional Python scanner still expects free form.
 
 ``--standard`` (the default) checks for unsupported language extensions
 after scanning. Currently this rejects ``Q`` exponents such as ``1.5Q2``;
 it is not a full conformance check. Use ``--no-standard`` to accept these
 literals and preserve their spelling. Raw commands check all branches.
-With preprocessing enabled the check covers active code, included headers
-and macro definitions. The low-level scanner always retains the original
-tokens and byte offsets.
+With preprocessing enabled the check covers active code and macro
+definitions. Free-form CPP headers are checked during preprocessing;
+fixed-form header bodies are checked when composed for project analysis.
+The low-level scanner always retains the original tokens and byte offsets.
 
 ``find`` matches identifiers and ``%``-separated component chains
 case-insensitively. For example, ``GV%ke`` matches ``gv % KE`` and

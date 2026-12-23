@@ -16,7 +16,8 @@ module index_statistics
         integer(int64) :: variables=0, parameters=0, arguments=0, components=0
     end type
 contains
-    subroutine measure(m,text,kinds,lo,hi,hash,stmt,units,extended)
+    subroutine measure(m,text,kinds,lo,hi,hash,stmt,units,extended,raw)
+        character, intent(in) :: raw(:)
         type(metrics), intent(out) :: m
         character, intent(in) :: text(:)
         integer(int8), intent(in) :: kinds(:)
@@ -27,11 +28,11 @@ contains
         type(span), allocatable :: args(:)
         integer :: j,s
 
-        m%bytes = size(text)
+        m%bytes = size(raw)
         m%statements = size(stmt)-1
         m%lines = count(iand(kinds,inactive_bit-1_int8) == newline)
-        if (size(text) > 0) then
-            if (text(size(text)) /= achar(10) .and. text(size(text)) /= achar(13)) m%lines = m%lines+1
+        if (size(raw) > 0) then
+            if (raw(size(raw)) /= achar(10) .and. raw(size(raw)) /= achar(13)) m%lines = m%lines+1
         end if
         do j = 1, size(units)
             select case (units(j)%kind)

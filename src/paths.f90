@@ -2,7 +2,7 @@ module paths
     use termination, only: exit_status
     use iso_c_binding
     use preprocessing, only: string
-    use bulk_scanner, only: lower
+    use bulk_scanner, only: lower, fixed_form
     use inclusion, only: include_policy
     implicit none
     private
@@ -168,7 +168,7 @@ contains
         case ('f90','f95','f03','f08','f18','f23')
             source_file=.true.
         case default
-            source_file=.false.
+            source_file=fixed_form(path)
         end select
     end function
 

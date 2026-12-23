@@ -581,7 +581,8 @@ contains
             integer :: j
             associate(h=>history%includes(i))
                 call index_buffer(h%path,h%text,part%idx,ok,standard=.false.,physical_units=.false., &
-                                  mask=h%mask,macros=history,timeline=h%timeline,workspace=scratch)
+                                  mask=h%mask,macros=history,timeline=h%timeline,workspace=scratch, &
+                                  fixed=history%fixed,fixed_length=history%fixed_length)
             end associate
             if (.not.ok.or.part%idx%statements==0) return
             call summarize_source(part%idx%view,part%file,ok,part%map,.false.)

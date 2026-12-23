@@ -8,10 +8,29 @@ module bulk_scanner
     ! The low bits describe the original spelling, independent of CPP selection.
     integer(c_int8_t), parameter :: code_token=0, space_gap=1, comment=2, directive=3, newline=4, &
         separator=5, continuation_mark=6, signature=7, opaque=8, empty_fragment=9, inactive_bit=16
-    character(12), parameter :: kind_names(0:9) = [character(12) :: 'token', 'whitespace', &
-        'comment', 'directive', 'newline', 'semicolon', 'continuation', 'bom', 'opaque', 'empty']
+    integer(c_int8_t), parameter :: sequence_field=10, initial_mark=11
+    character(12), parameter :: kind_names(0:11) = [character(12) :: 'token', 'whitespace', &
+        'comment', 'directive', 'newline', 'semicolon', 'continuation', 'bom', 'opaque', 'empty','sequence','initial']
     character(*), parameter :: bom = char(239)//char(187)//char(191)
 contains
+    pure logical function fixed_form(path,form)
+        character(*), intent(in) :: path
+        character(*), optional, intent(in) :: form
+        integer :: dot
+        if (present(form)) then
+            if (form/='auto') then
+                fixed_form=form=='fixed'
+                return
+            end if
+        end if
+        fixed_form=.false.
+        dot=index(path,'.',back=.true.)
+        if (dot==0) return
+        select case(lower(path(dot+1:)))
+        case('f','for','ftn','f77')
+            fixed_form=.true.
+        end select
+    end function
     ! Hash already-normalized strings. As with Fortran equality, trailing
     ! blanks do not participate. Callers check exact keys after hashing.
     pure integer function bucket(name,capacity) result(i)
@@ -203,7 +222,8 @@ contains
             if (text(lo(first)+1) >= '0' .and. text(lo(first)+1) <= '9') first = first+1
             if (first > last) cycle
             if (word(first,'integer') .or. word(first,'real') .or. word(first,'complex') .or. &
-                word(first,'double') .or. word(first,'doubleprecision') .or. &
+                word(first,'double') .or. word(first,'doubleprecision') .or. word(first,'doublecomplex') .or. &
+                word(first,'byte') .or. &
                 word(first,'logical') .or. word(first,'character') .or. &
                 word(first,'type') .or. word(first,'class') .or. word(first,'procedure')) candidate(s) = 1
             if (word(first,'interface').or.word(first,'abstract')) then

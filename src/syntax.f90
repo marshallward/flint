@@ -466,7 +466,8 @@ contains
                 cycle
             end if
             select case(word)
-            case ('integer','real','logical','complex','double','doubleprecision','character','class','type','procedure')
+            case ('integer','real','logical','complex','double','doubleprecision','doublecomplex','byte', &
+                  'character','class','type','procedure')
                 allocate(items(s)%decl)
                 call parse_declaration(text,lo,hi,hash,p,last,items(s)%decl)
                 if (allocated(items(s)%decl%entities)) then

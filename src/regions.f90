@@ -88,6 +88,11 @@ contains
             if (word(q)=='(') call condition(q)
         case ('do')
             q=p+1
+            if (q<=last) then
+                associate(label=>view%text(view%lo(q)+1:view%hi(q)))
+                    if (all(label>='0'.and.label<='9')) q=q+1
+                end associate
+            end if
             if (word(q)==',') q=q+1
             if (q>last) return
             if (word(q+1)=='=') then
@@ -219,7 +224,7 @@ contains
                             call incomplete()
                         end if
                     case default
-                        call list(d%spec%first+2,d%spec%last-1,'kind')
+                        if (word(d%spec%first+1)=='(') call list(d%spec%first+2,d%spec%last-1,'kind')
                     end select
                 end if
                 do i=1,size(d%attributes)

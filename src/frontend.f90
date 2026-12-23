@@ -2,7 +2,8 @@
 ! of how the results will be displayed or edited.
 module frontend
     use iso_fortran_env, only: int8, error_unit
-    use bulk_scanner, only: scan_file, index_lexemes, outline
+    use bulk_scanner, only: scan_file, index_lexemes, outline, fixed_form
+    use fixed_source, only: scan_fixed
     use continuations, only: joined_tokens, reconstruct
     use preprocessing, only: options, read_source, preprocess, validate_extensions, macro_history, macro_table, macro_timeline
     use expansion, only: semantic_source, expand_source, expansion_workspace
@@ -19,6 +20,7 @@ module frontend
     ! Only the populated prefixes are meaningful. stmt has one terminal
     ! offset in addition to the starting offset of each physical statement.
     type source_index
+        logical :: fixed=.false.
         integer :: tokens=0, statements=0, lexemes=0, unit_headers=0
         integer, allocatable :: lo(:), hi(:), hash(:), stmt(:), candidate(:), ends(:)
         integer(int8), allocatable :: kinds(:)
@@ -34,7 +36,7 @@ module frontend
     end type
 
     ! Borrowed until the source is released. The common case aliases the
-    ! physical index. Use source_hi, not hi, for locations and edit bounds.
+    ! physical index. Use source_lo/source_hi for physical locations.
     type token_view
         character, contiguous, pointer :: text(:)
         integer, contiguous, pointer :: lo(:),hi(:),source_lo(:),source_hi(:),hash(:),stmt(:),candidate(:)
@@ -61,6 +63,7 @@ contains
             tokens%source_hi=>tokens%hi
         end if
         tokens%source_lo=>tokens%lo
+        if (allocated(idx%joined%source_lo)) tokens%source_lo=>idx%joined%source_lo(:n)
     end subroutine
 
     ! Statement numbers survive expansion, token numbers do not. Borrow
@@ -125,10 +128,14 @@ contains
                 return
             end if
         end if
+        source%history%fixed=fixed_form(path,config%form)
+        source%history%fixed_length=config%fixed_length
         if (semantic) then
-            call index_buffer(path,source%text,source%index,ok,config%standard,request%physical_units,mask,source%history)
+            call index_buffer(path,source%text,source%index,ok,config%standard,request%physical_units,mask,source%history, &
+                              fixed=source%history%fixed,fixed_length=config%fixed_length)
         else
-            call index_buffer(path,source%text,source%index,ok,config%standard,request%physical_units,mask)
+            call index_buffer(path,source%text,source%index,ok,config%standard,request%physical_units,mask, &
+                              fixed=source%history%fixed,fixed_length=config%fixed_length)
         end if
         if (.not.ok) call clear_analysis(source%index,source%history)
     end subroutine
@@ -143,7 +150,9 @@ contains
     ! A captured include already has its own bytes, active mask and macro
     ! environment. Index those directly, without rereading or preprocessing.
     ! Supplying a macro table (even an empty one) requests a semantic view.
-    subroutine index_buffer(path,text,idx,ok,standard,physical_units,mask,macros,timeline,workspace)
+    subroutine index_buffer(path,text,idx,ok,standard,physical_units,mask,macros,timeline,workspace,fixed,fixed_length)
+        logical, optional, intent(in) :: fixed
+        integer, optional, intent(in) :: fixed_length
         character(*), intent(in) :: path
         character, contiguous, target, intent(in) :: text(:)
         type(source_index), target, intent(out) :: idx
@@ -154,26 +163,46 @@ contains
         type(macro_timeline), optional, intent(in) :: timeline
         type(expansion_workspace), optional, intent(inout) :: workspace
         integer, allocatable :: events(:)
-        integer :: m,k,counts(4),i
+        integer :: m,k,counts(4),i,width
         logical :: continued
         type(token_view) :: tokens
 
         ok=.false.
         m=size(text)
         allocate(idx%ends(2*m+1),idx%kinds(2*m+1))
-        k=scan_file(text,idx%ends,.true.,mask,idx%kinds)
-        if (k<0) then
-            write(error_unit,'(a,i0)') path//': scanner error at byte ', -k
-            return
-        end if
-        if (standard) then
-            call validate_extensions(path,text,idx%ends(:k),idx%kinds(:k),.not.present(mask),ok)
+        idx%fixed=fixed_form(path)
+        if (present(fixed)) idx%fixed=fixed
+        if (idx%fixed) then
+            width=72
+            if (present(fixed_length)) width=fixed_length
+            if (width/=0.and.(width<7.or.width>4096)) then
+                write(error_unit,'(a)') path//': invalid fixed line length'
+                return
+            end if
+            allocate(idx%lo(m),idx%hi(m),idx%stmt(m+1),idx%hash(m))
+            call scan_fixed(path,text,mask,standard,width,idx%ends,idx%kinds,idx%lo,idx%hi,idx%hash,idx%stmt,idx%joined,counts,ok)
             if (.not.ok) return
+            k=counts(4)
+            if (standard.and..not.present(mask)) then
+                call validate_extensions(path,text,idx%ends(:k),idx%kinds(:k),.true.,ok,directives_only=.true.)
+                if (.not.ok) return
+            end if
+            allocate(events(counts(2)),idx%candidate(counts(2)))
+            continued=.false.
+        else
+            k=scan_file(text,idx%ends,.true.,mask,idx%kinds)
+            if (k<0) then
+                write(error_unit,'(a,i0)') path//': scanner error at byte ', -k
+                return
+            end if
+            if (standard) then
+                call validate_extensions(path,text,idx%ends(:k),idx%kinds(:k),.not.present(mask),ok)
+                if (.not.ok) return
+            end if
+            allocate(idx%lo(k),idx%hi(k),idx%stmt(k+1),idx%hash(k),events(k),idx%candidate(k))
+            call index_lexemes(text,idx%lo,idx%hi,idx%stmt,idx%hash,events,idx%candidate, &
+                               idx%ends(:k),idx%kinds(:k),counts,continued)
         end if
-        ! Each active token consumes a lexeme, each statement a token and
-        ! each outline event a statement. No extra counting pass is needed.
-        allocate(idx%lo(k),idx%hi(k),idx%stmt(k+1),idx%hash(k),events(k),idx%candidate(k))
-        call index_lexemes(text,idx%lo,idx%hi,idx%stmt,idx%hash,events,idx%candidate,idx%ends(:k),idx%kinds(:k),counts,continued)
         idx%tokens=counts(1)
         idx%statements=counts(2)
         idx%lexemes=counts(4)
@@ -193,7 +222,8 @@ contains
         ok=.true.
         if (present(macros)) then
             call expand_source(path,tokens%text,tokens%lo,tokens%hi,tokens%hash,tokens%stmt, &
-                               macros,idx%view,ok,idx%joined%source_hi,idx%ends(:k),idx%kinds(:k),timeline,workspace)
+                               macros,idx%view,ok,idx%joined%source_hi,idx%ends(:k),idx%kinds(:k),timeline,workspace, &
+                               idx%joined%source_lo)
             if (.not.ok) return
             associate(id=>idx%view%snapshot)
                 id=macros%inputs
@@ -205,6 +235,10 @@ contains
                     end do
                 end if
                 call id%add_string(path)
+                if (idx%fixed) then
+                    call id%add_string('fixed')
+                    call id%add_integer(width)
+                end if
                 call id%add_integer(merge(1,0,standard))
                 call id%add_bytes(text)
                 if (present(mask)) call id%add_bytes(mask)

@@ -115,6 +115,16 @@ contains
             if (.not. type_spec()) return
         end if
         spec_end = p-1
+        ! The old CHARACTER*len form permits a comma before the
+        ! entity list. With :: the comma introduces attributes.
+        if (at(',').and.spec_end>=first+2) then
+            if (spelling(text,lo,hi,first)=='character'.and.spelling(text,lo,hi,first+1)=='*') then
+                do start=p+1,last
+                    if (spelling(text,lo,hi,start)=='::') exit
+                end do
+                if (start>last) p=p+1
+            end if
+        end if
         if (present(decl)) allocate(attrs(last-first+1),objects(last-first+1))
         na = 0
         pointer_attr = .false.
@@ -248,7 +258,7 @@ contains
                 p = p+1
                 if (.not. at('precision')) return
                 p = p+1
-            case ('doubleprecision')
+            case ('doubleprecision','doublecomplex','byte')
                 p = p+1
             case ('type','class')
                 p = p+1
@@ -258,7 +268,12 @@ contains
                 p = p+1
                 if (at('(')) then
                     if (.not. consume_group()) return
-                else if (at('*') .and. spelling(text,lo,hi,p-1) == 'character') then
+                else if (at('*')) then
+                    ! Numeric *size is a storage extension, not a KIND selector.
+                    if (spelling(text,lo,hi,p-1)/='character') then
+                        if (p==last) return
+                        if (hash(p+1)/=0.or.spelling(text,lo,hi,p+1)=='(') return
+                    end if
                     if (.not. char_length()) return
                 end if
             case default

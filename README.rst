@@ -9,6 +9,9 @@ changes, or generate reference pages from source comments.
 
 The standalone ``flint`` command works directly on source files. You
 don't need to build the project you're inspecting or install Python.
+It analyzes free-form and fixed-form files in the same project.
+See `source selection <docs/cli.rst#source-selection>`_ for filename
+conventions and overrides. Formatting is limited to free form.
 
 
 Build and install

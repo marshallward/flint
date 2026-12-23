@@ -57,6 +57,8 @@ subroutine candidates()
         cur=cur(pos+1:)
     end if
     select case(prev)
+    case ('--fixed-line-length')
+        call suggest(cur,prefix,'72 132 0')
     case ('--only','--skip','--explain')
         pos=0
         if (prev/='--explain') pos=index(cur,',',back=.true.)
@@ -84,7 +86,8 @@ subroutine candidates()
             print '(a)',':files'
             return
         end if
-        options='-h --help --version --standard --no-standard --exclude --include --cpp -I -D -U'
+        options='-h --help --version --standard --no-standard --fixed-form --free-form --exclude --include --cpp -I -D -U'
+        options=options//' --fixed-line-length'
         select case(cmd)
         case ('format')
             options=options//' --config --only --skip --list-rules --explain --diff --write --strict --no-strict'// &

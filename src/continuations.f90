@@ -8,11 +8,11 @@ module continuations
     private
     public :: joined_tokens, reconstruct
 
-    ! Spelling starts at its original byte offset even for joined tokens.
-    ! hi ends the contiguous spelling; source_hi ends the physical range.
+    ! Free-form spelling starts at its original byte offset. Fixed-form
+    ! padding may shift later spellings, so retain both physical bounds.
     type joined_tokens
         character, allocatable :: text(:)
-        integer, allocatable :: source_hi(:)
+        integer, allocatable :: source_hi(:),source_lo(:)
     end type
 contains
     ! Reuse the assembly workspace for the logical stream. The immutable

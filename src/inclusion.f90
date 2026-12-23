@@ -313,7 +313,9 @@ contains
             associate(a=>source%history%includes(h))
                 if (.not.policy%owned(a%path)) return
                 call joined%snapshot%add_integer(h)
-                call index_buffer(a%path,a%text,idx,ok,.false.,.false.,a%mask,source%history,a%timeline,scratch)
+                call index_buffer(a%path,a%text,idx,ok,source%index%fixed.and.config%standard,.false., &
+                                  a%mask,source%history,a%timeline,scratch, &
+                                  source%index%fixed,config%fixed_length)
                 if (.not.ok) return
                 base=physical
                 call add_origin(a%path,idx,size(a%text))
@@ -348,7 +350,8 @@ contains
                 if (.not.ok) return
                 ! Fortran INCLUDE is processed after CPP, without inheriting
                 ! the surrounding macro environment.
-                call index_buffer(name,bytes,idx,ok,config%standard,.false.,macros=empty)
+                call index_buffer(name,bytes,idx,ok,config%standard,.false.,macros=empty, &
+                                  fixed=source%index%fixed,fixed_length=config%fixed_length)
                 if (.not.ok) return
                 call joined%snapshot%add_string(name)
                 call joined%snapshot%add_bytes(bytes)

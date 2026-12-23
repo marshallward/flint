@@ -1,7 +1,7 @@
 ! Mark inactive physical lines separately from the immutable source bytes.
 module preprocessing
     use iso_fortran_env, only: error_unit, int64, int8
-    use bulk_scanner, only: bom, scan_file, code_token, directive, bucket
+    use bulk_scanner, only: bom, scan_file, code_token, directive, bucket, fixed_form
     use conditions
     implicit none
     private
@@ -40,6 +40,8 @@ module preprocessing
         logical, public :: pinned=.false.
     end type
     type options
+        character(5) :: form='auto'
+        integer :: fixed_length=72
         type(header_cache), pointer :: cache=>null()
         integer :: log_unit=0
         type(environment) :: initial
@@ -84,6 +86,8 @@ module preprocessing
         type(macro_timeline) :: timeline
     end type
     type, extends(macro_table) :: macro_history
+        logical :: fixed=.false.
+        integer :: fixed_length=72
         type(included_source), allocatable :: includes(:)
         integer :: included = 0, insertion = 0
         logical :: capture_headers = .false.
@@ -203,7 +207,8 @@ contains
 
     ! Policy is separate from scanning. Negative ends mark continued string
     ! fragments, which may look like numbers but are still literal text.
-    recursive subroutine validate_extensions(path,text,ends,kinds,raw,ok,origin)
+    recursive subroutine validate_extensions(path,text,ends,kinds,raw,ok,origin,directives_only)
+        logical, optional, intent(in) :: directives_only
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
         integer, intent(in) :: ends(:)
@@ -212,9 +217,11 @@ contains
         logical, intent(out) :: ok
         integer, optional, intent(in) :: origin
         integer :: i,a,b,j,line,p,start,number
-        logical :: numeric,joined,cleaned
+        logical :: numeric,joined,cleaned,only_cpp
         character(:), allocatable :: body
         ok=.true.
+        only_cpp=.false.
+        if (present(directives_only)) only_cpp=directives_only
         line=1
         if (present(origin)) line=origin
         b=0
@@ -229,7 +236,11 @@ contains
                 if (.not.joined) numeric=.false.
                 cycle
             end if
-            if (ends(i)<0.or.kinds(i)/=code_token) cycle
+            if (only_cpp) then
+                if (kinds(i)/=directive.or.text(a)/='#') cycle
+            else
+                if (ends(i)<0.or.kinds(i)/=code_token) cycle
+            end if
             select case(text(a))
             case ('#')
                 ! Configured preprocessing checks active definitions itself.
@@ -331,10 +342,11 @@ contains
             end do
         end if
         if (present(history).and.present(capture_headers)) history%capture_headers=capture_headers
-        call process(config, env, path, text, 0, ok, mask, history)
+        call process(config, env, path, text, 0, fixed_form(path,config%form), ok, mask, history)
     end subroutine
 
-    recursive subroutine process(config, env, path, text, level, ok, mask, history, local)
+    recursive subroutine process(config, env, path, text, level, fixed, ok, mask, history, local)
+        logical, intent(in) :: fixed
         type(options), intent(in) :: config
         type(environment), intent(inout) :: env
         character(*), intent(in) :: path
@@ -380,7 +392,7 @@ contains
                 first = next_line
                 cycle
             end if
-            if (text(p) /= '#') then
+            if (text(p) /= '#'.or.(fixed.and.p==first+5)) then
                 ! A nested include may advance the global version many
                 ! times before the next active line in this header.
                 if (present(local).and.changed.and.active.and.text(p)/='!') then
@@ -501,7 +513,7 @@ contains
                     end if
                 case ('include')
                     if (level==0.and.present(history)) history%insertion=first-1
-                    call include_header(config,env,path,arg,level,directive_start,ok,history)
+                    call include_header(config,env,path,arg,level,directive_start,fixed,ok,history)
                     if (.not. ok) then
                         write(error_unit,'(a,i0,2a)') path//':',number,': cannot process include ',arg
                         if (config%log_unit/=0) write(config%log_unit,'(a,i0,2a)') path//':',number,': cannot process include ',arg
@@ -621,7 +633,8 @@ contains
         if (found) cache%headers(i)%bytes = header
     end subroutine
 
-    recursive subroutine include_header(config, env, path, arg, level, directive_start, ok, history)
+    recursive subroutine include_header(config, env, path, arg, level, directive_start, fixed, ok, history)
+        logical, intent(in) :: fixed
         integer, intent(in) :: directive_start
         type(options), intent(in) :: config
         type(environment), intent(inout) :: env
@@ -664,9 +677,11 @@ contains
                 call history%inputs%add_string(candidate)
                 call history%inputs%add_bytes(header)
             end if
-            validate=config%standard.and.any(header=='q'.or.header=='Q')
+            ! Fixed-form headers are checked by their own scanner when
+            ! indexed. A free-form scan would mistake comments for code.
+            validate=config%standard.and..not.fixed.and.any(header=='q'.or.header=='Q')
             if (.not.capture.and..not.validate) then
-                call process(config,env,candidate,header,level+1,ok,history=history)
+                call process(config,env,candidate,header,level+1,fixed,ok,history=history)
                 return
             end if
             ! Documentation may inspect declarations in headers separately.
@@ -675,9 +690,9 @@ contains
             mask=achar(0)
             if (capture) then
                 first_child=history%included+1
-                call process(config,env,candidate,header,level+1,ok,mask,history,local)
+                call process(config,env,candidate,header,level+1,fixed,ok,mask,history,local)
             else
-                call process(config,env,candidate,header,level+1,ok,mask,history)
+                call process(config,env,candidate,header,level+1,fixed,ok,mask,history)
             end if
             if (.not.ok) return
             if (validate) then

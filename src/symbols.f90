@@ -158,7 +158,7 @@ contains
             category=whole
         case ('real','double','doubleprecision')
             category=floating
-        case ('complex')
+        case ('complex','doublecomplex')
             category=cmplx_type
         case ('logical')
             category=boolean
@@ -197,7 +197,7 @@ contains
         end if
         spec%category=intrinsic_category(word)
         if (spec%category==unknown) return
-        if (word=='double'.or.word=='doubleprecision') then
+        if (word=='double'.or.word=='doubleprecision'.or.word=='doublecomplex') then
             spec%double_precision=.true.
         else if (a==b) then
             spec%default_kind=.true.
@@ -232,7 +232,7 @@ contains
                 end if
                 k=j+1
             end do
-        else
+        else if (spelling(v%text,v%lo,v%hi,a+1)=='(') then
             k=a+2
             if (k+2<b) then
                 if (spelling(v%text,v%lo,v%hi,k)=='kind'.and.spelling(v%text,v%lo,v%hi,k+1)=='=') k=k+2
@@ -263,6 +263,7 @@ contains
             if (key=='elemental') elemental=.true.
             if (intrinsic_category(key)/=unknown.or.key=='type'.or.key=='class') then
                 if (key=='double') b=j+1
+                if (spelling(v%text,v%lo,v%hi,j+1)=='*') b=min(j+2,item%name-2)
                 if (spelling(v%text,v%lo,v%hi,j+1)=='(') then
                     b=group_end(v%text,v%lo,v%hi,j+1,item%name-2)
                     if (b==0) return
