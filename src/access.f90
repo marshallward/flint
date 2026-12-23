@@ -9,11 +9,12 @@ module expression_access
     implicit none
     private
     public :: classify_access, access_label
+    public :: image_token
     public :: occurrence, statement_access, writer_table, access_part, reason_label, dependency_kind
     integer, parameter :: read_value=1,write_value=2,base=3,call_site=4,actual=5,uncertain=6, &
-                          allocate_object=7,deallocate_object=8,pointer=9,target=10,associate_name=11,type_name=12
+                          allocate_object=7,deallocate_object=8,pointer=9,target=10,associate_name=11,type_name=12,update=13
     character(12), parameter :: access_label(*)=[character(12)::'read','write','base','call','argument','unknown', &
-        'allocate','deallocate','pointer','target','association','type']
+        'allocate','deallocate','pointer','target','association','type','update']
     integer, parameter :: missing=1, ambiguous=2, effect=3, callee=4, unit=5
     character(20), parameter :: reason_label(0:*)=[character(20)::'','missing_binding','ambiguous_reference', &
         'argument_effect','call_target','unknown_access']
@@ -22,6 +23,7 @@ module expression_access
         character(16) :: role
         type(reference_binding) :: binding
         logical :: selector=.false.
+        integer :: image_token=0
     end type
     type statement_access
         type(occurrence), allocatable :: items(:)
@@ -48,6 +50,29 @@ contains
         p=tree%nodes(id)%parent
         if (p==0) return
         if (tree%nodes(p)%kind==reference_node.and.tree%nodes(p)%child==id) part=p
+    end function
+
+    ! Identify the selector on this part or a preceding part. A name
+    ! inside a subscript or a specifier belongs to its own designator.
+    integer function image_token(tree,id) result(t)
+        type(expression_tree), intent(in) :: tree
+        integer, intent(in) :: id
+        integer :: part,p,k
+        t=0
+        if (.not.tree%has_images) return
+        part=access_part(tree,id)
+        p=tree%nodes(part)%parent
+        if (p==0) return
+        select case(tree%nodes(p)%kind)
+        case (coindexed_node)
+            t=tree%nodes(p)%token
+        case (component_node)
+            k=tree%nodes(p)%child
+            do while(k/=part)
+                if (tree%nodes(k)%kind==coindexed_node) t=tree%nodes(k)%token
+                k=tree%nodes(k)%next
+            end do
+        end select
     end function
 
     subroutine reset(self)
@@ -116,6 +141,7 @@ contains
                 self%items(self%count)=occurrence(tree%nodes(i)%token,access(i),reason,f%associate_token, &
                     f%index_token,role=role,binding=b)
                 self%items(self%count)%selector=selectors(i)
+                self%items(self%count)%image_token=image_token(tree,i)
                 if (reason/=0) self%unresolved=self%unresolved+1
                 if (role=='lhs'.and.access(i)==write_value.and..not.selectors(i)) self%destination=self%count
                 if (b%declaration_token==0.or.f%rank/=0.or.f%category==unknown.or.f%category==derived.or. &
@@ -183,8 +209,10 @@ contains
             selectors(tree%root)=.false.
         end if
         select case(role)
-        case ('lhs','input','stat','notify','errmsg','iostat','iomsg','size','id','loop_variable')
+        case ('lhs','input','stat','notify','errmsg','iostat','iomsg','size','id','loop_variable','team_variable','acquired_lock')
             mode=write_value
+        case ('lock_variable','event_variable','notify_variable')
+            mode=update
         case ('allocate')
             mode=allocate_object
         case ('deallocate')
@@ -193,7 +221,7 @@ contains
             mode=pointer
         case ('target')
             mode=target
-        case ('association')
+        case ('association','team_association')
             mode=associate_name
         case ('argument')
             mode=actual

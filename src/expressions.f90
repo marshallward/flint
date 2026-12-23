@@ -47,6 +47,7 @@ module expressions
     type expression_tree
         type(expression_node), allocatable :: nodes(:)
         integer :: root=0, count=0
+        logical :: has_images=.false.
         character(12) :: status='unsupported'
     end type
 contains
@@ -80,6 +81,7 @@ contains
 
         has_absent=.false.
         tree%count=0
+        tree%has_images=.false.
         tree%root=0
         tree%status='unsupported'
         pos=region%first
@@ -493,6 +495,7 @@ contains
             tree%nodes(i)%last=pos
             pos=pos+1
             root=combine(coindexed_node,first,base,i)
+            tree%has_images=.true.
         end function
 
         recursive integer function reference(base,depth) result(root)

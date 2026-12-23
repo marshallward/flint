@@ -38,7 +38,8 @@ module flint_standards
         feature('typeof',2023),feature('classof',2023), &
         feature('long-name',2003),feature('boz-literal',1990),feature('literal-kind',1990), &
         feature('image-selector',2008),feature('image-stat',2018),feature('image-team',2018), &
-        feature('image-team-number',2018),feature('image-notify',2023),feature('multiple-subscript',2023)]
+        feature('image-team-number',2018),feature('image-notify',2023),feature('multiple-subscript',2023), &
+        feature('coarray-spec',2008),feature('allocate-coarray',2008)]
 
     type language_profile
         private
@@ -234,6 +235,14 @@ contains
             end do
             if (i>last.and.kind/='stop'.and.kind/='error-stop') return
             call idx%regions(s,regions,access=.true.)
+            do i=1,regions%ncoshapes
+                if (.not.regions%coshapes(i)%complete) cycle
+                if (kind=='allocate') then
+                    call add('allocate-coarray',regions%coshapes(i)%tokens%first)
+                else
+                    call add('coarray-spec',regions%coshapes(i)%tokens%first)
+                end if
+            end do
             do i=1,regions%count
                 associate(r=>regions%items(i))
                     if (r%role=='quiet') call add('quiet',r%tokens%first-2)

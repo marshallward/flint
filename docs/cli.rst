@@ -884,6 +884,22 @@ semantic token range of the parenthesized shape. Several entities can
 share a DIMENSION range. Match this range to the lower and upper bound
 regions, even if several bounds came from one macro expansion.
 
+For coarrays, ``coshape_tokens`` and ``corank`` describe the declared
+codimensions. Statement-level ``coshapes`` retain deferred colons,
+explicit limits and the final star. ``lower_cobound`` and
+``upper_cobound`` are separate expression roles. For example::
+
+    flint tag --access --json -L 32:33 samples/integration_tests/coarrays_102.f90
+    flint tag --dependencies --json samples/integration_tests/coarrays_34.f90
+
+``image_token`` on a name points to the opening bracket of its image
+selector. ``image_control_token`` identifies a recognized control site,
+and ``all_images_token`` records the star in ``sync images(*)``.
+LOCK, EVENT and NOTIFY WAIT variables have access ``update``.
+STAT, ERRMSG, ACQUIRED_LOCK and the team variable in FORM TEAM are
+writes. See `coshapes and image control <grammar.rst#coshapes-and-image-control>`_
+for the native inquiries and limitations.
+
 Access labels describe expression occurrences. They do not establish
 execution order, aliasing, transitive effects or independence. Check
 statement coverage and each region's parse status before interpreting
@@ -1087,6 +1103,12 @@ has its declared type and ``associated(p)`` returns scalar logical.
 The result belongs to the call; the procedure name itself has no data
 type. Flint checks argument count and keywords for result inference
 but does not validate argument attributes.
+
+``num_images`` and ``image_index`` return scalar default integers.
+``lcobound`` and ``ucobound`` return integer vectors, or scalars with
+DIM, and preserve a simple KIND selector. ``this_image()`` returns a
+scalar. ``this_image(coarray=a)`` returns a vector unless DIM is present.
+When a positional argument could be TEAM or COARRAY, rank can be unknown.
 
 For ``trim``, the scalar character result preserves the string's kind.
 ``size`` returns a scalar integer even with DIM. An explicit KIND such

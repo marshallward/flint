@@ -44,6 +44,7 @@ program test_analysis
     use flint_analysis, only: analysis_file, options, document, doc_issue, policy
     use flint_semantics, only: semantic_index, region_list, statement_access, dependency_cursor, concurrent_header
     use flint_semantics, only: expression_tree, type_fact, reference_binding, coindexed_node, image_node
+    use flint_semantics, only: span, coshape_spec
     use flint_standards, only: language_profile, feature_list, collect_features, catalog
     use flint_project, only: project_index, string
     use flint_macros, only: macro_index
@@ -126,7 +127,37 @@ program test_analysis
     if (doc%units(1)%name/='geometry'.or.doc%notes(2)%line/=5) error stop 'Independent documentation'
     call grammar()
     call designators()
+    call coarrays()
 contains
+    subroutine coarrays()
+        type(coshape_spec) :: c
+        type(span) :: shape
+        integer :: t,first
+        character, parameter :: nl=new_line(' ')
+        character(*), parameter :: text='real, codimension[0:max(1,n),lo:*] :: a(5),b'//nl// &
+            'integer, allocatable :: q(:)[:,:],r'//nl//'allocate(q(n)[0:k,*])'//nl//'sync images(*)'
+        snapshot=transfer(text,[' '])
+        call file%load('coshape.f90',ok,config,snapshot=snapshot)
+        if (.not.ok) error stop 'Coshape source'
+        call idx%build(file,trees=.false.)
+        call idx%declarator(1,1,t,shape,coshape=c)
+        if (.not.c%complete.or.c%corank/=2.or.c%deferred.or.shape%first==0) error stop 'Shared coshape'
+        if (idx%spelling(c%bounds(1)%upper%first)/='max'.or.idx%spelling(c%bounds(2)%lower%first)/='lo') &
+            error stop 'Coshape limits'
+        first=c%tokens%first
+        call idx%declarator(1,2,t,shape,coshape=c)
+        if (c%tokens%first/=first.or.shape%first/=0) error stop 'Scalar coarray'
+        call idx%declarator(2,1,t,shape,coshape=c)
+        if (.not.c%deferred.or.c%corank/=2.or.c%bounds(2)%colon==0) error stop 'Deferred coshape'
+        call idx%declarator(2,2,t,shape,coshape=c)
+        if (c%tokens%first/=0.or.allocated(c%bounds)) error stop 'Stale coshape'
+        call idx%regions(3,regions)
+        if (regions%ncoshapes/=1.or.regions%image_control==0) error stop 'Allocation coshape'
+        if (regions%coshapes(1)%bounds(2)%star==0.or.regions%count/=4) error stop 'Allocation cobounds'
+        call idx%regions(4,regions)
+        if (regions%ncoshapes/=0.or.regions%all_images==0.or.regions%count/=0) error stop 'All images'
+    end subroutine
+
     subroutine designators()
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)

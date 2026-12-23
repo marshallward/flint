@@ -56,10 +56,13 @@ contains
                 call read_concurrent(v,s,st(s),header)
                 if (.not.header%complete) cycle
                 needed=n+size(header%controls)
-            case ('associate')
+            case ('associate','change')
                 call collect_regions(v,s,st(s),regions)
-                if (regions%count==0) cycle
-                needed=n+regions%count
+                needed=n
+                do k=1,regions%count
+                    if (regions%items(k)%associate_name/=0) needed=needed+1
+                end do
+                if (needed==n) cycle
             case ('select')
                 ! SELECT TYPE/RANK aliases hide outer names throughout
                 ! the construct, even before guard refinement is available.
@@ -117,11 +120,13 @@ contains
             end if
             do k=1,regions%count
                 associate(r=>regions%items(k))
-                    table%names(n+k)=association_name(r%associate_name,s,st(s)%closing)
+                    if (r%associate_name==0) cycle
+                    n=n+1
+                    table%names(n)=association_name(r%associate_name,s,st(s)%closing)
                     call read_expression(v,r%tokens,tree)
                     if (tree%root==0) cycle
                     call infer_types(v,tree,st,st(s)%scope,names,facts,table,lookup)
-                    table%values(n+k)=facts(tree%root)
+                    table%values(n)=facts(tree%root)
                 end associate
             end do
             table%count=needed

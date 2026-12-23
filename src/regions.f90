@@ -2,9 +2,10 @@
 ! to the same semantic view as the statement, never to physical lexemes.
 module expression_regions
     use declarations, only: span, spelling, keyword_length, group_end
-    use syntax, only: statement, statement_head, classify_head
+    use syntax, only: statement, statement_head, classify_head, action_kind
     use expansion, only: semantic_source
     use concurrent_syntax, only: concurrent_header, read_concurrent
+    use coarray_syntax, only: coshape_spec, read_coshape
     implicit none
     private
     public :: region_list, expression_region, collect_regions
@@ -16,6 +17,9 @@ module expression_regions
     end type
     type region_list
         type(expression_region), allocatable :: items(:)
+        type(coshape_spec), allocatable :: coshapes(:)
+        integer :: ncoshapes=0
+        integer :: image_control=0, all_images=0
         integer :: count=0
         character(11) :: coverage
     end type
@@ -30,6 +34,7 @@ contains
         logical, optional, intent(in) :: access
         logical :: targets
         integer :: first,last,p,q
+        character(16) :: kind
         type(statement_head) :: action
 
         targets=.false.
@@ -38,6 +43,9 @@ contains
         last=view%stmt(s+1)
         p=item%code
         result%count=0
+        result%ncoshapes=0
+        result%image_control=0
+        result%all_images=0
         result%coverage='complete'
         if (first>last) return
         if (p<first.or.p>last) then
@@ -47,6 +55,10 @@ contains
         select case(item%kind)
         case ('declaration')
             call declaration_regions()
+        case ('codimension')
+            q=p+1
+            if (word(q)=='::') q=q+1
+            call list(q,last,'codimension')
         case ('parameter')
             if (word(p+1)=='('.and.finish(p+1)==last) then
                 call list(p+2,last-1,'parameter')
@@ -108,10 +120,16 @@ contains
         case ('subroutine')
             ! A BIND clause can include a name expression.
             if (separator(item%name+1,last,'bind')<=last) call incomplete()
-        case ('use','import','contains','empty','end','end-construct','block','program','module', &
+        case ('change','critical')
+            call control(item%kind)
+        case ('end-construct')
+            if (word(p)=='endteam'.or.(word(p)=='end'.and.word(p+1)=='team')) call control('end-team')
+            if (word(p)=='endcritical'.or.(word(p)=='end'.and.word(p+1)=='critical')) result%image_control=p
+        case ('use','import','contains','empty','end','block','program','module', &
               'public','private','interface','format','namelist')
             return
         case default
+            kind=item%kind
             if (item%action>0) then
                 call condition(p+1)
                 p=item%action
@@ -120,7 +138,19 @@ contains
                     call assignment(p)
                     return
                 end if
+                kind=action_kind(action)
             end if
+            select case(kind)
+            case ('sync-all','sync-memory','sync-images','sync-team','form-team','lock','unlock', &
+                  'event-post','event-wait','notify-wait')
+                call control(kind)
+                if (result%count==0.and.result%coverage=='partial') result%coverage='unsupported'
+                return
+            case ('fail-image')
+                return
+            case ('stop')
+                result%image_control=p
+            end select
             select case(word(p))
             case ('call')
                 call actuals(p+1)
@@ -263,7 +293,9 @@ contains
                     select case(word(a))
                     case ('dimension')
                         call list(a+2,d%attributes(i)%last-1,'bound')
-                    case ('codimension','rank','bind')
+                    case ('codimension')
+                        call cobounds(a+1,d%attributes(i)%last)
+                    case ('rank','bind')
                         call incomplete()
                     end select
                 end do
@@ -277,10 +309,154 @@ contains
                             call list(a+1,r-1,'bound')
                             a=r+1
                         end if
+                        if (a<=b.and.word(a)=='[') then
+                            r=finish(a)
+                            call cobounds(a,r)
+                            a=r+1
+                        end if
                         if (a<=b) call incomplete()
                         if (e%initialization%first>0) then
                             call add(e%initialization%first+1,e%initialization%last,'initializer')
                         end if
+                    end associate
+                end do
+            end associate
+        end subroutine
+
+        ! J3/24-007 11.1.5-6 and 11.7. Positional operands precede
+        ! associations and keyword specifiers, even in a logical IF.
+        subroutine control(name)
+            character(*), intent(in) :: name
+            character(16) :: role,key
+            integer :: t,r,left,right,required,n,flags,bit,arrow
+            logical :: named_end
+            if (name/='notify-wait') result%image_control=p
+            t=p+1
+            select case(word(p))
+            case ('sync','event','notify','change','form','end')
+                t=t+1
+            end select
+            named_end=name=='end-team'
+            required=1
+            select case(name)
+            case ('sync-all','sync-memory','critical','end-team')
+                required=0
+                if (t>last) return
+                if (named_end.and.t==last) then
+                    if (view%hash(t)/=0) return
+                end if
+            case ('form-team')
+                required=2
+            end select
+            r=finish(t)
+            if (word(t)/='('.or.r==0) then
+                call incomplete()
+                return
+            end if
+            if (r/=last) then
+                if (.not.named_end.or.r/=last-1.or.view%hash(last)==0) call incomplete()
+            end if
+            n=0
+            flags=0
+            left=t+1
+            do while(left<r)
+                right=separator(left,r-1,',')-1
+                if (right<left) then
+                    call incomplete()
+                    return
+                end if
+                n=n+1
+                if (n<=required) then
+                    if (word(left+1)=='='.or.word(left+1)=='=>') then
+                        call incomplete()
+                        return
+                    end if
+                    select case(name)
+                    case ('sync-images')
+                        role='image_set'
+                    case ('change','sync-team')
+                        role='team'
+                    case ('form-team')
+                        role=merge('team_number  ','team_variable',n==1)
+                    case ('lock','unlock')
+                        role='lock_variable'
+                    case ('event-post','event-wait')
+                        role='event_variable'
+                    case ('notify-wait')
+                        role='notify_variable'
+                    end select
+                    if (word(left)=='*') then
+                        if (name/='sync-images'.or.right/=left) then
+                            call incomplete()
+                            return
+                        end if
+                        result%all_images=left
+                    else
+                        call add(left,right,role)
+                    end if
+                else if (name=='change'.and.word(left+1)=='['.and.flags==0) then
+                    arrow=finish(left+1)+1
+                    if (view%hash(left)==0.or.arrow>=right.or.word(arrow)/='=>') then
+                        call incomplete()
+                        return
+                    end if
+                    call cobounds(left+1,arrow-1)
+                    call add(arrow+1,right,'team_association')
+                    result%items(result%count)%associate_name=left
+                else
+                    key=word(left)
+                    bit=0
+                    select case(key)
+                    case ('stat')
+                        bit=1
+                    case ('errmsg')
+                        bit=2
+                    case ('acquired_lock')
+                        if (name=='lock') bit=4
+                    case ('until_count')
+                        if (name=='event-wait'.or.name=='notify-wait') bit=4
+                    case ('new_index')
+                        if (name=='form-team') bit=4
+                    end select
+                    if (bit==0.or.iand(flags,bit)/=0.or.word(left+1)/='='.or.left+2>right) then
+                        call incomplete()
+                        return
+                    end if
+                    flags=ior(flags,bit)
+                    call add(left+2,right,trim(key))
+                end if
+                left=right+2
+                if (left==r) call incomplete()
+            end do
+            if (n<required) call incomplete()
+        end subroutine
+
+        subroutine cobounds(a,b,allocating)
+            integer, intent(in) :: a,b
+            logical, optional, intent(in) :: allocating
+            type(coshape_spec), allocatable :: more(:)
+            integer :: i,n
+            if (.not.allocated(result%coshapes)) allocate(result%coshapes(2))
+            n=result%ncoshapes
+            if (n==size(result%coshapes)) then
+                allocate(more(2*n))
+                more(:n)=result%coshapes
+                call move_alloc(more,result%coshapes)
+            end if
+            result%ncoshapes=n+1
+            associate(c=>result%coshapes(n+1))
+                call read_coshape(view,span(a,b),c,allocating)
+                if (.not.c%complete) then
+                    call incomplete()
+                    return
+                end if
+                if (present(allocating)) then
+                    if (allocating) result%image_control=p
+                end if
+                do i=1,c%corank
+                    associate(l=>c%bounds(i)%lower,u=>c%bounds(i)%upper)
+                        if (l%first/=0) call add(l%first,l%last,'lower_cobound')
+                        if (u%first/=0) call add(u%first,u%last,'upper_cobound')
                     end associate
                 end do
             end associate
@@ -451,12 +627,18 @@ contains
                 case ('(')
                     r=finish(t)
                     if (r==0.or.r>b) exit
-                    if (r==b.and.role=='allocate') then
+                    if ((r==b.or.word(r+1)=='[').and.role=='allocate') then
                         call add(a,t-1,role)
-                        call list(t+1,b-1,'bound')
+                        call list(t+1,r-1,'bound')
+                        if (r<b) call cobounds(r+1,b,.true.)
                         return
                     end if
                     t=r+1
+                case ('[')
+                    if (role/='allocate') exit
+                    call add(a,t-1,role)
+                    call cobounds(t,b,.true.)
+                    return
                 case default
                     exit
                 end select
@@ -485,6 +667,12 @@ contains
                 select case(role)
                 case ('allocate','deallocate')
                     call allocation(left,right,role)
+                case ('codimension')
+                    if (view%hash(left)==0.or.word(left+1)/='[') then
+                        call incomplete()
+                    else
+                        call cobounds(left+1,right)
+                    end if
                 case ('case')
                     colon=separator(left,right,':')
                     if (colon>right) then

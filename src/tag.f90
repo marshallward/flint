@@ -2,6 +2,7 @@ module tagging
     use iso_fortran_env, only: output_unit
     use syntax, only: statement, statement_head, classify_head, action_kind
     use flint_semantics, only: semantic_index, analysis_file, dependency_cursor
+    use flint_semantics, only: coshape_spec
     use flint_lexical, only: lexical_form, spelling_part
     use flint_standards, only: language_profile, feature_list, collect_features, catalog, feature
     use frontend, only: token_view
@@ -17,7 +18,7 @@ module tagging
     use expression_types, only: type_fact, type_label, derived, unknown
     use expression_types, only: reference_binding
     use expression_access, only: access_label
-    use expression_access, only: statement_access, access_part, reason_label, dependency_kind
+    use expression_access, only: statement_access, access_part, reason_label, dependency_kind, image_token
     use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node
     use expressions, only: image_node, stat_node, team_node, team_number_node, notify_node, multiple_node, multiple_triplet_node
     implicit none
@@ -330,6 +331,43 @@ contains
             word=transfer(context%text(context%lo(t)+1:context%hi(t)),word)
         end function
 
+        subroutine show_coshapes()
+            integer :: i,j
+            write(output_unit,'(a)',advance='no') ',"coshapes":['
+            do i=1,regions%ncoshapes
+                if (i>1) write(output_unit,'(a)',advance='no') ','
+                associate(c=>regions%coshapes(i))
+                    write(output_unit,'(a,i0,a,i0)',advance='no') '{"first":',c%tokens%first,',"last":',c%tokens%last
+                    if (.not.c%complete) then
+                        write(output_unit,'(a)',advance='no') ',"complete":false}'
+                        cycle
+                    end if
+                    write(output_unit,'(a,i0,a)',advance='no') ',"complete":true,"corank":',c%corank, &
+                        ',"deferred":'//trim(merge('true ','false',c%deferred))//',"bounds":['
+                    do j=1,c%corank
+                        if (j>1) write(output_unit,'(a)',advance='no') ','
+                        associate(d=>c%bounds(j))
+                            write(output_unit,'(a,i0)',advance='no') '{"dimension":',j
+                            if (d%colon/=0) write(output_unit,'(a,i0)',advance='no') ',"colon":',d%colon
+                            if (d%star/=0) write(output_unit,'(a,i0)',advance='no') ',"star":',d%star
+                            if (d%lower%first/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') &
+                                ',"lower":[',d%lower%first,',',d%lower%last,']'
+                            if (d%upper%first/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') &
+                                ',"upper":[',d%upper%first,',',d%upper%last,']'
+                            write(output_unit,'(a)',advance='no') '}'
+                        end associate
+                    end do
+                    write(output_unit,'(a)',advance='no') ']}'
+                end associate
+            end do
+            write(output_unit,'(a)',advance='no') ']'
+        end subroutine
+
+        subroutine show_control()
+            if (regions%image_control/=0) write(output_unit,'(a,i0)',advance='no') ',"image_control_token":',regions%image_control
+            if (regions%all_images/=0) write(output_unit,'(a,i0)',advance='no') ',"all_images_token":',regions%all_images
+        end subroutine
+
         subroutine show_regions(silent)
             logical, optional, intent(in) :: silent
             integer :: k,t,a
@@ -340,6 +378,8 @@ contains
                 if (.not.present(silent)) call show_dependencies()
                 return
             end if
+            if (json.and.regions%ncoshapes>0) call show_coshapes()
+            if (json) call show_control()
             if (json) write(output_unit,'(a)',advance='no') &
                 ',"expression_coverage":"'//trim(regions%coverage)//'","expressions":['
             do k=1,regions%count
@@ -423,6 +463,7 @@ contains
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"path":'//json_path//',"statement":',s,',"line":',line, &
                     ',"kind":"'//trim(items(s)%kind)//'","expression_coverage":"'//trim(regions%coverage)//'"'
                 if (.not.uses%parsed) write(output_unit,'(a)',advance='no') ',"parse_incomplete":true'
+                call show_control()
                 write(output_unit,'(a)',advance='no') ',"accesses":['
             else
                 if (uses%count==0.and..not.gap) return
@@ -445,6 +486,7 @@ contains
                             ',"access":"'//label//'","role":"'//trim(x%role)//'","span":'
                         call offsets(span(t,t))
                         call identity(x%binding)
+                        if (x%image_token/=0) write(output_unit,'(a,i0)',advance='no') ',"image_token":',x%image_token-shift
                         a=original(x%alias)
                         if (a/=0) write(output_unit,'(a,i0)',advance='no') ',"associate_token":',a
                         a=original(x%index)
@@ -519,6 +561,8 @@ contains
             t=tree%nodes(id)%token-shift
             call offsets(span(t,t))
             call identity(bindings(access_part(tree,id)))
+            t=image_token(tree,id)
+            if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"image_token":',t-shift
         end subroutine
 
         subroutine show_type(id)
@@ -711,10 +755,13 @@ contains
             integer, intent(in) :: k
             integer :: owner,slot,opening,delta,t
             type(span) :: shape
-            call idx%declarator(s,k,t,shape,primary=.true.)
+            type(coshape_spec) :: coshape
+            call idx%declarator(s,k,t,shape,primary=.true.,coshape=coshape)
             write(output_unit,'(a,i0)',advance='no') ',"token":',t
             if (shape%first>0.and.shape%last>shape%first) write(output_unit,'(a,i0,a,i0,a)',advance='no') &
                 ',"shape_tokens":[',shape%first,',',shape%last,']'
+            if (coshape%complete) write(output_unit,'(a,i0,a,i0,a,i0)',advance='no') &
+                ',"coshape_tokens":[',coshape%tokens%first,',',coshape%tokens%last,'],"corank":',coshape%corank
             if (.not.present(lookup)) return
             opening=s
             delta=0

@@ -11,6 +11,7 @@ module flint_semantics
     use project, only: project_lookup
     use expression_regions, only: expression_region, region_list, collect_regions
     use concurrent_syntax, only: concurrent_header, concurrent_control, locality_spec, read_concurrent
+    use coarray_syntax, only: cobound, coshape_spec, declaration_coshape, read_coshape
     use expressions, only: expression_tree, read_expression, bind_references, name_node, reference_node, literal_node, add, subtract
     use expressions, only: component_node, triplet_node, coindexed_node, image_node, stat_node, team_node, &
                            team_number_node, notify_node, multiple_node, multiple_triplet_node, node_label
@@ -18,15 +19,18 @@ module flint_semantics
     use symbols, only: complex_part_binding, type_parameter_binding
     use expression_types, only: type_fact, reference_binding, association_table, collect_associations, infer_types
     use expression_access, only: classify_access, statement_access, writer_table, access_label, reason_label, dependency_kind
+    use expression_access, only: image_token
     implicit none
     private
     public :: semantic_index, analysis_file, region_list, expression_tree, type_fact, reference_binding, statement_access
     public :: access_label, reason_label, dependency_kind
+    public :: image_token
     public :: name_node, reference_node, literal_node, add, subtract, data_binding, span
     public :: complex_part_binding, type_parameter_binding
     public :: component_node, triplet_node, coindexed_node, image_node, stat_node, team_node, &
               team_number_node, notify_node, multiple_node, multiple_triplet_node, node_label
     public :: concurrent_header, concurrent_control, locality_spec
+    public :: cobound, coshape_spec
     public :: lexical_form
 
     type semantic_index
@@ -216,12 +220,13 @@ contains
         if (allocated(self%items(s)%decl%entities)) entity_count=size(self%items(s)%decl%entities)
     end function
 
-    subroutine declarator(self,s,k,t,shape,primary)
+    subroutine declarator(self,s,k,t,shape,primary,coshape)
         class(semantic_index), intent(in) :: self
         integer, intent(in) :: s,k
         integer, intent(out) :: t
         type(span), intent(out) :: shape
         logical, optional, intent(in) :: primary
+        type(coshape_spec), optional, intent(out) :: coshape
         integer :: current,shift
         logical :: original
         if (k<1.or.k>self%entity_count(s)) error stop 'flint_semantics: entity index out of range'
@@ -230,6 +235,11 @@ contains
         if (original.or..not.self%trees) then
             t=self%items(s)%decl%entities(k)%tokens%first
             shape=declared_shape(self%file%source%index%view,self%items,declared_entity(self%items,s,k))
+            if (present(coshape)) then
+                associate(v=>self%file%source%index%view)
+                    call read_coshape(v,declaration_coshape(v,self%items(s)%decl,k),coshape)
+                end associate
+            end if
             return
         end if
         call self%translate(s,current,shift)
@@ -240,6 +250,8 @@ contains
         end if
         t=self%scopes(current)%decl%entities(k)%tokens%first
         shape=declared_shape(self%context,self%scopes,declared_entity(self%scopes,current,k))
+        if (present(coshape)) call read_coshape(self%context, &
+            declaration_coshape(self%context,self%scopes(current)%decl,k),coshape)
     end subroutine
 
     subroutine declaration(self,binding,file,t)

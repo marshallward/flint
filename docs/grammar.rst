@@ -28,8 +28,8 @@ list, use ``pdftotext -layout`` on the linked PDF, match lines beginning
 with a line number followed by ``R`` and a rule number, the rule name
 and ``is``, and deduplicate by rule number. Clause 5 repeats some rules.
 Constraints (``C`` numbers), prose restrictions, deleted syntax and
-extensions require separate tests. Important gaps include allocation
-cobounds, DATA and I/O implied DOs, FORMAT items and statement
+extensions require separate tests. Important gaps include DATA and
+I/O implied DOs, FORMAT items and statement
 functions.
 
 Names, operators and literals
@@ -143,6 +143,56 @@ for ``complex_part_binding`` or ``type_parameter_binding``. These
 interpretations depend on resolving the parent type; the syntax-only
 feature report does not infer them. User-defined type parameters
 still require further binding work.
+
+Coshapes and image control
+--------------------------
+
+For ``real, codimension[0:n,lo:*] :: a(10), b``, both objects have
+corank two. Only ``a`` has an array shape. With a built semantic index,
+ask for either declarator by statement number ``s`` and entity number
+``k`` (one-based). This works with trees disabled::
+
+    use flint_semantics, only: span, coshape_spec
+    ! ... declarations of idx, s, k and t ...
+    type(span) :: shape
+    type(coshape_spec) :: co
+
+    call idx%declarator(s,k,t,shape,coshape=co)
+    if (co%complete) print *, co%corank, co%deferred
+
+``co%tokens`` includes the brackets. A zero first token means no
+coshape on this declaration. For a complete coshape, ``bounds(:)``
+provides ``lower`` and ``upper`` expression spans and ``colon`` and
+``star`` token numbers. Omitted operands remain absent, including
+the implied lower cobound of one. ``[:,:]`` has two deferred cobounds.
+As with ``shape``, request ``primary=.true.`` for primary token numbers
+when includes supply part of the binding context.
+
+``idx%regions`` returns the written specifications in
+``coshapes(:ncoshapes)`` in statement order. This includes standalone
+CODIMENSION, CHANGE TEAM associations and ALLOCATE. A shared attribute
+appears once. A separate CODIMENSION statement is not merged into an
+earlier type declaration. A mixed deferred and explicit list or a
+missing final star in an explicit coshape yields incomplete coverage.
+Expression validity is checked separately. Both ``coarray-spec`` and
+``allocate-coarray`` date to Fortran 2008 (J3/10-007r1 R509 and R636).
+
+The region list also retains the ``all_images`` star of SYNC IMAGES
+and the ``image_control`` token of directly recognized controls. These
+include SYNC, CRITICAL, CHANGE TEAM, FORM TEAM, EVENT, LOCK, UNLOCK,
+STOP and allocations with explicit cobounds. A logical IF can guard
+such a control. This is a syntactic subset of J3/24-007 11.7.1:
+determining all segment boundaries requires execution context, including
+implicit deallocations, MOVE_ALLOC, procedure calls and program exit.
+FAIL IMAGE and NOTIFY WAIT are outside the list in that draft.
+
+``image_token(tree,id)`` from ``flint_semantics`` takes a name node
+index and returns the opening bracket of the image selector that
+applies to it, or zero. In ``x[p]%field(i)`` the selector applies to
+``x`` and ``field``. Neither ``p`` nor ``i`` inherits it. The same
+field on an access occurrence uses the tree's context numbering.
+This records explicit coindexing; the selected image can be the
+executing image. Flint does not infer inter-image execution order.
 
 Concurrent headers
 ------------------

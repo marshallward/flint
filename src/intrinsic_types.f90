@@ -2,7 +2,7 @@
 module intrinsic_types
     use type_facts, only: type_fact, same_kind, selector
     use expressions, only: expression_tree, name_node, literal_node, keyword_node, triplet_node, component_node
-    use symbols, only: local_names, unknown, whole, floating, cmplx_type, boolean, string_type
+    use symbols, only: local_names, unknown, whole, floating, cmplx_type, boolean, string_type, derived
     use syntax, only: statement
     use declarations, only: spelling
     use expansion, only: semantic_source
@@ -35,7 +35,8 @@ contains
         t=tree%nodes(base)%token
         key=spelling(v%text,v%lo,v%hi,t)
         select case(key)
-        case ('present','abs','sqrt','real','int','any','allocated','associated','trim','size','max','min','null')
+        case ('present','abs','sqrt','real','int','any','allocated','associated','trim','size','max','min','null', &
+              'lcobound','ucobound','this_image','num_images','image_index')
             if (.not.names%allows_intrinsic(v,st,t,scope,present(lookup))) return
             if (present(lookup)) then
                 if (.not.lookup%allows_intrinsic(v,scope,trim(key))) return
@@ -56,7 +57,7 @@ contains
         type(type_fact) :: f
         integer :: j,slot,actual(3)
         character(16) :: dummy(3),key
-        logical :: keyword
+        logical :: keyword,by_name(3)
         dummy=''
         select case(name)
         case ('present','abs')
@@ -81,6 +82,14 @@ contains
             dummy(1)='array'
             dummy(2)='dim'
             dummy(3)='kind'
+        case ('lcobound','ucobound')
+            dummy=[character(16)::'coarray','dim','kind']
+        case ('image_index')
+            dummy=[character(16)::'coarray','sub','team']
+        case ('num_images')
+            dummy(1)='team'
+        case ('this_image')
+            dummy=[character(16)::'coarray','dim','team']
         case ('max','min')
             f=extremum(base)
             return
@@ -89,6 +98,7 @@ contains
         end select
         ! Map positional and keyword arguments to their value nodes.
         keyword=.false.
+        by_name=.false.
         actual=0
         slot=0
         j=tree%nodes(base)%next
@@ -100,6 +110,7 @@ contains
                 keyword=.true.
                 key=word(tree%nodes(j)%token)
                 if (name=='allocated'.and.key=='scalar') key='array'
+                if ((name=='image_index'.or.name=='num_images').and.key=='team_number') key='team'
                 if (key=='') return
                 do slot=1,size(dummy)
                     if (key==dummy(slot)) exit
@@ -112,9 +123,42 @@ contains
             end select
             if (actual(slot)/=0) return
             actual(slot)=j
+            by_name(slot)=keyword
             if (keyword) actual(slot)=tree%nodes(j)%child
             j=tree%nodes(j)%next
         end do
+        select case(name)
+        case ('num_images')
+            f=type_fact(whole,0,kind='default')
+            return
+        case ('image_index')
+            if (actual(1)/=0.and.actual(2)/=0) f=type_fact(whole,0,kind='default')
+            return
+        case ('this_image')
+            ! With two positional operands the second can be DIM or
+            ! TEAM. With one, a scalar derived object may itself be TEAM.
+            if (actual(1)==0.and.actual(2)/=0) return
+            f=type_fact(whole,0,kind='default')
+            if (actual(1)==0) return
+            if (actual(2)/=0) then
+                if (by_name(2).or.actual(3)/=0) return
+                select case(facts(actual(2))%category)
+                case (whole)
+                case (derived)
+                    f%rank=1
+                case default
+                    f%rank=-1
+                end select
+            else
+                f%rank=1
+                if (.not.by_name(1).and.actual(3)==0) then
+                    associate(a=>facts(actual(1)))
+                        if (a%rank<=0.and.(a%category==unknown.or.a%category==derived)) f%rank=-1
+                    end associate
+                end if
+            end if
+            return
+        end select
         if (actual(1)==0) return
         associate(arg=>facts(actual(1)))
         select case(name)
@@ -122,8 +166,9 @@ contains
             if (arg%category/=unknown.and.arg%category/=string_type) return
             if (arg%rank>0) return
             f=type_fact(string_type,0,kind=arg%kind,kind_owner=arg%kind_owner)
-        case ('size')
+        case ('size','lcobound','ucobound')
             f=type_fact(whole,0,kind=result_kind(actual(3)))
+            if (name/='size'.and.actual(2)==0) f%rank=1
             if (actual(3)/=0) f%kind_owner=names%kind_origin(v,scope,f%kind)
         case ('abs','sqrt')
             if (arg%category>cmplx_type) return
