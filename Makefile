@@ -124,7 +124,7 @@ $(OUT)/fixed.o: $(OUT)/bulk.o $(OUT)/continuations.o $(OUT)/preprocess.o
 $(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/continuations.o $(OUT)/fixed.o
 $(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/statistics.o $(OUT)/expansion.o $(OUT)/conditions.o
 $(OUT)/flint_analysis.o: $(OUT)/inclusion.o $(OUT)/diagnostics.o $(OUT)/line_checks.o $(OUT)/documentation.o
-$(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/regions.o $(OUT)/access.o $(OUT)/expression_types.o
+$(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/regions.o $(OUT)/access.o $(OUT)/expression_types.o
 $(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/graphs.o
 $(OUT)/flint_macros.o: $(OUT)/project.o
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o
@@ -185,7 +185,7 @@ $(OUT)/test_liminals: src/bulk.f90 src/states.inc tests/liminals.f90 Makefile
 	mkdir -p $(OUT)/tests
 	$(FC) -g $(CHECK_FLAGS) $(call module_dir,$(OUT)/tests) $< tests/liminals.f90 -o $@
 
-$(OUT)/docstrings $(OUT)/dependencies: $(OUT)/%: examples/%.f90 $(FRONTEND)
+$(OUT)/docstrings $(OUT)/dependencies $(OUT)/index_case: $(OUT)/%: examples/%.f90 $(FRONTEND)
 	$(FC) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
 $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_recognition $(OUT)/test_fixed $(OUT)/test_inquiry: \
@@ -221,7 +221,7 @@ check-python:
 
 # Keep the Python source distribution self-contained even on systems
 # that check out symbolic links as plain text.
-check-integration: $(CLI) $(LIB)
+check-integration: $(CLI) $(LIB) $(OUT)/index_case
 	cmp data/explanations.txt python/flint/formatting/explanations.txt
 	@for f in LICENSE NOTICE AUTHORS; do cmp $$f python/$$f || exit 1; done
 	PYTHONPATH="$(CURDIR)/tools:$(CURDIR)/python" FLINT_NATIVE=$(abspath $(CLI)) \

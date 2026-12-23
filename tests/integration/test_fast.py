@@ -14,6 +14,73 @@ from flint.tools.gendoc import generate_docs
 
 
 class SourceIndexTests(unittest.TestCase):
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the examples')
+    def test_index_case(self):
+        checker = Path(os.environ['FLINT_NATIVE']).with_name('index_case')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            client = root / 'client.F90'
+            provider = root / 'provider.f90'
+            provider.write_text("""module arrays
+  integer, parameter :: isd=1, ied=10, jsd=1, jed=10, nz=3
+  real :: h(isd:ied,jsd:jed,nz), eta(isd:ied,jsd:jed,0:nz)
+  type state
+    real :: var(nz+1)
+  end type
+end module
+""")
+            client.write_text("""subroutine work(i,j,k)
+  use arrays, only: x=>eta, h, state
+  integer :: i,j,k
+  type(state) :: a
+  x(I,j,k) = h(i,J,K) + a%var(k+1)
+end subroutine
+""")
+            for paths in ((client, provider), (provider, client)):
+                result = subprocess.run([checker, *paths], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn('5 mismatches in 7 checked subscripts', result.stderr)
+                self.assertEqual(result.stdout.splitlines(), [
+                    f'{client}:5:5: x dimension 1: saw I, expected i (ijK bounds at {provider}:3)',
+                    f'{client}:5:9: x dimension 3: saw k, expected K (ijK bounds at {provider}:3)',
+                    f'{client}:5:18: h dimension 2: saw J, expected j (ijk bounds at {provider}:3)',
+                    f'{client}:5:20: h dimension 3: saw K, expected k (ijk bounds at {provider}:3)',
+                    f'{client}:5:31: var dimension 1: saw k, expected K (K bounds at {provider}:5)',
+                ])
+
+            # The same loop index can have different spellings in one expression.
+            (root / 'shapes.h').write_text("""#define SZIB_(G) G%IsdB:G%IedB
+#define SZJB_(G) G%JsdB:G%JedB
+#define SZK_(G) G%ke
+#define SZK0_(G) 0:G%ke
+#define LAYER K
+""")
+            text = """#include "shapes.h"
+subroutine test(G,GV,nz)
+  integer :: i,j,k,nz
+  real, dimension(SZIB_(G),SZJB_(G),SZK0_(GV)) :: q,other
+  real :: slice(SZIB_(G),SZK_(GV)), profile(nz), opaque(10,20,30)
+  real :: ambiguous(G%isd:H%ied), arbitrary(max(1,nz),:)
+  do k=1,nz
+    q(I-1,J,K+1) = slice(I,k) + profile(k) + other(I,J,K)
+    print *, opaque(I,J,K), ambiguous(I), arbitrary(K,1), profile(LAYER)
+    print *, profile(k*2), profile(1:K), profile(nz-K), 'q(i,j,k)' ! q(i,j,k)
+#if 0
+    print *, q(i,j,k)
+#endif
+  end do
+end subroutine
+"""
+            client.write_bytes(text.replace('\n', '\r\n').encode())
+            clean = subprocess.run([checker, '-I', root, client], capture_output=True, text=True)
+            self.assertEqual(clean.returncode, 0, clean.stderr)
+            self.assertEqual(clean.stdout, '')
+            self.assertIn('0 mismatches in 9 checked subscripts', clean.stderr)
+            client.write_bytes(text.replace('slice(I,k)', 'slice(I, &\n      &K)').replace('\n', '\r\n').encode())
+            bad = subprocess.run([checker, f'-I{root}', client], capture_output=True, text=True)
+            self.assertEqual(bad.returncode, 1, bad.stderr)
+            self.assertEqual(bad.stdout, f'{client}:9:8: slice dimension 2: saw K, expected k (Ik bounds at {client}:5)\n')
+
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_fixed_form_records(self):
         cli = os.environ['FLINT_NATIVE']

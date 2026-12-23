@@ -51,6 +51,7 @@ module project
     integer, parameter :: default_kind=-1, double_kind=-2
     type object_type
         integer :: category=unknown, rank=-1, kind=0, site=0
+        integer :: name_token=0
     end type
     type type_table
         type(object_type), allocatable :: objects(:)
@@ -146,6 +147,7 @@ module project
         procedure :: select_view
         procedure :: imported_object
         procedure :: local_object
+        procedure :: object_origin
         procedure :: function_result
         procedure :: specific_procedure
         procedure :: allows_intrinsic
@@ -252,6 +254,25 @@ contains
             if (d%facts(j)%declaration/=s.or.d%facts(j)%indirect) return
             owner=idx
             slot=j
+        end associate
+    end subroutine
+
+    ! Semantic token in the defining file's selected view, including
+    ! declarators sharing a statement. Never use a client's alias spelling.
+    subroutine object_origin(self,owner,slot,file,token)
+        class(project_lookup), intent(in) :: self
+        integer, intent(in) :: owner,slot
+        integer, intent(out) :: file,token
+        file=0
+        token=0
+        if (.not.allocated(self%entries)) return
+        if (owner<=1.or.owner>size(self%entries)) return
+        associate(e=>self%entries(owner))
+            if (slot<1.or.slot>e%unit%objects%n) return
+            if (.not.allocated(e%unit%types)) return
+            if (.not.allocated(e%unit%types%objects)) return
+            token=e%unit%types%objects(slot)%name_token
+            if (token>0) file=e%file
         end associate
     end subroutine
 
@@ -971,6 +992,7 @@ contains
                     if (attr=='intrinsic') intrinsic=.true.
                 end do
                 do h=1,size(decl%entities)
+                    if (typed.and.main_file) info%name_token=decl%entities(h)%tokens%first
                     if (typed) info%rank=declared_rank(view,st,declared_entity(st,s,h))
                     key=lower(token(decl%entities(h)%tokens%first))
                     if (access=='public') call d%exports%add(key)

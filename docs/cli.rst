@@ -162,6 +162,54 @@ type lookup or formatting pass, ``flint_analysis`` also provides
 ``analysis_set``. The CLI captures one summary per file, links the set
 once and reconstructs each file from its retained snapshot.
 
+Example: MOM6 index case
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``examples/index_case.f90`` is a standalone consumer of the native API.
+Build it and run it on a MOM6 checkout with dynamic symmetric memory::
+
+    make build/index_case
+    mom=samples/mom6
+    build/index_case -I "$mom/src/framework" \
+        -I "$mom/config_src/memory/dynamic_symmetric" \
+        "$mom/src/core/MOM_dynamics_unsplit.F90"
+
+Pass all related files in one invocation to resolve USE renames and
+derived-type components across files. For example, in Bash::
+
+    mapfile -d '' sources < <(find "$mom/src" -type f -iname '*.f90' \
+        ! -path '*/CVmix/*' -print0 | sort -z)
+    build/index_case -I "$mom/src/framework" \
+        -I "$mom/config_src/memory/dynamic_symmetric" "${sources[@]}"
+
+The checker infers case separately for each dimension from symbolic
+bounds after preprocessing. For instance, ``G%IsdB:G%IedB`` suggests ``I``,
+``G%jsd:G%jed`` suggests ``j``, ``GV%ke`` suggests ``k``, and ``0:GV%ke``
+or ``nk+1`` suggests ``K``. It also checks vertical profiles and slices.
+The same loop can legitimately contain ``u(I,j,k)`` and ``h(i,j,k)``.
+Only the spelling of the subscript at each reference matters. A simple
+literal offset such as ``K-1`` preserves the expectation.
+
+Diagnostics include the subscript's physical line and byte column and
+the declaration's location. Treat them as review candidates: for example,
+an extra storage element can look like an interface dimension. Unresolved
+arrays, unknown dimensions, sections, more complex subscript expressions
+and index spellings supplied by macro replacements are skipped. The tool
+never edits files. Exit status is 0 for no findings, 1 for findings and
+2 for a usage or analysis error. Counts go to standard error.
+
+The example collects declarations before checking references, so input
+order is immaterial. On a ``semantic_index``, ``entity_count(s)`` counts
+the declarators of statement ``s``. ``call idx%declarator(s,k,t,shape)``
+returns the name token and the inclusive token span of its shape, including
+parentheses. A zero first token means no known shape. For a data reference,
+``call idx%declaration(binding,file,t)`` identifies the local declaration
+(``file=0``) or the defining file's one-based project index and semantic
+token. A zero ``t`` means unknown. Use token numbers only with their
+own view. ``call idx%location(t,line,column,exact)`` returns zero locations
+for tokens outside the primary source. ``exact`` tests whether the physical
+bytes spell the token verbatim; it does not establish edit safety.
+
 Low-level source analysis
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -2,19 +2,21 @@
 ! refer to the composed context when project-owned includes participate.
 module flint_semantics
     use flint_analysis, only: analysis_file
+    use flint_source, only: line_map
     use syntax, only: statement, classify
     use expansion, only: semantic_source
     use declarations, only: span
     use project, only: project_lookup
     use expression_regions, only: expression_region, region_list, collect_regions
-    use expressions, only: expression_tree, read_expression, bind_references, name_node
-    use symbols, only: local_names
+    use expressions, only: expression_tree, read_expression, bind_references, name_node, reference_node, literal_node, add, subtract
+    use symbols, only: local_names, declared_shape, declared_entity, data_binding
     use expression_types, only: type_fact, reference_binding, association_table, collect_associations, infer_types
     use expression_access, only: classify_access, statement_access, writer_table, access_label, reason_label, dependency_kind
     implicit none
     private
     public :: semantic_index, analysis_file, region_list, expression_tree, type_fact, reference_binding, statement_access
     public :: access_label, reason_label, dependency_kind
+    public :: name_node, reference_node, literal_node, add, subtract, data_binding, span
 
     type semantic_index
         type(analysis_file), pointer :: file=>null()
@@ -25,10 +27,15 @@ module flint_semantics
         type(local_names), private :: names
         type(association_table), private :: aliases
         logical, private :: typed,trees
+        type(line_map), allocatable, private :: lines
     contains
         procedure :: build
         procedure :: count
         procedure :: spelling
+        procedure :: location
+        procedure :: entity_count
+        procedure :: declarator
+        procedure :: declaration
         procedure :: regions
         procedure :: translate
         procedure :: expression
@@ -92,6 +99,79 @@ contains
             word=transfer(v%text(v%lo(t)+1:v%hi(t)),repeat(' ',v%hi(t)-v%lo(t)))
         end associate
     end function
+
+    ! Locate a context token in the primary source. Exact means its
+    ! physical cover spells the token verbatim, not that it is editable.
+    subroutine location(self,t,row,col,exact)
+        class(semantic_index), intent(inout) :: self
+        integer, intent(in) :: t
+        integer, intent(out) :: row,col
+        logical, optional, intent(out) :: exact
+        integer :: primary,a,b
+        if (t<1.or.t>size(self%context%lo)) error stop 'flint_semantics: token index out of range'
+        primary=t
+        if (allocated(self%file%joined%stmt).and.self%trees) primary=self%file%mapping%original_token(t)
+        row=0
+        col=0
+        if (present(exact)) exact=.false.
+        if (primary==0) return
+        associate(v=>self%file%source%index%view,raw=>self%file%source%text)
+            a=v%source_lo(primary)
+            b=v%source_hi(primary)
+            if (.not.allocated(self%lines)) then
+                allocate(self%lines)
+                call self%lines%build(raw)
+            end if
+            call self%lines%locate(a,row,col)
+            if (present(exact)) then
+                if (b-a==v%hi(primary)-v%lo(primary)) exact=all(raw(a+1:b)==v%text(v%lo(primary)+1:v%hi(primary)))
+            end if
+        end associate
+    end subroutine
+
+    integer function entity_count(self,s)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        entity_count=0
+        if (.not.allocated(self%items(s)%decl)) return
+        if (allocated(self%items(s)%decl%entities)) entity_count=size(self%items(s)%decl%entities)
+    end function
+
+    subroutine declarator(self,s,k,t,shape,primary)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s,k
+        integer, intent(out) :: t
+        type(span), intent(out) :: shape
+        logical, optional, intent(in) :: primary
+        integer :: current,shift
+        logical :: original
+        if (k<1.or.k>self%entity_count(s)) error stop 'flint_semantics: entity index out of range'
+        original=.false.
+        if (present(primary)) original=primary
+        if (original.or..not.self%trees) then
+            t=self%items(s)%decl%entities(k)%tokens%first
+            shape=declared_shape(self%file%source%index%view,self%items,declared_entity(self%items,s,k))
+            return
+        end if
+        call self%translate(s,current,shift)
+        if (current==0) then
+            t=0
+            shape=span()
+            return
+        end if
+        t=self%scopes(current)%decl%entities(k)%tokens%first
+        shape=declared_shape(self%context,self%scopes,declared_entity(self%scopes,current,k))
+    end subroutine
+
+    subroutine declaration(self,binding,file,t)
+        class(semantic_index), intent(in) :: self
+        type(reference_binding), intent(in) :: binding
+        integer, intent(out) :: file,t
+        file=0
+        t=binding%declaration_token
+        if (t==0.and.associated(self%lookup)) &
+            call self%lookup%object_origin(binding%object_owner,binding%object_slot,file,t)
+    end subroutine
 
     subroutine regions(self,s,list,access)
         class(semantic_index), intent(in) :: self

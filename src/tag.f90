@@ -11,7 +11,6 @@ module tagging
     use expressions, only: expression_tree, node_label, name_node, literal_node, &
                            reference_node, keyword_node, control_node, defined_unary, defined_binary
     use symbols, only: data_binding, procedure_binding, intrinsic_binding
-    use symbols, only: declared_shape, declared_entity
     use expression_types, only: type_fact, type_label, derived, unknown
     use expression_types, only: reference_binding
     use expression_access, only: access_label
@@ -602,9 +601,8 @@ contains
             integer, intent(in) :: k
             integer :: owner,slot,opening,delta,t
             type(span) :: shape
-            t=items(s)%decl%entities(k)%tokens%first
+            call idx%declarator(s,k,t,shape,primary=.true.)
             write(output_unit,'(a,i0)',advance='no') ',"token":',t
-            shape=declared_shape(view,items,declared_entity(items,s,k))
             if (shape%first>0.and.shape%last>shape%first) write(output_unit,'(a,i0,a,i0,a)',advance='no') &
                 ',"shape_tokens":[',shape%first,',',shape%last,']'
             if (.not.present(lookup)) return

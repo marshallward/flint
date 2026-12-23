@@ -14,7 +14,15 @@ module flint_source
     public :: source_file, token, liminal, source_fragment, options
     public :: name_search, name_match
     public :: source_outline, outline_entry
-    public :: metrics, index_file
+    public :: metrics, index_file, line_map, lower
+
+    type line_map
+        private
+        integer, allocatable :: starts(:)
+    contains
+        procedure :: build => build_lines
+        procedure :: locate
+    end type
 
     ! Keep the sparse program-unit table produced from the scanner events.
     ! The larger statement table is only needed for a full outline.
@@ -138,7 +146,7 @@ contains
         else
             call analyze_file(path,options(),source_request,self%data,ok)
         end if
-        if (ok) call index_lines(self)
+        if (ok) call index_lines(self%data%text,self%starts)
     end subroutine
 
     integer function line_count(self)
@@ -177,28 +185,42 @@ contains
         else
             call analyze_buffer(path,options(),source_request,self%data,ok)
         end if
-        if (ok) call index_lines(self)
+        if (ok) call index_lines(self%data%text,self%starts)
     end subroutine
 
-    subroutine index_lines(self)
-        class(source_file), intent(inout) :: self
+    subroutine index_lines(raw,starts)
+        character, intent(in) :: raw(:)
+        integer, allocatable, intent(out) :: starts(:)
         integer :: i,j
         ! Even an incomplete string can absorb its record terminator.
         ! Source locations must remain independent of tokenization.
-        associate(raw=>self%data%text)
-            allocate(self%starts(1+count(raw==achar(10).or.raw==achar(13))))
-            j=1
-            self%starts(j)=0
-            do i=1,size(raw)
-                if (raw(i)/=achar(10).and.raw(i)/=achar(13)) cycle
-                if (raw(i)==achar(13).and.i<size(raw)) then
-                    if (raw(i+1)==achar(10)) cycle
-                end if
-                j=j+1
-                self%starts(j)=i
-            end do
-            if (j<size(self%starts)) self%starts=self%starts(:j)
-        end associate
+        allocate(starts(1+count(raw==achar(10).or.raw==achar(13))))
+        j=1
+        starts(j)=0
+        do i=1,size(raw)
+            if (raw(i)/=achar(10).and.raw(i)/=achar(13)) cycle
+            if (raw(i)==achar(13).and.i<size(raw)) then
+                if (raw(i+1)==achar(10)) cycle
+            end if
+            j=j+1
+            starts(j)=i
+        end do
+        if (j<size(starts)) starts=starts(:j)
+    end subroutine
+
+    subroutine build_lines(self,raw)
+        class(line_map), intent(out) :: self
+        character, intent(in) :: raw(:)
+        call index_lines(raw,self%starts)
+    end subroutine
+
+    subroutine locate(self,offset,row,col)
+        class(line_map), intent(in) :: self
+        integer, intent(in) :: offset
+        integer, intent(out) :: row,col
+        if (offset<0) error stop 'flint_source: negative byte offset'
+        row=through(self%starts,offset)
+        col=offset-self%starts(row)+1
     end subroutine
 
     ! Number of entries <= offset in a sorted vector.
