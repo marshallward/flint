@@ -302,6 +302,10 @@ contains
             integer, intent(in) :: i
             character(10) :: label
             if (options%types) then
+                if (facts(i)%intrinsic_call) then
+                    label='intrinsic'
+                    return
+                end if
                 if (facts(tree%nodes(i)%child)%imported) then
                     label='data'
                     return

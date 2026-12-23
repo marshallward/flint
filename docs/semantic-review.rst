@@ -489,3 +489,95 @@ modules, run from the repository root::
         "$src/ALE/MOM_ALE.F90" "$src/core/MOM_verticalGrid.F90"
 
 Both occurrences of ``GV%H_subroundoff`` now report scalar default real.
+
+Phase 3 review: remaining unknowns
+----------------------------------
+
+At ``e5139b1``, configured MOM6 (``a90e165cf``) has 225,572 parsed
+expression regions across 247 files. Of these, 20,718 have an unknown
+root category (9.2%). All extracted regions parsed. Region extraction
+itself reported 1,993 partial and 5,247 unsupported statements; those
+counts cannot tell us how many expressions were missed.
+
+To capture the trees, use the paths from the preceding example::
+
+    build/flint tag --types --json -I "$src/framework" \
+        -I samples/mom6/config_src/memory/dynamic_symmetric \
+        --exclude "$src/parameterizations/CVmix" "$src" > mom.jsonl
+
+For each expression inspect ``tree.nodes[tree.root - 1]``. To distinguish
+calls from subscripts, a temporary instrumented build queried ``resolve``
+in the active linked scope with ``called=.false.`` for parenthesized
+names. Bare names omitted ``called``. The probe also collected EXTENDS
+sites and searched ancestor object slots from the preceding part's
+linked definition. Its typed JSON matched the ordinary build byte for
+byte. The binding breakdown requires that extra probe; the JSON alone
+gives the root shapes.
+
+=============================  ======  =====================================
+Unknown root                    Count  Breakdown
+=============================  ======  =====================================
+Parenthesized reference        11,898  8,421 intrinsic; 2,480 function;
+                                       306 interface; 688 opaque; 3 unbound
+Bare name                       2,279  1,977 opaque; 156 procedure;
+                                       141 unbound; 5 indirect
+Component                         566  136 ancestor matches; 312 possible
+                                       calls; 118 without a linked base
+Other expression                5,975  Includes 1,218 concatenations,
+                                       725 products and 661 logical ANDs
+=============================  ======  =====================================
+
+What the counts mean
+~~~~~~~~~~~~~~~~~~~~
+
+* **Intrinsic signatures first.** 13,440 unknown roots contain at least
+  one unknown intrinsic reference, including the 8,421 direct roots.
+  ``present`` (1,878), ``associated`` (1,340) and ``allocated`` (615)
+  alone account for 3,833 direct roots and occur in 4,797 distinct
+  unknown roots. Start with scalar default logical results after checking
+  binding and argument form. Test shadowing, explicit INTRINSIC, renamed
+  imports and opaque providers. Containment counts overlap and do not
+  predict how many enclosing expressions will become known.
+* Next consider ``trim`` (487 direct roots), ``size`` (270) and elemental
+  ``max`` and ``min`` (1,789 combined). Keep category, kind and rank
+  independent. Respect keyword arguments, array arguments and symbolic
+  KIND selectors. All 1,114 direct ``null`` references lack MOLD; leave
+  them open without contextual information.
+* **Declared function results second.** ``register_diag_field`` accounts
+  for 1,111 direct roots and has an integer prefix
+  (``MOM_diag_mediator.F90:2250``). Capture both prefix types and explicit
+  result declarations, including rank. Inside ``real function x``,
+  ``Recon1d_type.F90:215`` reads the result variable ``x``. A bare
+  procedure passed as an argument needs different treatment. Keep generic
+  selection separate: ``register_scalar_field`` alone contributes 139
+  interface references.
+* **Project boundaries matter.** ``FATAL``, ``WARNING`` and ``NOTE``
+  account for 1,652 bare roots. ``MOM_error_handler`` re-exports them
+  from ``MOM_error_infra`` outside the selected tree. The FMS2 variant
+  in turn imports them from ``mpp_mod``. Adding signatures cannot supply
+  missing provider declarations.
+* **Inheritance and dispatch have different costs.** Of 136 ancestor
+  matches, 10 were marked private and need access checks. All 312
+  misses with a linked base ended in parentheses. These are candidates
+  for type-bound calls, including deferred ``f`` and ``dfdx`` on
+  ``class(Recon1d)``. The syntax alone cannot prove dispatch. Polymorphic
+  bases overlap these groups.
+
+Cross-checks
+~~~~~~~~~~~~
+
+LFortran integration tests (``b97b238a63``, ``--no-standard``, excluding
+the fixed-form ``lapack_02.f90`` and ``fixed_form_empty_01.f90``) had
+62,003 unknown roots among 220,960 parsed regions, plus 261 parse
+failures. Of 29,716 unknown reference roots, 6,272 began with ``any``
+and 1,515 with ``size``. These are spelling counts. Include reductions
+with and without DIM in the intrinsic tests.
+
+For a small correctness check, four known MOM6 roots each were sampled
+from names, references and components. All twelve agreed with their
+declarations and subscripts on category and rank. Examples include
+``Igl(2:kc)`` (rank-one real, ``MOM_wave_speed.F90:803-804,1297``),
+``CS%diag`` (scalar ``diag_ctrl``, ``MOM_tracer_hor_diff.F90:84,747``)
+and ``G%isd`` from the expansion of ``SZI_(G)`` at
+``MOM_tracer_advect.F90:474`` (scalar integer, ``MOM_grid.F90:39``).
+This check did not validate kind equivalence or operator resolution.

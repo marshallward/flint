@@ -1448,11 +1448,197 @@ end module
                         roots.append((root['category'], root.get('kind'), root.get('rank')))
                     for node in tree['nodes']:
                         node.pop('type', None)
+                        if node.get('binding') == 'intrinsic':
+                            self.assertEqual(region['tokens'], ['max', '(', '1', ',', '3', ')'])
+                            node['binding'] = 'unresolved'
                 self.assertEqual(record, json.loads(original))
             self.assertEqual(roots, [
                 ('real', 'wp', 1), ('real', 'wp', 1), ('real', 'wp', 0),
                 ('real', '4', 1), ('logical', 'default', 1), ('real', None, 0),
                 ('unknown', None, None), ('logical', 'default', 0), ('unknown', None, None)])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_argument_dependent_intrinsics(self):
+        cases = [
+            ('trim(string=s)', 'character', 'ck', 0),
+            ('trim(s)//trim(s)', 'character', 'ck', 0),
+            ('size(a)', 'integer', 'default', 0),
+            ('size(a,2)', 'integer', 'default', 0),
+            ('size(kind=ik,array=a)', 'integer', 'ik', 0),
+            ('size(a,dim=1,kind=8)', 'integer', '8', 0),
+            ('size(a,1,ik)', 'integer', 'ik', 0),
+            ('size(a,kind=kind(1))', 'integer', None, 0),
+            ('min(a,0.0_wp)', 'real', 'wp', 2),
+            ('MAX(0.0_wp,a(:,1),a(:,2))', 'real', 'wp', 1),
+            ('min(a2=s,a1=trim(s))', 'character', 'ck', 0),
+            ('max(1,a5=3,a2=size(a))', 'integer', 'default', 0),
+            ('min(1_ik,2_jk)', 'integer', None, 0),
+            ('abs(a=-3_ik)', 'integer', 'ik', 0),
+            ('abs(z)', 'real', 'wp', 1),
+            ('abs((3.,4.))', 'real', 'default', 0),
+            ('abs((1,2.0_wp))', 'real', 'wp', 0),
+            ('sqrt(x=z)', 'complex', 'wp', 1),
+            ('sqrt(abs(a))', 'real', 'wp', 2),
+            ('sqrt(4.d0)', 'real', 'double', 0),
+            ('real(z)', 'real', 'wp', 1),
+            ('real(a)', 'real', 'default', 2),
+            ('real(kind=4,a=z)', 'real', '4', 1),
+            ('real(missing)', 'real', None, None),
+            ('int(a(:,1))', 'integer', 'default', 1),
+            ('int(z,ik)', 'integer', 'ik', 1),
+            ('int(a,kind=kind(1))', 'integer', None, 2),
+            ('any(mask=m)', 'logical', 'lk', 0),
+            ('any(dim=1,mask=m)', 'logical', 'lk', 1),
+            ('any(m(:,1),1)', 'logical', 'lk', 0),
+            ('any(abs(a)>1.0_wp,dim=2)', 'logical', 'default', 1),
+            ('any(unknown_mask,1)', 'logical', None, None),
+        ]
+        invalid = ['size(a,a,dim=1)', 'size(kind=8)', 'trim(a)', 'max(1)', 'min(1,2.)',
+                   'max(a,a(:,1))', 'min(1,a1=2)', 'max(a2=1,a2=2)', 'min(a2=1,2)',
+                   'max(a3=1,a1=2)', 'max(1,2,a3=3,a3=4)', 'max(.true.,.false.)',
+                   'abs(s)', 'sqrt(1)', 'sqrt(a=a)', 'real(m)', 'int(kind=ik)',
+                   'any(.true.)', 'any(a)', 'any(m,1,dim=2)']
+        cases.extend((expr, 'unknown', None, None) for expr in invalid)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'intrinsics.f90')
+            path.write_text('''program test
+integer, parameter :: wp=8, ik=8, jk=ik, ck=1, lk=1
+real(wp) :: a(3,2)
+complex(wp) :: z(3)
+logical(lk) :: m(3,2)
+character(len=8,kind=ck) :: s
+''' + ''.join(f'x = {expr}\n' for expr, *_ in cases) + 'end program\n')
+            for source in (path, path.parent):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', source]
+                trees = [e['tree'] for line in subprocess.check_output(cmd).splitlines()
+                         for e in json.loads(line)['expressions'] if e['role'] == 'rhs']
+                self.assertEqual(len(trees), len(cases))
+                for tree, (expr, category, kind, rank) in zip(trees, cases):
+                    root = tree['nodes'][tree['root']-1]
+                    value = root['type']
+                    self.assertEqual((value['category'], value.get('kind'), value.get('rank')),
+                                     (category, kind, rank), expr)
+                    if root['kind'] == 'reference' and category != 'unknown':
+                        self.assertEqual(root['binding'], 'intrinsic', expr)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_imported_intrinsic_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'fields.f90').write_text('''module fields
+integer, parameter :: ck=1
+character(kind=ck,len=8) :: label
+character(min(9,8),ck) :: other
+character(len=8) :: plain
+real :: size(3)
+complex(8) :: spectrum(4)
+logical(1) :: mask(3,2)
+integer :: abs(2)
+contains
+integer function max(i,j)
+integer :: i,j
+max = i+j
+end function
+end module
+''')
+            (root / 'client.f90').write_text('''program demo
+use fields
+print *, trim(label), trim(other), trim(plain), size(1), max(1,2)
+print *, abs(1), real(sqrt(spectrum)), any(mask,dim=2)
+end program
+''')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--compact', root]
+            text = subprocess.check_output(cmd, text=True)
+            self.assertEqual(text.count('reference[intrinsic] : character(ck)'), 2)
+            self.assertIn('reference[intrinsic] : character(trim', text)
+            self.assertIn('reference[data] : real(size', text)
+            self.assertIn('reference : unknown(max', text)
+            self.assertIn('reference[data] : integer(abs', text)
+            self.assertIn('reference[intrinsic] : complex(8) rank=1', text)
+            self.assertIn('reference[intrinsic] : real(8) rank=1', text)
+            self.assertIn('reference[intrinsic] : logical(1) rank=1', text)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_inquiry_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'inquiries.f90')
+            path.write_text('''subroutine inspect(x)
+real, optional :: x
+real, pointer :: p => null()
+real, target :: y
+real, allocatable :: a(:), s
+logical :: ok
+intrinsic :: associated
+ok = PrEsEnT(a=x)
+ok = allocated(array=a)
+ok = allocated(scalar=s)
+ok = associated(target=y,pointer=p)
+ok = associated(p,target=y)
+ok = .not. present(x) .or. associated(p)
+associate (ready => allocated(a))
+  ok = ready
+end associate
+ok = present()
+ok = allocated(a,s)
+ok = associated(target=y)
+ok = associated(p,pointer=p)
+ok = associated(pointer=p,y)
+ok = present(wrong=x)
+ok = allocated(:)
+ok = object%present(x)
+end subroutine
+subroutine present()
+end subroutine
+''')
+            for source in (path, path.parent):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', source]
+                trees = [e['tree'] for line in subprocess.check_output(cmd).splitlines()
+                         for e in json.loads(line)['expressions'] if e['role'] == 'rhs']
+                roots = [t['nodes'][t['root']-1] for t in trees]
+                logical = {'category': 'logical', 'kind': 'default', 'rank': 0}
+                self.assertEqual([r['type'] for r in roots], [logical]*7 + [{'category': 'unknown'}]*8)
+                self.assertEqual([r['binding'] for r in roots[:5]], ['intrinsic']*5)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_inquiry_shadowing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'client.f90')
+            path.write_text('''module client
+contains
+subroutine check(x)
+use missing, only: allocated
+integer :: x
+external :: associated
+print *, present(x), allocated(x), associated(x)
+end subroutine
+integer function present(x)
+integer :: x
+present = x
+end function
+subroutine arrays()
+real :: associated(2)
+print *, associated(1)
+associate (allocated => missing_name)
+  print *, allocated(1)
+end associate
+end subroutine
+end module
+subroutine renamed()
+use fields, only: present => values
+print *, present(1)
+end subroutine
+''')
+            (path.parent / 'fields.f90').write_text('''module fields
+integer :: values(2)
+end module
+''')
+            for source in (path, path.parent):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--compact', source]
+                text = subprocess.check_output(cmd, text=True)
+                self.assertNotIn('[intrinsic]', text)
+                self.assertIn('reference[data] : real', text)
+                if source == path.parent:
+                    self.assertIn('reference[data] : integer', text)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_project_object_types(self):

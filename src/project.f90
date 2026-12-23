@@ -141,6 +141,7 @@ module project
         procedure :: link => link_types
         procedure :: select_view
         procedure :: imported_object
+        procedure :: allows_intrinsic
         procedure :: declared_definition
         procedure :: component
         procedure :: type_name
@@ -278,6 +279,26 @@ contains
         owner=answer%owner
         info=self%entries(owner)%type_of(answer%entity)
     end subroutine
+
+    ! The caller has already matched a supported intrinsic spelling. Use
+    ! the normal designator lookup to check for a shadowing project entity.
+    logical function allows_intrinsic(self,v,scope,name) result(ok)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope
+        character(*), intent(in) :: name
+        type(binding_result) :: answer
+        character(:), allocatable :: source,symbol
+        integer :: idx
+        ok=.false.
+        if (.not.allocated(self%owner)) return
+        if (.not.self%snapshot%matches(v%snapshot)) return
+        idx=self%owner(scope)
+        if (idx==0) return
+        answer=resolve(self%entries,self%cache,idx,name,source,symbol,.false.)
+        ! At a project root resolve stops before implicit intrinsic lookup.
+        ok=answer%kind==intrinsic_binding.or.answer%kind==unbound
+    end function
 
     function type_name(self,definition) result(name)
         class(project_lookup), intent(in) :: self

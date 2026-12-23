@@ -46,6 +46,9 @@ module symbols
         integer :: scope=0, statement=0, entity=0, name=0
         logical :: callable=.false.
     end type
+    ! Scope entries used only when deciding whether an implicit intrinsic
+    ! is hidden. They have no declarator or data type of their own.
+    integer, parameter :: hides_intrinsic=-2, explicit_intrinsic=-3
     ! Borrow token spans from the same view as the entity_ref. The selector
     ! may be an expression; its meaning belongs to the declaring scope.
     type type_specification
@@ -77,6 +80,7 @@ module symbols
         procedure :: declare
         procedure :: build
         procedure :: find
+        procedure :: allows_intrinsic
         procedure :: lookup
         procedure, private :: add
     end type
@@ -176,7 +180,7 @@ contains
         integer, intent(in) :: a,b
         type(type_specification) :: spec
         character(16) :: word
-        integer :: k
+        integer :: k,j
         word=spelling(v%text,v%lo,v%hi,a)
         if (word=='type'.or.word=='class') then
             if (b<a+3) return
@@ -191,7 +195,38 @@ contains
             spec%double_precision=.true.
         else if (a==b) then
             spec%default_kind=.true.
-        else if (spec%category/=string_type) then
+        else if (spec%category==string_type) then
+            ! The first positional character selector is LEN. KIND may
+            ! precede LEN by keyword or follow a positional length.
+            spec%default_kind=.true.
+            if (spelling(v%text,v%lo,v%hi,a+1)/='(') return
+            k=a+2
+            do while(k<b)
+                j=k
+                do while(j<b)
+                    select case(spelling(v%text,v%lo,v%hi,j))
+                    case (',')
+                        exit
+                    case ('(','[','(/')
+                        j=group_end(v%text,v%lo,v%hi,j,b-1)
+                        if (j==0) return
+                    end select
+                    j=j+1
+                end do
+                if (k+2<j.and.spelling(v%text,v%lo,v%hi,k+1)=='=') then
+                    if (spelling(v%text,v%lo,v%hi,k)=='kind') then
+                        spec%selector=span(k+2,j-1)
+                        spec%default_kind=.false.
+                        return
+                    end if
+                else if (k>a+2) then
+                    spec%selector=span(k,j-1)
+                    spec%default_kind=.false.
+                    return
+                end if
+                k=j+1
+            end do
+        else
             k=a+2
             if (k+2<b) then
                 if (spelling(v%text,v%lo,v%hi,k)=='kind'.and.spelling(v%text,v%lo,v%hi,k+1)=='=') k=k+2
@@ -416,7 +451,7 @@ contains
         type(statement), intent(in) :: items(0:)
         integer, intent(in) :: hash(:)
         type(semantic_source), optional, intent(in) :: imports
-        integer :: s,j,m,last
+        integer :: s,j,m,last,p,a,b,role
         logical :: wildcard
         call self%init(ubound(items,1))
         do s=1,ubound(items,1)
@@ -441,29 +476,73 @@ contains
                     end if
                     j=j+1
                 end do
+            else if (present(imports)) then
+                ! Synthetic main scopes have no source statement.
+                if (s>=size(imports%stmt)) cycle
+                p=items(s)%scope
+                a=items(s)%code
+                last=imports%stmt(s+1)
+                select case(items(s)%kind)
+                case ('function','subroutine','interface')
+                    b=items(s)%name
+                    if (b==0) cycle
+                    if (items(p)%kind=='interface') p=items(p)%scope
+                    ! An external definition is not visible in unrelated
+                    ! program units merely because they share a file.
+                    if (p==0) p=s
+                    call self%add(hash,entity_ref(p,s,hides_intrinsic,b))
+                    if (items(s)%kind=='interface'.or.b>=last) cycle
+                    if (spelling(imports%text,imports%lo,imports%hi,b+1)/='(') cycle
+                    last=group_end(imports%text,imports%lo,imports%hi,b+1,last)-1
+                    do j=b+2,last
+                        if (hash(j)/=0) call self%add(hash,entity_ref(s,s,hides_intrinsic,j))
+                    end do
+                case default
+                    if (items(s)%tag/='X'.or.a>last) cycle
+                    select case(spelling(imports%text,imports%lo,imports%hi,a))
+                    case ('external','dimension')
+                        role=hides_intrinsic
+                    case ('intrinsic')
+                        role=explicit_intrinsic
+                    case default
+                        cycle
+                    end select
+                    j=a+1
+                    do while(j<=last)
+                        if (hash(j)/=0) call self%add(hash,entity_ref(p,s,role,j))
+                        if (spelling(imports%text,imports%lo,imports%hi,j)=='(') then
+                            j=group_end(imports%text,imports%lo,imports%hi,j,last)
+                            if (j==0) exit
+                        end if
+                        j=j+1
+                    end do
+                end select
             end if
         end do
     end subroutine
 
     ! Component lookup stays in its type. Resolve type definitions
     ! separately from objects (e.g. type(t) :: t).
-    function find(self,text,lo,hi,hash,t,owner,host,derived) result(ref)
+    function find(self,text,lo,hi,hash,t,owner,host,derived,procedures) result(ref)
         class(local_names), intent(in) :: self
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),t,owner
         type(entity_ref) :: ref
         logical, intent(in) :: host
-        logical, optional, intent(in) :: derived
+        logical, optional, intent(in) :: derived,procedures
         integer :: p,j
-        logical :: types
+        logical :: types,include_procedures
         types=.false.
         if (present(derived)) types=derived
+        include_procedures=.false.
+        if (present(procedures)) include_procedures=procedures
         p=owner
         do
             j=self%head(modulo(ieor(hash(t),p),size(self%head)))
             do while(j/=0)
                 associate(candidate=>self%entries(j)%ref)
-                    if (candidate%scope==p.and.((candidate%entity==0).eqv.types)) then
+                    if (candidate%scope==p.and.((candidate%entity==0).eqv.types).and. &
+                        (candidate%entity>hides_intrinsic.or.include_procedures)) then
                         if (same_name(text,lo,hi,hash,t,candidate%name)) then
                             ref=candidate
                             return
@@ -475,6 +554,28 @@ contains
             if (.not.host.or.p==0) return
             p=self%parent(p)
         end do
+    end function
+
+    logical function allows_intrinsic(self,v,items,t,scope) result(ok)
+        class(local_names), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        integer, intent(in) :: t,scope
+        type(entity_ref) :: ref
+        integer :: j
+        ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.,procedures=.true.)
+        ok=ref%name==0.or.ref%entity==explicit_intrinsic
+        if (ref%name==0) then
+            ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.,derived=.true.)
+            ok=ref%name==0
+            return
+        end if
+        if (.not.ref%callable) return
+        associate(attrs=>items(ref%statement)%decl%attributes)
+            do j=1,size(attrs)
+                if (spelling(v%text,v%lo,v%hi,attrs(j)%first)=='intrinsic') ok=.true.
+            end do
+        end associate
     end function
 
     ! Index by scope, including slot zero and headerless main programs.

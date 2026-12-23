@@ -26,7 +26,7 @@ module expression_types
         character(63) :: kind=''
         ! Never dereference a project identity as a local statement/token.
         integer :: project_definition=0, kind_owner=0
-        logical :: imported=.false.
+        logical :: imported=.false., intrinsic_call=.false.
     end type
     type association_table
         type(association_name), allocatable :: names(:)
@@ -391,6 +391,209 @@ contains
             same_kind=a%kind==b%kind.and.a%kind_owner==b%kind_owner
         end function
 
+        ! Resolve the designator before applying any result rule. Only
+        ! the reference has the result type, never the procedure name.
+        function intrinsic_result(id,base) result(f)
+            integer, intent(in) :: id,base
+            type(type_fact) :: f
+            integer :: t,p,j,slot,actual(3)
+            character(16) :: name,dummy(3),key
+            logical :: keyword
+            if (tree%nodes(base)%kind/=name_node) return
+            if (facts(base)%associate_token/=0.or.facts(base)%index_token/=0) return
+            if (facts(base)%imported) return
+            p=tree%nodes(id)%parent
+            if (p/=0) then
+                if (tree%nodes(p)%kind==component_node.and.tree%nodes(p)%child/=id) return
+            end if
+            t=tree%nodes(base)%token
+            name=word(t)
+            dummy=''
+            select case(name)
+            case ('present','abs')
+                dummy(1)='a'
+            case ('sqrt')
+                dummy(1)='x'
+            case ('real','int')
+                dummy(1)='a'
+                dummy(2)='kind'
+            case ('any')
+                dummy(1)='mask'
+                dummy(2)='dim'
+            case ('allocated')
+                ! Both ARRAY and SCALAR are standard dummy names.
+                dummy(1)='array'
+            case ('associated')
+                dummy(1)='pointer'
+                dummy(2)='target'
+            case ('trim')
+                dummy(1)='string'
+            case ('size')
+                dummy(1)='array'
+                dummy(2)='dim'
+                dummy(3)='kind'
+            case ('max','min')
+                ! Variable length list handled below.
+            case default
+                return
+            end select
+            if (.not.names%allows_intrinsic(v,st,t,scope)) return
+            if (present(lookup)) then
+                if (.not.lookup%allows_intrinsic(v,scope,trim(name))) return
+            end if
+            if (name=='max'.or.name=='min') then
+                f=extremum(base)
+                return
+            end if
+            ! Map positional and keyword arguments to their value nodes.
+            keyword=.false.
+            actual=0
+            slot=0
+            j=tree%nodes(base)%next
+            do while(j/=0)
+                select case(tree%nodes(j)%kind)
+                case (triplet_node)
+                    return
+                case (keyword_node)
+                    keyword=.true.
+                    key=word(tree%nodes(j)%token)
+                    if (name=='allocated'.and.key=='scalar') key='array'
+                    if (key=='') return
+                    do slot=1,size(dummy)
+                        if (key==dummy(slot)) exit
+                    end do
+                    if (slot>size(dummy)) return
+                case default
+                    if (keyword.or.slot==size(dummy)) return
+                    slot=slot+1
+                    if (dummy(slot)=='') return
+                end select
+                if (actual(slot)/=0) return
+                actual(slot)=j
+                if (keyword) actual(slot)=tree%nodes(j)%child
+                j=tree%nodes(j)%next
+            end do
+            if (actual(1)==0) return
+            associate(arg=>facts(actual(1)))
+            select case(name)
+            case ('trim')
+                if (arg%category/=unknown.and.arg%category/=string_type) return
+                if (arg%rank>0) return
+                f=type_fact(string_type,0,kind=arg%kind,kind_owner=arg%kind_owner)
+            case ('size')
+                f=type_fact(whole,0,kind=result_kind(actual(3)))
+            case ('abs','sqrt')
+                if (arg%category>cmplx_type) return
+                if (name=='sqrt'.and.arg%category==whole) return
+                f=type_fact(arg%category,arg%rank,kind=arg%kind,kind_owner=arg%kind_owner)
+                if (name=='abs'.and.arg%category==cmplx_type) f%category=floating
+            case ('real','int')
+                if (arg%category>cmplx_type) return
+                f=type_fact(merge(floating,whole,name=='real'),arg%rank,kind=result_kind(actual(2)))
+                ! Without KIND, REAL of a complex argument preserves
+                ! its component kind. An unknown argument may be complex.
+                if (name=='real'.and.actual(2)==0) then
+                    if (arg%category==cmplx_type.or.arg%category==unknown) then
+                        f%kind=arg%kind
+                        f%kind_owner=arg%kind_owner
+                    end if
+                end if
+            case ('any')
+                if (arg%category/=unknown.and.arg%category/=boolean) return
+                if (arg%rank==0) return
+                f=type_fact(boolean,0,kind=arg%kind,kind_owner=arg%kind_owner)
+                if (actual(2)/=0) then
+                    f%rank=-1
+                    if (arg%rank>0) f%rank=arg%rank-1
+                end if
+            case default
+                f=type_fact(boolean,0,kind='default')
+            end select
+            end associate
+            f%intrinsic_call=.true.
+        end function
+
+        ! KIND specifies a value, not the kind of the argument. Preserve
+        ! simple selectors without evaluating expressions or target kinds.
+        function result_kind(j) result(key)
+            integer, intent(in) :: j
+            character(63) :: key
+            key='default'
+            if (j==0) return
+            key=''
+            associate(n=>tree%nodes(j))
+                if (n%kind==name_node.or.(n%kind==literal_node.and.facts(j)%category==whole)) &
+                    key=selector(v%lo(n%token),v%hi(n%token))
+            end associate
+        end function
+
+        ! MIN and MAX have required A1 and A2 and optional A3, A4, ...
+        ! Fold characteristics only; scalar actuals broadcast to array rank.
+        function extremum(base) result(f)
+            integer, intent(in) :: base
+            type(type_fact) :: f,common
+            integer :: j,k,positional,rank,digit
+            integer(selected_int_kind(16)) :: slot
+            logical :: keyword,required(2),unknown_rank
+            character(16) :: key
+            positional=0
+            keyword=.false.
+            required=.false.
+            unknown_rank=.false.
+            rank=0
+            j=tree%nodes(base)%next
+            do while(j/=0)
+                if (tree%nodes(j)%kind==triplet_node) return
+                if (tree%nodes(j)%kind==keyword_node) then
+                    keyword=.true.
+                    key=word(tree%nodes(j)%token)
+                    if (key(:1)/='a'.or.index('123456789',key(2:2))==0) return
+                    slot=0
+                    do k=2,len_trim(key)
+                        digit=index('0123456789',key(k:k))-1
+                        if (digit<0) return
+                        slot=10*slot+digit
+                    end do
+                    if (slot<=positional) return
+                    ! Check duplicates without limiting the positional list
+                    ! or allocating a table indexed by a user-supplied suffix.
+                    k=tree%nodes(base)%next
+                    do while(k/=j)
+                        if (tree%nodes(k)%kind==keyword_node) then
+                            if (word(tree%nodes(k)%token)==key) return
+                        end if
+                        k=tree%nodes(k)%next
+                    end do
+                    if (slot<=2) required(slot)=.true.
+                else
+                    if (keyword) return
+                    positional=positional+1
+                    if (positional<=2) required(positional)=.true.
+                end if
+                associate(arg=>facts(j))
+                    if (arg%category/=whole.and.arg%category/=floating.and.arg%category/=string_type) return
+                    if (common%category==unknown) then
+                        common=arg
+                    else
+                        if (common%category/=arg%category) return
+                        if (.not.same_kind(common,arg)) then
+                            common%kind=''
+                            common%kind_owner=0
+                        end if
+                    end if
+                    if (arg%rank<0) unknown_rank=.true.
+                    if (arg%rank>0) then
+                        if (rank>0.and.rank/=arg%rank) return
+                        rank=arg%rank
+                    end if
+                end associate
+                j=tree%nodes(j)%next
+            end do
+            if (.not.all(required)) return
+            if (rank==0.and.unknown_rank) rank=-1
+            f=type_fact(common%category,rank,kind=common%kind,kind_owner=common%kind_owner,intrinsic_call=.true.)
+        end function
+
         function selected(base) result(f)
             integer, intent(in) :: base
             type(type_fact) :: f
@@ -480,7 +683,13 @@ contains
                 case (logical_not)
                     if (facts(a)%category==boolean) f=facts(a)
                 case (reference_node)
-                    f=selected(a)
+                    f=intrinsic_result(id,a)
+                    if (f%intrinsic_call) then
+                        facts(a)=type_fact()
+                    else
+                        f=selected(a)
+                        f%intrinsic_call=.false.
+                    end if
                 case (conditional_node)
                     f=alternatives(a)
                 case (array_node,implied_do_node)
@@ -491,6 +700,19 @@ contains
                     f=specification(read_specification(v,node%first,node%last))
                 case (complex_node)
                     f=type_fact(cmplx_type,0)
+                    b=tree%nodes(a)%next
+                    ! Two integer parts imply default real components.
+                    ! Never order two distinct symbolic real kinds.
+                    if (facts(a)%category==whole.and.facts(b)%category==whole) then
+                        f%kind='default'
+                    else if (facts(a)%category==floating.and.(facts(b)%category==whole.or. &
+                             (facts(b)%category==floating.and.same_kind(facts(a),facts(b))))) then
+                        f%kind=facts(a)%kind
+                        f%kind_owner=facts(a)%kind_owner
+                    else if (facts(a)%category==whole.and.facts(b)%category==floating) then
+                        f%kind=facts(b)%kind
+                        f%kind_owner=facts(b)%kind_owner
+                    end if
                 case (power,multiply,divide,add,subtract,concat,eq,ne,lt,le,gt,ge, &
                       logical_and,logical_or,equivalent,inequivalent)
                     b=tree%nodes(a)%next

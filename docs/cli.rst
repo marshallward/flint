@@ -693,9 +693,38 @@ the body with ``-L`` preserves these links.
 ``real`` means default real; ``real(wp)`` preserves a simple kind selector
 without evaluating it. ``real(?)`` means the kind is unknown. ``rank=1``
 denotes a vector, ``rank=?`` an unknown rank. Scalars omit the rank.
-``unknown`` means the category could not be established. Type inference
-does not check conformance or resolve inherited components, dynamic
-dispatch, generic calls, imported procedure results, intrinsic calls, implicit
+``unknown`` means the category could not be established.
+
+``--types`` recognizes the intrinsic inquiries ``present``, ``associated``
+and ``allocated``. Their references report ``reference[intrinsic] : logical``
+(scalar default logical), even when the argument type is unknown. JSON
+uses ``"binding":"intrinsic"`` on the reference. The result belongs to
+the call; the procedure name itself has no data type. Flint checks the
+argument count and keywords but does not validate argument attributes.
+For example, ``associated(p)`` has a known result even when ``p`` was
+initialized with ``null()``, whose type depends on context.
+
+For ``trim``, the scalar character result preserves the string's kind.
+``size`` returns a scalar integer even with DIM. An explicit KIND such
+as ``size(a,kind=ik)`` gives ``integer(ik)``; a compound selector gives
+``integer(?)``. ``min`` and ``max`` accept integer, real or character
+arguments of a common category. Scalar arguments can accompany arrays:
+``max(0.0_wp,a(:,1))`` has rank one for a rank-two real array ``a``.
+The result kind is retained only when the argument kinds agree.
+
+``abs``, ``sqrt``, ``real`` and ``int`` are elemental: they preserve
+the input rank. For a complex array ``z``, ``sqrt(z)`` is complex,
+while ``abs(z)`` and ``real(z)`` are real with the component kind.
+For integer or real input, ``real`` uses default real unless KIND is
+specified. ``int`` likewise defaults to default integer. Explicit KIND
+arguments follow the same rules as ``size``.
+
+``any(mask)`` returns a scalar of the mask's logical kind.
+``any(mask,dim=1)`` reduces the rank by one. If the mask rank is
+unknown, the latter result has unknown rank.
+
+Type inference does not check conformance or resolve inherited components, dynamic
+dispatch, generic calls, imported procedure results, other intrinsic calls, implicit
 typing or all forms of shadowing. SELECT TYPE
 and SELECT RANK guards do not yet refine types or ranks.
 
