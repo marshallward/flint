@@ -2992,6 +2992,52 @@ end program
             self.assertEqual(ranks(linked[str(client), 3]), [2, 2, 0, 3])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_procedure_headers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'headers.f90')
+            path.write_text('''module example
+integer, parameter :: elemental=4
+contains
+real(kind=elemental) function f(result,bind) bind(c,name="f"//"_c") result(y)
+integer :: result,bind
+intent(in) :: result,bind
+y=1
+end function
+real elemental function g(x) result(z)
+real, intent(in) :: x
+z=x
+end function
+character*8 function label()
+end function
+character*(n+1) function other(n)
+end function
+subroutine s(bind,*)
+entry alt(*)
+end subroutine
+end module
+''')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--grammar', '--types', '--json', path]
+            rows = {r['line']: r for r in map(json.loads, subprocess.check_output(cmd).splitlines())}
+            h = rows[4]['header']
+            self.assertTrue(h['complete'])
+            self.assertNotIn('elemental', h)
+            self.assertEqual(h['result_type'], h['prefix'])
+            self.assertGreater(h['result_token'], h['binding'][1])
+            kind, name = rows[4]['expressions']
+            self.assertEqual([kind['role'], name['role']], ['kind', 'bind_name'])
+            self.assertEqual(h['bind_name'], [name['first'], name['last']])
+            self.assertTrue(rows[6]['grammar']['complete'])
+            self.assertEqual(rows[6]['grammar']['parts'][0]['rule'], 828)
+            h = rows[9]['header']
+            self.assertTrue(h['elemental'])
+            self.assertEqual(h['result_type'], [h['prefix'][0]] * 2)
+            for line in (13, 15):
+                self.assertEqual([e['role'] for e in rows[line]['expressions']], ['length'])
+            for line, rule in [(17, 1538), (18, 1544)]:
+                self.assertTrue(rows[line]['header']['complete'])
+                self.assertEqual(rows[line]['header']['rule'], rule)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_statement_grammar(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'grammar.f90')

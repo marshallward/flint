@@ -305,6 +305,12 @@ Program and procedure headers
 ``ancestor`` and ``parent`` are primary token numbers. ``prefix``,
 ``arguments``, ``generic``, ``binding`` and ``body`` are primary
 token spans. For procedures, the argument span includes parentheses.
+``result_type`` is the declaration type written in a function prefix,
+excluding modifiers such as PURE. ``elemental`` records an explicit
+ELEMENTAL modifier. ``result_name`` is zero when RESULT is omitted.
+``binding`` covers the whole BIND clause; ``bind_name`` covers only
+the expression after ``NAME=``. These fields are also available in
+``tag --grammar --json`` when present.
 On a PROCEDURE statement it covers the specific procedure list or the
 type-bound declarations; ``prefix`` then covers binding attributes.
 The reader checks list boundaries and suffix forms. It does not check

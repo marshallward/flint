@@ -6,6 +6,7 @@ module flint_semantics
     use bulk_scanner, only: folded_code, lower
     use flint_source, only: line_map
     use syntax, only: statement, classify
+    use procedure_headers, only: header_spec, read_procedure_header, name_list
     use expansion, only: semantic_source
     use declarations, only: span, token_word=>spelling, group_end, attr_allocatable
     use project, only: project_lookup
@@ -44,11 +45,7 @@ module flint_semantics
     public :: implied_do_spec
     public :: scope_parts, construct_link, statement_form, syntax_part, array_spec, dimension_spec
     public :: expression_requirement, expression_region
-    type, public :: header_spec
-        integer :: rule=0,name=0,result_name=0,ancestor=0,parent=0
-        type(span) :: prefix,arguments,binding,generic,body
-        logical :: complete=.false.,candidate=.false.
-    end type
+    public :: header_spec
     public :: lexical_form
 
     type semantic_index
@@ -426,17 +423,10 @@ contains
                 if (t>b) return
                 h%rule=1506
                 h%arguments=span(t,b)
-                h%complete=names(t,b,.false.)
+                h%complete = name_list(v, t, b, .false.)
                 return
             case (stmt_function, stmt_subroutine, stmt_entry)
-                h%rule = merge(1533, 1538, kind == stmt_function)
-                if (kind == stmt_entry) then
-                    h%rule=1544
-                    h%name=a+1
-                end if
-                if (h%name<=a.or.h%name>b) return
-                if (v%hash(h%name)==0) return
-                if (h%name>a+1) h%prefix=span(a,h%name-2)
+                call read_procedure_header(v, item, s, h)
             case (stmt_assignment)
                 if (.not.statement_candidate(v,self%items,s)) return
                 r=ending(a+1)
@@ -450,36 +440,6 @@ contains
             case default
                 return
             end select
-            t=h%name+1
-            if (word(t)=='(') then
-                r=ending(t)
-                if (r==0) return
-                if (.not. names(t+1, r-1, kind /= stmt_function)) return
-                h%arguments=span(t,r)
-                t=r+1
-            else if (kind == stmt_function) then
-                return
-            end if
-            do while(t<=b)
-                r=ending(t+1)
-                if (r==0) return
-                select case(word(t))
-                case ('result')
-                    if (kind == stmt_subroutine .or. h%result_name /= 0 .or. r /= t + 3) return
-                    if (v%hash(t+2)==0) return
-                    h%result_name=t+2
-                case ('bind')
-                    if (h%binding%first/=0.or.word(t+2)/='c') return
-                    if (r/=t+3) then
-                        if (r<t+7.or.word(t+3)/=','.or.word(t+4)/='name'.or.word(t+5)/='=') return
-                    end if
-                    h%binding=span(t,r)
-                case default
-                    return
-                end select
-                t=r+1
-            end do
-            h%complete=.true.
         end associate
     contains
         function word(i) result(w)
@@ -496,18 +456,6 @@ contains
             associate(v=>self%file%source%index%view)
                 if (word(i)=='(') ending=group_end(v%text,v%lo,v%hi,i,b)
             end associate
-        end function
-        logical function names(first,last,star)
-            integer, intent(in) :: first,last
-            logical, intent(in) :: star
-            integer :: i
-            names=first==last+1
-            if (first>last.or.mod(last-first,2)/=0) return
-            do i=first,last,2
-                if (self%file%source%index%view%hash(i)==0.and..not.(star.and.word(i)=='*')) return
-                if (i>first.and.word(i-1)/=',') return
-            end do
-            names=.true.
         end function
     end subroutine
 

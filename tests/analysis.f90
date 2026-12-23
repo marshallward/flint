@@ -251,6 +251,10 @@ contains
         call idx%header(1,h)
         if (.not.h%complete.or.h%rule/=1533.or.h%binding%first==0) error stop 'Function header'
         if (idx%spelling(h%result_name)/='y') error stop 'Function result'
+        if (h%result_type%first /= h%prefix%first .or. h%result_type%last /= h%prefix%last) &
+            error stop 'Function result type'
+        if (h%bind_name%first /= h%binding%first+6 .or. h%bind_name%last /= h%binding%last-1) &
+            error stop 'Binding name expression'
         call idx%regions(2,regions)
         if (regions%nloops/=2.or.regions%coverage/='complete') error stop 'Nested DATA loops'
         if (regions%loops(2)%parent/=regions%loops(1)%variable) error stop 'Nested loop parent'

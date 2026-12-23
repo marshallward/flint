@@ -2,6 +2,7 @@
 module symbols
     use array_specs, only: array_spec_rank
     use type_selectors, only: type_selector, read_selector
+    use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
     use bulk_scanner, only: folded_code, fold_span
     use declarations, only: span, spelling, group_end, declared_names, attr_intrinsic
     use syntax, only: statement
@@ -217,9 +218,7 @@ contains
         end if
     end function
 
-    ! Only a top-level prefix supplies the type. Skip whole
-    ! selector and dummy lists so names like RESULT cannot be mistaken
-    ! for a suffix. The result token belongs to the function's scope.
+    ! An omitted RESULT clause makes the function name the result name.
     subroutine function_header(v,item,s,result_name,spec,elemental)
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: item
@@ -227,41 +226,13 @@ contains
         integer, intent(out) :: result_name
         type(type_specification), intent(out) :: spec
         logical, intent(out) :: elemental
-        integer :: j,b,last
-        character(16) :: key
-        result_name=item%name
-        elemental=.false.
-        if (result_name==0) return
-        j=item%code
-        do while(j<item%name-1)
-            key=spelling(v%text,v%lo,v%hi,j)
-            b=j
-            if (key=='elemental') elemental=.true.
-            if (intrinsic_category(key)/=unknown.or.key=='type'.or.key=='class') then
-                if (key=='double') b=j+1
-                if (spelling(v%text,v%lo,v%hi,j+1)=='*') b=min(j+2,item%name-2)
-                if (spelling(v%text,v%lo,v%hi,j+1)=='(') then
-                    b=group_end(v%text,v%lo,v%hi,j+1,item%name-2)
-                    if (b==0) return
-                end if
-                spec=read_specification(v,j,b)
-            end if
-            j=b+1
-        end do
-        last=v%stmt(s+1)
-        j=item%name+1
-        do while(j<=last)
-            key=spelling(v%text,v%lo,v%hi,j)
-            if (key=='(') then
-                j=group_end(v%text,v%lo,v%hi,j,last)
-                if (j==0) return
-            else if (key=='result'.and.j+3<=last) then
-                if (spelling(v%text,v%lo,v%hi,j+1)=='('.and.v%hash(j+2)/=0.and. &
-                    spelling(v%text,v%lo,v%hi,j+3)==')') result_name=j+2
-                return
-            end if
-            j=j+1
-        end do
+        type(header_spec) :: h
+
+        call read_procedure_header(v, item, s, h)
+        result_name = h%name
+        if (h%result_name /= 0) result_name = h%result_name
+        elemental = h%elemental
+        if (h%result_type%first /= 0) spec = read_specification(v, h%result_type%first, h%result_type%last)
     end subroutine
 
     ! Binding only needs the presence of array syntax, even for assumed
@@ -735,15 +706,14 @@ contains
         integer, intent(in) :: lo(:),hi(:),stmt(:)
         type(statement), intent(in) :: items(0:)
         type(span), allocatable, intent(out) :: args(:)
-        integer :: s,name,finish
+        integer :: s
+        type(span) :: group
         allocate(args(0:ubound(items,1)))
         do s=1,size(stmt)-1
             if (items(s)%kind /= stmt_function .and. items(s)%kind /= stmt_subroutine) cycle
-            name=items(s)%name
-            if (name==0.or.name>=stmt(s+1)) cycle
-            if (spelling(text,lo,hi,name+1)/='(') cycle
-            finish=group_end(text,lo,hi,name+1,stmt(s+1))
-            if (finish>name+2) args(s)=span(name+2,finish-1)
+            if (items(s)%name == 0) cycle
+            group = dummy_arguments(text, lo, hi, items(s)%name+1, stmt(s+1))
+            if (group%last > group%first + 1) args(s) = span(group%first+1, group%last-1)
         end do
     end subroutine
 

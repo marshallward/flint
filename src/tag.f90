@@ -963,13 +963,16 @@ contains
             write(output_unit,'(a,i0,a)',advance='no') ',"header":{"rule":',h%rule, &
                 ',"complete":'//trim(merge('true ','false',h%complete))
             if (h%candidate) write(output_unit,'(a)',advance='no') ',"candidate":true'
+            if (h%elemental) write(output_unit,'(a)',advance='no') ',"elemental":true'
             if (h%name/=0) write(output_unit,'(a,i0)',advance='no') ',"name_token":',h%name
             if (h%result_name/=0) write(output_unit,'(a,i0)',advance='no') ',"result_token":',h%result_name
             if (h%ancestor/=0) write(output_unit,'(a,i0)',advance='no') ',"ancestor_token":',h%ancestor
             if (h%parent/=0) write(output_unit,'(a,i0)',advance='no') ',"parent_token":',h%parent
             call field('prefix',h%prefix)
+            call field('result_type',h%result_type)
             call field('arguments',h%arguments)
             call field('binding',h%binding)
+            call field('bind_name',h%bind_name)
             call field('generic',h%generic)
             call field('body',h%body)
             write(output_unit,'(a)',advance='no') '}'

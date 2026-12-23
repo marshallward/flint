@@ -9,6 +9,7 @@ module expression_regions
     use coarray_syntax, only: coshape_spec, read_coshape
     use array_specs, only: array_spec, read_array_spec
     use type_selectors, only: type_selector, read_selector
+    use procedure_headers, only: header_spec, read_procedure_header, language_binding
     use flint_roles, only: role_access, role_acquired_lock, role_action, role_advance, role_allocate, role_argument, &
         role_assigned_label, role_association, role_asynchronous, role_bind_name, role_blank, role_callee, &
         role_case_lower, role_case_upper, role_case_value, role_condition, role_convert, role_cosubscript, &
@@ -199,12 +200,13 @@ contains
                 call incomplete()
             end if
         case (stmt_subroutine, stmt_function, stmt_entry)
-            q=item%name
-            if (q==0) q=p+1
-            if (item%kind == stmt_function) call prefix(p, q-1)
-            q=separator(q+1,last,'bind')
-            if (q>0.and.q<=last) call binding(q)
-            if (q==0) call incomplete()
+            block
+                type(header_spec) :: h
+                call read_procedure_header(view, item, s, h)
+                if (.not. h%complete) call incomplete()
+                if (h%result_type%first /= 0) call declaration_type(h%result_type)
+                if (h%bind_name%first /= 0) call add(h%bind_name%first, h%bind_name%last, role_bind_name)
+            end block
         case (stmt_change, stmt_critical)
             call control(item%kind)
         case (stmt_end_construct)
@@ -400,12 +402,12 @@ contains
         subroutine binding(a)
             integer, intent(in) :: a
             integer :: b
+            type(span) :: name
             b=finish(a+1)
-            if (b==0.or.word(a+2)/='c') then
+            if (.not. language_binding(view, a, b, name)) then
                 call incomplete()
-            else if (b>a+3) then
-                if (word(a+3)/=','.or.word(a+4)/='name'.or.word(a+5)/='=') call incomplete()
-                call add(a+6,b-1,role_bind_name)
+            else if (name%first /= 0) then
+                call add(name%first, name%last, role_bind_name)
             end if
         end subroutine
 
@@ -464,26 +466,34 @@ contains
             end if
         end subroutine
 
+        subroutine declaration_type(spec)
+            type(span), intent(in) :: spec
+            integer :: a, b
+
+            a = spec%first
+            b = spec%last
+            if (b <= a) return
+            select case (word(a))
+            case ('typeof', 'classof')
+                call add(a+2, b-1, role_type_source)
+            case ('type', 'class', 'procedure')
+                if (b > a + 3) call prefix(a, b)
+            case ('double')
+                if (b > a + 1) call incomplete()
+            case default
+                if (word(a+1) == '(') then
+                    call intrinsic_selector(a, b)
+                else if (word(a) == 'character') then
+                    call length_spec(a+2, b)
+                end if
+            end select
+        end subroutine declaration_type
+
         subroutine declaration_regions()
             integer :: i, a
             type(span) :: shape, coshape, length
             associate(d=>item%decl)
-                if (d%spec%last>d%spec%first) then
-                    select case(word(d%spec%first))
-                    case ('typeof','classof')
-                        call add(d%spec%first+2,d%spec%last-1,role_type_source)
-                    case ('type','class','procedure')
-                        if (d%spec%last>d%spec%first+3) call prefix(d%spec%first,d%spec%last)
-                    case ('double')
-                        if (d%spec%last>d%spec%first+1) call incomplete()
-                    case default
-                        if (word(d%spec%first+1) == '(') then
-                            call intrinsic_selector(d%spec%first, d%spec%last)
-                        else if (word(d%spec%first) == 'character') then
-                            call length_spec(d%spec%first+2, d%spec%last)
-                        end if
-                    end select
-                end if
+                call declaration_type(d%spec)
                 do i=1,size(d%attributes)
                     a=d%attributes(i)%first
                     select case (d%attributes(i)%kind)

@@ -4,6 +4,7 @@ module statement_forms
     use syntax, only: statement
     use expansion, only: semantic_source
     use declarations, only: span, spelling, group_end
+    use procedure_headers, only: language_binding
     use declarations, only: attribute_kind, attr_abstract, attr_extends, attr_public, attr_private, attr_bind, &
                            attr_pass, attr_nopass, attr_deferred, attr_non_overridable, attr_intent, attr_rank
     use scope_syntax, only: construct_link, read_link
@@ -273,7 +274,7 @@ contains
                 f%rule = merge(852, 835, kind == stmt_intent)
                 r=ending(i)
                 if (r==0) return
-                call attribute(a, r, 'attribute', 808, attr_bind)
+                call attribute(a, r, 'attribute', 0, merge(attr_bind, attr_intent, kind == stmt_bind))
                 i=r+1
                 if (kind == stmt_bind) rule = 836
             case (stmt_external)
@@ -483,10 +484,7 @@ contains
                 if (x/=y) ok=.false.
             case (attr_bind)
                 rid=808
-                if (word(x+1)/='('.or.word(x+2)/='c') ok=.false.
-                if (y/=x+3) then
-                    if (y<x+7.or.word(x+3)/=','.or.word(x+4)/='name'.or.word(x+5)/='=') ok=.false.
-                end if
+                if (.not. language_binding(v, x, y)) ok = .false.
             case (attr_intent)
                 rid=828
                 select case(word(x+2))
