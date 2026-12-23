@@ -2936,6 +2936,54 @@ end
             self.assertFalse(grammar(6)['complete'])
             self.assertEqual([grammar(i)['rule'] for i in range(8,14)], [760,761,763,767,768,769])
 
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_vector_bound_rank(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = root / 'shapes.f90'
+            provider.write_text('''module shapes
+real :: a([2,3]), b([1,2]:4), c(0:[2,3]), d([1,2]:[5,6])
+real :: empty([integer::]), legacy((/2,3,4/)), grouped(([1,-2,+3]))
+real :: mismatch([1]:[1,2]), implied([(j,j=1,3)]), unresolved([extents])
+real, dimension([2,3]) :: shared, override(10), many(2,3,4,5,6)
+real :: ordinary(size([1,2])), nested([1,[2,3]])
+contains
+subroutine show(q)
+real :: q([1,2]:)
+print *, a,b,c,d,empty,legacy,grouped,mismatch,implied,unresolved,shared,override,many,ordinary,nested,q
+end subroutine
+end module
+''')
+            client = root / 'client.f90'
+            client.write_text('''program client
+use shapes, only: a, shared, empty, nested
+print *, a, shared, empty, nested
+end program
+''')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--grammar', '--json']
+
+            def rows(source):
+                return {(r['path'], r['line']): r for r in map(
+                    json.loads, subprocess.check_output([*cmd, source]).splitlines())}
+
+            def ranks(row):
+                return [e['tree']['nodes'][e['tree']['root']-1]['type'].get('rank')
+                        for e in row['expressions']]
+
+            local = rows(provider)
+            decl = local[str(provider), 2]
+            self.assertEqual(ranks(decl), [1, 1, 0, 0, 1, 1, 1])
+            for entity in decl['entities']:
+                self.assertEqual(entity['shape']['vector_rule'], 818)
+                self.assertEqual(len(entity['shape']['dimensions']), 1)
+            self.assertEqual(local[str(provider), 9]['entities'][0]['shape']['vector_rule'], 821)
+            expected = [2, 2, 2, 2, 0, 3, 3, None, None, None, 2, 1, 5, 1, 3, 2]
+            self.assertEqual(ranks(local[str(provider), 10]), expected)
+            linked = rows(root)
+            self.assertEqual(ranks(linked[str(provider), 10]), expected)
+            self.assertEqual(ranks(linked[str(client), 3]), [2, 2, 0, 3])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_statement_grammar(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'grammar.f90')

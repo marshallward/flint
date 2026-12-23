@@ -184,7 +184,16 @@ has rule 827 and zero written dimensions. A single star retains the
 R825 ambiguity. A single pair of bounds may describe several dimensions:
 ``vector_rule`` gives the alternative R818 or R821 when applicable.
 Allocation bounds also admit vector expressions (R937 and R939).
-No vector length or processor kind is evaluated.
+
+The rank inquiry uses the same structural reader. For ``real :: a([2,3])``
+there is one written dimension, a rank-one bound expression, and a
+rank-two entity. An empty integer constructor specifies rank zero.
+Flint counts integer literals in direct constructors, including signed
+values, nested constructors and the ``(/ ... /)`` spelling. It leaves
+rank unknown for conflicting vector lengths and constructor items whose
+size it cannot establish, such as an implied DO. It does not evaluate
+bound values or processor kinds. Named vectors and array-valued function
+results are not yet distinguished from ordinary scalar bounds.
 
 Context and expression requirements
 -----------------------------------

@@ -6,6 +6,7 @@ module expression_regions
     use expansion, only: semantic_source
     use concurrent_syntax, only: concurrent_header, read_concurrent
     use coarray_syntax, only: coshape_spec, read_coshape
+    use array_specs, only: array_spec, read_array_spec
     use flint_roles, only: role_access, role_acquired_lock, role_action, role_advance, role_allocate, role_argument, &
         role_assigned_label, role_association, role_asynchronous, role_bind_name, role_blank, role_callee, &
         role_case_lower, role_case_upper, role_case_value, role_condition, role_convert, role_cosubscript, &
@@ -45,7 +46,7 @@ module expression_regions
     ! list selectors are expression roles passed through to individual items.
     integer, parameter :: list_implicit = -1, list_equivalence = -2, list_storage_object = -3
     integer, parameter :: list_attribute = -4, list_definition = -5, list_codimension = -6
-    integer, parameter :: list_case = -7, list_io = -8, list_character = -9, list_bound = -10, list_loop = -11
+    integer, parameter :: list_case = -7, list_io = -8, list_character = -9, list_loop = -10
 
     type expression_region
         type(span) :: tokens
@@ -469,7 +470,7 @@ contains
                     a=d%attributes(i)%first
                     select case(word(a))
                     case ('dimension')
-                        call list(a+2,d%attributes(i)%last-1,list_bound)
+                        call bounds(a+1, d%attributes(i)%last)
                     case ('codimension')
                         call cobounds(a+1,d%attributes(i)%last)
                     case ('rank')
@@ -485,7 +486,7 @@ contains
                         if (e%initialization%first>0) b=e%initialization%first-1
                         if (a<=b.and.word(a)=='(') then
                             r=finish(a)
-                            call list(a+1,r-1,list_bound)
+                            call bounds(a, r)
                             a=r+1
                         end if
                         if (a<=b.and.word(a)=='[') then
@@ -827,7 +828,7 @@ contains
                     if (r==0.or.r>b) exit
                     if ((r==b.or.word(r+1)=='[').and.role == role_allocate) then
                         call add(a,t-1,role)
-                        call list(t+1,r-1,list_bound)
+                        call bounds(t, r, allocation=.true.)
                         if (r<b) call cobounds(r+1,b,.true.)
                         return
                     end if
@@ -856,6 +857,25 @@ contains
             if (comma>0.and.comma<=last) call list(comma+1,last,role)
         end subroutine
 
+        subroutine bounds(first, last, allocation)
+            integer, intent(in) :: first, last
+            logical, optional, intent(in) :: allocation
+            type(array_spec) :: spec
+            integer :: i
+
+            call read_array_spec(view, span(first, last), spec, allocation=allocation)
+            if (.not. spec%complete) then
+                call incomplete()
+                return
+            end if
+            do i = 1, size(spec%dims)
+                associate (d => spec%dims(i))
+                    if (d%lower%first /= 0) call add(d%lower%first, d%lower%last, role_lower_bound)
+                    if (d%upper%first /= 0) call add(d%upper%first, d%upper%last, role_upper_bound)
+                end associate
+            end do
+        end subroutine bounds
+
         subroutine common_blocks()
             integer :: t,r
             t=p+1
@@ -877,7 +897,7 @@ contains
                 if (word(t)=='(') then
                     r=finish(t)
                     if (r==0) exit
-                    call list(t+1,r-1,list_bound)
+                    call bounds(t, r)
                     t=r+1
                 end if
                 if (t>last) return
@@ -1068,7 +1088,7 @@ contains
                             call incomplete()
                             return
                         end if
-                        call list(value+1,colon-1,list_bound)
+                        call bounds(value, colon)
                         value=colon+1
                     else if (item%kind == stmt_dimension) then
                         call incomplete()
@@ -1157,18 +1177,6 @@ contains
                         call add(value,right,role_kind)
                     else if (word(value)/='*'.and.word(value)/=':') then
                         call add(value,right,role_length)
-                    end if
-                case (list_bound)
-                    ! Assumed rank may be scanned as two periods.
-                    if (.not.(word(left)=='..'.or. &
-                        (right==left+1.and.word(left)=='.'.and.word(right)=='.'))) then
-                        colon=separator(left,right,':')
-                        value=left
-                        if (colon<=right) then
-                            if (colon>left) call add(left,colon-1,role_lower_bound)
-                            value=colon+1
-                        end if
-                        if (value<=right.and.word(value)/='*') call add(value,right,role_upper_bound)
                     end if
                 case (role_parameter, role_argument)
                     if (left<right.and.word(left+1)=='=') then

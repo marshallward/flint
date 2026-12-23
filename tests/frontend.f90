@@ -93,7 +93,8 @@ contains
     subroutine check_declaration_facts()
         character(*), parameter :: code='subroutine demo(arg); integer, parameter :: wp=8; '// &
             'real(kind=wp), dimension(3) :: a, b(max(1,2),2); real :: arg(..); '// &
-            'real(kind=kind(1.0)) :: c; type(box) :: obj; end'
+            'real(kind=kind(1.0)) :: c; type(box) :: obj; '// &
+            'real :: grid([2,3]), bad(:,3); end'
         type(source_file) :: file
         type(statement), allocatable :: st(:)
         type(entity_ref) :: a,b
@@ -121,6 +122,10 @@ contains
             if (x%spec%selector%last-x%spec%selector%first/=3) error stop 'Lost selector expression'
             x=facts_for(v,st,declared_entity(st,6,1))
             if (x%spec%category/=derived.or.x%spec%type_name/=st(6)%decl%spec%first+2) error stop 'Derived name'
+            x = facts_for(v, st, declared_entity(st, 7, 1))
+            if (x%rank /= 2) error stop 'Vector upper bound'
+            x = facts_for(v, st, declared_entity(st, 7, 2))
+            if (x%rank /= -1) error stop 'Inferred rank from incomplete shape'
         end associate
     end subroutine
 

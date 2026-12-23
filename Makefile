@@ -68,9 +68,9 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 
 FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 flint_lexical.f90 flint_statements.f90 \
                    syntax.f90 expansion.f90 \
-                   symbols.f90 continuations.f90 fixed.f90 frontend.f90 concurrent.f90 coarrays.f90 formats.f90 \
-                   flint_roles.f90 regions.f90 expressions.f90 type_facts.f90 expression_bindings.f90 \
-                   intrinsic_types.f90 expression_types.f90 access.f90 array_specs.f90 scope_syntax.f90 statement_forms.f90 requirements.f90 \
+                   expressions.f90 array_specs.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 concurrent.f90 coarrays.f90 \
+                   formats.f90 flint_roles.f90 regions.f90 type_facts.f90 expression_bindings.f90 \
+                   intrinsic_types.f90 expression_types.f90 access.f90 scope_syntax.f90 statement_forms.f90 requirements.f90 \
                    project_names.f90 project_model.f90 project_summary.f90 project_link.f90 project_reader.f90 project.f90 \
                    inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
                    termination.f90 format.f90 diagnostics.f90 line_checks.f90 documentation.f90 \
@@ -131,7 +131,7 @@ $(OUT)/flint_analysis.o: $(OUT)/inclusion.o $(OUT)/diagnostics.o $(OUT)/line_che
 $(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/regions.o $(OUT)/access.o $(OUT)/expression_types.o $(OUT)/formats.o
 $(OUT)/flint_semantics.o: $(OUT)/array_specs.o $(OUT)/statement_forms.o $(OUT)/requirements.o
 $(OUT)/requirements.o: $(OUT)/regions.o $(OUT)/type_facts.o
-$(OUT)/array_specs.o: $(OUT)/expansion.o $(OUT)/declarations.o
+$(OUT)/array_specs.o: $(OUT)/expansion.o $(OUT)/declarations.o $(OUT)/expressions.o
 $(OUT)/scope_syntax.o: $(OUT)/symbols.o
 $(OUT)/statement_forms.o: $(OUT)/scope_syntax.o $(OUT)/array_specs.o
 $(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/graphs.o
@@ -139,13 +139,14 @@ $(OUT)/flint_macros.o: $(OUT)/project.o
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/syntax.o: src/intrinsics.inc $(OUT)/declarations.o $(OUT)/flint_statements.o
-$(OUT)/symbols.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/preprocess.o
+$(OUT)/symbols.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/preprocess.o $(OUT)/array_specs.o
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
 $(OUT)/index_output.o: $(OUT)/flint_source.o
 $(OUT)/concurrent.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o
 $(OUT)/coarrays.o: $(OUT)/declarations.o $(OUT)/expansion.o
 $(OUT)/formats.o: $(OUT)/declarations.o $(OUT)/expansion.o
 $(OUT)/regions.o: $(OUT)/flint_roles.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/concurrent.o $(OUT)/coarrays.o
+$(OUT)/regions.o: $(OUT)/array_specs.o
 $(OUT)/expressions.o: $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/flint_lexical.o
 $(OUT)/expression_bindings.o: $(OUT)/expressions.o $(OUT)/regions.o $(OUT)/symbols.o $(OUT)/type_facts.o
 $(OUT)/type_facts.o: $(OUT)/symbols.o $(OUT)/bulk.o $(OUT)/expansion.o

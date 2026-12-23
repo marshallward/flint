@@ -3,129 +3,270 @@
 module array_specs
     use expansion, only: semantic_source
     use declarations, only: span, spelling, group_end
+    use expressions, only: expression_tree, read_expression, array_node, group_node, type_spec_node, &
+                           literal_node, positive, negative
+    use flint_lexical, only: lexical_form, describe_atom, integer_rule
     implicit none
     private
-    public :: array_spec, dimension_spec, read_array_spec
+    public :: array_spec, dimension_spec, read_array_spec, array_spec_rank
     type dimension_spec
-        type(span) :: lower,upper
-        integer :: colon=0,star=0,rule=0
+        type(span) :: lower, upper
+        integer :: colon = 0, star = 0, rule = 0
     end type
     type array_spec
         type(span) :: tokens
         type(dimension_spec), allocatable :: dims(:)
-        logical :: complete=.false.
-        integer :: rule=0,vector_rule=0
+        logical :: complete = .false.
+        integer :: rule = 0, vector_rule = 0
     end type
 contains
-    subroutine read_array_spec(v,tokens,spec,deferred,allocation,pointer_bounds)
+    subroutine read_array_spec(v, tokens, spec, deferred, allocation, pointer_bounds)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: tokens
         type(array_spec), intent(out) :: spec
-        logical, optional, intent(in) :: deferred,allocation,pointer_bounds
-        type(dimension_spec), allocatable :: dims(:),more(:)
-        integer :: a,b,i,l,n,colon,stars,open_ends
-        logical :: alloc,ptr,def
-        alloc=.false.
-        ptr=.false.
-        def=.false.
-        if (present(allocation)) alloc=allocation
-        if (present(pointer_bounds)) ptr=pointer_bounds
-        if (present(deferred)) def=deferred
-        a=tokens%first
-        b=tokens%last
-        spec%tokens=tokens
-        if (a<1.or.b>size(v%lo).or.b<=a+1) return
-        if (word(a)/='('.or.word(b)/=')') return
-        if ((b==a+2.and.word(a+1)=='..').or.(b==a+3.and.word(a+1)=='.'.and.word(b-1)=='.')) then
-            if (alloc.or.ptr) return
-            spec%rule=827
-            allocate(spec%dims(0))
-            spec%complete=.true.
+        logical, optional, intent(in) :: deferred, allocation, pointer_bounds
+        call scan(v, tokens, spec, deferred, allocation, pointer_bounds)
+    end subroutine read_array_spec
+
+    integer function array_spec_rank(v, tokens) result(rank)
+        type(semantic_source), intent(in) :: v
+        type(span), intent(in) :: tokens
+        type(array_spec) :: spec
+
+        call scan(v, tokens, spec, rank=rank)
+    end function array_spec_rank
+
+    ! Rank inquiries need only the current dimension and list summary.
+    ! Materialize the ordered spans only for structural inquiries.
+    subroutine scan(v, tokens, spec, deferred, allocation, pointer_bounds, rank)
+        type(semantic_source), intent(in) :: v
+        type(span), intent(in) :: tokens
+        type(array_spec), intent(out) :: spec
+        logical, optional, intent(in) :: deferred, allocation, pointer_bounds
+        integer, optional, intent(out) :: rank
+        type(dimension_spec), allocatable :: dims(:), more(:)
+        type(dimension_spec) :: d
+        integer :: a, b, i, left, n, colon, stars, open_ends, first_rule
+        logical :: alloc, ptr, def
+        if (present(rank)) rank = -1
+        alloc = .false.
+        ptr = .false.
+        def = .false.
+        if (present(allocation)) alloc = allocation
+        if (present(pointer_bounds)) ptr = pointer_bounds
+        if (present(deferred)) def = deferred
+        a = tokens%first
+        b = tokens%last
+        spec%tokens = tokens
+        if (a < 1 .or. b > size(v%lo) .or. b <= a + 1) return
+        if (word(a) /= '(' .or. word(b) /= ')') return
+        if ((b == a + 2 .and. word(a+1) == '..') .or. (b == a + 3 .and. word(a+1) == '.' .and. word(b-1) == '.')) then
+            if (alloc .or. ptr) return
+            spec%rule = 827
+            if (.not. present(rank)) allocate(spec%dims(0))
+            spec%complete = .true.
             return
         end if
-        allocate(dims(4))
-        n=0
-        stars=0
-        open_ends=0
-        l=a+1
-        i=l
-        colon=0
-        do while(i<=b)
+        n = 0
+        stars = 0
+        open_ends = 0
+        left = a + 1
+        i = left
+        colon = 0
+        do while(i <= b)
             select case(word(i))
             case ('(','[','(/')
-                i=group_end(v%text,v%lo,v%hi,i,b-1)
-                if (i==0) return
+                i = group_end(v%text, v%lo, v%hi, i, b-1)
+                if (i == 0) return
             case (']','/)','::')
                 return
             case (':')
-                if (colon/=0) return
-                colon=i
+                if (colon /= 0) return
+                colon = i
             case (',',')')
-                if (i==l.or.(i<b.and.word(i)==')')) return
-                if (n==size(dims)) then
-                    allocate(more(2*n))
-                    more(:n)=dims
-                    call move_alloc(more,dims)
+                if (i == left .or. (i < b .and. word(i) == ')')) return
+                d = dimension(left, i-1, colon)
+                if (d%rule == 0) return
+                if (d%star /= 0) then
+                    stars = stars + 1
+                else if (d%upper%first == 0) then
+                    open_ends = open_ends + 1
                 end if
-                n=n+1
-                associate(d=>dims(n))
-                    d%colon=colon
-                    if (colon/=0) then
-                        if (colon>l) d%lower=span(l,colon-1)
-                        l=colon+1
+                n = n + 1
+                if (n == 1) then
+                    first_rule = d%rule
+                    ! A single dimension is already available in d.
+                    if (i < b .and. .not. present(rank)) allocate(dims(4))
+                end if
+                if (allocated(dims)) then
+                    if (n > size(dims)) then
+                        allocate(more(2 * size(dims)))
+                        more(:n-1) = dims
+                        call move_alloc(more, dims)
                     end if
-                    if (ptr.and.d%lower%first==0) return
-                    if (l==i) then
-                        if (alloc) return
-                        open_ends=open_ends+1
-                        d%rule=merge(1036,820,ptr)
-                        if (def) then
-                            if (d%lower%first/=0) return
-                            d%rule=822
-                        end if
-                    else if (i==l+1.and.word(l)=='*') then
-                        if (alloc.or.ptr.or.(colon/=0.and.d%lower%first==0)) return
-                        stars=stars+1
-                        d%star=l
-                        d%rule=823
-                    else
-                        if (colon/=0.and.d%lower%first==0) return
-                        d%upper=span(l,i-1)
-                        d%rule=815
-                        if (alloc) d%rule=935
-                        if (ptr) d%rule=1037
-                    end if
-                end associate
-                l=i+1
-                colon=0
+                    dims(n) = d
+                end if
+                left = i + 1
+                colon = 0
             end select
-            i=i+1
+            i = i + 1
         end do
-        if (n==0) return
-        if (open_ends/=0.and.open_ends/=n) return
-        spec%rule=dims(1)%rule
-        if (stars>0) then
-            if (n==1) then
-                spec%rule=825
-            else if (stars==n) then
-                spec%rule=826
-            else if (stars==1.and.dims(n)%star/=0) then
-                spec%rule=824
+        if (n == 0) return
+        if (open_ends /= 0 .and. open_ends /= n) return
+        spec%rule = first_rule
+        if (stars > 0) then
+            if (n == 1) then
+                spec%rule = 825
+            else if (stars == n) then
+                spec%rule = 826
+            else if (stars == 1 .and. d%star /= 0) then
+                spec%rule = 824
             else
                 return
             end if
-        else if (n==1.and..not.ptr) then
-            if (spec%rule==815) spec%vector_rule=818
-            if (spec%rule==820.and.dims(1)%lower%first/=0) spec%vector_rule=821
-            if (alloc) spec%vector_rule=933
+        else if (n == 1 .and. .not. ptr) then
+            if (spec%rule == 815) spec%vector_rule = 818
+            if (spec%rule == 820 .and. d%lower%first /= 0) spec%vector_rule = 821
+            if (alloc) spec%vector_rule = 933
         end if
-        spec%dims=dims(:n)
-        spec%complete=.true.
+        if (present(rank)) then
+            rank = n
+            if (spec%vector_rule /= 0) rank = bounds_rank(v, d)
+        else if (n == 1) then
+            spec%dims = [d]
+        else
+            spec%dims = dims(:n)
+        end if
+        spec%complete = .true.
     contains
+        function dimension(first, last, separator) result(axis)
+            integer, intent(in) :: first, last, separator
+            type(dimension_spec) :: axis
+            integer :: upper
+
+            axis%colon = separator
+            upper = first
+            if (separator /= 0) then
+                if (separator > first) axis%lower = span(first, separator-1)
+                upper = separator + 1
+            end if
+            if (ptr .and. axis%lower%first == 0) return
+            if (upper > last) then
+                if (alloc .or. (def .and. axis%lower%first /= 0)) return
+                axis%rule = merge(1036, 820, ptr)
+                if (def) axis%rule = 822
+            else if (separator == first) then
+                return
+            else if (upper == last .and. word(upper) == '*') then
+                if (alloc .or. ptr) return
+                axis%star = upper
+                axis%rule = 823
+            else
+                axis%upper = span(upper, last)
+                axis%rule = 815
+                if (alloc) axis%rule = 935
+                if (ptr) axis%rule = 1037
+            end if
+        end function dimension
+
         function word(t) result(w)
             integer, intent(in) :: t
             character(16) :: w
-            w=spelling(v%text,v%lo,v%hi,t)
+            w = spelling(v%text, v%lo, v%hi, t)
         end function
-    end subroutine
+    end subroutine scan
+
+    ! R818 allows either or both bounds to be vectors. R821 has only a
+    ! lower bound. Zero is a genuine vector size, hence a scalar entity.
+    integer function bounds_rank(v, d) result(rank)
+        type(semantic_source), intent(in) :: v
+        type(dimension_spec), intent(in) :: d
+        integer :: lower, upper
+        integer, parameter :: ordinary = -2
+
+        lower = vector_size(d%lower)
+        upper = vector_size(d%upper)
+        if (lower == ordinary .and. upper == ordinary) then
+            rank = 1
+        else if (lower == ordinary) then
+            rank = upper
+        else if (upper == ordinary .or. lower == upper) then
+            rank = lower
+        else
+            rank = -1
+        end if
+    contains
+        integer function vector_size(bound) result(n)
+            type(span), intent(in) :: bound
+            type(expression_tree) :: tree
+            integer :: t, root
+
+            n = ordinary
+            if (bound%first == 0) return
+            ! Keep ordinary bounds off the expression allocation path.
+            do t = bound%first, bound%last
+                select case (spelling(v%text, v%lo, v%hi, t))
+                case ('(', '+', '-')
+                    cycle
+                case ('[', '(/')
+                    exit
+                case default
+                    return
+                end select
+            end do
+            if (t > bound%last) return
+            n = -1
+            call read_expression(v, bound, tree)
+            root = tree%root
+            if (root == 0) return
+            do while (wrapper(tree%nodes(root)%kind))
+                root = tree%nodes(root)%child
+            end do
+            if (tree%nodes(root)%kind /= array_node) return
+            n = constructor_size(v, tree, root)
+        end function vector_size
+    end function bounds_rank
+
+    logical function wrapper(kind)
+        integer, intent(in) :: kind
+        wrapper = kind == group_node .or. kind == positive .or. kind == negative
+    end function wrapper
+
+    ! Count scalar integer literals, including nested constructors. A name,
+    ! function or implied DO may contribute any number of elements.
+    recursive integer function constructor_size(v, tree, root) result(n)
+        type(semantic_source), intent(in) :: v
+        type(expression_tree), intent(in) :: tree
+        integer, intent(in) :: root
+        type(lexical_form) :: atom
+        integer :: item, value, length, total
+
+        n = -1
+        total = 0
+        item = tree%nodes(root)%child
+        do while (item /= 0)
+            value = item
+            do while (wrapper(tree%nodes(value)%kind))
+                value = tree%nodes(value)%child
+            end do
+            associate (node => tree%nodes(value))
+                select case (node%kind)
+                case (type_spec_node)
+                    if (spelling(v%text, v%lo, v%hi, node%first) /= 'integer') return
+                case (literal_node)
+                    call describe_atom(v%text, v%lo, v%hi, node%first, node%last, atom)
+                    if (atom%rule /= integer_rule) return
+                    total = total + 1
+                case (array_node)
+                    length = constructor_size(v, tree, value)
+                    if (length < 0) return
+                    total = total + length
+                case default
+                    return
+                end select
+            end associate
+            item = tree%nodes(item)%next
+        end do
+        n = total
+    end function constructor_size
 end module

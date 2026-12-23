@@ -1,5 +1,6 @@
 ! Entity roles depend on the declaring scope as well as the declaration.
 module symbols
+    use array_specs, only: array_spec_rank
     use bulk_scanner, only: folded_code, fold_span
     use declarations, only: span, spelling, group_end, declared_names
     use syntax, only: statement
@@ -349,36 +350,17 @@ contains
         type(entity_ref), intent(in) :: ref
         type(span), optional, intent(out) :: bounds
         type(span) :: shape
-        integer :: a,b,j,level
         logical :: rank_unknown
         rank=-1
         if (ref%callable.or.ref%entity<=0) return
         shape=declared_shape(v,items,ref,rank_unknown)
         if (present(bounds)) bounds=shape
         if (rank_unknown) return
-        a=shape%first
-        b=shape%last
-        if (a==0) then
-            rank=0
-            return
+        if (shape%first == 0) then
+            rank = 0
+        else
+            rank = array_spec_rank(v, shape)
         end if
-        if (a+1>=b) return
-        select case(spelling(v%text,v%lo,v%hi,a+1))
-        case ('..','.')
-            return
-        end select
-        level=0
-        rank=1
-        do j=a+1,b-1
-            select case(spelling(v%text,v%lo,v%hi,j))
-            case ('(','[','(/')
-                level=level+1
-            case (')',']','/)')
-                level=level-1
-            case (',')
-                if (level==0) rank=rank+1
-            end select
-        end do
     end function
 
     function lookup(self,text,lo,hi,hash,t,owner,host,linked) result(answer)
