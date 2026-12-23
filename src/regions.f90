@@ -8,6 +8,7 @@ module expression_regions
     use concurrent_syntax, only: concurrent_header, read_concurrent
     use coarray_syntax, only: coshape_spec, read_coshape
     use array_specs, only: array_spec, read_array_spec
+    use attribute_objects, only: object_list, attribute_object, read_objects
     use type_selectors, only: type_selector, read_selector
     use procedure_headers, only: header_spec, read_procedure_header, language_binding
     use flint_roles, only: role_access, role_acquired_lock, role_action, role_advance, role_allocate, role_argument, &
@@ -48,8 +49,7 @@ module expression_regions
     ! These parser controls never describe an emitted expression. Positive
     ! list selectors are expression roles passed through to individual items.
     integer, parameter :: list_implicit = -1, list_equivalence = -2, list_storage_object = -3
-    integer, parameter :: list_attribute = -4, list_definition = -5, list_codimension = -6
-    integer, parameter :: list_case = -7, list_io = -8, list_loop = -9
+    integer, parameter :: list_definition = -4, list_case = -5, list_io = -6, list_loop = -7
 
     type expression_region
         type(span) :: tokens
@@ -114,10 +114,19 @@ contains
             call list(p+1,last,list_equivalence)
         case (stmt_implicit)
             if (word(p+1)/='none') call list(p+1,last,list_implicit)
-        case (stmt_dimension, stmt_allocatable, stmt_target, stmt_pointer)
-            q=p+1
-            if (word(q)=='::') q=q+1
-            call list(q,last,list_attribute)
+        case (stmt_dimension, stmt_allocatable, stmt_target, stmt_pointer, stmt_codimension)
+            block
+                type(object_list) :: objects
+                type(attribute_object) :: object
+                objects = read_objects(view, item, s)
+                do while (objects%next(view, object))
+                    associate (shape => object%shape, co => object%coshape)
+                        if (shape%first /= 0) call bounds(shape%first, shape%last)
+                        if (co%first /= 0) call cobounds(co%first, co%last)
+                    end associate
+                end do
+                if (.not. objects%complete()) call incomplete()
+            end block
         case (stmt_enumerator, stmt_type_parameter)
             q=separator(p+1,last,'::')
             if (item%kind == stmt_type_parameter .and. word(p+1) == '(') call prefix(p, finish(p+1))
@@ -125,10 +134,6 @@ contains
             call list(q+1,last,list_definition)
         case (stmt_bind)
             call binding(p)
-        case (stmt_codimension)
-            q=p+1
-            if (word(q)=='::') q=q+1
-            call list(q,last,list_codimension)
         case (stmt_parameter)
             if (word(p+1)=='('.and.finish(p+1)==last) then
                 call list(p+2,last-1,role_parameter)
@@ -1096,27 +1101,6 @@ contains
                         call list(value+1,colon-1,role_selector)
                         value=colon+1
                     end do
-                case (list_attribute)
-                    if (view%hash(left)==0) call incomplete()
-                    value=left+1
-                    if (word(value)=='(') then
-                        colon=finish(value)
-                        if (colon==0.or.colon>right) then
-                            call incomplete()
-                            return
-                        end if
-                        call bounds(value, colon)
-                        value=colon+1
-                    else if (item%kind == stmt_dimension) then
-                        call incomplete()
-                    end if
-                    if (value<=right) then
-                        if (word(value)=='[') then
-                            call cobounds(value,right)
-                        else
-                            call incomplete()
-                        end if
-                    end if
                 case (list_definition)
                     if (word(left+1)=='=') then
                         call add(left+2,right,role_initializer)
@@ -1135,12 +1119,6 @@ contains
                     call add(left,right,role)
                 case (role_allocate, role_deallocate)
                     call allocation(left,right,role)
-                case (list_codimension)
-                    if (view%hash(left)==0.or.word(left+1)/='[') then
-                        call incomplete()
-                    else
-                        call cobounds(left+1,right)
-                    end if
                 case (list_case)
                     colon=separator(left,right,':')
                     if (colon>right) then

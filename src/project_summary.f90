@@ -7,6 +7,8 @@ module project_summary
     use expansion, only: semantic_source, expansion_workspace
     use syntax, only: statement, classify
     use declarations, only: spelling, group_end, span
+    use attribute_objects, only: object_list, attribute_object, read_objects
+    use array_specs, only: array_spec_rank
     use declarations, only: attr_unknown, attr_public, attr_private, attr_external, attr_intrinsic
     use symbols, only: declared_entity, declared_rank, type_specification, read_specification, &
                        unknown, function_header, argument_lists, numeric_type
@@ -17,7 +19,7 @@ module project_summary
     use project_model, only: site_call, site_designator, site_operand, site_import, site_extends, site_type, site_dispatch
     use flint_statements, only: stmt_block, stmt_call, stmt_contains, stmt_declaration, stmt_dimension, stmt_external, &
         stmt_final, stmt_format, stmt_generic, stmt_interface, stmt_intrinsic, stmt_label, stmt_private, &
-        stmt_procedure, stmt_public, stmt_use, stmt_import
+        stmt_procedure, stmt_public, stmt_use, stmt_import, stmt_allocatable, stmt_pointer, stmt_target
     implicit none
     private
     public :: summarize, project_map, source_map
@@ -136,8 +138,8 @@ contains
         type(object_type), optional, intent(in) :: info
         type(object_info), allocatable :: larger(:)
         type(object_type), allocatable :: more(:)
-        integer :: slot,prior
-        logical :: shaped,dimension_only
+        integer :: slot, prior, prior_rank
+        logical :: shaped, attribute_only
         prior = d%objects%n
         call d%objects%add(key, slot)
         if (.not. allocated(d%facts)) allocate(d%facts(4))
@@ -146,9 +148,9 @@ contains
             larger(:size(d%facts)) = d%facts
             call move_alloc(larger, d%facts)
         end if
-        ! DIMENSION can precede the type declaration.
+        ! A standalone shape can precede the type declaration.
         shaped = slot <= prior .and. .not. d%facts(slot)%scalar_type_only
-        dimension_only = slot <= prior .and. d%facts(slot)%declaration == 0
+        attribute_only = slot <= prior .and. d%facts(slot)%declaration == 0
         d%facts(slot) = facts
         if (shaped) d%facts(slot)%scalar_type_only = .false.
         if (allocated(d%types)) then
@@ -159,10 +161,11 @@ contains
                 more(:prior) = d%types%objects
                 call move_alloc(more, d%types%objects)
             end if
-            if (present(info)) d%types%objects(slot) = info
-            ! Separate DIMENSION bounds aren't collected yet. Avoid
-            ! reporting a scalar when the shape appeared first.
-            if (dimension_only) d%types%objects(slot)%rank = -1
+            if (present(info)) then
+                prior_rank = d%types%objects(slot)%rank
+                d%types%objects(slot) = info
+                if (attribute_only) d%types%objects(slot)%rank = prior_rank
+            end if
         end if
     end subroutine
 
@@ -231,6 +234,8 @@ contains
                     call record_use(d, a, last, wildcards(p))
                 case (stmt_import)
                     call record_import(d, read_import(view, a, last))
+                case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer)
+                    call record_shapes(d)
                 case (stmt_declaration)
                     call declare(d)
                     if (include_operands) then
@@ -256,8 +261,6 @@ contains
                                     call d%intrinsics%add(lower(token(j)))
                                 end if
                             end do
-                        case (stmt_dimension)
-                            call record_dimensions(d, a, last)
                         end select
                     end if
                     if (.not. executable .or. index('EeC', st(s)%tag) == 0 .or. st(s)%kind == stmt_format) cycle
@@ -469,30 +472,27 @@ contains
             end do
         end subroutine record_specifics
 
-        subroutine record_dimensions(d, first, finish)
+        subroutine record_shapes(d)
             type(unit_model), intent(inout) :: d
-            integer, intent(in) :: first, finish
-            integer :: i, slot
+            type(object_list) :: objects
+            type(attribute_object) :: object
+            integer :: slot
             character(:), allocatable :: key
 
-            if (typed .and. .not. allocated(d%types)) allocate(d%types)
-            i = first + 1
-            do while(i < finish)
-                if (hash(i) /= 0 .and. token(i+1) == '(') then
-                    key = lower(token(i))
-                    slot = d%objects%locate(key)
-                    if (slot == 0) then
-                        call add_object(d, key, object_info())
-                    else
-                        d%facts(slot)%scalar_type_only = .false.
-                        if (typed) d%types%objects(slot)%rank = -1
-                    end if
-                    i = group_end(text, lo, hi, i+1, finish)
-                    if (i == 0) exit
+            objects = read_objects(view, st(s), s)
+            do while (objects%next(view, object))
+                if (object%shape%first == 0) cycle
+                if (typed .and. .not. allocated(d%types)) allocate(d%types)
+                key = lower(token(object%name))
+                slot = d%objects%locate(key)
+                if (slot == 0) then
+                    call add_object(d, key, object_info())
+                    slot = d%objects%n
                 end if
-                i = i + 1
+                d%facts(slot)%scalar_type_only = .false.
+                if (typed) d%types%objects(slot)%rank = array_spec_rank(view, object%shape)
             end do
-        end subroutine record_dimensions
+        end subroutine record_shapes
 
         subroutine record_result(d)
             type(unit_model), intent(inout) :: d
@@ -510,7 +510,6 @@ contains
             if (spec%category /= unknown) then
                 call store_spec(d, spec, info)
                 info%rank = 0
-                if (slot > 0) info%rank = -1 ! Standalone DIMENSION.
                 call add_object(d, key, object_info(declaration=s), info)
                 slot = d%objects%locate(key)
             end if

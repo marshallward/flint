@@ -96,11 +96,12 @@ contains
         character(*), parameter :: code='subroutine demo(arg); integer, parameter :: wp=8; '// &
             'real(kind=wp), dimension(3) :: a, b(max(1,2),2); real :: arg(..); '// &
             'real(kind=kind(1.0)) :: c; type(box) :: obj; '// &
-            'real :: grid([2,3]), bad(:,3); end'
+            'real :: grid([2,3]), bad(:,3); dimension field(0:2,4); real :: field; end'
         type(source_file) :: file
         type(statement), allocatable :: st(:)
         type(entity_ref) :: a,b
         type(declaration_facts) :: x,y
+        type(local_names) :: local
         integer :: k
         file%text=transfer(code,[' '])
         call analyze_buffer('memory',options(),analysis_request(semantic=.true.),file,ok)
@@ -128,6 +129,14 @@ contains
             if (x%rank /= 2) error stop 'Vector upper bound'
             x = facts_for(v, st, declared_entity(st, 7, 2))
             if (x%rank /= -1) error stop 'Inferred rank from incomplete shape'
+            call local%build(st, v%hash, v, binding_only=.true.)
+            k = st(8)%code + 1
+            a = local%find(v%text, v%lo, v%hi, v%hash, k, st(8)%scope, host=.false.)
+            if (a%statement /= 9 .or. a%name /= st(9)%decl%entities(1)%tokens%first) &
+                error stop 'Separate shape displaced type declaration'
+            x = facts_for(v, st, a)
+            if (x%rank /= 2 .or. x%shape%first /= k+1 .or. x%shape%last /= v%stmt(9)) &
+                error stop 'Lost standalone shape span'
         end associate
     end subroutine
 
@@ -648,7 +657,7 @@ contains
         if (info%selector/='kind ( 1.0 )') error stop 'Lost selector on table growth'
         do i=4,5
             info=units(2)%type_of(i)
-            if (info%rank/=-1.or.info%category/=floating) error stop 'Guessed separate DIMENSION rank'
+            if (info%rank /= 1 .or. info%category /= floating) error stop 'Lost separate DIMENSION rank'
         end do
         ! Link the same summary again with its provider absent.
         call collect_project(files(:1),external,units,ok,bindings_only=.true.)

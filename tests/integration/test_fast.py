@@ -2184,7 +2184,7 @@ end program
                 cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--compact', source]
                 out = subprocess.check_output(cmd, text=True)
                 self.assertIn('unknown(choose : unknown', out)
-                self.assertIn('reference[procedure] : real rank=?(vector', out)
+                self.assertIn('reference[procedure] : real rank=1(vector', out)
                 self.assertIn('reference : unknown(missing', out)
                 self.assertIn('reference[procedure] : unknown(untyped', out)
 
@@ -2943,6 +2943,69 @@ end
             self.assertEqual(rules(5), [752,750])
             self.assertFalse(grammar(6)['complete'])
             self.assertEqual([grammar(i)['rule'] for i in range(8,14)], [760,761,763,767,768,769])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_standalone_shapes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = root / 'arrays.f90'
+            provider.write_text('''module arrays
+dimension :: a(max(1,2),4), b([2,3,4])
+real :: a,b,c,d,e,f,g
+allocatable :: c(:,:), f
+pointer d(:)
+target :: e(1:4,5)[*], g
+codimension :: g[*]
+contains
+subroutine show()
+print *, a,b,c,d,e,f,g,a(1,2),d(1)
+block
+integer :: a
+print *, a
+end block
+end subroutine
+end module
+''')
+            client = root / 'client.f90'
+            client.write_text('''program client
+use arrays, only: a,b,c,d,e,f,g
+print *, a,b,c,d,e,f,g,a(1,2),d(1)
+end program
+''')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--json', '--grammar']
+
+            def read(source, mode='--access'):
+                return {(r['path'], r['line']): r for r in map(
+                    json.loads, subprocess.check_output([*cmd, mode, source]).splitlines())}
+
+            def roots(row):
+                return [e['tree']['nodes'][e['tree']['root']-1] for e in row['expressions']]
+
+            local = read(provider)
+            linked = read(root)
+            for row in (local[str(provider), 10], linked[str(provider), 10], linked[str(client), 3]):
+                nodes = roots(row)
+                self.assertEqual([n['type']['rank'] for n in nodes], [2,3,2,1,2,0,0,0,0])
+                self.assertEqual([n['binding'] for n in nodes[-2:]], ['data', 'data'])
+            self.assertEqual(roots(local[str(provider), 10])[0]['declaration_token'],
+                             local[str(provider), 3]['entities'][0]['token'])
+            self.assertEqual(roots(local[str(provider), 13])[0]['type']['rank'], 0)
+            for line, rules in [(2, [None,814,None,814]), (4, [833,814,833]), (5, [857,814]),
+                                (6, [863,814,809,863]), (7, [838,809])]:
+                grammar = local[str(provider), line]['grammar']
+                self.assertTrue(grammar['complete'])
+                self.assertEqual([p.get('rule') for p in grammar['parts']], rules)
+
+            client.write_text('''subroutine probe()
+real :: a
+dimension a(f(n),2)
+f(i)=i+1
+print *, a(1,2)
+end subroutine
+''')
+            rows = read(client, '--tree')
+            self.assertTrue(rows[str(client), 4]['header']['candidate'])
+            self.assertEqual(roots(rows[str(client), 5])[0]['binding'], 'data')
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_vector_bound_rank(self):

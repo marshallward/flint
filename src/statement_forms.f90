@@ -11,6 +11,8 @@ module statement_forms
                            attr_pass, attr_nopass, attr_deferred, attr_non_overridable, attr_intent, attr_rank
     use scope_syntax, only: construct_link, read_link
     use array_specs, only: array_spec, read_array_spec
+    use coarray_syntax, only: coshape_spec, read_coshape
+    use attribute_objects, only: object_list, attribute_object, read_objects
     use flint_statements, only: stmt_allocatable, stmt_allocate, stmt_assignment, stmt_asynchronous, stmt_bind, &
         stmt_block_data, stmt_codimension, stmt_contains, stmt_contiguous, stmt_continue, stmt_declaration, &
         stmt_dimension, stmt_end, stmt_enum, stmt_enumeration, stmt_enumerator, stmt_external, stmt_fail_image, &
@@ -241,9 +243,10 @@ contains
                 if (j>b.or.j<=i) exit
                 i=j
             end do
+        case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer, stmt_codimension)
+            call attribute_parts()
         case (stmt_intent, stmt_bind, stmt_external, stmt_intrinsic, stmt_optional, stmt_asynchronous, stmt_contiguous, &
-              stmt_protected, stmt_save, stmt_value, stmt_volatile, stmt_final, stmt_dimension, stmt_target, &
-              stmt_allocatable, stmt_pointer, stmt_codimension)
+              stmt_protected, stmt_save, stmt_value, stmt_volatile, stmt_final)
             rule=0
             select case(kind)
             case (stmt_intent, stmt_bind)
@@ -274,20 +277,6 @@ contains
                 f%rule=865
             case (stmt_final)
                 f%rule=753
-            case (stmt_dimension)
-                f%rule=851
-            case (stmt_target)
-                f%rule=862
-                rule=863
-            case (stmt_allocatable)
-                f%rule=832
-                rule=833
-            case (stmt_pointer)
-                f%rule=856
-                rule=857
-            case (stmt_codimension)
-                f%rule=837
-                rule=838
             end select
             if (word(i)=='::') i=i+1
             if (kind /= stmt_save .or. a /= b) call list(i, b, 'object', rule)
@@ -410,6 +399,33 @@ contains
                 end if
             end if
         end subroutine
+        subroutine attribute_parts()
+            type(object_list) :: objects
+            type(attribute_object) :: object
+            type(array_spec) :: shape
+            type(coshape_spec) :: co
+            integer :: last
+
+            objects = read_objects(v, st(s), s)
+            f%rule = objects%rule
+            do while (objects%next(v, object))
+                last = max(object%name, object%shape%last, object%coshape%last)
+                call add('object', objects%object_rule, object%name, last, object%name, object%name)
+                if (object%shape%first /= 0) then
+                    call read_array_spec(v, object%shape, shape, deferred=kind == stmt_pointer .or. kind == stmt_allocatable)
+                    if (.not. shape%complete) ok = .false.
+                    if (kind == stmt_pointer .and. shape%rule /= 822) ok = .false.
+                    call add('array_spec', 814, object%shape%first+1, object%shape%last-1)
+                end if
+                if (object%coshape%first /= 0) then
+                    call read_coshape(v, object%coshape, co)
+                    if (.not. co%complete) ok = .false.
+                    call add('coarray_spec', 809, object%coshape%first+1, object%coshape%last-1)
+                end if
+            end do
+            if (.not. objects%complete()) ok = .false.
+        end subroutine attribute_parts
+
         subroutine use_parts()
             type(use_spec) :: spec
             type(use_item) :: item
@@ -595,8 +611,7 @@ contains
                         call add('common_block',id,x,y,x+1,x+1)
                     else
                         if (.not.name(x)) ok=.false.
-                        if (x /= y .and. kind /= stmt_target .and. kind /= stmt_pointer .and. kind /= stmt_dimension .and. &
-                            kind /= stmt_allocatable .and. kind /= stmt_codimension) ok = .false.
+                        if (x /= y) ok = .false.
                         call add(role,id,x,y,x,x)
                     end if
                 case ('allocation')

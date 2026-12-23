@@ -1,6 +1,7 @@
 ! Entity roles depend on the declaring scope as well as the declaration.
 module symbols
     use array_specs, only: array_spec_rank
+    use attribute_objects, only: object_list, attribute_object, read_objects
     use type_selectors, only: type_selector, read_selector
     use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
     use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, &
@@ -11,7 +12,8 @@ module symbols
     use expansion, only: occurrence_set, semantic_source, name_hash
     use preprocessing, only: snapshot_id, initial_snapshot
     use flint_statements, only: stmt_assignment, stmt_common, stmt_dimension, stmt_external, stmt_function, &
-        stmt_interface, stmt_intrinsic, stmt_subroutine, stmt_type, stmt_use, stmt_import
+        stmt_interface, stmt_intrinsic, stmt_subroutine, stmt_type, stmt_use, stmt_import, &
+        stmt_target, stmt_allocatable, stmt_pointer
     implicit none
     private
     public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
@@ -53,10 +55,11 @@ module symbols
     type entity_ref
         integer :: scope=0, statement=0, entity=0, name=0
         logical :: callable=.false.
+        type(span) :: separate_shape
     end type
     ! Special entries have no ordinary declarator index. Prefix results
     ! are data objects; the function itself is a separate scoped name.
-    integer, parameter :: imported_name=-1, prefix_result=-2, prefix_dimension=-3, function_name=-4
+    integer, parameter :: imported_name=-1, prefix_result=-2, attribute_name=-3, function_name=-4
     integer, parameter :: hides_intrinsic=-5, explicit_intrinsic=-6
     ! Borrow token spans from the same view as the entity_ref. The selector
     ! may be an expression; its meaning belongs to the declaring scope.
@@ -248,8 +251,8 @@ contains
         logical, optional, intent(out) :: rank_unknown
         type(span) :: shape
         if (present(rank_unknown)) rank_unknown=.false.
-        if (ref%entity<=0) return
-        shape = items(ref%statement)%decl%shape(ref%entity, rank_unknown)
+        if (ref%entity > 0) shape = items(ref%statement)%decl%shape(ref%entity, rank_unknown)
+        if (shape%first == 0) shape = ref%separate_shape
     end function
 
     function facts_for(v,items,ref) result(f)
@@ -259,15 +262,13 @@ contains
         type(declaration_facts) :: f
         integer :: t
         logical :: elemental
-        if (ref%entity==prefix_result.or.ref%entity==prefix_dimension) then
-            call function_header(v,items(ref%scope),ref%scope,t,f%spec,elemental)
-            if (ref%entity==prefix_result) f%rank=0
-            return
+        if (ref%entity == prefix_result) then
+            call function_header(v, items(ref%scope), ref%scope, t, f%spec, elemental)
+        else if (ref%entity > 0) then
+            associate (s => items(ref%statement)%decl%spec)
+                f%spec = read_specification(v, s%first, s%last)
+            end associate
         end if
-        if (ref%entity<=0) return
-        associate(s=>items(ref%statement)%decl%spec)
-            f%spec=read_specification(v,s%first,s%last)
-        end associate
         f%rank=declared_rank(v,items,ref,f%shape)
     end function
 
@@ -279,7 +280,8 @@ contains
         type(span) :: shape
         logical :: rank_unknown
         rank=-1
-        if (ref%callable.or.ref%entity<=0) return
+        if (ref%callable) return
+        if (ref%entity <= 0 .and. ref%entity /= prefix_result .and. ref%separate_shape%first == 0) return
         shape = declared_shape(items, ref, rank_unknown)
         if (present(bounds)) bounds=shape
         if (rank_unknown) return
@@ -448,17 +450,21 @@ contains
         visible = .false.
     end function host_token
 
-    subroutine build(self,items,hash,imports)
+    subroutine build(self,items,hash,imports,binding_only)
         class(local_names), intent(out) :: self
         type(statement), intent(in) :: items(0:)
         integer, intent(in) :: hash(:)
         type(semantic_source), optional, intent(in) :: imports
+        logical, optional, intent(in) :: binding_only
         integer :: s,j,last,p,a,b,role
-        logical :: elemental
+        integer :: first_attribute
+        logical :: elemental, full
         type(use_spec) :: use_stmt
         type(use_item) :: item
         type(type_specification) :: spec
-        type(entity_ref) :: prior
+        full = present(imports)
+        if (present(binding_only)) full = full .and. .not. binding_only
+        first_attribute = 0
         call self%init(ubound(items,1))
         do s=1,ubound(items,1)
             self%parent(s)=items(s)%scope
@@ -468,7 +474,10 @@ contains
                 end do
             else if (items(s)%kind == stmt_type .and. items(s)%name > 0) then
                 call self%add(hash,entity_ref(items(s)%scope,s,0,items(s)%name))
-            else if (present(imports) .and. items(s)%kind == stmt_use) then
+            else if (items(s)%kind == stmt_dimension .or. items(s)%kind == stmt_target .or. &
+                     items(s)%kind == stmt_allocatable .or. items(s)%kind == stmt_pointer) then
+                if (first_attribute == 0) first_attribute = s
+            else if (full .and. items(s)%kind == stmt_use) then
                 last=imports%stmt(s+1)
                 use_stmt = read_use(imports, items(s)%code, last)
                 if (use_stmt%wildcard() .and. .not. use_stmt%standard) then
@@ -484,7 +493,7 @@ contains
                     ! the module providing the local name is unavailable.
                     call self%add(hash, entity_ref(items(s)%scope, 0, imported_name, item%local%first))
                 end do
-            else if (present(imports)) then
+            else if (full) then
                 ! Synthetic main scopes have no source statement.
                 if (s>=size(imports%stmt)) cycle
                 p=items(s)%scope
@@ -535,7 +544,7 @@ contains
                     do j=b+2,last
                         if (hash(j)/=0) call self%add(hash,entity_ref(s,s,hides_intrinsic,j))
                     end do
-                case (stmt_external, stmt_dimension, stmt_common, stmt_intrinsic)
+                case (stmt_external, stmt_common, stmt_intrinsic)
                     role = merge(explicit_intrinsic, hides_intrinsic, items(s)%kind == stmt_intrinsic)
                     j=a+1
                     do while(j<=last)
@@ -549,16 +558,7 @@ contains
                             j=j+1
                             cycle
                         end if
-                        if (hash(j)/=0) then
-                            if (items(p)%kind == stmt_function .and. items(s)%kind == stmt_dimension) then
-                                prior=self%find(imports%text,imports%lo,imports%hi,hash,j,p,.false.)
-                                if (prior%entity==prefix_result) then
-                                    prior%entity=prefix_dimension
-                                    call self%add(hash,prior)
-                                end if
-                            end if
-                            call self%add(hash,entity_ref(p,s,role,j))
-                        end if
+                        if (hash(j)/=0) call self%add(hash,entity_ref(p,s,role,j))
                         if (spelling(imports%text,imports%lo,imports%hi,j)=='(') then
                             j=group_end(imports%text,imports%lo,imports%hi,j,last)
                             if (j==0) exit
@@ -568,7 +568,36 @@ contains
                 end select
             end if
         end do
+        if (first_attribute > 0 .and. present(imports)) call attach_shapes(self, imports, items, first_attribute)
     end subroutine
+
+    ! Attribute statements can precede the type. Wait until the local
+    ! buckets are complete and never attach a shape to a host declaration.
+    subroutine attach_shapes(self, v, items, first)
+        class(local_names), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        integer, intent(in) :: first
+        type(object_list) :: objects
+        type(attribute_object) :: object
+        type(entity_ref) :: ref
+        integer :: s, scope
+
+        do s = first, size(v%stmt)-1
+            select case (items(s)%kind)
+            case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer)
+                scope = items(s)%scope
+                objects = read_objects(v, items(s), s)
+                do while (objects%next(v, object))
+                    if (object%shape%first == 0) cycle
+                    ref = self%find(v%text, v%lo, v%hi, v%hash, object%name, scope, host=.false.)
+                    if (ref%statement == 0) ref = entity_ref(scope, s, attribute_name, object%name)
+                    ref%separate_shape = object%shape
+                    call self%add(v%hash, ref)
+                end do
+            end select
+        end do
+    end subroutine attach_shapes
 
     ! Component lookup stays in its type. Resolve type definitions
     ! separately from objects (e.g. type(t) :: t).

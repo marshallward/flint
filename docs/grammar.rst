@@ -212,6 +212,23 @@ size it cannot establish, such as an implied DO. It does not evaluate
 bound values or processor kinds. Named vectors and array-valued function
 results are not yet distinguished from ordinary scalar bounds.
 
+Standalone array attributes
+---------------------------
+
+``idx%form`` reports the objects in DIMENSION, ALLOCATABLE, POINTER,
+TARGET and CODIMENSION statements. Each ``object`` spans the name
+and its suffixes; its ``value`` identifies the name. ``array_spec``
+and ``coarray_spec`` parts span the contents of the parentheses and
+brackets respectively. Bound expressions belong to the statement
+where they are written.
+
+For ``real :: a`` and ``dimension a(2,3)`` in either order, the
+declarator inquiry describes the written type declaration. Binding
+uses the separate shape in the same scope to recognize ``a(i,j)`` as
+an array reference. Inference gives ``a`` rank two and retains the
+name in ``real :: a`` as its declaration target. A coshape alone does
+not contribute to rank.
+
 USE and IMPORT
 --------------
 

@@ -387,7 +387,7 @@ First implementation boundary
    it. Add result links after the object path works.
 
 On GNU Fortran 16 here, ``storage_size`` gave 16 bytes for ``object_info``,
-20 for ``entity_ref`` and 88 for the expression ``type_fact`` including
+28 for ``entity_ref`` and 96 for the expression ``type_fact`` including
 its inline kind string. These exclude separately allocated storage.
 Avoid copying the latter into every project slot. Measure the optional
 tables on typed queries, especially FMS's repeated includes. Keep the
@@ -407,8 +407,10 @@ names and literals. All indices refer to the supplied view.
 Reference binding uses ``declared_shape`` alone. This lets an assumed-rank
 dummy with ``(..)`` supply evidence of data syntax even though its rank is
 unknown. Expression typing uses the full query and resolves a derived
-name in the declaring scope. Neither path yet combines a separate
-DIMENSION statement with the declarator.
+name in the declaring scope. A reference obtained from the local name
+index carries the shape supplied by a separate DIMENSION, ALLOCATABLE,
+POINTER or TARGET statement. A direct ``declared_entity`` inquiry
+describes just the type declaration.
 
 Optional project facts
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -420,9 +422,9 @@ The separate header merge used for annotations has independent token
 numbers; combining it with typed sites is rejected.
 
 The optional table uses four integers per slot: category, rank, kind
-and declaration type site. A separate DIMENSION statement leaves rank
-unknown in either order. The declaring unit owns a pool of symbolic
-selectors; multi-token selectors use a space between tokens. Default
+and declaration type site. A separate shape contributes rank whether
+it precedes or follows the type declaration. The declaring unit owns
+a pool of symbolic selectors; multi-token selectors use a space between tokens. Default
 kind and double precision have distinct markers. No selector is evaluated.
 
 After ``collect_project``, query ``units(owner)%type_of(slot)`` with

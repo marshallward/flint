@@ -6,6 +6,7 @@ module scope_syntax
     use declarations, only: span, spelling, group_end
     use expansion, only: semantic_source
     use symbols, only: same_name
+    use attribute_objects, only: object_list, attribute_object, read_objects
     use flint_statements, only: stmt_allocatable, stmt_assignment, stmt_associate, stmt_asynchronous, stmt_bind, &
         stmt_block, stmt_block_data, stmt_branch, stmt_change, stmt_codimension, stmt_common, stmt_contains, &
         stmt_contiguous, stmt_critical, stmt_cycle, stmt_data, stmt_declaration, stmt_dimension, stmt_do, stmt_empty, &
@@ -34,6 +35,8 @@ contains
         integer, intent(in) :: s
         integer :: a,j,k,t
         type(span) :: shape
+        type(object_list) :: objects
+        type(attribute_object) :: object
         found=.false.
         if (st(s)%parent/=st(s)%scope.or..not.bare(s)) return
         a=st(s)%code
@@ -49,8 +52,10 @@ contains
                     if (shape%first/=0) return
                 end do
             case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer)
-                do t=st(j)%code+1,v%stmt(j+1)-1
-                    if (same_name(v%text,v%lo,v%hi,v%hash,t,a).and.word(t+1)=='(') return
+                objects = read_objects(v, st(j), j)
+                do while (objects%next(v, object))
+                    if (object%shape%first == 0) cycle
+                    if (same_name(v%text, v%lo, v%hi, v%hash, object%name, a)) return
                 end do
             case (stmt_assignment)
                 if (.not.bare(j)) return

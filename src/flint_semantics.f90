@@ -159,11 +159,10 @@ contains
 
     subroutine prepare_names(self)
         class(semantic_index), intent(inout) :: self
+        call self%names%build(self%scopes, self%context%hash, self%context, binding_only=.not. self%typed)
         if (self%typed) then
-            call self%names%build(self%scopes,self%context%hash,self%context)
             call collect_associations(self%context, self%scopes, self%names, self%aliases, self%lookup)
         else
-            call self%names%build(self%scopes,self%context%hash)
             call collect_association_names(self%context, self%scopes, self%aliases%names, self%aliases%count)
         end if
     end subroutine
