@@ -8,11 +8,13 @@ module flint_source
     use conditions, only: identifier
     use expansion, only: name_hash
     use syntax, only: classify, statement
+    use index_statistics, only: metrics, measure
     implicit none
     private
     public :: source_file, token, liminal, source_fragment, options
     public :: name_search, name_match
     public :: source_outline, outline_entry
+    public :: metrics, index_file
 
     ! Keep the sparse program-unit table produced from the scanner events.
     ! The larger statement table is only needed for a full outline.
@@ -28,6 +30,7 @@ module flint_source
         procedure :: line_count
         procedure :: line_text
         procedure :: statement_count
+        procedure :: statistics
         procedure :: outline => build_outline
         procedure :: unit_header_count
         procedure :: token_fragment_count
@@ -513,6 +516,32 @@ contains
         do i=1,self%fragment_count()
             if (iand(self%data%index%kinds(i),inactive_bit-1_int8)==comment) call visit(self%fragment(i))
         end do
+    end subroutine
+
+    ! Bulk indexing needs no random line access, so omit the line table.
+    subroutine index_file(path,stats,ok,config,extended)
+        character(*), intent(in) :: path
+        type(metrics), intent(out) :: stats
+        logical, intent(out) :: ok
+        type(options), intent(in) :: config
+        logical, optional, intent(in) :: extended
+        type(source_file) :: file
+        call analyze_file(path,config,source_request,file%data,ok)
+        if (ok) call file%statistics(stats,extended)
+    end subroutine
+
+    subroutine statistics(self,stats,extended)
+        class(source_file), target, intent(in) :: self
+        type(metrics), intent(out) :: stats
+        logical, optional, intent(in) :: extended
+        type(token_view) :: v
+        logical :: full
+        full=.false.
+        if (present(extended)) full=extended
+        call logical_tokens(self%data%text,self%data%index,v)
+        associate(idx=>self%data%index)
+            call measure(stats,v%text,idx%kinds(:idx%lexemes),v%lo,v%hi,v%hash,v%stmt,v%units,full,self%data%text)
+        end associate
     end subroutine
 
     subroutine build_outline(self,tree,units_only)

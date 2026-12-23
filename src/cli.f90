@@ -5,27 +5,21 @@ module flint_cli
     use bulk_scanner, only: fixed_form
     use flint_source, only: input_file => source_file, source_fragment, name_search, name_match, source_outline, outline_entry
     use preprocessing, only: options, string, validate_macro, header_cache
-    use frontend, only: source_file, analysis_request, analyze_file, analyze_buffer, token_view, logical_tokens
+    use flint_source, only: index_file, metrics
+    use flint_analysis, only: analysis_file, analysis_set, analysis_request, format_plan, format_request, document
     use conditions, only: identifier
     use paths, is_source_file => source_file
-    use line_checks, only: check_lines
     use tagging, only: tag_source, tag_options, quoted
-    use inclusion, only: compose_includes, primary_map
-    use expansion, only: semantic_source
-    use documentation, only: document, extract, check_docs
+    use doc_checks, only: check_docs
     use rst, only: generate, doc_options
     use graphs, only: graph_options
-    use formatting, only: policy, rules, select_rules, propose_spacing, commas, indentation, addition
-    use source_edits, only: edit_batch
+    use formatting, only: policy, rules, select_rules, addition
     use format_output, only: finish_spacing
     use format_config, only: configure
     use omp_lib, only: omp_set_num_threads, omp_get_max_threads, omp_get_num_procs
-    use format_diagnostics, only: diagnose, diagnostic_batch
-    use index_statistics, only: metrics, measure, report_index
+    use index_output, only: report_index
     use navigation, only: navigate
     use macro_inventory, only: report_macros
-    use project, only: project_file, unit_model, project_unit, project_lookup, summarize, collect_project, file_bindings
-    use symbols, only: binding_map
     use iso_c_binding, only: c_int
     implicit none
     private
@@ -38,7 +32,6 @@ module flint_cli
     end interface
     type result
         character, allocatable :: snapshot(:)
-        type(metrics) :: stats
         character(:), allocatable :: path
         integer(int64) :: tokens = 0, statements = 0, units = 0, matches = 0
         logical :: failed = .false., changed = .false., issues=.false.
@@ -46,11 +39,9 @@ module flint_cli
 contains
 subroutine run_cli()
     type(result), allocatable :: results(:)
+    type(metrics), allocatable :: stats(:)
     type(document), allocatable :: docs(:)
-    type(project_file), allocatable, target :: summaries(:)
-    type(unit_model), target :: external_group
-    type(project_unit), allocatable :: linked_units(:)
-    type(project_lookup), allocatable :: imports
+    type(analysis_set), target :: project
     logical :: bind_names,linked_ok,project_types,directory_input
     logical :: checking=.false., arguments=.false., strict=.false., generating=.false., generated
     character(:), allocatable :: destination
@@ -66,7 +57,7 @@ subroutine run_cli()
     type(selection) :: policy_includes
     integer :: jobs=0,log_unit,workers
     character(:), allocatable :: config_file
-    logical :: diagnostics=.false., valid
+    logical :: valid
     type(name_search) :: search
     character(:), allocatable :: query, arg, value, label
     character(16) :: command=''
@@ -406,7 +397,6 @@ subroutine run_cli()
             call exit_status(2)
         end do
         if (.not.any(style%enabled)) stop
-        diagnostics=any(style%enabled(indentation:addition))
     else if (allocated(output%reports)) then
         call open_output(output%reports,'excluded-dependencies.txt',log_unit)
         call filter(omit,log_unit)
@@ -430,6 +420,21 @@ subroutine run_cli()
         end if
         call exit_status(status)
     end if
+    if (command=='index') then
+        ! Keep metrics contiguous. Bulk indexing needs neither semantic
+        ! workspaces nor a second copy of the per-file counts for output.
+        config%cache=>cache
+        allocate(stats(nfiles))
+        !$omp parallel do schedule(dynamic) private(valid) reduction(.or.:failed)
+        do i=1,nfiles
+            call index_file(files(i)%value,stats(i),valid,config,extended)
+            failed=failed.or..not.valid
+        end do
+        !$omp end parallel do
+        if (failed) call exit_status(2)
+        call report_index(stats,config%enabled,extended,json)
+        stop
+    end if
     if (checking.or.generating) then
         call source_directories()
         if (nfiles==0.or.failed) then
@@ -444,10 +449,10 @@ subroutine run_cli()
         call move_alloc(files(i)%value,results(i)%path)
     end do
     if (.not.style%write_file) config%cache=>cache
-    bind_names=formatting_mode.and.(style%enabled(commas).or.style%enabled(addition))
-    request%semantic=show_tags.or.diagnostics.or.bind_names.or.(formatting_mode.and.config%enabled.and.any(style%enabled(1:commas)))
-    request%physical_units=command=='index'.or.(formatting_mode.and..not.request%semantic)
-    request%capture_headers=checking.or.generating.or.bind_names.or.tags%types
+    request%semantic=show_tags
+    request%capture_headers=checking.or.generating.or.tags%types
+    if (formatting_mode) request=format_request(style,config)
+    bind_names=formatting_mode.and.request%capture_headers
     if (tags%types) then
         policy_includes%roots=roots
         policy_includes%omit=omit
@@ -458,7 +463,7 @@ subroutine run_cli()
         ! Keep source bytes and include probes, not project-wide token tables.
         cache%pinned=.true.
         config%cache=>cache
-        allocate(summaries(nfiles))
+        call project%reserve(nfiles)
         workers=min(nfiles,omp_get_max_threads(),omp_get_num_procs(),6)
         !$omp parallel do schedule(dynamic) num_threads(workers)
         do i=1,nfiles
@@ -466,14 +471,9 @@ subroutine run_cli()
         end do
         !$omp end parallel do
         if (any(results%failed)) call exit_status(2)
-        if (project_types) then
-            allocate(imports)
-            call imports%link(summaries,external_group,linked_ok)
-            if (.not.linked_ok) call exit_status(2)
-        else
-            request%capture_headers=.false.
-            call collect_project(summaries,external_group,linked_units,linked_ok,bindings_only=.true.)
-        end if
+        call project%link(project_types,linked_ok)
+        if (project_types.and..not.linked_ok) call exit_status(2)
+        if (bind_names) request%capture_headers=.false.
     end if
     if (bind_names.and.nfiles>1) then
         ! Each worker owns at most one reconstructed view. Retire all
@@ -520,10 +520,6 @@ subroutine run_cli()
     end if
     if (modern .and. len(query) > 0 .and. sum(results%matches) == 0) call exit_status(1)
     if (modern .and. (len(query) > 0 .or. show_units .or. show_lexemes .or. show_tags)) stop
-    if (command == 'index') then
-        call report_index(results%stats,config%enabled,extended,json)
-        stop
-    end if
     label = 'Raw source: '
     if (config%enabled) label = 'Active source: '
     print '(4(a,i0),a)', label, size(results), ' files, ', &
@@ -713,95 +709,47 @@ contains
     ! privatizing these nested components in an OpenMP loop's BLOCK.
     subroutine format_path(i)
         integer, intent(in) :: i
-        type(source_file), target :: source
-        type(diagnostic_batch) :: report
-        type(edit_batch) :: changes
+        type(analysis_file) :: file
+        type(format_plan) :: plan
         logical :: analyzed
-        character(:), allocatable :: failure
-        call move_alloc(results(i)%snapshot,source%text)
-        call analyze_buffer(results(i)%path,config,request,source,analyzed)
-        if (analyzed) call prepare_format(i,source,report,changes,failure)
+        call file%load(results(i)%path,analyzed,config,request,results(i)%snapshot)
+        if (analyzed) call file%prepare_format(style,plan,project,i)
         !$omp ordered
         results(i)%failed=.not.analyzed
-        if (analyzed) call emit_format(results(i),source,report,changes,failure)
+        if (analyzed) call emit_format(results(i),file,plan)
         !$omp end ordered
     end subroutine
 
     subroutine summarize_path(i)
         integer, intent(in) :: i
-        type(source_file) :: source
-        type(semantic_source) :: joined
+        type(analysis_file) :: file
         logical :: ok
-        call analyze_file(results(i)%path,config,request,source,ok)
+        if (project_types) then
+            call file%load(results(i)%path,ok,config,request,includes=policy_includes)
+        else
+            call file%load(results(i)%path,ok,config,request)
+        end if
         results(i)%failed=.not.ok
         if (.not.ok) return
-        if (project_types) then
-            call compose_includes(results(i)%path,source,config,policy_includes,joined,ok)
-            results(i)%failed=.not.ok
-            if (.not.ok) return
-            if (allocated(joined%stmt)) then
-                call summarize(joined,summaries(i),ok,types=.true.,declarations_only=.true.)
-            else
-                call summarize(source%index%view,summaries(i),ok,types=.true.,declarations_only=.true.)
-            end if
-        else
-            call summarize(source%index%view,summaries(i),ok,history=source%history,operands=style%enabled(addition))
-        end if
-        call move_alloc(source%text,results(i)%snapshot)
+        call project%capture(i,file,ok,project_types,style%enabled(addition))
+        call file%take_snapshot(results(i)%snapshot)
     end subroutine
 
-    subroutine prepare_format(i,source,report,changes,failure)
-        integer, intent(in) :: i
-        type(source_file), target, intent(in) :: source
-        type(diagnostic_batch), intent(out) :: report
-        type(binding_map) :: linked
-        type(edit_batch), intent(out) :: changes
-        character(:), allocatable, intent(out) :: failure
-        logical :: ok
-        type(token_view) :: tokens
-        call logical_tokens(source%text,source%index,tokens)
-        if (linked_ok) then
-            call file_bindings(linked_units,i,source%index%view,linked,ok)
-            if (.not.ok) then
-                failure='inconsistent analysis snapshot'
-                return
-            end if
-        end if
-        if (diagnostics) then
-            associate(idx=>source%index)
-                call diagnose(style,source%text,tokens%lo,tokens%source_hi,tokens%stmt,idx%ends(:idx%lexemes), &
-                              idx%kinds(:idx%lexemes),idx%view,linked,report,ok)
-                if (.not.ok) then
-                    failure='inconsistent analysis snapshot'
-                    return
-                end if
-            end associate
-        end if
-        call propose_spacing(style,tokens,source%index,linked,changes,ok)
-        if (.not.ok) failure='conflicting spacing edits'
-    end subroutine
-
-    subroutine emit_format(info,source,report,changes,failure)
+    subroutine emit_format(info,file,plan)
         type(result), intent(inout) :: info
-        type(source_file), target, intent(in) :: source
-        type(diagnostic_batch), intent(in) :: report
-        type(edit_batch), intent(inout) :: changes
-        character(:), allocatable, intent(in) :: failure
+        type(analysis_file), intent(in) :: file
+        type(format_plan), intent(inout) :: plan
         logical :: ok
-        if (allocated(failure)) then
+        if (allocated(plan%failure)) then
             info%failed=.true.
-            write(error_unit,'(a)') info%path//': '//failure
+            write(error_unit,'(a)') info%path//': '//plan%failure
             return
         end if
-        associate(raw=>source%text,ends=>source%index%ends(:source%index%lexemes), &
-                  kinds=>source%index%kinds(:source%index%lexemes))
-            call report%emit(style%diagnostic_unit(),info%path,raw,info%issues)
-            call check_lines(style,info%path,raw,ends,kinds,color,info%issues,changes%items,changes%count)
-            info%changed=changes%count>0
-            if (.not.info%changed) return
-            call finish_spacing(style,info%path,raw,changes%items(:changes%count),ok)
-            info%failed=.not.ok
-        end associate
+        call file%check_format(style,plan,info%path,color,info%issues)
+        info%changed=plan%changes%count>0
+        if (.not.info%changed) return
+        call finish_spacing(style,info%path,file%source%text,plan%changes%items(:plan%changes%count),ok)
+        info%failed=.not.ok
     end subroutine
 
     subroutine inspect_source(info)
@@ -822,6 +770,7 @@ contains
             call show_outline(info%path,input)
             return
         else if (.not.show_lexemes) then
+            if (len(query)==0) return
             shown=0
             call search%start(input)
             do while(search%next(hit))
@@ -843,70 +792,41 @@ contains
     subroutine inspect(info,file_index)
         integer, intent(in) :: file_index
         type(result), intent(inout) :: info
-        type(source_file), target :: source
-        type(semantic_source) :: joined
-        type(primary_map) :: mapping
-        type(token_view) :: tokens
-        type(edit_batch) :: changes
-        type(diagnostic_batch) :: report
-        character(:), allocatable :: failure
+        type(analysis_file), target :: file
+        type(format_plan) :: plan
         logical :: ok
 
-        if (show_units.or.show_lexemes.or.len(query)>0) then
+        if (.not.(checking.or.generating.or.formatting_mode.or.show_tags)) then
             call inspect_source(info)
             return
         end if
         if (project_types) then
-            call move_alloc(info%snapshot,source%text)
-            call analyze_buffer(info%path,config,request,source,ok)
+            call file%load(info%path,ok,config,request,info%snapshot,policy_includes)
+        else if (tags%types) then
+            call file%load(info%path,ok,config,request,includes=policy_includes)
         else
-            call analyze_file(info%path,config,request,source,ok)
+            call file%load(info%path,ok,config,request)
         end if
         info%failed=.not.ok
         if (.not.ok) return
-        info%tokens=source%index%tokens
-        info%statements=source%index%statements
-        info%units=source%index%unit_headers
-        call logical_tokens(source%text,source%index,tokens)
-        associate(text=>tokens%text, idx=>source%index, view=>source%index%view, raw=>source%text, &
-                  lo=>tokens%lo, hi=>tokens%hi, hash=>tokens%hash, stmt=>tokens%stmt, finish=>tokens%source_hi, &
-                  begin=>tokens%source_lo, &
-                  ends=>source%index%ends(:source%index%lexemes), kinds=>source%index%kinds(:source%index%lexemes))
         if (checking.or.generating) then
-            call extract(view,source%history,ends,kinds,docs(file_index),ok)
+            call file%documentation(docs(file_index),ok)
             info%failed=.not.ok
             if (.not.ok) write(error_unit,'(a)') info%path//': incomplete documentation scope'
         else if (formatting_mode) then
-            if (bind_names.and.nfiles==1) then
-                allocate(summaries(1))
-                call summarize(view,summaries(1),ok,history=source%history,operands=style%enabled(addition))
-                if (ok) call collect_project(summaries,external_group,linked_units,linked_ok,bindings_only=.true.)
-            end if
-            call prepare_format(file_index,source,report,changes,failure)
-            call emit_format(info,source,report,changes,failure)
-        else if (command == 'index') then
-            call measure(info%stats,text,kinds,lo,hi,hash,stmt,idx%units,extended,raw)
+            call file%prepare_format(style,plan)
+            call emit_format(info,file,plan)
         else if (show_tags) then
-            if (tags%types) then
-                call compose_includes(info%path,source,config,policy_includes,joined,ok,mapping=mapping)
-                info%failed=.not.ok
-                if (.not.ok) return
-            end if
             if (project_types) then
-                if (allocated(joined%stmt)) then
-                    call imports%select_view(file_index,joined,ok)
-                else
-                    call imports%select_view(file_index,view,ok)
-                end if
+                call project%select_file(file_index,file,ok)
                 if (.not.ok) then
                     write(error_unit,'(a)') info%path//': project source changed during type analysis'
                     info%failed=.true.
                     return
                 end if
             end if
-            call tag_source(json,tags,info%path,raw,begin,finish,stmt,view,joined,mapping,imports)
+            call tag_source(json,tags,info%path,file,project%imports)
         end if
-        end associate
     end subroutine
 
     subroutine show_outline(path,input)

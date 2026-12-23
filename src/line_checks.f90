@@ -10,7 +10,7 @@ module line_checks
     character, parameter :: tab = achar(9)
     character(*), parameter :: red = achar(27)//'[31m', background = achar(27)//'[41m', reset = achar(27)//'[0m'
 contains
-    subroutine check_lines(opts,path,text,ends,kinds,color,issues,changes,n)
+    subroutine check_lines(opts,path,text,ends,kinds,color,issues,changes,n,validate_only)
         type(policy), intent(in) :: opts
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
@@ -20,12 +20,16 @@ contains
         logical, intent(inout) :: issues
         type(edit), allocatable, intent(inout) :: changes(:)
         integer, intent(inout) :: n
+        logical, optional, intent(in) :: validate_only
         integer :: i, first, prev, number, code_end, indent, next, kept
-        logical :: mixed, tabs, validate
+        logical :: mixed, tabs, validate, silent
         integer :: output_unit
 
         output_unit=opts%diagnostic_unit()
-        validate=n>0.and.(opts%diff.or.opts%write_file)
+        silent=.false.
+        if (present(validate_only)) silent=validate_only
+        validate=n>0.and.(silent.or.opts%diff.or.opts%write_file)
+        if (silent.and..not.validate) return
         if (.not.any(opts%enabled(trailing:)).and..not.validate) return
         next=1
         kept=0
@@ -72,6 +76,7 @@ contains
             trimmed = strip_end(last)
             code = strip_end(min(code_end,trimmed))
             if (validate) call validate_spacing(last,code)
+            if (silent) return
             if (opts%enabled(trailing).and.trimmed < last) then
                 call message(trailing,'Trailing whitespace')
                 if (color) then
@@ -136,6 +141,7 @@ contains
             integer, intent(in) :: rule
             character(*), intent(in) :: reason
             issues=.true.
+            if (silent) return
             write(output_unit,'(a,i0,a)') path//':',number,': '//trim(rules(rule))//': skipping spacing edits: '//reason
         end subroutine
 

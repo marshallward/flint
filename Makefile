@@ -69,10 +69,12 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 syntax.f90 expansion.f90 \
                    symbols.f90 continuations.f90 fixed.f90 frontend.f90 regions.f90 expressions.f90 type_facts.f90 \
                    intrinsic_types.f90 expression_types.f90 access.f90 \
-                   project.f90 inclusion.f90 edits.f90 diff.f90 flint_source.f90
+                   project.f90 inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
+                   termination.f90 format.f90 diagnostics.f90 line_checks.f90 documentation.f90 \
+                   flint_analysis.f90 flint_semantics.f90 graphs.f90 flint_project.f90 flint_macros.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
-CLI_SOURCES = termination.f90 paths.f90 tag.f90 documentation.f90 graphs.f90 rst.f90 format.f90 format_output.f90 \
-              line_checks.f90 config.f90 diagnostics.f90 statistics.f90 navigation.f90 macros.f90 cli.f90 main.f90
+CLI_SOURCES = paths.f90 tag.f90 doc_checks.f90 index_output.f90 rst.f90 format_output.f90 \
+              config.f90 navigation.f90 macros.f90 cli.f90 main.f90
 CLI_OBJECTS = $(addprefix $(OUT)/,$(CLI_SOURCES:.f90=.o))
 # paths.c and paths.f90 both contribute to the executable.
 C_OBJECTS = $(OUT)/paths_c.o $(OUT)/replace_c.o
@@ -120,25 +122,31 @@ $(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o $(OUT)
 $(OUT)/continuations.o: $(OUT)/bulk.o
 $(OUT)/fixed.o: $(OUT)/bulk.o $(OUT)/continuations.o $(OUT)/preprocess.o
 $(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/continuations.o $(OUT)/fixed.o
-$(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/conditions.o $(OUT)/syntax.o
+$(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/statistics.o $(OUT)/expansion.o $(OUT)/conditions.o
+$(OUT)/flint_analysis.o: $(OUT)/inclusion.o $(OUT)/diagnostics.o $(OUT)/line_checks.o $(OUT)/documentation.o
+$(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/regions.o $(OUT)/access.o $(OUT)/expression_types.o
+$(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/graphs.o
+$(OUT)/flint_macros.o: $(OUT)/project.o
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/syntax.o: src/intrinsics.inc $(OUT)/declarations.o
 $(OUT)/symbols.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/preprocess.o
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
+$(OUT)/index_output.o: $(OUT)/flint_source.o
 $(OUT)/regions.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o
 $(OUT)/expressions.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/symbols.o
 $(OUT)/type_facts.o: $(OUT)/symbols.o $(OUT)/bulk.o $(OUT)/expansion.o
 $(OUT)/intrinsic_types.o: $(OUT)/type_facts.o $(OUT)/expressions.o $(OUT)/project.o
 $(OUT)/expression_types.o: $(OUT)/intrinsic_types.o $(OUT)/regions.o $(OUT)/bulk.o $(OUT)/symbols.o $(OUT)/declarations.o $(OUT)/project.o
 $(OUT)/access.o: $(OUT)/expressions.o $(OUT)/type_facts.o
-$(OUT)/tag.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/regions.o $(OUT)/expression_types.o $(OUT)/inclusion.o $(OUT)/access.o
+$(OUT)/tag.o: $(OUT)/flint_semantics.o
 $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
-                        $(OUT)/paths.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o $(OUT)/frontend.o $(OUT)/project.o
+                        $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o $(OUT)/frontend.o $(OUT)/project.o
+$(OUT)/doc_checks.o: $(OUT)/paths.o $(OUT)/documentation.o
 $(OUT)/project.o: $(OUT)/frontend.o $(OUT)/symbols.o $(OUT)/syntax.o $(OUT)/bulk.o $(OUT)/declarations.o
 $(OUT)/inclusion.o: $(OUT)/project.o $(OUT)/frontend.o $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/preprocess.o
-$(OUT)/navigation.o: $(OUT)/project.o $(OUT)/graphs.o $(OUT)/tag.o $(OUT)/inclusion.o $(OUT)/paths.o
-$(OUT)/macros.o: $(OUT)/project.o $(OUT)/tag.o
+$(OUT)/navigation.o: $(OUT)/flint_project.o $(OUT)/tag.o $(OUT)/paths.o
+$(OUT)/macros.o: $(OUT)/flint_macros.o $(OUT)/tag.o
 $(OUT)/rst.o: src/markup.inc $(OUT)/documentation.o $(OUT)/project.o $(OUT)/graphs.o $(OUT)/paths.o
 $(OUT)/format.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/frontend.o $(OUT)/syntax.o $(OUT)/symbols.o $(OUT)/edits.o \
                  $(OUT)/expansion.o
@@ -177,23 +185,28 @@ $(OUT)/test_liminals: src/bulk.f90 src/states.inc tests/liminals.f90 Makefile
 	mkdir -p $(OUT)/tests
 	$(FC) -g $(CHECK_FLAGS) $(call module_dir,$(OUT)/tests) $< tests/liminals.f90 -o $@
 
-$(OUT)/docstrings: examples/docstrings.f90 $(FRONTEND)
+$(OUT)/docstrings $(OUT)/dependencies: $(OUT)/%: examples/%.f90 $(FRONTEND)
 	$(FC) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
 $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_recognition $(OUT)/test_fixed $(OUT)/test_inquiry: \
     $(OUT)/test_%: tests/%.f90 $(FRONTEND)
 	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
-$(OUT)/test_consumers: tests/consumers.f90 $(OUT)/diagnostics.o $(OUT)/format.o $(OUT)/termination.o $(FRONTEND)
+$(OUT)/test_consumers: tests/consumers.f90 $(FRONTEND)
 	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
+
+$(OUT)/test_analysis: tests/analysis.f90 $(FRONTEND)
+	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) $(call module_dir,$(OUT)) -I$(OUT) $^ -o $@
 
 check: check-native
 check-native: cli $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers $(OUT)/test_recognition \
-              $(OUT)/test_fixed $(OUT)/test_inquiry $(OUT)/docstrings
+              $(OUT)/test_fixed $(OUT)/test_inquiry $(OUT)/test_analysis $(OUT)/docstrings $(OUT)/dependencies
 	$(OUT)/test_liminals
 	$(OUT)/test_recognition
 	$(OUT)/test_fixed
 	$(OUT)/test_inquiry
+	$(OUT)/test_analysis
+	$(OUT)/dependencies tests/fixtures/geometry.F90
 	$(OUT)/docstrings examples/docstrings.f90
 	$(OUT)/docstrings --outline examples/docstrings.f90
 	$(OUT)/test_frontend

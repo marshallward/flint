@@ -6,14 +6,14 @@ module documentation
     use preprocessing, only: macro_history
     use project, only: project_file, project_map, source_map, unit_model, summarize, visible
     use expansion, only: semantic_source
-    use paths, only: lower
+    use bulk_scanner, only: lower
     use syntax, only: statement
     use symbols, only: entity_role, component_role, parameter_role, dummy_role, procedure_role
     use symbols, only: entity_ref, declared_entity
     use declarations, only: spelling
     implicit none
     private
-    public :: document, unit_doc, extract, check_docs
+    public :: document, unit_doc, extract, doc_issue
     character(*), parameter :: lf=achar(10)
 
     type variable
@@ -29,8 +29,15 @@ module documentation
         logical :: documented=.false.
         type(variable), allocatable :: vars(:)
     end type
+    type doc_issue
+        integer :: line
+        character(:), allocatable :: name,kind,source
+        logical :: from_header
+    end type
     type, extends(project_file) :: document
         type(unit_doc), allocatable :: notes(:)
+    contains
+        procedure :: missing => missing_docs
     end type
     type remark
         integer :: gap,line,after_line
@@ -409,19 +416,13 @@ contains
         parent%count=parent%count+n
     end subroutine
 
-    subroutine check_docs(doc,path,strict,arguments,total,deferred)
-        use paths, only: exclusions
-        type(exclusions), intent(in) :: deferred
-        type(document), intent(in) :: doc
+    subroutine missing_docs(doc,path,strict,arguments,issues,n)
+        class(document), intent(in) :: doc
         character(*), intent(in) :: path
         logical, intent(in) :: strict,arguments
-        integer, intent(inout) :: total
-        type issue
-            integer :: line
-            character(:), allocatable :: name,kind,source
-        end type
-        type(issue), allocatable :: issues(:)
-        integer :: i,j,k,n
+        type(doc_issue), allocatable, intent(out) :: issues(:)
+        integer, intent(out) :: n
+        integer :: i,j,k
         n=0
         do i=1,ubound(doc%units,1)
             n=n+1+doc%notes(i)%count+doc%units(i)%args%n
@@ -454,20 +455,12 @@ contains
                 end do args
             end associate
         end do
-        do i=1,n
-            print '(a,i0,a)',issues(i)%source//':',issues(i)%line, &
-                ': missing-documentation: '//issues(i)%kind//' '//issues(i)%name
-        end do
-        total=total+n
     contains
         subroutine missing(line,kind,name,origin)
             integer, intent(in) :: line
             character(*), intent(in) :: kind,name
             character(*), optional, intent(in) :: origin
             integer :: pos
-            if (present(origin).and..not.strict) then
-                if (deferred%matches(origin)) return
-            end if
             pos=n+1
             do while(pos>1)
                 if (issues(pos-1)%line<line) exit
@@ -475,7 +468,7 @@ contains
                 issues(pos)=issues(pos-1)
                 pos=pos-1
             end do
-            issues(pos)=issue(line,name,kind,path)
+            issues(pos)=doc_issue(line,name,kind,path,present(origin))
             if (present(origin)) issues(pos)%source=origin
             n=n+1
         end subroutine

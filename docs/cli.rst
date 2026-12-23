@@ -86,6 +86,85 @@ index. Callers request physical units, a semantic view or captured include
 files as needed. ``tests/frontend.f90`` uses the archive directly.
 The optional Python scanner uses the separate ``libflint_scan.so``.
 
+Native command consumers
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The experimental ``flint_*`` modules are also available to independently
+compiled Fortran programs. Build a small dependency reporter with::
+
+    make build/dependencies
+    build/dependencies tests/fixtures/geometry.F90
+
+It prints one row per named input, using statement numbers::
+
+    6: area <- value:width
+    6: area <- value:height
+
+The example enables preprocessing with no initial definitions. It uses
+the same statement and access inquiries as ``tag --dependencies``.
+The following interfaces are available from the archive:
+
+* **Source statistics.** With ``use flint_source, only: source_file, metrics``,
+  call ``file%statistics(stats,extended=.true.)`` on a loaded file.
+  ``stats`` is a ``type(metrics)`` containing counts such as ``statements``,
+  ``modules`` and ``arguments``. The ``index`` command calls
+  ``index_file(path,stats,ok,config,extended)`` from the same module to
+  avoid building a line lookup table for each file.
+* **Documentation.** ``flint_analysis`` provides ``analysis_file``,
+  ``options``, ``document`` and ``doc_issue``. Call
+  ``file%load(path,ok,config)`` and, on success, ``file%documentation(doc,ok)``.
+  ``read_document(path,doc,ok,config)`` combines these steps.
+  ``doc%notes(i)`` accompanies ``doc%units(i)``; index zero represents
+  the external group. ``doc%missing(path,strict,arguments,issues,n)``
+  returns the first ``n`` entries of an allocatable ``doc_issue`` array
+  in source order. The document owns its data after the file is released.
+* **Statements and expressions.** Declare both the ``analysis_file`` and
+  the ``flint_semantics`` ``semantic_index`` with ``target``. After
+  ``call idx%build(file)``, iterate ``s=1,idx%count()`` and inspect
+  ``idx%items(s)%kind``. ``call idx%regions(s,list,access=.true.)``
+  includes assignment targets. Use ``idx%expression`` on individual
+  regions or ``idx%dependencies(s,list,uses,cursor)`` on the whole list.
+  Use a fresh ``dependency_cursor`` for each forward pass over a file;
+  omit it for isolated statements without previous-write tracking.
+  ``idx%spelling(token)`` reads tokens in the semantic context, including
+  expanded macros. These token numbers are local to that context.
+* **Formatting.** ``call file%spacing_edits(style,changes,ok,blocked)``
+  accepts a ``policy`` from ``flint_analysis`` and an ``edit_batch`` from
+  ``source_edits``. It leaves the source untouched and emits no diagnostics.
+  On success, ``changes%items(:changes%count)`` holds the proposed edits
+  when the count is positive. ``blocked`` reports edits dropped to avoid
+  length violations. Fixed form returns ``ok=.false.``. The CLI uses
+  ``prepare_format`` and ``check_format`` to report diagnostics in file
+  order before applying its separate diff and write policies.
+* **Navigation.** ``flint_project`` exposes ``project_index`` and
+  ``project_visitor``. Declare the index with ``target`` and call
+  ``project%build(paths,config,ok)`` with a ``type(string)`` array.
+  Pass an optional ``include_policy`` implementation to identify
+  project-owned includes. By default only primary files are owned.
+  Reuse the linked index with
+  ``project%visit(command,name,depth,visitor,status)`` for ``calls``,
+  ``callers``, ``uses`` and ``extends``. The visitor receives names,
+  roles, parents, paths, line numbers, depths and last-child flags.
+  Status zero means success, one means no match, and two indicates
+  ambiguity or an invalid command.
+* **Macro inventory.** ``flint_macros`` provides ``macro_index`` and
+  ``macro_visitor``. ``call inventory%build(paths,ok,visitor)`` visits
+  directives mentioning macro names in all branches. Omit the visitor
+  to collect just ``inventory%keys``, ``totals`` and ``includes``.
+  Use ``keys%n`` as the populated length of the name and count arrays.
+
+``tests/analysis.f90`` shows both visitor implementations and exercises
+these interfaces using just the archive. The semantic index borrows the
+file and any supplied project lookup. Keep their targets alive and unchanged
+while querying. Rebuild indexes in place; intrinsic assignment of objects
+containing internal pointers does not rebase those pointers. For a linked
+type lookup or formatting pass, ``flint_analysis`` also provides
+``analysis_set``. The CLI captures one summary per file, links the set
+once and reconstructs each file from its retained snapshot.
+
+Low-level source analysis
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
 By default ``analyze_file`` reads includes afresh on every call. To share
 header bytes and failed probes across workers, point ``options%cache`` at
 a ``header_cache`` target for one immutable set of inputs. Use a fresh

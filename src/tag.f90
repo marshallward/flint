@@ -1,19 +1,21 @@
 module tagging
     use iso_fortran_env, only: output_unit
-    use syntax
+    use syntax, only: statement, statement_head, classify_head, action_kind
+    use flint_semantics, only: semantic_index, analysis_file, dependency_cursor
+    use frontend, only: token_view
     use declarations, only: span
     use expansion, only: semantic_source
     use inclusion, only: primary_map
     use project, only: project_lookup
-    use expression_regions, only: region_list, collect_regions
-    use expressions, only: expression_tree, read_expression, bind_references, node_label, name_node, literal_node, &
+    use expression_regions, only: region_list
+    use expressions, only: expression_tree, node_label, name_node, literal_node, &
                            reference_node, keyword_node, control_node, defined_unary, defined_binary
-    use symbols, only: local_names, data_binding, procedure_binding, intrinsic_binding
+    use symbols, only: data_binding, procedure_binding, intrinsic_binding
     use symbols, only: declared_shape, declared_entity
-    use expression_types, only: type_fact, infer_types, type_label, derived, unknown, association_table, collect_associations
+    use expression_types, only: type_fact, type_label, derived, unknown
     use expression_types, only: reference_binding
-    use expression_access, only: classify_access, access_label
-    use expression_access, only: statement_access, writer_table, access_part, reason_label, dependency_kind
+    use expression_access, only: access_label
+    use expression_access, only: statement_access, access_part, reason_label, dependency_kind
     use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node
     implicit none
     private
@@ -48,7 +50,22 @@ contains
         value = value(:pos-1)//'"'
     end function
 
-    subroutine tag_source(json,options,path,text,lo,hi,stmt,view,joined,mapping,lookup)
+    subroutine tag_source(json,options,path,file,lookup)
+        logical, intent(in) :: json
+        type(tag_options), intent(in) :: options
+        character(*), intent(in) :: path
+        type(analysis_file), target, intent(in) :: file
+        type(project_lookup), optional, target, intent(inout) :: lookup
+        type(semantic_index), target :: idx
+        type(token_view) :: v
+        call file%tokens(v)
+        call idx%build(file,options%trees,options%types,lookup)
+        call render(json,options,path,file%source%text,v%source_lo,v%source_hi,v%stmt,file%source%index%view, &
+                    file%joined,file%mapping,lookup,idx)
+    end subroutine
+
+    subroutine render(json,options,path,text,lo,hi,stmt,view,joined,mapping,lookup,idx)
+        type(semantic_index), target, intent(inout) :: idx
         logical, intent(in) :: json
         type(tag_options), intent(in) :: options
         type(semantic_source), target, intent(in) :: view,joined
@@ -58,7 +75,7 @@ contains
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),stmt(:)
-        type(statement), allocatable, target :: items(:),combined(:)
+        type(statement), pointer :: items(:)
         type(statement), pointer :: scopes(:)
         integer :: current,shift
         type(region_list) :: regions
@@ -68,10 +85,7 @@ contains
         integer, allocatable :: access(:)
         logical, allocatable :: selectors(:)
         type(statement_access) :: uses
-        type(writer_table) :: writers
-        integer :: previous
-        type(association_table) :: aliases
-        type(local_names) :: names
+        type(dependency_cursor) :: cursor
         character(6), parameter :: slots(3)=[character(6)::'lower','upper','stride']
         character(:), allocatable :: json_path
         integer :: s,i,j,line,left,right,first,last,used,exp,u,scope,main
@@ -79,29 +93,15 @@ contains
         character :: marker
         logical :: pretty
 
-        call classify(view%text,view%lo,view%hi,view%hash,view%stmt,view%units,items)
+        items=>idx%items
+        scopes=>idx%scopes
+        context=>idx%context
         pretty=options%trees.and..not.options%compact.and..not.json
-        if (options%trees) then
-            context=>view
-            scopes=>items
-            if (allocated(joined%stmt)) then
-                context=>joined
-                call classify(joined%text,joined%lo,joined%hi,joined%hash,joined%stmt,joined%units,combined)
-                scopes=>combined
-            end if
-            if (options%types) then
-                call names%build(scopes,context%hash,context)
-            else
-                call names%build(scopes,context%hash)
-            end if
-            call collect_associations(context,scopes,names,aliases,lookup)
-        end if
         if (json) json_path=quoted(path)
         u=1
         main=0
         exp=1
         line = 1
-        previous=0
         used = 0
         i = 1
         left = 1
@@ -135,12 +135,12 @@ contains
                         end do
                     end if
                     if (.not.options%dependencies.or.options%unresolved) cycle
-                    call collect_regions(view,s,items(s),regions,.true.)
+                    call idx%regions(s,regions,.true.)
                     call show_regions(.true.)
                     cycle
                 end if
             end if
-            if (options%expressions) call collect_regions(view,s,items(s),regions,options%access)
+            if (options%expressions) call idx%regions(s,regions,options%access)
             if (options%dependencies) then
                 call show_regions()
                 cycle
@@ -263,40 +263,21 @@ contains
             logical, optional, intent(in) :: silent
             integer :: k,t,a
             character(:), allocatable :: title
-            current=s
-            shift=0
-            if (allocated(joined%stmt).and.regions%count>0) call mapping%translate(s,current,shift)
-            if (options%dependencies) call uses%reset()
-            if (json.and..not.options%dependencies) write(output_unit,'(a)',advance='no') &
+            call idx%translate(s,current,shift)
+            if (options%dependencies) then
+                call idx%dependencies(s,regions,uses,cursor,track_writes=.not.options%unresolved)
+                if (.not.present(silent)) call show_dependencies()
+                return
+            end if
+            if (json) write(output_unit,'(a)',advance='no') &
                 ',"expression_coverage":"'//trim(regions%coverage)//'","expressions":['
             do k=1,regions%count
                 associate(r=>regions%items(k)%tokens,role=>regions%items(k)%role)
                     a=regions%items(k)%associate_name
-                    if (options%trees) then
-                        call read_expression(context,span(r%first+shift,r%last+shift),tree,argument=role=='argument')
-                        if (aliases%count>0) then
-                            call bind_references(context,tree,scopes,scopes(current)%scope,names, &
-                                                 aliases=aliases%names(:aliases%count))
-                        else
-                            call bind_references(context,tree,scopes,scopes(current)%scope,names)
-                        end if
-                        if (options%types) call infer_types(context,tree,scopes,scopes(current)%scope, &
-                                                          names,facts,aliases,lookup,bindings,options%access)
-                        if (role=='callee'.and.present(lookup).and.tree%root/=0) then
-                            associate(root=>tree%nodes(tree%root))
-                                if (root%kind==name_node) bindings(tree%root)%project_subroutine= &
-                                    lookup%specific_procedure(context,scopes(current)%scope,root%token,'subroutine')
-                            end associate
-                        end if
-                        if (options%access.and.tree%root/=0) call classify_access(tree,bindings,role,access,selectors)
-                    end if
-                    if (options%dependencies) then
-                        if (tree%root==0) then
-                            uses%parsed=.false.
-                        else
-                            call uses%append(tree,bindings,facts,role,access,selectors)
-                        end if
-                        cycle
+                    if (options%access) then
+                        call idx%expression(s,regions%items(k),tree,facts,bindings,access,selectors)
+                    else if (options%trees) then
+                        call idx%expression(s,regions%items(k),tree,facts,bindings)
                     end if
                     if (json) then
                         if (k>1) write(output_unit,'(a)',advance='no') ','
@@ -333,15 +314,7 @@ contains
                     end if
                 end associate
             end do
-            if (options%dependencies) then
-                if (.not.options%unresolved) then
-                    if (current/=previous+1) writers%barrier=s-1
-                    call writers%connect(uses,s,size(context%hash),items(s)%kind=='assignment'.and. &
-                        regions%coverage=='complete'.and.items(s)%code==view%stmt(s)+1)
-                    previous=current
-                end if
-                if (.not.present(silent)) call show_dependencies()
-            else if (json) then
+            if (json) then
                 write(output_unit,'(a)',advance='no') ']'
             end if
         end subroutine
