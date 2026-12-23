@@ -18,6 +18,8 @@ module expression_requirements
         role_nullify, role_pad, role_parameter, role_pointer, role_pos, role_position, role_quiet, role_rank, role_rec, &
         role_recl, role_return_code, role_round, role_sign, role_size, role_source, role_stat, role_status, &
         role_target, role_team_number, role_unit, role_until_count, role_upper_bound, role_upper_cobound, role_wait_id
+    use flint_statements, only: stmt_allocate, stmt_arithmetic_if, stmt_branch, stmt_change, stmt_enumerator, &
+        stmt_read, stmt_type_parameter, stmt_where, stmt_where_stmt, stmt_write
     implicit none
     private
     public :: expression_requirement, read_requirement
@@ -68,15 +70,15 @@ contains
         type(statement), intent(in) :: item
         type(expression_region), intent(in) :: r
         type(expression_requirement), intent(out) :: e
-        character(16) :: kind
+        integer :: kind
         kind=item%kind
-        if (item%action/=0.and.r%role /= role_condition) kind=spelling(v%text,v%lo,v%hi,item%action)
+        if (item%action/=0.and.r%role /= role_condition) kind = item%action_kind
         select case(r%role)
         case (role_condition, role_mask, role_quiet)
             e=expression_requirement(1025,'logical','scalar')
-            if (kind=='arithmetic-if') e=expression_requirement(1028,'numeric','scalar')
-            if (kind=='where'.or.kind=='where-stmt') e%rank='array'
-            if (kind=='branch') e%rank=''
+            if (kind == stmt_arithmetic_if) e = expression_requirement(1028,'numeric','scalar')
+            if (kind == stmt_where .or. kind == stmt_where_stmt) e%rank = 'array'
+            if (kind == stmt_branch) e%rank = ''
         case (role_lhs, role_input)
             e=expression_requirement(902,variable=.true.)
         case (role_nullify)
@@ -101,7 +103,7 @@ contains
             e%rule=932
         case (role_unit)
             e%rule=1201
-            if (kind/='read'.and.kind/='write') e=expression_requirement(1202,'integer','scalar')
+            if (kind /= stmt_read .and. kind /= stmt_write) e = expression_requirement(1202,'integer','scalar')
         case (role_file)
             e=expression_requirement(1206,'character','scalar',default_kind=.true.)
         case (role_advance, role_asynchronous, role_blank, role_decimal, role_delim, role_pad, role_round, role_sign, &
@@ -121,12 +123,12 @@ contains
         case (role_initializer)
             if (allocated(item%decl)) then
                 if (spelling(v%text,v%lo,v%hi,r%tokens%first-1)=='=') e=expression_requirement(1030,constant=.true.)
-            else if (kind=='enumerator'.or.kind=='type-parameter') then
+            else if (kind == stmt_enumerator .or. kind == stmt_type_parameter) then
                 e=expression_requirement(1032,'integer','scalar',constant=.true.)
             end if
         case (role_length, role_lower_bound, role_upper_bound, role_lower_cobound, role_upper_cobound)
             e=expression_requirement(1029,'integer','scalar')
-            if (kind=='allocate'.or.kind=='change') e%rule=1027
+            if (kind == stmt_allocate .or. kind == stmt_change) e%rule = 1027
             if (r%role == role_lower_bound.or.r%role == role_upper_bound) then
                 e%rank='scalar_or_1'
                 e%rule=1027

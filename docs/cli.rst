@@ -121,9 +121,12 @@ The following interfaces are available from the archive:
 * **Statements and expressions.** Declare both the ``analysis_file`` and
   the ``flint_semantics`` ``semantic_index`` with ``target``. After
   ``call idx%build(file)``, iterate ``s=1,idx%count()`` and inspect
-  ``idx%items(s)%kind``. ``call idx%regions(s,list,access=.true.)``
+  ``idx%items(s)%kind`` using the integer constants in ``flint_statements``.
+  ``call idx%regions(s,list,access=.true.)``
   includes assignment targets. Use ``idx%expression`` on individual
   regions or ``idx%dependencies(s,list,uses,cursor)`` on the whole list.
+  The `analysis stages <grammar.rst#analysis-stages>`_ can also be
+  called separately on a reusable tree.
   Use a fresh ``dependency_cursor`` for each forward pass over a file;
   omit it for isolated statements without previous-write tracking.
   ``idx%spelling(token)`` reads tokens in the semantic context, including
@@ -730,6 +733,15 @@ and ``forall``. Loop and selection constructs retain ``do`` and ``select``
 across their different forms. Legacy ``arithmetic-if`` has three branch
 labels instead of an action. ``block-data`` and ``end-block-data`` are
 recognized as statement boundaries; they do not add a project unit.
+
+In native code, ``statement%kind`` and the result of ``action_kind``
+are now integers. For example, replace ``item%kind == 'if-stmt'`` with
+``item%kind == stmt_if_stmt``. Import ``stmt_if_stmt``, ``stmt_call``
+and ``stmt_label`` from ``flint_statements``. ``item%action`` remains
+the token index (zero if absent), and ``item%action_kind == stmt_call``
+identifies an embedded CALL. ``stmt_label(item%kind)`` gives the JSON
+spelling. Persist labels across releases; the numbers are internal.
+Unit names, outline labels and the one-letter statement tags are unchanged.
 
 ``other`` means no specific statement kind was assigned. Recognition
 does not validate operands or guarantee expression coverage. For example,

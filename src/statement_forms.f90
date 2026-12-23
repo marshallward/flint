@@ -6,6 +6,13 @@ module statement_forms
     use declarations, only: span, spelling, group_end
     use scope_syntax, only: construct_link, read_link
     use array_specs, only: array_spec, read_array_spec
+    use flint_statements, only: stmt_allocatable, stmt_allocate, stmt_assignment, stmt_asynchronous, stmt_bind, &
+        stmt_block_data, stmt_codimension, stmt_contains, stmt_contiguous, stmt_continue, stmt_declaration, &
+        stmt_dimension, stmt_end, stmt_enum, stmt_enumeration, stmt_enumerator, stmt_external, stmt_fail_image, &
+        stmt_final, stmt_forall, stmt_generic, stmt_implicit, stmt_import, stmt_intent, stmt_interface, stmt_intrinsic, &
+        stmt_namelist, stmt_nullify, stmt_optional, stmt_pointer, stmt_private, stmt_procedure, stmt_protected, &
+        stmt_public, stmt_save, stmt_sequence, stmt_target, stmt_type, stmt_type_parameter, stmt_use, stmt_value, &
+        stmt_volatile, stmt_where
     implicit none
     private
     public :: statement_form, syntax_part, read_form
@@ -27,7 +34,7 @@ contains
         integer, intent(in) :: s
         type(statement_form), intent(out) :: f
         integer :: a,b,i,j,k,l,r,t,owner,rule
-        character(16) :: kind
+        integer :: kind
         logical :: in_type,ok,proc
         a=st(s)%code
         b=v%stmt(s+1)
@@ -36,17 +43,17 @@ contains
         f%rule=f%link%rule
         kind=st(s)%kind
         owner=st(s)%scope
-        in_type=st(owner)%kind=='type'
+        in_type = st(owner)%kind == stmt_type
         ok=.true.
         i=a+1
         select case(kind)
-        case ('type','enum','enumeration')
+        case (stmt_type, stmt_enum, stmt_enumeration)
             select case(kind)
-            case ('type')
+            case (stmt_type)
                 f%rule=727
-            case ('enum')
+            case (stmt_enum)
                 f%rule=760
-            case ('enumeration')
+            case (stmt_enumeration)
                 f%rule=767
                 if (word(a)=='enumeration') then
                     if (word(i)/='type') return
@@ -55,12 +62,12 @@ contains
             end select
             if (word(i)==',') then
                 j=find(i+1,b,'::')
-                if (j>b.and.kind/='enum') return
-                if (kind=='enum'.and.(j/=i+5.or.word(i+1)/='bind')) return
-                if (kind=='enumeration'.and.j/=i+2) return
+                if (j > b .and. kind /= stmt_enum) return
+                if (kind == stmt_enum .and. (j /= i + 5 .or. word(i+1) /= 'bind')) return
+                if (kind == stmt_enumeration .and. j /= i + 2) return
                 call list(i+1,j-1,'type_attr',728)
                 i=j
-            else if (kind=='enum') then
+            else if (kind == stmt_enum) then
                 return
             end if
             if (word(i)=='::') then
@@ -71,20 +78,20 @@ contains
                 if (.not.name(i)) return
                 call add('name',0,i,i)
                 if (i<b) then
-                    if (kind/='type'.or.ending(i+1)/=b) return
+                    if (kind /= stmt_type .or. ending(i+1) /= b) return
                     call list(i+2,b-1,'type_parameter',0)
                 end if
-            else if (kind/='enum') then
+            else if (kind /= stmt_enum) then
                 return
             end if
-        case ('type-parameter')
+        case (stmt_type_parameter)
             f%rule=732
             j=find(i,b,',')
             if (j>b.or.word(j+2)/='::') return
             if (word(j+1)/='kind'.and.word(j+1)/='len') return
             call add('parameter_attr',734,j+1,j+1)
             call list(j+3,b,'parameter_decl',733)
-        case ('declaration')
+        case (stmt_declaration)
             associate(d=>st(s)%decl)
                 f%rule=merge(737,801,in_type)
                 proc=word(a)=='procedure'
@@ -117,16 +124,16 @@ contains
                     end associate
                 end do
             end associate
-        case ('enumerator')
+        case (stmt_enumerator)
             f%rule=761
-            if (st(st(s)%parent)%kind=='enumeration') f%rule=768
+            if (st(st(s)%parent)%kind == stmt_enumeration) f%rule = 768
             if (word(i)=='::') i=i+1
             if (f%rule==761) then
                 call list(i,b,'enumerator',762)
             else
                 call list(i,b,'name',0)
             end if
-        case ('procedure')
+        case (stmt_procedure)
             if (st(s)%opens) then
                 f%rule=1542
                 if (st(s)%name/=b) return
@@ -155,7 +162,7 @@ contains
                 if (word(i)=='::') i=i+1
                 call list(i,b,'specific',1507)
             end if
-        case ('generic')
+        case (stmt_generic)
             f%rule=merge(751,1510,in_type)
             if (word(i)==',') then
                 if (word(i+1)/='private'.and.word(i+1)/='public') return
@@ -167,7 +174,7 @@ contains
             if (j>b) return
             call generic(i+1,j-1)
             call list(j+1,b,'specific',merge(0,1507,in_type))
-        case ('interface')
+        case (stmt_interface)
             f%rule=1503
             if (word(a)=='abstract') then
                 if (b/=i) return
@@ -175,7 +182,7 @@ contains
             else if (i<=b) then
                 call generic(i,b)
             end if
-        case ('use')
+        case (stmt_use)
             f%rule=1409
             if (word(i)==',') then
                 if (word(i+2)/='::') return
@@ -196,19 +203,19 @@ contains
                     call list(i,b,'rename',1411)
                 end if
             end if
-        case ('public','private')
+        case (stmt_public, stmt_private)
             f%rule=830
-            if (in_type.and.kind=='private'.and.a==b) then
+            if (in_type .and. kind == stmt_private .and. a == b) then
                 f%rule=745
                 do j=owner+1,s-1
-                    if (st(j)%kind=='contains'.and.st(j)%scope==owner) f%rule=747
+                    if (st(j)%kind == stmt_contains .and. st(j)%scope == owner) f%rule = 747
                 end do
             end if
             if (i<=b) then
                 if (word(i)=='::') i=i+1
                 call list(i,b,'access_id',831)
             end if
-        case ('implicit')
+        case (stmt_implicit)
             f%rule=866
             if (word(i)=='none') then
                 call add('none',0,i,i)
@@ -219,7 +226,7 @@ contains
             else
                 call list(i,b,'implicit_spec',867)
             end if
-        case ('import')
+        case (stmt_import)
             f%rule=870
             if (word(i)==',') then
                 select case(word(i+1))
@@ -240,7 +247,7 @@ contains
                 i=i+1
             end if
             if (i<=b) call list(i,b,'name',0)
-        case ('namelist')
+        case (stmt_namelist)
             f%rule=871
             do
                 if (word(i)/='/'.or..not.name(i+1).or.word(i+2)/='/') return
@@ -253,56 +260,57 @@ contains
                 if (j>b.or.j<=i) exit
                 i=j
             end do
-        case ('intent','bind','external','intrinsic','optional','asynchronous','contiguous','protected','save', &
-              'value','volatile','final','dimension','target','allocatable','pointer','codimension')
+        case (stmt_intent, stmt_bind, stmt_external, stmt_intrinsic, stmt_optional, stmt_asynchronous, stmt_contiguous, &
+              stmt_protected, stmt_save, stmt_value, stmt_volatile, stmt_final, stmt_dimension, stmt_target, &
+              stmt_allocatable, stmt_pointer, stmt_codimension)
             rule=0
             select case(kind)
-            case ('intent','bind')
-                f%rule=merge(852,835,kind=='intent')
+            case (stmt_intent, stmt_bind)
+                f%rule = merge(852, 835, kind == stmt_intent)
                 r=ending(i)
                 if (r==0) return
                 call attribute(a,r,'attribute',808)
                 i=r+1
-                if (kind=='bind') rule=836
-            case ('external')
+                if (kind == stmt_bind) rule = 836
+            case (stmt_external)
                 f%rule=1511
-            case ('intrinsic')
+            case (stmt_intrinsic)
                 f%rule=1519
-            case ('optional')
+            case (stmt_optional)
                 f%rule=853
-            case ('asynchronous')
+            case (stmt_asynchronous)
                 f%rule=834
-            case ('contiguous')
+            case (stmt_contiguous)
                 f%rule=839
-            case ('protected')
+            case (stmt_protected)
                 f%rule=858
-            case ('save')
+            case (stmt_save)
                 f%rule=859
                 rule=860
-            case ('value')
+            case (stmt_value)
                 f%rule=864
-            case ('volatile')
+            case (stmt_volatile)
                 f%rule=865
-            case ('final')
+            case (stmt_final)
                 f%rule=753
-            case ('dimension')
+            case (stmt_dimension)
                 f%rule=851
-            case ('target')
+            case (stmt_target)
                 f%rule=862
                 rule=863
-            case ('allocatable')
+            case (stmt_allocatable)
                 f%rule=832
                 rule=833
-            case ('pointer')
+            case (stmt_pointer)
                 f%rule=856
                 rule=857
-            case ('codimension')
+            case (stmt_codimension)
                 f%rule=837
                 rule=838
             end select
             if (word(i)=='::') i=i+1
-            if (kind/='save'.or.a/=b) call list(i,b,'object',rule)
-        case ('allocate')
+            if (kind /= stmt_save .or. a /= b) call list(i, b, 'object', rule)
+        case (stmt_allocate)
             f%rule=929
             if (ending(i)/=b) return
             j=find(i+1,b-1,'::')
@@ -311,7 +319,7 @@ contains
                 i=j
             end if
             call list(i+1,b-1,'allocation',933)
-        case ('assignment')
+        case (stmt_assignment)
             j=find(a,b,'=>')
             if (j<=b.and.j>a) then
                 f%rule=1034
@@ -331,33 +339,33 @@ contains
             else
                 f%rule=1033
             end if
-            if (st(st(s)%parent)%kind=='where') call add('where_assignment',1046,a,b)
-            if (st(st(s)%parent)%kind=='forall') call add('forall_assign',1054,a,b)
-        case ('nullify')
+            if (st(st(s)%parent)%kind == stmt_where) call add('where_assignment', 1046, a, b)
+            if (st(st(s)%parent)%kind == stmt_forall) call add('forall_assign', 1054, a, b)
+        case (stmt_nullify)
             f%rule=942
             if (ending(i)/=b) return
             call list(i+1,b-1,'pointer_object',943)
-        case ('sequence','contains','continue','fail-image')
+        case (stmt_sequence, stmt_contains, stmt_continue, stmt_fail_image)
             select case(kind)
-            case ('sequence')
+            case (stmt_sequence)
                 f%rule=731
-            case ('contains')
+            case (stmt_contains)
                 f%rule=1546
-            case ('continue')
+            case (stmt_continue)
                 f%rule=1161
-            case ('fail-image')
+            case (stmt_fail_image)
                 f%rule=1165
                 if (word(a)=='fail') i=i+1
             end select
             if (i/=b+1) return
-        case ('block-data')
+        case (stmt_block_data)
             f%rule=1421
             if (word(a)=='block') i=i+1
             if (i<=b) then
                 if (i/=b.or..not.name(i)) return
                 call add('name',0,i,i)
             end if
-        case ('end')
+        case (stmt_end)
             if (f%rule==1504.and.f%link%end_name>0) call generic(f%link%end_name,b)
         end select
         f%complete=ok.and.f%rule/=0
@@ -448,11 +456,11 @@ contains
             if (role=='type_attr') then
                 select case(word(x))
                 case ('abstract','extends')
-                    if (kind/='type') ok=.false.
+                    if (kind /= stmt_type) ok = .false.
                 case ('public','private')
-                    if (kind=='enum') ok=.false.
+                    if (kind == stmt_enum) ok = .false.
                 case ('bind')
-                    if (kind=='enumeration'.or.y/=x+3) ok=.false.
+                    if (kind == stmt_enumeration .or. y /= x + 3) ok = .false.
                 case default
                     ok=.false.
                 end select
@@ -589,8 +597,8 @@ contains
                         call add('common_block',id,x,y,x+1,x+1)
                     else
                         if (.not.name(x)) ok=.false.
-                        if (x/=y.and.kind/='target'.and.kind/='pointer'.and.kind/='dimension'.and. &
-                            kind/='allocatable'.and.kind/='codimension') ok=.false.
+                        if (x /= y .and. kind /= stmt_target .and. kind /= stmt_pointer .and. kind /= stmt_dimension .and. &
+                            kind /= stmt_allocatable .and. kind /= stmt_codimension) ok = .false.
                         call add(role,id,x,y,x,x)
                     end if
                 case ('allocation')

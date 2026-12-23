@@ -5,6 +5,8 @@ module symbols
     use syntax, only: statement
     use expansion, only: occurrence_set, semantic_source, name_hash
     use preprocessing, only: snapshot_id, initial_snapshot
+    use flint_statements, only: stmt_assignment, stmt_common, stmt_dimension, stmt_external, stmt_function, &
+        stmt_interface, stmt_intrinsic, stmt_subroutine, stmt_type, stmt_use
     implicit none
     private
     public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
@@ -535,9 +537,9 @@ contains
                 do j=1,size(items(s)%decl%entities)
                     call self%add(hash,declared_entity(items,s,j))
                 end do
-            else if (items(s)%kind=='type'.and.items(s)%name>0) then
+            else if (items(s)%kind == stmt_type .and. items(s)%name > 0) then
                 call self%add(hash,entity_ref(items(s)%scope,s,0,items(s)%name))
-            else if (present(imports).and.items(s)%kind=='use') then
+            else if (present(imports) .and. items(s)%kind == stmt_use) then
                 last=imports%stmt(s+1)
                 call use_head(imports,items(s)%code,last,m,j,wildcard,standard)
                 if (wildcard.and..not.standard) then
@@ -565,7 +567,7 @@ contains
                 last=imports%stmt(s+1)
                 if (a>last) cycle
                 select case(items(s)%kind)
-                case ('assignment')
+                case (stmt_assignment)
                     ! A statement function has the same surface form as
                     ! an array assignment. Either excludes an intrinsic.
                     if (items(s)%parent/=p.or.a+3>last.or.hash(a)==0) cycle
@@ -582,28 +584,28 @@ contains
                     if (spelling(imports%text,imports%lo,imports%hi,b)/=')') cycle
                     if (spelling(imports%text,imports%lo,imports%hi,b+1)/='=') cycle
                     call self%add(hash,entity_ref(p,s,hides_intrinsic,a))
-                case ('function','subroutine','interface')
+                case (stmt_function, stmt_subroutine, stmt_interface)
                     b=items(s)%name
                     if (b==0) cycle
-                    if (items(p)%kind=='interface') p=items(p)%scope
+                    if (items(p)%kind == stmt_interface) p = items(p)%scope
                     ! An external definition is not visible in unrelated
                     ! program units merely because they share a file.
                     if (p==0) p=s
-                    if (items(s)%kind=='function') then
+                    if (items(s)%kind == stmt_function) then
                         call self%add(hash,entity_ref(p,s,function_name,b,.true.))
                         call function_header(imports,items(s),s,j,spec,elemental)
                         if (spec%category/=unknown) call self%add(hash,entity_ref(s,s,prefix_result,j))
                     else
                         call self%add(hash,entity_ref(p,s,hides_intrinsic,b))
                     end if
-                    if (items(s)%kind=='interface'.or.b>=last) cycle
+                    if (items(s)%kind == stmt_interface .or. b >= last) cycle
                     if (spelling(imports%text,imports%lo,imports%hi,b+1)/='(') cycle
                     last=group_end(imports%text,imports%lo,imports%hi,b+1,last)-1
                     do j=b+2,last
                         if (hash(j)/=0) call self%add(hash,entity_ref(s,s,hides_intrinsic,j))
                     end do
-                case ('external','dimension','common','intrinsic')
-                    role=merge(explicit_intrinsic,hides_intrinsic,items(s)%kind=='intrinsic')
+                case (stmt_external, stmt_dimension, stmt_common, stmt_intrinsic)
+                    role = merge(explicit_intrinsic, hides_intrinsic, items(s)%kind == stmt_intrinsic)
                     j=a+1
                     do while(j<=last)
                         if (spelling(imports%text,imports%lo,imports%hi,j)=='/') then
@@ -617,7 +619,7 @@ contains
                             cycle
                         end if
                         if (hash(j)/=0) then
-                            if (items(p)%kind=='function'.and.items(s)%kind=='dimension') then
+                            if (items(p)%kind == stmt_function .and. items(s)%kind == stmt_dimension) then
                                 prior=self%find(imports%text,imports%lo,imports%hi,hash,j,p,.false.)
                                 if (prior%entity==prefix_result) then
                                     prior%entity=prefix_dimension
@@ -689,14 +691,14 @@ contains
         proc=self%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.,procedures=.true.)
         if (proc%entity/=function_name) return
         s=proc%statement
-        if (items(items(s)%scope)%kind=='interface') return
+        if (items(items(s)%scope)%kind == stmt_interface) return
         ! A generic can share its name with one specific. Declaration
         ! order cannot select the specific on behalf of the caller.
         j=self%head(modulo(ieor(v%hash(t),proc%scope),size(self%head)))
         do while(j/=0)
             associate(other=>self%entries(j)%ref)
                 if (other%scope==proc%scope.and.other%entity==hides_intrinsic) then
-                    if (items(other%statement)%kind=='interface'.and. &
+                    if (items(other%statement)%kind == stmt_interface .and. &
                         same_name(v%text,v%lo,v%hi,v%hash,t,other%name)) return
                 end if
             end associate
@@ -807,7 +809,7 @@ contains
         integer :: s,name,finish
         allocate(args(0:ubound(items,1)))
         do s=1,size(stmt)-1
-            if (items(s)%kind/='function'.and.items(s)%kind/='subroutine') cycle
+            if (items(s)%kind /= stmt_function .and. items(s)%kind /= stmt_subroutine) cycle
             name=items(s)%name
             if (name==0.or.name>=stmt(s+1)) cycle
             if (spelling(text,lo,hi,name+1)/='(') cycle
@@ -826,7 +828,7 @@ contains
         type(span), intent(in) :: args(0:)
         integer :: a
         associate(owner=>items(ref%scope), decl=>items(ref%statement)%decl, list=>args(ref%scope))
-            if (owner%kind=='type') then
+            if (owner%kind == stmt_type) then
                 role=component_role
             else if (decl%is_parameter) then
                 role=parameter_role

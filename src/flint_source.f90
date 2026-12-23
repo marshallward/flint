@@ -10,6 +10,7 @@ module flint_source
     use expansion, only: name_hash
     use syntax, only: classify, statement
     use index_statistics, only: metrics, measure
+    use flint_statements, only: stmt_block, stmt_interface, stmt_label
     implicit none
     private
     public :: source_file, token, liminal, source_fragment, options
@@ -608,7 +609,7 @@ contains
         call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,items)
         ! Headerless programs occupy extra scope slots. Emit each just
         ! before its first statement, which may itself open an interface.
-        total=ubound(items,1)-ns+count(items(1:ns)%name/=0.or.items(1:ns)%kind=='interface')
+        total = ubound(items, 1) - ns + count(items(1:ns)%name /= 0 .or. items(1:ns)%kind == stmt_interface)
         allocate(tree%entries(total),last_child(0:total),position(0:ubound(items,1)))
         last_child=0
         position=0
@@ -618,12 +619,12 @@ contains
                 call add('program',0,s,items(p)%closing,0,0)
                 position(p)=n
             end if
-            if (items(s)%name==0.and.items(s)%kind/='interface') cycle
+            if (items(s)%name == 0 .and. items(s)%kind /= stmt_interface) cycle
             ! Anonymous blocks are scopes, but have no outline entry.
-            do while(items(p)%kind=='block')
+            do while(items(p)%kind == stmt_block)
                 p=items(p)%scope
             end do
-            call add(items(s)%kind,position(p),s,items(s)%closing,items(s)%code,items(s)%name)
+            call add(stmt_label(items(s)%kind), position(p), s, items(s)%closing, items(s)%code, items(s)%name)
             position(s)=n
         end do
     contains

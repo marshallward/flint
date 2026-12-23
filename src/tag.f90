@@ -1,6 +1,6 @@
 module tagging
     use iso_fortran_env, only: output_unit
-    use syntax, only: statement, statement_head, classify_head, action_kind, classify
+    use syntax, only: statement, classify
     use flint_semantics, only: semantic_index, analysis_file, dependency_cursor
     use flint_semantics, only: coshape_spec, format_spec, header_spec
     use flint_semantics, only: statement_form, scope_parts, array_spec, expression_requirement
@@ -24,6 +24,8 @@ module tagging
     use expression_access, only: statement_access, access_part, reason_label, dependency_kind, image_token
     use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node
     use expressions, only: image_node, stat_node, team_node, team_number_node, notify_node, multiple_node, multiple_triplet_node
+    use flint_statements, only: stmt_assignment, stmt_entry, stmt_format, stmt_function, stmt_interface, stmt_label, &
+        stmt_module, stmt_procedure, stmt_program, stmt_submodule, stmt_subroutine
     implicit none
     private
     public :: tag_source, tag_options, quoted, list_features, tag_expanded
@@ -75,7 +77,7 @@ contains
             if (line<settings%first.or.line>settings%last) cycle
             if (json) then
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"driver":'//quoted(path)//',"path":'//quoted(origin)// &
-                    ',"line":',line,',"statement":',s,',"kind":"'//trim(items(s)%kind)//'","tokens":['
+                    ',"line":',line,',"statement":',s,',"kind":"'//trim(stmt_label(items(s)%kind))//'","tokens":['
             else
                 write(output_unit,'(a,i0,a)',advance='no') origin//':',line,':'
             end if
@@ -526,7 +528,7 @@ contains
             d=uses%destination
             if (json) then
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"path":'//json_path//',"statement":',s,',"line":',line, &
-                    ',"kind":"'//trim(items(s)%kind)//'","expression_coverage":"'//trim(regions%coverage)//'"'
+                    ',"kind":"'//trim(stmt_label(items(s)%kind))//'","expression_coverage":"'//trim(regions%coverage)//'"'
                 if (.not.uses%parsed) write(output_unit,'(a)',advance='no') ',"parse_incomplete":true'
                 call show_control()
                 write(output_unit,'(a)',advance='no') ',"accesses":['
@@ -1007,7 +1009,6 @@ contains
 
         subroutine record()
             integer :: t,k,start
-            type(statement_head) :: action
             associate(item => items(s))
                 ! Negative scope ids point to the first statement of a
                 ! headerless main, even if that statement opens a scope.
@@ -1015,18 +1016,18 @@ contains
                 if (scope>=size(stmt)) scope=-main
                 write(output_unit,'(a,i0,a,i0,a,i0,a)',advance='no') &
                     '{"path":'//json_path//',"statement":',s,',"line":',line,',"scope":',scope, &
-                    ',"tag":"'//item%tag//'","kind":"'//trim(item%kind)//'","span":'
+                    ',"tag":"'//item%tag//'","kind":"'//trim(stmt_label(item%kind))//'","span":'
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') '[',lo(first),',',hi(last),']'
                 if (item%parent/=item%scope) write(output_unit,'(a,i0)',advance='no') ',"construct":',item%parent
-                if (item%kind=='format') call show_format()
+                if (item%kind == stmt_format) call show_format()
                 if (options%grammar) call show_grammar()
                 select case(item%kind)
-                case ('program','module','submodule','interface','procedure','function','subroutine','entry','assignment')
+                case (stmt_program, stmt_module, stmt_submodule, stmt_interface, stmt_procedure, stmt_function, &
+                      stmt_subroutine, stmt_entry, stmt_assignment)
                     call show_header()
                 end select
                 if (item%action>0) then
-                    action=classify_head(view%text,view%lo,view%hi,view%hash,item%action,view%stmt(s+1))
-                    write(output_unit,'(a,i0)',advance='no') ',"action":"'//trim(action_kind(action))// &
+                    write(output_unit,'(a,i0)',advance='no') ',"action":"'//trim(stmt_label(item%action_kind))// &
                         '","action_token":',item%action
                 end if
                 if (main==s) write(output_unit,'(a,i0,a)',advance='no') &

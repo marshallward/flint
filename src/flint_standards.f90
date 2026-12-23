@@ -5,9 +5,15 @@ module flint_standards
     use flint_semantics, only: semantic_index, concurrent_header, region_list, format_spec
     use expressions, only: expression_tree, read_expression, conditional_node
     use expressions, only: image_node, stat_node, team_node, team_number_node, notify_node, multiple_node, multiple_triplet_node
-    use syntax, only: action_kind, classify_head
     use declarations, only: spelling
     use flint_roles, only: role_argument, role_loop_variable, role_quiet
+    use flint_statements, only: stmt_allocate, stmt_arithmetic_if, stmt_assign, stmt_associate, stmt_block, &
+        stmt_block_data, stmt_change, stmt_common, stmt_continue, stmt_critical, stmt_data, stmt_declaration, stmt_do, &
+        stmt_end_construct, stmt_entry, stmt_enum, stmt_enumeration, stmt_equivalence, stmt_error_stop, &
+        stmt_event_post, stmt_event_wait, stmt_fail_image, stmt_flush, stmt_forall, stmt_forall_stmt, stmt_form_team, &
+        stmt_format, stmt_goto, stmt_label, stmt_lock, stmt_module, stmt_notify_wait, stmt_pause, stmt_select, &
+        stmt_stop, stmt_submodule, stmt_sync_all, stmt_sync_images, stmt_sync_memory, stmt_sync_team, stmt_unlock, &
+        stmt_wait, stmt_where, stmt_where_stmt
     implicit none
     private
     public :: language_profile, feature, catalog, feature_list, collect_features
@@ -125,7 +131,7 @@ contains
         type(region_list) :: regions
         type(expression_tree) :: tree
         type(lexical_form) :: atom
-        character(16) :: kind
+        integer :: kind
         integer :: p,q,last,i,terminal,t
         list%count=0
         associate(v=>idx%file%source%index%view,item=>idx%items(s))
@@ -140,7 +146,7 @@ contains
                 end if
             end if
             ! Avoid scanning ordinary short names and unkinded numbers twice.
-            if (item%kind/='format') then
+            if (item%kind /= stmt_format) then
                 i=p
                 do while(i<=last)
                     associate(a=>v%text(v%lo(i)+1:v%hi(i)))
@@ -157,12 +163,12 @@ contains
                 end do
             end if
             kind=item%kind
-            if (item%action/=0.and.kind/='forall-stmt'.and.kind/='where-stmt') then
+            if (item%action /= 0 .and. kind /= stmt_forall_stmt .and. kind /= stmt_where_stmt) then
                 p=item%action
-                kind=action_kind(classify_head(v%text,v%lo,v%hi,v%hash,p,last))
+                kind = item%action_kind
             end if
             select case(kind)
-            case ('format')
+            case (stmt_format)
                 call idx%format(s,fmt)
                 if (.not.fmt%complete) return
                 q=1
@@ -185,8 +191,8 @@ contains
                     end select
                 end do
                 return
-            case ('do','forall','forall-stmt')
-                if (kind=='do') then
+            case (stmt_do, stmt_forall, stmt_forall_stmt)
+                if (kind == stmt_do) then
                     q=p+1
                     if (q>last) return
                     associate(label=>v%text(v%lo(q)+1:v%hi(q)))
@@ -194,7 +200,8 @@ contains
                             terminal=item%closing
                             if (terminal>0) then
                                 if (idx%items(terminal)%shared_terminal.or. &
-                                    (idx%items(terminal)%kind/='continue'.and.idx%items(terminal)%kind/='end-construct')) then
+                                    (idx%items(terminal)%kind /= stmt_continue .and. &
+                                     idx%items(terminal)%kind /= stmt_end_construct)) then
                                     call add('nonblock-do',q)
                                     return
                                 end if
@@ -207,9 +214,9 @@ contains
                 end if
                 call idx%concurrent(s,h)
                 if (h%tokens%first==0) return
-                if (kind=='do') call add('do-concurrent',h%tokens%first-1)
+                if (kind == stmt_do) call add('do-concurrent', h%tokens%first-1)
                 if (.not.h%complete) return
-                if (kind/='do'.and.h%integer_spec%first/=0) call add('typed-forall',h%integer_spec%first)
+                if (kind /= stmt_do .and. h%integer_spec%first /= 0) call add('typed-forall', h%integer_spec%first)
                 do i=1,size(h%locality)
                     q=h%locality(i)%keyword
                     if (h%locality(i)%operation/=0) then
@@ -218,7 +225,7 @@ contains
                         call add('locality',q)
                     end if
                 end do
-            case ('goto')
+            case (stmt_goto)
                 q=p+1
                 if (word(p)=='go') q=q+1
                 if (q>last) return
@@ -227,15 +234,18 @@ contains
                 else if (v%hash(q)/=0) then
                     call add('assigned-goto',p)
                 end if
-            case ('select')
+            case (stmt_select)
                 select case(word(p))
                 case ('select')
                     if (p<last) call add('select-'//word(p+1),p)
-                case ('selecttype','selectcase','selectrank')
-                    kind=word(p)
-                    call add('select-'//kind(7:),p)
+                case ('selecttype')
+                    call add('select-type',p)
+                case ('selectcase')
+                    call add('select-case',p)
+                case ('selectrank')
+                    call add('select-rank',p)
                 end select
-            case ('declaration')
+            case (stmt_declaration)
                 select case(word(p))
                 case ('character')
                     if (p<last) then
@@ -244,15 +254,16 @@ contains
                 case ('typeof','classof')
                     call add(word(p),p)
                 end select
-            case ('where','where-stmt')
+            case (stmt_where, stmt_where_stmt)
                 call add('where',p)
-            case ('change')
+            case (stmt_change)
                 call add('change-team',p)
-            case ('pause','assign','arithmetic-if','common','equivalence','block-data','entry', &
-                  'module','associate','enum','flush','wait','block','submodule','critical','error-stop', &
-                  'sync-all','sync-images','sync-memory','lock','unlock','form-team','sync-team', &
-                  'event-post','event-wait','fail-image','notify-wait','enumeration')
-                call add(kind,p)
+            case (stmt_pause, stmt_assign, stmt_arithmetic_if, stmt_common, stmt_equivalence, stmt_block_data, &
+                  stmt_entry, stmt_module, stmt_associate, stmt_enum, stmt_flush, stmt_wait, stmt_block, &
+                  stmt_submodule, stmt_critical, stmt_error_stop, stmt_sync_all, stmt_sync_images, stmt_sync_memory, &
+                  stmt_lock, stmt_unlock, stmt_form_team, stmt_sync_team, stmt_event_post, stmt_event_wait, &
+                  stmt_fail_image, stmt_notify_wait, stmt_enumeration)
+                call add(stmt_label(kind), p)
             end select
             ! Punctuation is only a filter; require a parsed node to
             ! distinguish selectors from constructors and coshapes.
@@ -260,11 +271,11 @@ contains
                 if (v%hi(i)-v%lo(i)/=1) cycle
                 if (index('?[@',v%text(v%hi(i)))/=0) exit
             end do
-            if (i>last.and.kind/='stop'.and.kind/='error-stop'.and.kind/='data') return
+            if (i > last .and. kind /= stmt_stop .and. kind /= stmt_error_stop .and. kind /= stmt_data) return
             call idx%regions(s,regions,access=.true.)
             do i=1,regions%ncoshapes
                 if (.not.regions%coshapes(i)%complete) cycle
-                if (kind=='allocate') then
+                if (kind == stmt_allocate) then
                     call add('allocate-coarray',regions%coshapes(i)%tokens%first)
                 else
                     call add('coarray-spec',regions%coshapes(i)%tokens%first)
@@ -273,7 +284,7 @@ contains
             do i=1,regions%count
                 associate(r=>regions%items(i))
                     if (r%role == role_quiet) call add('quiet',r%tokens%first-2)
-                    if (kind=='data'.and.r%role == role_loop_variable) then
+                    if (kind == stmt_data .and. r%role == role_loop_variable) then
                         if (word(r%tokens%first-1)=='::') call add('typed-data-index',r%tokens%first)
                     end if
                     call read_expression(v,r%tokens,tree,argument=r%role == role_argument)

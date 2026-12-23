@@ -2,6 +2,21 @@
 module syntax
     use iso_c_binding, only: c_bool
     use declarations
+    use flint_statements, only: stmt_allocatable, stmt_allocate, stmt_arithmetic_if, stmt_assign, stmt_assignment, &
+        stmt_associate, stmt_asynchronous, stmt_backspace, stmt_bind, stmt_block, stmt_block_data, stmt_branch, &
+        stmt_call, stmt_change, stmt_close, stmt_codimension, stmt_common, stmt_contains, stmt_contiguous, &
+        stmt_continue, stmt_critical, stmt_cycle, stmt_data, stmt_deallocate, stmt_declaration, stmt_dimension, &
+        stmt_do, stmt_empty, stmt_end, stmt_end_block_data, stmt_end_construct, stmt_endfile, stmt_entry, stmt_enum, &
+        stmt_enumeration, stmt_enumerator, stmt_equivalence, stmt_error_stop, stmt_event_post, stmt_event_wait, &
+        stmt_exit, stmt_external, stmt_fail_image, stmt_final, stmt_flush, stmt_forall, stmt_forall_stmt, &
+        stmt_form_team, stmt_format, stmt_function, stmt_generic, stmt_goto, stmt_guard, stmt_if, stmt_if_stmt, &
+        stmt_implicit, stmt_import, stmt_include, stmt_inquire, stmt_intent, stmt_interface, stmt_intrinsic, &
+        stmt_label, stmt_lock, stmt_module, stmt_namelist, stmt_notify_wait, stmt_nullify, stmt_open, stmt_optional, &
+        stmt_other, stmt_parameter, stmt_pause, stmt_pointer, stmt_print, stmt_private, stmt_procedure, stmt_program, &
+        stmt_protected, stmt_public, stmt_read, stmt_return, stmt_rewind, stmt_save, stmt_select, stmt_sequence, &
+        stmt_stop, stmt_submodule, stmt_subroutine, stmt_sync_all, stmt_sync_images, stmt_sync_memory, stmt_sync_team, &
+        stmt_target, stmt_type, stmt_type_parameter, stmt_unlock, stmt_use, stmt_value, stmt_volatile, stmt_wait, &
+        stmt_where, stmt_where_stmt, stmt_write
     implicit none
     private
     public :: statement, classify, intrinsic_name
@@ -39,7 +54,8 @@ module syntax
         logical :: opens=.false.
         logical(c_bool) :: shared_terminal=.false.
         character :: tag='E'
-        character(16) :: kind='other'
+        ! action is the token index of an embedded statement, zero if absent.
+        integer :: kind = stmt_other, action_kind = stmt_other
         ! Only declarations need the two span-array descriptors.
         type(declaration), allocatable :: decl
     end type
@@ -276,54 +292,235 @@ contains
     ! the left of = or =>. No expression or operand validation here.
     pure function action_kind(head) result(kind)
         type(statement_head), intent(in) :: head
-        character(keyword_length) :: kind
-        kind='other'
+        integer :: kind
+        kind = stmt_other
         if (head%assignment) then
-            kind='assignment'
+            kind = stmt_assignment
             return
         end if
         select case(head%keyword)
-        case ('allocate','deallocate','nullify','call','continue','cycle','exit','return','stop', &
-              'read','write','print','open','close','inquire','flush','wait','rewind','backspace', &
-              'endfile','goto','lock','unlock','assign','pause')
-            kind=head%keyword
+        case ('allocate')
+            kind = stmt_allocate
+        case ('deallocate')
+            kind = stmt_deallocate
+        case ('nullify')
+            kind = stmt_nullify
+        case ('call')
+            kind = stmt_call
+        case ('continue')
+            kind = stmt_continue
+        case ('cycle')
+            kind = stmt_cycle
+        case ('exit')
+            kind = stmt_exit
+        case ('return')
+            kind = stmt_return
+        case ('stop')
+            kind = stmt_stop
+        case ('read')
+            kind = stmt_read
+        case ('write')
+            kind = stmt_write
+        case ('print')
+            kind = stmt_print
+        case ('open')
+            kind = stmt_open
+        case ('close')
+            kind = stmt_close
+        case ('inquire')
+            kind = stmt_inquire
+        case ('flush')
+            kind = stmt_flush
+        case ('wait')
+            kind = stmt_wait
+        case ('rewind')
+            kind = stmt_rewind
+        case ('backspace')
+            kind = stmt_backspace
+        case ('endfile')
+            kind = stmt_endfile
+        case ('goto')
+            kind = stmt_goto
+        case ('lock')
+            kind = stmt_lock
+        case ('unlock')
+            kind = stmt_unlock
+        case ('assign')
+            kind = stmt_assign
+        case ('pause')
+            kind = stmt_pause
         case ('go')
-            if (head%second=='to') kind='goto'
+            if (head%second == 'to') kind = stmt_goto
         case ('end')
-            if (head%second=='file') kind='endfile'
+            if (head%second == 'file') kind = stmt_endfile
         case ('error')
-            if (head%second=='stop') kind='error-stop'
+            if (head%second == 'stop') kind = stmt_error_stop
         case ('errorstop')
-            kind='error-stop'
+            kind = stmt_error_stop
         case ('fail')
-            if (head%second=='image') kind='fail-image'
+            if (head%second == 'image') kind = stmt_fail_image
         case ('failimage')
-            kind='fail-image'
+            kind = stmt_fail_image
         case ('form')
-            if (head%second=='team') kind='form-team'
+            if (head%second == 'team') kind = stmt_form_team
         case ('formteam')
-            kind='form-team'
+            kind = stmt_form_team
         case ('sync')
-            select case(head%second)
-            case ('all','images','memory','team')
-                kind='sync-'//head%second
+            select case (head%second)
+            case ('all')
+                kind = stmt_sync_all
+            case ('images')
+                kind = stmt_sync_images
+            case ('memory')
+                kind = stmt_sync_memory
+            case ('team')
+                kind = stmt_sync_team
             end select
-        case ('syncall','syncimages','syncmemory','syncteam')
-            kind='sync-'//head%keyword(5:)
+        case ('syncall')
+            kind = stmt_sync_all
+        case ('syncimages')
+            kind = stmt_sync_images
+        case ('syncmemory')
+            kind = stmt_sync_memory
+        case ('syncteam')
+            kind = stmt_sync_team
         case ('event')
-            if (head%second=='post'.or.head%second=='wait') kind='event-'//head%second
-        case ('eventpost','eventwait')
-            kind='event-'//head%keyword(6:)
+            if (head%second == 'post') kind = stmt_event_post
+            if (head%second == 'wait') kind = stmt_event_wait
+        case ('eventpost')
+            kind = stmt_event_post
+        case ('eventwait')
+            kind = stmt_event_wait
         case ('notify')
-            if (head%second=='wait') kind='notify-wait'
+            if (head%second == 'wait') kind = stmt_notify_wait
         case ('notifywait')
-            kind='notify-wait'
+            kind = stmt_notify_wait
         case ('where','forall')
-            if (head%first_group_end/=0) kind=trim(head%keyword)//'-stmt'
+            if (head%first_group_end/=0) kind = single_statement(head%keyword)
         case ('if')
-            if (head%arithmetic_if) kind='arithmetic-if'
+            if (head%arithmetic_if) kind = stmt_arithmetic_if
         end select
-    end function
+    end function action_kind
+
+    pure integer function single_statement(keyword) result(kind)
+        character(*), intent(in) :: keyword
+
+        select case (keyword)
+        case ('if')
+            kind = stmt_if_stmt
+        case ('where')
+            kind = stmt_where_stmt
+        case ('forall')
+            kind = stmt_forall_stmt
+        case default
+            kind = stmt_other
+        end select
+    end function single_statement
+
+    ! Only called after disambiguating declarations, assignments and
+    ! compound keywords. The sparse unit index supplies its own spelling.
+    integer function keyword_kind(keyword) result(kind)
+        character(*), intent(in) :: keyword
+
+        select case (keyword)
+        case ('program')
+            kind = stmt_program
+        case ('module')
+            kind = stmt_module
+        case ('submodule')
+            kind = stmt_submodule
+        case ('function')
+            kind = stmt_function
+        case ('subroutine')
+            kind = stmt_subroutine
+        case ('procedure')
+            kind = stmt_procedure
+        case ('interface')
+            kind = stmt_interface
+        case ('type')
+            kind = stmt_type
+        case ('block')
+            kind = stmt_block
+        case ('public')
+            kind = stmt_public
+        case ('private')
+            kind = stmt_private
+        case ('data')
+            kind = stmt_data
+        case ('generic')
+            kind = stmt_generic
+        case ('final')
+            kind = stmt_final
+        case ('optional')
+            kind = stmt_optional
+        case ('external')
+            kind = stmt_external
+        case ('dimension')
+            kind = stmt_dimension
+        case ('save')
+            kind = stmt_save
+        case ('intrinsic')
+            kind = stmt_intrinsic
+        case ('allocatable')
+            kind = stmt_allocatable
+        case ('asynchronous')
+            kind = stmt_asynchronous
+        case ('bind')
+            kind = stmt_bind
+        case ('codimension')
+            kind = stmt_codimension
+        case ('common')
+            kind = stmt_common
+        case ('contiguous')
+            kind = stmt_contiguous
+        case ('equivalence')
+            kind = stmt_equivalence
+        case ('intent')
+            kind = stmt_intent
+        case ('pointer')
+            kind = stmt_pointer
+        case ('protected')
+            kind = stmt_protected
+        case ('target')
+            kind = stmt_target
+        case ('value')
+            kind = stmt_value
+        case ('volatile')
+            kind = stmt_volatile
+        case ('enumerator')
+            kind = stmt_enumerator
+        case ('sequence')
+            kind = stmt_sequence
+        case ('format')
+            kind = stmt_format
+        case ('entry')
+            kind = stmt_entry
+        case ('include')
+            kind = stmt_include
+        case ('if')
+            kind = stmt_if
+        case ('do')
+            kind = stmt_do
+        case ('where')
+            kind = stmt_where
+        case ('forall')
+            kind = stmt_forall
+        case ('select')
+            kind = stmt_select
+        case ('associate')
+            kind = stmt_associate
+        case ('critical')
+            kind = stmt_critical
+        case ('change')
+            kind = stmt_change
+        case ('enum')
+            kind = stmt_enum
+        case ('enumeration')
+            kind = stmt_enumeration
+        case default
+            error stop 'syntax: unknown statement keyword'
+        end select
+    end function keyword_kind
 
     subroutine classify(text,lo,hi,hash,stmt,units,items)
         character, intent(in) :: text(:)
@@ -355,7 +552,7 @@ contains
                     extra=extra+1
                     scope=extra
                     container=extra
-                    items(scope)%kind='program'
+                    items(scope)%kind = stmt_program
                     items(scope)%tag='P'
                     items(scope)%code=first
                     items(scope)%closing=units(u)%closing
@@ -366,7 +563,7 @@ contains
             items(s)%scope=scope
             if (first>last) then
                 items(s)%code=first
-                items(s)%kind='empty'
+                items(s)%kind = stmt_empty
                 items(s)%tag=' '
                 cycle
             end if
@@ -374,14 +571,14 @@ contains
             p=head%code
             label=head%label
             items(s)%code = p
-            if (container/=scope.or.items(scope)%kind=='block') items(s)%tag = 'e'
+            if (container /= scope .or. items(scope)%kind == stmt_block) items(s)%tag = 'e'
             if (p > last) cycle
             word = head%keyword
             next = head%second
             if (label /= 0) then
                 ! Several legacy DO loops may share one terminal statement.
                 terminal=.false.
-                do while (items(container)%kind=='do')
+                do while (items(container)%kind == stmt_do)
                     t=items(container)%code+1
                     if (t>stmt(container+1)) exit
                     if (label_key(t)/=label_key(label)) exit
@@ -393,13 +590,13 @@ contains
                     container=items(container)%parent
                 end do
                 if (terminal.and.(word=='enddo'.or.(word=='end'.and.next=='do'))) then
-                    items(s)%kind='end-construct'
+                    items(s)%kind = stmt_end_construct
                     cycle
                 end if
             end if
             ! Keywords are legal names, even with subscripts or components.
             if (head%assignment) then
-                items(s)%kind = 'assignment'
+                items(s)%kind = stmt_assignment
                 cycle
             end if
             ! BLOCK DATA is skipped by the program-unit index. Pair its
@@ -407,14 +604,14 @@ contains
             ! treating END BLOCK DATA as the end of a local BLOCK.
             if (scope==0) then
                 if (word=='blockdata'.or.(word=='block'.and.next=='data')) then
-                    items(s)%kind='block-data'
+                    items(s)%kind = stmt_block_data
                     data_start=s
                     cycle
                 end if
                 if (data_start/=0) then
                     if (word=='endblockdata'.or.(word=='endblock'.and.next=='data').or. &
                         (word=='end'.and.(p==last.or.next=='blockdata'.or.next=='block'))) then
-                        items(s)%kind='end-block-data'
+                        items(s)%kind = stmt_end_block_data
                         items(data_start)%closing=s
                         data_start=0
                         cycle
@@ -436,13 +633,13 @@ contains
             if (cursor%closing.or.head%scope_delta<0) then
                 if (head%scope_delta<0) then
                     if (word=='end') then
-                        if (items(scope)%kind/=next) cycle
-                    else if (items(scope)%kind/=word(4:)) then
+                        if (stmt_label(items(scope)%kind) /= next) cycle
+                    else if (stmt_label(items(scope)%kind) /= word(4:)) then
                         cycle
                     end if
                 end if
-                items(s)%kind = 'end'
-                if (items(scope)%kind=='block') items(s)%kind='end-construct'
+                items(s)%kind = stmt_end
+                if (items(scope)%kind == stmt_block) items(s)%kind = stmt_end_construct
                 items(s)%tag = items(scope)%tag
                 items(s)%parent=scope
                 if (scope > 0) then
@@ -475,16 +672,16 @@ contains
                 call parse_declaration(text,lo,hi,hash,p,last,items(s)%decl)
                 if (allocated(items(s)%decl%entities)) then
                     items(s)%tag = 'D'
-                    items(s)%kind = 'declaration'
+                    items(s)%kind = stmt_declaration
                     cycle
                 end if
                 deallocate(items(s)%decl)
                 if (word /= 'procedure' .and. next /= 'is' .and. next /= 'default') then
                     items(s)%tag = 'X'
-                    if (word=='integer'.and.items(scope)%kind=='type') then
+                    if (word == 'integer' .and. items(scope)%kind == stmt_type) then
                         t=max(p,head%first_group_end)+1
                         if (t<last) then
-                            if (token(t)==','.and.(token(t+1)=='kind'.or.token(t+1)=='len')) items(s)%kind='type-parameter'
+                            if (token(t)==','.and.(token(t+1)=='kind'.or.token(t+1)=='len')) items(s)%kind = stmt_type_parameter
                         end if
                     end if
                     cycle
@@ -493,37 +690,37 @@ contains
             select case(word)
             case ('use')
                 items(s)%tag = 'U'
-                items(s)%kind = 'use'
+                items(s)%kind = stmt_use
             case ('implicit')
                 items(s)%tag = 'I'
-                items(s)%kind = 'implicit'
+                items(s)%kind = stmt_implicit
             case ('import')
                 items(s)%tag = 'i'
-                items(s)%kind = 'import'
+                items(s)%kind = stmt_import
             case ('contains')
-                items(s)%tag = merge('d',items(scope)%tag,items(scope)%kind=='type')
-                items(s)%kind = 'contains'
+                items(s)%tag = merge('d', items(scope)%tag, items(scope)%kind == stmt_type)
+                items(s)%kind = stmt_contains
             case ('public','private','data','generic','final')
                 items(s)%tag = 'd'
-                items(s)%kind = word
+                items(s)%kind = keyword_kind(word)
             case ('module','procedure')
                 items(s)%tag = 'X'
-                if (items(scope)%kind=='interface') items(s)%tag = 'P'
-                if (items(scope)%kind=='type') items(s)%tag = 'd'
-                items(s)%kind = 'procedure'
+                if (items(scope)%kind == stmt_interface) items(s)%tag = 'P'
+                if (items(scope)%kind == stmt_type) items(s)%tag = 'd'
+                items(s)%kind = stmt_procedure
             case ('parameter')
                 items(s)%tag = 'p'
-                items(s)%kind = word
+                items(s)%kind = stmt_parameter
             case ('namelist')
                 items(s)%tag = 'N'
-                items(s)%kind = word
+                items(s)%kind = stmt_namelist
             case ('optional','external','dimension','save','intrinsic','allocatable','asynchronous', &
                   'bind','codimension','common','contiguous','equivalence','intent','pointer', &
                   'protected','target','value','volatile','enumerator','sequence')
                 items(s)%tag = 'X'
-                items(s)%kind = word
+                items(s)%kind = keyword_kind(word)
             case ('format','entry','include')
-                items(s)%kind = word
+                items(s)%kind = keyword_kind(word)
             case ('if','do','where','forall','select','associate','critical','change','enum','enumeration','enumerationtype')
                 if (word=='enumeration'.and.next/='type') cycle
                 if (word=='enumerationtype') word='enumeration'
@@ -534,25 +731,26 @@ contains
                     if (word=='if'.and.t==last) cycle
                     if (t<last) then
                         if (head%arithmetic_if) then
-                            items(s)%kind='arithmetic-if'
+                            items(s)%kind = stmt_arithmetic_if
                             cycle
                         end if
                         if (word/='if'.or.t+1/=last.or.token(last)/='then') then
-                            items(s)%kind=trim(word)//'-stmt'
-                            items(s)%action=t+1
+                            items(s)%kind = single_statement(word)
+                            items(s)%action = t + 1
+                            items(s)%action_kind = action_kind(classify_head(text,lo,hi,hash,t+1,last))
                             cycle
                         end if
                     end if
                 end if
                 if (word=='change'.and.next/='team') cycle
-                items(s)%kind=word
+                items(s)%kind = keyword_kind(word)
                 items(s)%tag='C'
                 items(s)%opens=.true.
                 container=s
             case ('else','elseif','elsewhere')
-                if (items(container)%kind=='if'.or.items(container)%kind=='where') items(s)%kind='branch'
+                if (items(container)%kind == stmt_if .or. items(container)%kind == stmt_where) items(s)%kind = stmt_branch
             case ('case','type','class','rank')
-                if (items(container)%kind=='select') items(s)%kind='guard'
+                if (items(container)%kind == stmt_select) items(s)%kind = stmt_guard
             case ('end','endif','enddo','endwhere','endforall','endselect','endassociate','endcritical','endteam', &
                   'endenum','endenumeration')
                 if (word=='end'.and.next=='file') then
@@ -562,11 +760,11 @@ contains
                 if (word/='end') next=word(4:)
                 if (next=='team') next='change'
                 if (next=='enumerationtype') next='enumeration'
-                if (container/=scope.and.items(container)%kind==next) then
+                if (container /= scope .and. stmt_label(items(container)%kind) == next) then
                     items(container)%closing=s
                     container=items(container)%parent
                     items(s)%tag = 'C'
-                    items(s)%kind = 'end-construct'
+                    items(s)%kind = stmt_end_construct
                 end if
             case default
                 items(s)%kind=action_kind(head)
@@ -590,7 +788,7 @@ contains
         subroutine begin_scope(kind,name)
             character(*), intent(in) :: kind
             integer, intent(in) :: name
-            items(s)%kind = kind
+            items(s)%kind = keyword_kind(kind)
             items(s)%tag = achar(iachar(kind(:1))-32)
             items(s)%opens=.true.
             if (name > 0 .and. name <= last) items(s)%name = name

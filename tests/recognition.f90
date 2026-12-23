@@ -5,6 +5,8 @@ program test_recognition
     use frontend, only: source_file, analysis_request, analyze_buffer
     use preprocessing, only: options
     use syntax, only: statement, classify, classify_head, action_kind
+    use flint_statements, only: stmt_block, stmt_continue, stmt_end_block_data, stmt_label, stmt_type_parameter
+    use flint_statements, only: stmt_count, stmt_other
     implicit none
     type(source_file) :: file
     type(statement), allocatable :: st(:)
@@ -16,6 +18,11 @@ program test_recognition
         'intent','common','equivalence','dimension','save','entry','target','pointer','bind','enumerator', &
         'type','class','real','external','parameter','block','end','enddo','then','errorstop','syncall']
     integer :: i
+
+    do i = stmt_other, stmt_count - 1
+        if (len_trim(stmt_label(i)) == 0) error stop 'Empty statement label'
+        if (any(stmt_label(:i-1) == stmt_label(i))) error stop 'Duplicate statement label'
+    end do
 
     ! Executable actions: each is tested both alone and behind an IF.
     call action('allocate','ALLoCate(real(kind=wp) :: a(n),stat=status)')
@@ -116,17 +123,17 @@ program test_recognition
     call construct('enum','enum, bind(c)','enumerator :: red','enumerator','end enum')
     call construct('enumeration','enumeration type :: colour','enumerator :: blue','enumerator','end enumeration type')
     call scan('do 100 i=1,n; do 100 j=1,m; 100 continue; return',4)
-    if (any(st(1:2)%closing/=3).or.st(3)%kind/='continue'.or.st(4)%parent/=0) error stop 'Shared DO label'
+    if (any(st(1:2)%closing /= 3) .or. st(3)%kind /= stmt_continue .or. st(4)%parent /= 0) error stop 'Shared DO label'
     call scan('block data init; common /c/ x; end block data init; print *,1; end',5)
     call expect('block data',st(1)%kind,'block-data')
     call expect('end block data',st(3)%kind,'end-block-data')
     if (st(1)%closing/=3.or.st(4)%scope<=5) error stop 'BLOCK DATA and headerless main'
     call scan('blockdata; end',2)
-    if (st(1)%closing/=2.or.st(2)%kind/='end-block-data') error stop 'Bare END in BLOCK DATA'
+    if (st(1)%closing /= 2 .or. st(2)%kind /= stmt_end_block_data) error stop 'Bare END in BLOCK DATA'
     call scan('data: block; x=1; end block data',3)
-    if (st(1)%kind/='block'.or.st(1)%closing/=3) error stop 'Named BLOCK'
+    if (st(1)%kind /= stmt_block .or. st(1)%closing /= 3) error stop 'Named BLOCK'
     call scan('type :: string(k,n); integer,kind :: k; integer(k),len :: n; end type',4)
-    if (any(st(2:3)%kind/='type-parameter')) error stop 'Type parameter definition'
+    if (any(st(2:3)%kind /= stmt_type_parameter)) error stop 'Type parameter definition'
 contains
     subroutine scan(code,n)
         character(*), intent(in) :: code
@@ -145,9 +152,10 @@ contains
     end subroutine
 
     subroutine expect(code,actual,expected)
-        character(*), intent(in) :: code,actual,expected
-        if (actual==expected) return
-        write(error_unit,*) code,': expected ',expected,', got ',actual
+        character(*), intent(in) :: code,expected
+        integer, intent(in) :: actual
+        if (stmt_label(actual) == expected) return
+        write(error_unit,*) code,': expected ',expected,', got ',stmt_label(actual)
         error stop
     end subroutine
 
@@ -164,6 +172,7 @@ contains
         call single('if-stmt','if (f(i, g(j))) '//code)
         if (st(1)%action==0) error stop 'Missing IF action'
         associate(v=>file%index%view)
+            call expect(code,st(1)%action_kind,kind)
             call expect(code,action_kind(classify_head(v%text,v%lo,v%hi,v%hash,st(1)%action,v%stmt(2))),kind)
         end associate
     end subroutine

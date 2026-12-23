@@ -12,6 +12,9 @@ module project_summary
     use project_names, only: names
     use project_model, only: project_file, unit_model, call_site, object_info, object_type, default_kind, double_kind
     use project_model, only: site_call, site_designator, site_operand, site_import, site_extends, site_type, site_dispatch
+    use flint_statements, only: stmt_block, stmt_call, stmt_contains, stmt_declaration, stmt_dimension, stmt_external, &
+        stmt_final, stmt_format, stmt_generic, stmt_interface, stmt_intrinsic, stmt_label, stmt_private, &
+        stmt_procedure, stmt_public, stmt_use
     implicit none
     private
     public :: summarize, project_map, source_map
@@ -207,23 +210,23 @@ contains
             end if
             associate(d => file%units(p))
                 select case(st(s)%kind)
-                case ('contains')
+                case (stmt_contains)
                     if (d%kind == 'type') binding_part = p
-                case ('public','private')
+                case (stmt_public, stmt_private)
                     ! PRIVATE after CONTAINS governs type-bound procedures.
                     if (p == binding_part) cycle
-                    if (a == last) d%default_public = st(s)%kind == 'public'
+                    if (a == last) d%default_public = st(s)%kind == stmt_public
                     do j=a+1,last
                         if (hash(j) == 0) cycle
-                        if (st(s)%kind == 'public') then
+                        if (st(s)%kind == stmt_public) then
                             call d%exports%add(lower(token(j)))
                         else
                             call d%hidden%add(lower(token(j)))
                         end if
                     end do
-                case ('use')
+                case (stmt_use)
                     call record_use(d, a, last, wildcards(p))
-                case ('declaration')
+                case (stmt_declaration)
                     call declare(d)
                     if (include_operands) then
                         do k=1,size(st(s)%decl%entities)
@@ -234,25 +237,25 @@ contains
                             end associate
                         end do
                     end if
-                case ('procedure','generic','final')
+                case (stmt_procedure, stmt_generic, stmt_final)
                     if (d%kind == 'interface') call record_specifics(d, a, last)
                 case default
                     if (st(s)%tag == 'X') then
                         select case(st(s)%kind)
-                        case ('external','intrinsic')
+                        case (stmt_external, stmt_intrinsic)
                             do j=a+1,last
                                 if (hash(j) == 0) cycle
-                                if (st(s)%kind == 'external') then
+                                if (st(s)%kind == stmt_external) then
                                     call d%externals%add(lower(token(j)))
                                 else
                                     call d%intrinsics%add(lower(token(j)))
                                 end if
                             end do
-                        case ('dimension')
+                        case (stmt_dimension)
                             call record_dimensions(d, a, last)
                         end select
                     end if
-                    if (.not. executable .or. index('EeC', st(s)%tag) == 0 .or. st(s)%kind == 'format') cycle
+                    if (.not. executable .or. index('EeC', st(s)%tag) == 0 .or. st(s)%kind == stmt_format) cycle
                     call collect_sites(a+1, last)
                 end select
             end associate
@@ -296,7 +299,7 @@ contains
             end if
             implicit_mains = n
             do i=1,size(stmt)-1
-                if (st(i)%name > 0 .or. st(i)%kind == 'interface' .or. st(i)%kind == 'block') then
+                if (st(i)%name > 0 .or. st(i)%kind == stmt_interface .or. st(i)%kind == stmt_block) then
                     if (st(i)%closing == 0) return
                     n = n + 1
                     owner(i) = n
@@ -307,7 +310,7 @@ contains
             ! array constructor repeatedly deep-copies nested exclusion lists.
             allocate(wildcards(0:n), source=0)
             do i=1,size(stmt)-1
-                if (st(i)%kind /= 'use') cycle
+                if (st(i)%kind /= stmt_use) cycle
                 call use_head(view, st(i)%code, stmt(i+1), module_token, first_item, unrestricted)
                 if (.not. unrestricted) cycle
                 scope = owner(st(i)%scope)
@@ -337,7 +340,7 @@ contains
                 d%opening = statement_id
                 d%parent = parent
                 d%offset = view%source_lo(first)
-                d%kind = st(statement_id)%kind
+                d%kind = stmt_label(st(statement_id)%kind)
                 d%name = ''
                 name_token = st(statement_id)%name
                 if (name_token > 0) d%name = token(name_token)
@@ -599,9 +602,9 @@ contains
             terms = .false.
             if (include_operands) terms = count(text(lo(left:right)+1) == '+') >= 2
             action = 0
-            if (st(s)%kind == 'call') action = a
+            if (st(s)%kind == stmt_call) action = a
             if (st(s)%action > 0) then
-                if (spelling(text, lo, hi, st(s)%action) == 'call') action = st(s)%action
+                if (st(s)%action_kind == stmt_call) action = st(s)%action
             end if
             word = spelling(text, lo, hi, a)
             if (relations .and. action > 0) then

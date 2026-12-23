@@ -18,6 +18,7 @@ program test_frontend
     use symbols, only: entity_ref, local_names, data_binding, procedure_binding, intrinsic_binding, indirect_binding, &
                         ambiguous_binding, type_binding, real_type, binding_map, binding_result, &
                         projected, uncovered, unresolved, conflicting, nonprojectable, unbound
+    use flint_statements, only: stmt_declaration
     implicit none
     type(source_file) :: source
     type(options) :: config
@@ -648,7 +649,7 @@ contains
             scope=0
             do s=1,idx%statements
                 if (st(s)%opens) call stream%enter(scope,s)
-                if (st(s)%kind=='declaration') call stream%declare(text,lo,hi,hash,stmt(s)+1,stmt(s+1),scope,s,scratch)
+                if (st(s)%kind == stmt_declaration) call stream%declare(text, lo, hi, hash, stmt(s)+1, stmt(s+1), scope, s, scratch)
                 if (s==5.or.s==7) then
                     t=stmt(s)+4
                     ref=full%find(text,lo,hi,hash,t,scope,host=.true.)

@@ -17,6 +17,8 @@ module expression_types
     use symbols, only: local_names, entity_ref, same_name, declaration_facts, facts_for, &
                        type_specification, read_specification, unknown, whole, floating, cmplx_type, boolean, string_type, derived
     use bulk_scanner, only: lower
+    use flint_statements, only: stmt_associate, stmt_change, stmt_data, stmt_do, stmt_forall, stmt_forall_stmt, &
+        stmt_select
     implicit none
     private
     public :: type_fact, reference_binding, infer_types, type_label
@@ -47,27 +49,27 @@ contains
         integer :: s,k,n,needed,t,alias,closing
         do s=1,size(v%stmt)-1
             closing=st(s)%closing
-            if (st(s)%kind=='forall-stmt'.or.st(s)%kind=='data') closing=s
+            if (st(s)%kind == stmt_forall_stmt .or. st(s)%kind == stmt_data) closing = s
             if (closing<s) cycle
             n=table%count
             alias=0
             select case(st(s)%kind)
-            case ('data')
+            case (stmt_data)
                 call collect_regions(v,s,st(s),regions)
                 if (regions%nloops==0.or.regions%coverage/='complete') cycle
                 needed=n+regions%nloops
-            case ('do','forall','forall-stmt')
+            case (stmt_do, stmt_forall, stmt_forall_stmt)
                 call read_concurrent(v,s,st(s),header)
                 if (.not.header%complete) cycle
                 needed=n+size(header%controls)
-            case ('associate','change')
+            case (stmt_associate, stmt_change)
                 call collect_regions(v,s,st(s),regions)
                 needed=n
                 do k=1,regions%count
                     if (regions%items(k)%associate_name/=0) needed=needed+1
                 end do
                 if (needed==n) cycle
-            case ('select')
+            case (stmt_select)
                 ! SELECT TYPE/RANK aliases hide outer names throughout
                 ! the construct, even before guard refinement is available.
                 t=st(s)%code+1
@@ -89,12 +91,13 @@ contains
                 call move_alloc(more%names,table%names)
                 call move_alloc(more%values,table%values)
             end if
-            if (st(s)%kind=='do'.or.st(s)%kind=='forall'.or.st(s)%kind=='forall-stmt'.or.st(s)%kind=='data') then
+            if (st(s)%kind == stmt_do .or. st(s)%kind == stmt_forall .or. &
+                st(s)%kind == stmt_forall_stmt .or. st(s)%kind == stmt_data) then
                 ! 19.4: inherit only integer kind from the enclosing
                 ! environment. Expose all controls together, even for
                 ! a FORALL whose assignment is on the same statement.
                 do k=1,needed-n
-                    if (st(s)%kind=='data') then
+                    if (st(s)%kind == stmt_data) then
                         associate(loop=>regions%loops(k))
                             t=loop%variable
                             header%integer_spec=loop%integer_spec

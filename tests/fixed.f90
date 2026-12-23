@@ -4,6 +4,7 @@ program test_fixed
     use expansion, only: occurrence_set
     use bulk_scanner, only: bom,comment,continuation_mark,initial_mark,sequence_field,inactive_bit
     use syntax, only: statement,classify
+    use flint_statements, only: stmt_assignment, stmt_declaration, stmt_do, stmt_function, stmt_module
     implicit none
     character(*), parameter :: nl=achar(10),crlf=achar(13)//nl,tab=achar(9),six='      '
     type(source_file), target :: source
@@ -18,8 +19,8 @@ program test_fixed
         '     0I N T E G E R I, S U M'//crlf//'      DO 10 I = 1, 10'//crlf// &
         '      S U'//crlf//'* inside name'//crlf//crlf//'     ! M = SU M + 1 . 0 D'//crlf// &
         tab//'1 - 3 ! comment'//crlf//' 1 0  CONTINUE'//crlf//'      DO 10 I = 1.10; END')
-    if (st(1)%closing/=7.or.st(3)%kind/='do'.or.st(3)%closing/=5) error stop 'DO and program pairing'
-    if (st(6)%kind/='assignment') error stop 'Decimal point versus comma'
+    if (st(1)%closing /= 7 .or. st(3)%kind /= stmt_do .or. st(3)%closing /= 5) error stop 'DO and program pairing'
+    if (st(6)%kind /= stmt_assignment) error stop 'Decimal point versus comma'
     call tokens(1,'PROGRAM TEST')
     call tokens(3,'DO 10 I = 1 , 10')
     call tokens(4,'SUM = SUM + 1.0D-3')
@@ -46,8 +47,8 @@ program test_fixed
     call check('      MODULE FUNCTIONS'//nl//'      INTEGER FUNCTION_TABLE(3),DEFAULTS'//nl// &
         '      CONTAINS'//nl//'      REAL*8 FUNCTION NAME(X)'//nl//'      END FUNCTION NAME'//nl// &
         '      END MODULE FUNCTIONS')
-    if (st(1)%kind/='module'.or.st(1)%closing/=6) error stop 'Module name'
-    if (st(2)%kind/='declaration'.or.st(4)%kind/='function') error stop 'Typed function ambiguity'
+    if (st(1)%kind /= stmt_module .or. st(1)%closing /= 6) error stop 'Module name'
+    if (st(2)%kind /= stmt_declaration .or. st(4)%kind /= stmt_function) error stop 'Typed function ambiguity'
     call tokens(2,'INTEGER FUNCTION_TABLE ( 3 ) , DEFAULTS')
 
     config%enabled=.true.

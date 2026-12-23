@@ -66,7 +66,8 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 	mkdir -p $(OUT)/shared
 	$(FC) -O3 $(RECURSIVE_FLAG) -fPIC -shared $(call module_dir,$(OUT)/shared) $< -o $@
 
-FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 flint_lexical.f90 syntax.f90 expansion.f90 \
+FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 flint_lexical.f90 flint_statements.f90 \
+                   syntax.f90 expansion.f90 \
                    symbols.f90 continuations.f90 fixed.f90 frontend.f90 concurrent.f90 coarrays.f90 formats.f90 \
                    flint_roles.f90 regions.f90 expressions.f90 type_facts.f90 \
                    intrinsic_types.f90 expression_types.f90 access.f90 array_specs.f90 scope_syntax.f90 statement_forms.f90 requirements.f90 \
@@ -137,7 +138,7 @@ $(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/graphs.o
 $(OUT)/flint_macros.o: $(OUT)/project.o
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
-$(OUT)/syntax.o: src/intrinsics.inc $(OUT)/declarations.o
+$(OUT)/syntax.o: src/intrinsics.inc $(OUT)/declarations.o $(OUT)/flint_statements.o
 $(OUT)/symbols.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/preprocess.o
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
 $(OUT)/index_output.o: $(OUT)/flint_source.o

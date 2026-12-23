@@ -2,7 +2,7 @@
 ! to the same semantic view as the statement, never to physical lexemes.
 module expression_regions
     use declarations, only: span, spelling, keyword_length, group_end
-    use syntax, only: statement, statement_head, classify_head, action_kind
+    use syntax, only: statement
     use expansion, only: semantic_source
     use concurrent_syntax, only: concurrent_header, read_concurrent
     use coarray_syntax, only: coshape_spec, read_coshape
@@ -22,6 +22,21 @@ module expression_regions
         role_size, role_source, role_stat, role_status, role_stop_code, role_stream, role_target, role_team, &
         role_team_association, role_team_number, role_team_variable, role_type_parameter, role_type_source, &
         role_unformatted, role_unit, role_until_count, role_upper_bound, role_upper_cobound, role_wait_id, role_write
+    use flint_statements, only: stmt_allocatable, stmt_arithmetic_if, stmt_assignment, stmt_associate, &
+        stmt_asynchronous, stmt_bind, stmt_block, stmt_block_data, stmt_branch, stmt_change, stmt_close, &
+        stmt_codimension, stmt_common, stmt_contains, stmt_contiguous, stmt_critical, stmt_data, stmt_declaration, &
+        stmt_dimension, stmt_do, stmt_empty, stmt_end, stmt_end_block_data, stmt_end_construct, stmt_endfile, &
+        stmt_entry, stmt_enum, stmt_enumeration, stmt_enumerator, stmt_equivalence, stmt_event_post, stmt_event_wait, &
+        stmt_external, stmt_fail_image, stmt_final, stmt_forall, stmt_forall_stmt, stmt_form_team, stmt_format, &
+        stmt_function, stmt_generic, stmt_guard, stmt_if, stmt_implicit, stmt_import, stmt_inquire, stmt_intent, &
+        stmt_interface, stmt_intrinsic, stmt_lock, stmt_module, stmt_namelist, stmt_notify_wait, stmt_open, &
+        stmt_optional, stmt_parameter, stmt_pointer, stmt_private, stmt_procedure, stmt_program, stmt_protected, &
+        stmt_public, stmt_save, stmt_select, stmt_sequence, stmt_stop, stmt_submodule, stmt_subroutine, stmt_sync_all, &
+        stmt_sync_images, stmt_sync_memory, stmt_sync_team, stmt_target, stmt_type, stmt_type_parameter, stmt_unlock, &
+        stmt_use, stmt_value, stmt_volatile, stmt_wait, stmt_where
+    use flint_statements, only: stmt_allocate, stmt_assign, stmt_backspace, stmt_call, stmt_continue, stmt_cycle, &
+        stmt_deallocate, stmt_error_stop, stmt_exit, stmt_flush, stmt_goto, stmt_nullify, stmt_other, stmt_pause, &
+        stmt_print, stmt_read, stmt_return, stmt_rewind, stmt_write
     implicit none
     private
     public :: region_list, expression_region, collect_regions
@@ -63,8 +78,7 @@ contains
         logical, optional, intent(in) :: access
         logical :: targets
         integer :: first,last,p,q,index_token,depth,set_number
-        character(16) :: kind
-        type(statement_head) :: action
+        integer :: kind
 
         targets=.false.
         index_token=0
@@ -86,40 +100,40 @@ contains
             return
         end if
         select case(item%kind)
-        case ('declaration')
+        case (stmt_declaration)
             call declaration_regions()
-        case ('data')
+        case (stmt_data)
             call data_sets()
-        case ('common')
+        case (stmt_common)
             call common_blocks()
-        case ('equivalence')
+        case (stmt_equivalence)
             call list(p+1,last,list_equivalence)
-        case ('implicit')
+        case (stmt_implicit)
             if (word(p+1)/='none') call list(p+1,last,list_implicit)
-        case ('dimension','allocatable','target','pointer')
+        case (stmt_dimension, stmt_allocatable, stmt_target, stmt_pointer)
             q=p+1
             if (word(q)=='::') q=q+1
             call list(q,last,list_attribute)
-        case ('enumerator','type-parameter')
+        case (stmt_enumerator, stmt_type_parameter)
             q=separator(p+1,last,'::')
-            if (item%kind=='type-parameter'.and.word(p+1)=='(') call prefix(p,finish(p+1))
+            if (item%kind == stmt_type_parameter .and. word(p+1) == '(') call prefix(p, finish(p+1))
             if (q==0.or.q>last) q=p
             call list(q+1,last,list_definition)
-        case ('bind')
+        case (stmt_bind)
             call binding(p)
-        case ('codimension')
+        case (stmt_codimension)
             q=p+1
             if (word(q)=='::') q=q+1
             call list(q,last,list_codimension)
-        case ('parameter')
+        case (stmt_parameter)
             if (word(p+1)=='('.and.finish(p+1)==last) then
                 call list(p+2,last-1,role_parameter)
             else
                 call incomplete()
             end if
-        case ('assignment')
+        case (stmt_assignment)
             call assignment(p)
-        case ('select')
+        case (stmt_select)
             q=p+1
             if (word(p)=='select') q=q+1
             if (word(q)=='('.and.finish(q)==last.and.(word(p)=='selectcase'.or.word(p+1)=='case')) then
@@ -133,7 +147,7 @@ contains
             else
                 call incomplete()
             end if
-        case ('guard')
+        case (stmt_guard)
             if (word(p)=='case'.and.word(p+1)=='(') then
                 call list(p+2,finish(p+1)-1,list_case)
             else if (word(p)=='rank'.and.word(p+1)=='(') then
@@ -145,24 +159,24 @@ contains
             else if (word(p+1)/='default') then
                 call incomplete()
             end if
-        case ('associate')
+        case (stmt_associate)
             if (word(p+1)=='('.and.finish(p+1)==last) then
                 call list(p+2,last-1,role_association)
             else
                 call incomplete()
             end if
-        case ('if','where')
+        case (stmt_if, stmt_where)
             call condition(p+1)
-        case ('arithmetic-if')
+        case (stmt_arithmetic_if)
             call condition(p+1)
             call labels(finish(p+1)+1,last,3)
-        case ('forall','forall-stmt')
+        case (stmt_forall, stmt_forall_stmt)
             call concurrent_regions()
-        case ('branch')
+        case (stmt_branch)
             q=p+1
             if (word(q)=='if'.or.word(q)=='where') q=q+1
             if (word(q)=='(') call condition(q)
-        case ('do')
+        case (stmt_do)
             q=p+1
             if (q<=last) then
                 associate(label=>view%text(view%lo(q)+1:view%hi(q)))
@@ -181,53 +195,54 @@ contains
             else
                 call incomplete()
             end if
-        case ('subroutine','function','entry')
+        case (stmt_subroutine, stmt_function, stmt_entry)
             q=item%name
             if (q==0) q=p+1
-            if (item%kind=='function') call prefix(p,q-1)
+            if (item%kind == stmt_function) call prefix(p, q-1)
             q=separator(q+1,last,'bind')
             if (q>0.and.q<=last) call binding(q)
             if (q==0) call incomplete()
-        case ('change','critical')
+        case (stmt_change, stmt_critical)
             call control(item%kind)
-        case ('end-construct')
-            if (word(p)=='endteam'.or.(word(p)=='end'.and.word(p+1)=='team')) call control('end-team')
+        case (stmt_end_construct)
+            if (word(p) == 'endteam' .or. (word(p) == 'end' .and. word(p+1) == 'team')) call control(stmt_end_construct)
             if (word(p)=='endcritical'.or.(word(p)=='end'.and.word(p+1)=='critical')) result%image_control=p
-        case ('use','import','contains','empty','end','block','program','module', &
-              'public','private','interface','format','namelist','external','optional','intent','save', &
-              'intrinsic','contiguous','asynchronous','protected','volatile','value','sequence','final', &
-              'generic','submodule','block-data','end-block-data','type','procedure','enum','enumeration')
+        case (stmt_use, stmt_import, stmt_contains, stmt_empty, stmt_end, stmt_block, stmt_program, stmt_module, &
+              stmt_public, stmt_private, stmt_interface, stmt_format, stmt_namelist, stmt_external, stmt_optional, &
+              stmt_intent, stmt_save, stmt_intrinsic, stmt_contiguous, stmt_asynchronous, stmt_protected, &
+              stmt_volatile, stmt_value, stmt_sequence, stmt_final, stmt_generic, stmt_submodule, stmt_block_data, &
+              stmt_end_block_data, stmt_type, stmt_procedure, stmt_enum, stmt_enumeration)
             return
         case default
             kind=item%kind
             if (item%action>0) then
                 call condition(p+1)
                 p=item%action
-                action=classify_head(view%text,view%lo,view%hi,view%hash,p,last)
-                if (action%assignment) then
+                if (item%action_kind == stmt_assignment) then
                     call assignment(p)
                     return
                 end if
-                kind=action_kind(action)
+                kind = item%action_kind
+            end if
+            ! Retain recovery for incomplete fragments outside a construct.
+            if (kind == stmt_other) then
+                if (word(p) == 'else') return
+                if (word(p) == 'go') kind = stmt_goto
             end if
             select case(kind)
-            case ('sync-all','sync-memory','sync-images','sync-team','form-team','lock','unlock', &
-                  'event-post','event-wait','notify-wait')
+            case (stmt_sync_all, stmt_sync_memory, stmt_sync_images, stmt_sync_team, stmt_form_team, stmt_lock, &
+                  stmt_unlock, stmt_event_post, stmt_event_wait, stmt_notify_wait)
                 call control(kind)
                 if (result%count==0.and.result%coverage=='partial') result%coverage='unsupported'
                 return
-            case ('fail-image')
+            case (stmt_fail_image)
                 return
-            case ('stop')
-                result%image_control=p
-            end select
-            select case(word(p))
-            case ('call')
+            case (stmt_call)
                 call actuals(p+1)
-            case ('allocate','deallocate')
+            case (stmt_allocate, stmt_deallocate)
                 if (word(p+1)=='('.and.finish(p+1)==last) then
                     q=p+2
-                    if (word(p)=='allocate') then
+                    if (kind == stmt_allocate) then
                         q=separator(q,last-1,'::')
                         if (q==last) then
                             q=p+2
@@ -236,28 +251,24 @@ contains
                             q=q+1
                         end if
                     end if
-                    if (q>0) call list(q,last-1,merge(role_allocate, role_deallocate, word(p)=='allocate'))
+                    if (q > 0) call list(q, last-1, merge(role_allocate, role_deallocate, kind == stmt_allocate))
                     if (q==0) call incomplete()
                 else
                     call incomplete()
                 end if
-            case ('print')
+            case (stmt_print)
                 call formatted(role_output)
-            case ('write','read')
+            case (stmt_write, stmt_read)
                 q=finish(p+1)
                 if (q>0) then
                     call list(p+2,q-1,list_io)
-                else if (word(p)=='read') then
+                else if (kind == stmt_read) then
                     call formatted(role_input)
                 else
                     call incomplete()
                 end if
-                if (q>0.and.q<last) call list(q+1,last,merge(role_output, role_input, word(p)=='write'))
-            case ('open','close','inquire','flush','wait','rewind','backspace','endfile','end')
-                if (word(p)=='end'.and.kind/='endfile') then
-                    call incomplete()
-                    return
-                end if
+                if (q > 0 .and. q < last) call list(q+1, last, merge(role_output, role_input, kind == stmt_write))
+            case (stmt_open, stmt_close, stmt_inquire, stmt_flush, stmt_wait, stmt_rewind, stmt_backspace, stmt_endfile)
                 q=p+1
                 if (word(p)=='end'.and.word(q)=='file') q=q+1
                 if (word(q)=='(') then
@@ -267,42 +278,37 @@ contains
                     else
                         call list(p+2+merge(1,0,word(p)=='end'),q-1,list_io)
                         if (q<last) then
-                            if (kind/='inquire'.or.word(p+2)/='iolength') call incomplete()
+                            if (kind /= stmt_inquire .or. word(p+2) /= 'iolength') call incomplete()
                             call list(q+1,last,role_output)
                         end if
                     end if
-                else if (kind=='open'.or.kind=='close'.or.kind=='inquire'.or.kind=='wait') then
+                else if (kind == stmt_open .or. kind == stmt_close .or. kind == stmt_inquire .or. kind == stmt_wait) then
                     call incomplete()
                 else
                     call add(q,last,role_unit)
                 end if
-            case ('nullify')
+            case (stmt_nullify)
                 if (finish(p+1)/=last) call incomplete()
                 if (finish(p+1)==last) call list(p+2,last-1,role_nullify)
-            case ('continue','cycle','exit','else')
+            case (stmt_continue, stmt_cycle, stmt_exit)
                 return
-            case ('pause')
+            case (stmt_pause)
                 if (p<last) call add(p+1,last,role_pause_code)
-            case ('assign')
+            case (stmt_assign)
                 if (last/=p+3.or.word(p+2)/='to') then
                     call incomplete()
                 else
                     call labels(p+1,p+1,1)
                     call add(last,last,role_label_variable)
                 end if
-            case ('return')
+            case (stmt_return)
                 if (p<last) call add(p+1,last,role_return_code)
-            case ('stop','errorstop','error')
+            case (stmt_stop, stmt_error_stop)
+                if (kind == stmt_stop) result%image_control = p
                 q=p+1
-                if (word(p)=='error') then
-                    if (word(q)/='stop') then
-                        call incomplete()
-                        return
-                    end if
-                    q=q+1
-                end if
+                if (word(p)=='error') q=q+1
                 call stop_regions(q)
-            case ('goto','go')
+            case (stmt_goto)
                 q=p+1
                 if (word(p)=='go'.and.word(q)=='to') q=q+1
                 if (word(q)=='(') then
@@ -501,27 +507,27 @@ contains
 
         ! J3/24-007 11.1.5-6 and 11.7. Positional operands precede
         ! associations and keyword specifiers, even in a logical IF.
-        subroutine control(name)
-            character(*), intent(in) :: name
+        subroutine control(control_kind)
+            integer, intent(in) :: control_kind
             integer :: role
             integer :: t,r,left,right,required,n,flags,bit,arrow
             logical :: named_end
-            if (name/='notify-wait') result%image_control=p
+            if (control_kind /= stmt_notify_wait) result%image_control = p
             t=p+1
             select case(word(p))
             case ('sync','event','notify','change','form','end')
                 t=t+1
             end select
-            named_end=name=='end-team'
+            named_end = control_kind == stmt_end_construct
             required=1
-            select case(name)
-            case ('sync-all','sync-memory','critical','end-team')
+            select case(control_kind)
+            case (stmt_sync_all, stmt_sync_memory, stmt_critical, stmt_end_construct)
                 required=0
                 if (t>last) return
                 if (named_end.and.t==last) then
                     if (view%hash(t)/=0) return
                 end if
-            case ('form-team')
+            case (stmt_form_team)
                 required=2
             end select
             r=finish(t)
@@ -547,22 +553,22 @@ contains
                         call incomplete()
                         return
                     end if
-                    select case(name)
-                    case ('sync-images')
+                    select case(control_kind)
+                    case (stmt_sync_images)
                         role = role_image_set
-                    case ('change','sync-team')
+                    case (stmt_change, stmt_sync_team)
                         role = role_team
-                    case ('form-team')
+                    case (stmt_form_team)
                         role=merge(role_team_number, role_team_variable, n==1)
-                    case ('lock','unlock')
+                    case (stmt_lock, stmt_unlock)
                         role = role_lock_variable
-                    case ('event-post','event-wait')
+                    case (stmt_event_post, stmt_event_wait)
                         role = role_event_variable
-                    case ('notify-wait')
+                    case (stmt_notify_wait)
                         role = role_notify_variable
                     end select
                     if (word(left)=='*') then
-                        if (name/='sync-images'.or.right/=left) then
+                        if (control_kind /= stmt_sync_images .or. right /= left) then
                             call incomplete()
                             return
                         end if
@@ -570,7 +576,7 @@ contains
                     else
                         call add(left,right,role)
                     end if
-                else if (name=='change'.and.word(left+1)=='['.and.flags==0) then
+                else if (control_kind == stmt_change .and. word(left+1) == '[' .and. flags == 0) then
                     arrow=finish(left+1)+1
                     if (view%hash(left)==0.or.arrow>=right.or.word(arrow)/='=>') then
                         call incomplete()
@@ -590,13 +596,13 @@ contains
                         bit=2
                     case ('acquired_lock')
                         role = role_acquired_lock
-                        if (name=='lock') bit=4
+                        if (control_kind == stmt_lock) bit = 4
                     case ('until_count')
                         role = role_until_count
-                        if (name=='event-wait'.or.name=='notify-wait') bit=4
+                        if (control_kind == stmt_event_wait .or. control_kind == stmt_notify_wait) bit = 4
                     case ('new_index')
                         role = role_new_index
-                        if (name=='form-team') bit=4
+                        if (control_kind == stmt_form_team) bit = 4
                     end select
                     if (bit==0.or.iand(flags,bit)/=0.or.word(left+1)/='='.or.left+2>right) then
                         call incomplete()
@@ -985,7 +991,7 @@ contains
             case ('fmt')
                 if (word(value) /= '*') call add(value, right, role_fmt)
             case ('id')
-                call add(value, right, merge(role_wait_id, role_id, kind == 'wait' .or. kind == 'inquire'))
+                call add(value, right, merge(role_wait_id, role_id, kind == stmt_wait .or. kind == stmt_inquire))
             case ('iostat')
                 call add(value, right, role_iostat)
             case ('iomsg')
@@ -1000,7 +1006,7 @@ contains
                 specifier = io_specifier(word(left))
                 if (specifier == role_none) then
                     call incomplete()
-                else if (kind == 'inquire') then
+                else if (kind == stmt_inquire) then
                     call add(value, right, role_inquiry_result)
                 else
                     call add(value, right, specifier)
@@ -1064,7 +1070,7 @@ contains
                         end if
                         call list(value+1,colon-1,list_bound)
                         value=colon+1
-                    else if (item%kind=='dimension') then
+                    else if (item%kind == stmt_dimension) then
                         call incomplete()
                     end if
                     if (value<=right) then

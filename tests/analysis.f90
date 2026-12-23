@@ -38,6 +38,8 @@ contains
 end module
 
 program test_analysis
+    use flint_statements, only: stmt_assignment
+    use flint_semantics, only: reference_node, data_binding, access_label
     use flint_lexical, only: lexical_form, name_rule
     use analysis_visitors, only: references, directives
     use flint_source, only: source_file, metrics, index_file
@@ -90,7 +92,7 @@ program test_analysis
     call doc%missing(paths(1)%value,.true.,.true.,issues,i)
     if (i/=4.or.issues(1)%line/=1) error stop 'Missing documentation'
     call idx%build(file)
-    if (idx%count()/=8.or.idx%items(6)%kind/='assignment') error stop 'Semantic statements'
+    if (idx%count() /= 8 .or. idx%items(6)%kind /= stmt_assignment) error stop 'Semantic statements'
     do i=1,6
         call idx%regions(i,regions,access=.true.)
         call idx%dependencies(i,regions,uses,cursor)
@@ -130,7 +132,55 @@ program test_analysis
     call designators()
     call coarrays()
     call statement_grammar()
+    call expression_stages()
 contains
+    subroutine expression_stages()
+        type(expression_tree) :: tree
+        type(type_fact), allocatable :: facts(:)
+        type(reference_binding), allocatable :: bindings(:)
+        integer, allocatable :: access(:)
+        logical, allocatable :: selectors(:)
+        integer :: root, base, subscript
+
+        snapshot = transfer('program p; integer i, a(4); a(i) = 2; end', [' '])
+        call file%load('stages.f90', ok, config, snapshot=snapshot)
+        if (.not. ok) error stop 'Stage input'
+        call idx%build(file, trees=.false.)
+        call idx%regions(3, regions, access=.true.)
+        if (regions%count /= 2) error stop 'Assignment regions'
+        call idx%parse(3, regions%items(1), tree)
+        root = tree%root
+        if (root == 0) error stop 'Parse without names'
+        if (tree%nodes(root)%kind /= reference_node) error stop 'Expected reference syntax'
+
+        call idx%build(file, types=.false.)
+        call idx%regions(3, regions, access=.true.)
+        call idx%parse(3, regions%items(1), tree)
+        call idx%bind(3, tree)
+        if (tree%nodes(tree%root)%binding /= data_binding) error stop 'Binding without inference'
+
+        call idx%build(file)
+        call idx%regions(3, regions, access=.true.)
+        associate (lhs => regions%items(1))
+            call idx%parse(3, lhs, tree)
+            root = tree%root
+            if (tree%nodes(root)%binding == data_binding) error stop 'Premature binding'
+            call idx%bind(3, tree)
+            if (tree%nodes(root)%binding /= data_binding) error stop 'Missing local binding'
+            call idx%infer(3, lhs, tree, facts, bindings, resolve_data=.true.)
+            if (facts(root)%rank /= 0) error stop 'Expected scalar element'
+            base = tree%nodes(root)%child
+            subscript = tree%nodes(base)%next
+            ! The reference owns the declaration link; the name carries the write.
+            if (bindings(root)%declaration_token == 0) error stop 'Missing array declaration'
+            call idx%effects(tree, bindings, lhs%role, access, selectors)
+            if (access_label(access(base)) /= 'write') error stop 'Array write'
+            if (access_label(access(subscript)) /= 'read' .or. .not. selectors(subscript)) error stop 'Subscript read'
+            call idx%parse(3, lhs, tree)
+            if (tree%nodes(root)%binding == data_binding) error stop 'Stale binding after parse'
+        end associate
+    end subroutine expression_stages
+
     subroutine statement_grammar()
         type(format_spec) :: fmt
         type(header_spec) :: h

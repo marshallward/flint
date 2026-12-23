@@ -11,6 +11,7 @@ module documentation
     use symbols, only: entity_role, component_role, parameter_role, dummy_role, procedure_role
     use symbols, only: entity_ref, declared_entity
     use declarations, only: spelling
+    use flint_statements, only: stmt_block, stmt_declaration, stmt_final, stmt_generic, stmt_procedure, stmt_use
     implicit none
     private
     public :: document, unit_doc, extract, doc_issue
@@ -182,9 +183,9 @@ contains
             if (a>last) cycle
             l=before(first-1)+1
             r=before(first)
-            if (st(s)%kind=='block') cycle
-            if (st(st(s)%scope)%kind=='block') then
-                if (st(s)%kind=='declaration'.or.st(s)%kind=='use') cycle
+            if (st(s)%kind == stmt_block) cycle
+            if (st(st(s)%scope)%kind == stmt_block) then
+                if (st(s)%kind == stmt_declaration .or. st(s)%kind == stmt_use) cycle
             end if
             if (owner(s)>0) then
                 group=''
@@ -219,9 +220,9 @@ contains
             end if
             associate(d=>doc%notes(p))
                 select case(st(s)%kind)
-                case ('declaration')
+                case (stmt_declaration)
                     call variables(d)
-                case ('procedure','generic','final')
+                case (stmt_procedure, stmt_generic, stmt_final)
                     if (doc%units(p)%kind/='type') cycle
                     j=a+1
                     do k=j,last
@@ -236,15 +237,15 @@ contains
                         associate(v=>d%vars(d%count))
                             v%name=token(k)
                             v%category='binding'
-                            if (st(s)%kind=='generic') v%category='generic-binding'
-                            if (st(s)%kind=='final') v%category='final-binding'
+                            if (st(s)%kind == stmt_generic) v%category = 'generic-binding'
+                            if (st(s)%kind == stmt_final) v%category = 'final-binding'
                             v%line=lines(k)
                             v%description=''
                             v%intent=''
                             call strip(before(last)+1,before(last+1),word)
                             v%documented=leading(l,r,.false.).or.len_trim(word)>0
                         end associate
-                        if (st(s)%kind=='generic') exit
+                        if (st(s)%kind == stmt_generic) exit
                     end do
                 end select
             end associate

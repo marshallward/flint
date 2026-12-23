@@ -5,6 +5,7 @@ module concurrent_syntax
     use declarations, only: span, spelling, keyword_length, group_end
     use expansion, only: semantic_source
     use syntax, only: statement
+    use flint_statements, only: stmt_do, stmt_forall, stmt_forall_stmt
     implicit none
     private
     public :: concurrent_header, concurrent_control, locality_spec, read_concurrent
@@ -33,7 +34,7 @@ contains
         p=item%code+1
         last=v%stmt(s+1)
         select case(item%kind)
-        case ('do')
+        case (stmt_do)
             if (p>last) return
             associate(label=>v%text(v%lo(p)+1:v%hi(p)))
                 if (all(label>='0'.and.label<='9')) p=p+1
@@ -41,7 +42,7 @@ contains
             if (word(p)==',') p=p+1
             if (word(p)/='concurrent'.or.word(p+1)/='(') return
             p=p+1
-        case ('forall','forall-stmt')
+        case (stmt_forall, stmt_forall_stmt)
             if (word(p)/='(') return
         case default
             return
@@ -109,8 +110,8 @@ contains
             h%mask=span(p,r-1)
         end if
         limit=last
-        if (item%kind=='forall-stmt') limit=item%action-1
-        if (item%kind/='do'.and.limit/=r) return
+        if (item%kind == stmt_forall_stmt) limit = item%action - 1
+        if (item%kind /= stmt_do .and. limit /= r) return
         p=r+1
         clauses=0
         do while(p<=limit)

@@ -30,6 +30,68 @@ extensions require separate tests. All entries have had a first review.
 The many partial entries include both untested alternatives and syntax
 represented only by a larger enclosing record.
 
+Analysis stages
+---------------
+
+Consider ``a(i) = 2`` with a local declaration ``integer :: a(4), i``.
+Each stage answers a different question about the same source:
+
+1. **Recognize.** ``idx%build`` classifies the statement as
+   ``stmt_assignment`` and records the enclosing scope. ``idx%regions``
+   with ``access=.true.`` includes the whole left side.
+2. **Parse.** ``idx%parse`` builds a reference node for ``a(i)``.
+   Parentheses alone leave the distinction between an array reference
+   and a procedure reference open.
+3. **Bind.** ``idx%bind`` uses local declarations and associations to
+   mark that reference as data in ``tree%nodes(root)%binding``.
+   This preliminary classification can remain unknown.
+4. **Infer.** ``idx%infer`` returns a scalar integer fact for the array
+   element. It can refine bindings using types and project information.
+   The declaration link belongs to the reference node in ``bindings``.
+5. **Effects.** ``idx%effects`` classifies the name ``a`` as a write and
+   its selector ``i`` as a read. ``idx%dependencies`` collects occurrences
+   across the statement and optionally tracks earlier writes.
+
+For a loaded ``analysis_file`` named ``file``, a ``semantic_index``
+named ``idx`` (both declared with ``target``), and statement number ``s``::
+
+    use flint_semantics, only: region_list, expression_tree, type_fact, reference_binding
+    use flint_statements, only: stmt_assignment
+    type(region_list) :: regions
+    type(expression_tree) :: tree
+    type(type_fact), allocatable :: facts(:)
+    type(reference_binding), allocatable :: bindings(:)
+    integer, allocatable :: access(:)
+    logical, allocatable :: selectors(:)
+    integer :: k
+
+    call idx%build(file)
+    if (idx%items(s)%kind == stmt_assignment) then
+        call idx%regions(s, regions, access=.true.)
+        do k = 1, regions%count
+            associate (r => regions%items(k))
+                call idx%parse(s, r, tree)
+                if (tree%root == 0) cycle
+                call idx%bind(s, tree)
+                call idx%infer(s, r, tree, facts, bindings, resolve_data=.true.)
+                call idx%effects(tree, bindings, r%role, access, selectors)
+            end associate
+        end do
+    end if
+
+Stop at the stage needed. ``idx%build(file,trees=.false.)`` skips name
+preparation and still allows explicit parsing in the primary view.
+``idx%build(file,types=.false.)`` prepares names for binding. Use the
+default build for inference; request ``resolve_data=.true.`` for data
+declaration links. With trees enabled, parsing translates primary regions
+to the composed context when includes participate.
+
+Keep the same index, statement and region throughout. The caller owns
+the tree and result buffers. Only entries ``1:tree%count`` are current
+after a successful parse and the corresponding stage. A zero root means
+there is no tree to analyze. ``idx%expression`` runs the same sequence
+and requests data links automatically when access arrays are supplied.
+
 Statement forms and scope parts
 -------------------------------
 

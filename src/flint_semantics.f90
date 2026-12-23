@@ -26,6 +26,8 @@ module flint_semantics
     use expression_access, only: classify_access, statement_access, writer_table, access_label, reason_label, dependency_kind
     use expression_access, only: image_token
     use flint_roles, only: role_argument, role_callee
+    use flint_statements, only: stmt_assignment, stmt_entry, stmt_format, stmt_function, stmt_interface, stmt_module, &
+        stmt_procedure, stmt_program, stmt_submodule, stmt_subroutine, stmt_type
     implicit none
     private
     public :: semantic_index, analysis_file, region_list, expression_tree, type_fact, reference_binding, statement_access
@@ -80,6 +82,10 @@ module flint_semantics
         procedure :: concurrent
         procedure :: may_subscript
         procedure :: translate
+        procedure :: parse
+        procedure :: bind
+        procedure :: infer
+        procedure, nopass :: effects => classify_access
         procedure :: expression
         procedure :: dependencies
     end type
@@ -330,7 +336,7 @@ contains
         integer, intent(in) :: s
         type(header_spec), intent(out) :: h
         integer :: a,b,j,t,r
-        character(16) :: kind
+        integer :: kind
         associate(v=>self%file%source%index%view,item=>self%items(s))
             a=item%code
             b=v%stmt(s+1)
@@ -338,10 +344,10 @@ contains
             kind=item%kind
             h%name=item%name
             select case(kind)
-            case ('program','module','submodule')
+            case (stmt_program, stmt_module, stmt_submodule)
                 h%rule=1402
-                if (kind=='module') h%rule=1405
-                if (kind=='submodule') then
+                if (kind == stmt_module) h%rule = 1405
+                if (kind == stmt_submodule) then
                     h%rule=1417
                     if (b/=a+4.and.b/=a+6) return
                     if (word(a+1)/='('.or.word(b-1)/=')'.or.v%hash(a+2)==0) return
@@ -355,7 +361,7 @@ contains
                 end if
                 h%complete=h%name==b.and.v%hash(b)/=0
                 return
-            case ('interface')
+            case (stmt_interface)
                 h%rule=1503
                 h%name=0
                 if (word(a)=='abstract') then
@@ -368,8 +374,8 @@ contains
                     h%complete=v%hash(a+1)/=0.and.(b==a+1.or.ending(a+2)==b)
                 end if
                 return
-            case ('procedure')
-                if (self%items(item%scope)%kind=='type') then
+            case (stmt_procedure)
+                if (self%items(item%scope)%kind == stmt_type) then
                     h%rule=749
                     t=a+1
                     if (word(t)=='(') then
@@ -420,16 +426,16 @@ contains
                 h%arguments=span(t,b)
                 h%complete=names(t,b,.false.)
                 return
-            case ('function','subroutine','entry')
-                h%rule=merge(1533,1538,kind=='function')
-                if (kind=='entry') then
+            case (stmt_function, stmt_subroutine, stmt_entry)
+                h%rule = merge(1533, 1538, kind == stmt_function)
+                if (kind == stmt_entry) then
                     h%rule=1544
                     h%name=a+1
                 end if
                 if (h%name<=a.or.h%name>b) return
                 if (v%hash(h%name)==0) return
                 if (h%name>a+1) h%prefix=span(a,h%name-2)
-            case ('assignment')
+            case (stmt_assignment)
                 if (.not.statement_candidate(v,self%items,s)) return
                 r=ending(a+1)
                 h%rule=1547
@@ -446,10 +452,10 @@ contains
             if (word(t)=='(') then
                 r=ending(t)
                 if (r==0) return
-                if (.not.names(t+1,r-1,kind/='function')) return
+                if (.not. names(t+1, r-1, kind /= stmt_function)) return
                 h%arguments=span(t,r)
                 t=r+1
-            else if (kind=='function') then
+            else if (kind == stmt_function) then
                 return
             end if
             do while(t<=b)
@@ -457,7 +463,7 @@ contains
                 if (r==0) return
                 select case(word(t))
                 case ('result')
-                    if (kind=='subroutine'.or.h%result_name/=0.or.r/=t+3) return
+                    if (kind == stmt_subroutine .or. h%result_name /= 0 .or. r /= t + 3) return
                     if (v%hash(t+2)==0) return
                     h%result_name=t+2
                 case ('bind')
@@ -518,7 +524,7 @@ contains
         type(header_spec) :: h
         call read_form(self%file%source%index%view,self%items,s,detail)
         select case(self%items(s)%kind)
-        case ('program','module','submodule','function','subroutine','entry')
+        case (stmt_program, stmt_module, stmt_submodule, stmt_function, stmt_subroutine, stmt_entry)
             call self%header(s,h)
             detail%rule=h%rule
             detail%complete=h%complete
@@ -560,7 +566,7 @@ contains
         class(semantic_index), intent(in) :: self
         integer, intent(in) :: s
         type(format_spec), intent(out) :: spec
-        if (self%items(s)%kind/='format') return
+        if (self%items(s)%kind /= stmt_format) return
         associate(v=>self%file%source%index%view)
             call read_format(v,self%items(s)%code+1,v%stmt(s+1),spec)
         end associate
@@ -583,6 +589,74 @@ contains
         if (allocated(self%file%joined%stmt)) call self%file%mapping%translate(s,current,shift)
     end subroutine
 
+    ! Parsing needs no name table. With trees disabled the index retains
+    ! only the primary view, even if the file also owns a composed view.
+    subroutine parse(self, s, region, tree)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        type(expression_region), intent(in) :: region
+        type(expression_tree), intent(inout) :: tree
+        integer :: current, shift
+
+        shift = 0
+        if (allocated(self%combined)) call self%translate(s, current, shift)
+        associate (r => region%tokens)
+            call read_expression(self%context, span(r%first + shift, r%last + shift), tree, &
+                                 argument=region%role == role_argument)
+        end associate
+    end subroutine parse
+
+    integer function expression_scope(self, s) result(scope)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        integer :: current, shift
+
+        current = s
+        if (allocated(self%combined)) call self%translate(s, current, shift)
+        scope = self%scopes(current)%scope
+    end function expression_scope
+
+    ! Classify references on the existing tree. Type-dependent decisions
+    ! are left for inference, which returns separate, refined bindings.
+    subroutine bind(self, s, tree)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        type(expression_tree), intent(inout) :: tree
+        integer :: scope
+
+        if (.not. self%trees) error stop 'flint_semantics: binding requires trees'
+        scope = expression_scope(self, s)
+        associate (a => self%aliases)
+            if (a%count > 0) then
+                call bind_references(self%context, tree, self%scopes, scope, self%names, aliases=a%names(:a%count))
+            else
+                call bind_references(self%context, tree, self%scopes, scope, self%names)
+            end if
+        end associate
+    end subroutine bind
+
+    subroutine infer(self, s, region, tree, facts, bindings, resolve_data)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        type(expression_region), intent(in) :: region
+        type(expression_tree), intent(in) :: tree
+        type(type_fact), allocatable, intent(inout) :: facts(:)
+        type(reference_binding), allocatable, intent(inout) :: bindings(:)
+        logical, optional, intent(in) :: resolve_data
+        integer :: scope
+
+        if (.not. self%trees .or. .not. self%typed) error stop 'flint_semantics: inference requires trees and types'
+        if (tree%root == 0) return
+        scope = expression_scope(self, s)
+        call infer_types(self%context, tree, self%scopes, scope, self%names, facts, self%aliases, &
+                         self%lookup, bindings, resolve_data)
+        if (region%role /= role_callee .or. .not. associated(self%lookup)) return
+        associate (root => tree%nodes(tree%root))
+            if (root%kind == name_node) bindings(tree%root)%project_subroutine = &
+                self%lookup%specific_procedure(self%context, scope, root%token, 'subroutine')
+        end associate
+    end subroutine infer
+
     subroutine expression(self,s,region,tree,facts,bindings,access,selectors,resolve_data)
         class(semantic_index), intent(in) :: self
         integer, intent(in) :: s
@@ -594,33 +668,17 @@ contains
         logical, allocatable, optional, intent(inout) :: selectors(:)
         logical, optional, intent(in) :: resolve_data
         logical :: track
-        integer :: current,shift,scope
         if (.not.self%trees) error stop 'flint_semantics: build with trees enabled'
         if (present(access).neqv.present(selectors)) error stop 'flint_semantics: pass both access and selectors'
         track=present(access)
         if (present(resolve_data)) track=track.or.resolve_data
         if (track.and..not.self%typed) error stop 'flint_semantics: resolving data requires types'
-        call self%translate(s,current,shift)
-        scope=self%scopes(current)%scope
-        associate(v=>self%context,r=>region%tokens,role=>region%role,a=>self%aliases)
-            call read_expression(v,span(r%first+shift,r%last+shift),tree,argument=role == role_argument)
-            if (a%count>0) then
-                call bind_references(v,tree,self%scopes,scope,self%names,aliases=a%names(:a%count))
-            else
-                call bind_references(v,tree,self%scopes,scope,self%names)
-            end if
-            if (self%typed) then
-                call infer_types(v,tree,self%scopes,scope,self%names,facts,a,self%lookup,bindings,track)
-                if (role == role_callee.and.associated(self%lookup).and.tree%root/=0) then
-                    associate(root=>tree%nodes(tree%root))
-                        if (root%kind==name_node) bindings(tree%root)%project_subroutine= &
-                            self%lookup%specific_procedure(v,scope,root%token,'subroutine')
-                    end associate
-                end if
-                if (present(access).and.tree%root/=0) call classify_access(tree,bindings,role,access,selectors)
-            end if
-        end associate
-    end subroutine
+        call self%parse(s, region, tree)
+        call self%bind(s, tree)
+        if (.not. self%typed .or. tree%root == 0) return
+        call self%infer(s, region, tree, facts, bindings, track)
+        if (present(access)) call self%effects(tree, bindings, region%role, access, selectors)
+    end subroutine expression
 
     subroutine dependencies(self,s,list,uses,cursor,track_writes)
         class(semantic_index), intent(in) :: self
@@ -649,7 +707,7 @@ contains
         end if
         call self%translate(s,current,shift)
         if (current/=cursor%previous+1) cursor%writers%barrier=s-1
-        call cursor%writers%connect(uses,s,size(self%context%hash),self%items(s)%kind=='assignment'.and. &
+        call cursor%writers%connect(uses, s, size(self%context%hash), self%items(s)%kind == stmt_assignment .and. &
             list%coverage=='complete'.and.self%items(s)%code==self%file%source%index%view%stmt(s)+1)
         cursor%previous=current
     end subroutine

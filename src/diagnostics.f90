@@ -11,6 +11,8 @@ module format_diagnostics
     use declarations, only: spelling
     use symbols, only: local_names, entity_ref, binding_result, binding_map, unbound, intrinsic_binding, &
                        numeric_type, integer_type, real_type
+    use flint_statements, only: stmt_branch, stmt_contains, stmt_declaration, stmt_function, stmt_guard, stmt_module, &
+        stmt_program, stmt_submodule, stmt_subroutine
     implicit none
     private
     public :: diagnose, diagnostic_batch
@@ -107,13 +109,13 @@ contains
             do s=1,ns
                 parent=st(s)%parent
                 expected=layout(parent)%body
-                if (st(parent)%closing==s.or.st(s)%kind=='branch') then
+                if (st(parent)%closing == s .or. st(s)%kind == stmt_branch) then
                     expected=layout(parent)%header
-                else if (st(s)%kind=='guard') then
+                else if (st(s)%kind == stmt_guard) then
                     expected=layout(parent)%header+opts%width
                     layout(parent)%body=expected+opts%width
-                else if (st(s)%kind=='contains') then
-                    if (st(parent)%kind/='subroutine'.and.st(parent)%kind/='function') expected=layout(parent)%header
+                else if (st(s)%kind == stmt_contains) then
+                    if (st(parent)%kind /= stmt_subroutine .and. st(parent)%kind /= stmt_function) expected = layout(parent)%header
                 end if
                 do while(lo(stmt(s)+1)>=finish(row))
                     row=row+1
@@ -130,7 +132,7 @@ contains
                 action=0
                 if (st(s)%action>0) action=v%source_lo(st(s)%action)+1
                 step=opts%continuation
-                if (st(s)%kind=='declaration'.and..not.opts%strict(indentation)) step=opts%declaration
+                if (st(s)%kind == stmt_declaration .and. .not. opts%strict(indentation)) step = opts%declaration
                 ! Physical fragments still need indentation checks even
                 ! when they have been combined into one logical token.
                 do while(t<=size(ends))
@@ -149,7 +151,7 @@ contains
                 if (st(s)%opens) then
                     step=opts%width
                     select case(st(s)%kind)
-                    case ('module','submodule','program')
+                    case (stmt_module, stmt_submodule, stmt_program)
                         if (.not.opts%module_contents) step=0
                     end select
                     layout(s)=indentation_levels(expected,expected+step)

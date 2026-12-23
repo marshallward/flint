@@ -4,6 +4,7 @@ module index_statistics
     use declarations, only: span
     use symbols, only: argument_lists, declared_entity, entity_role, component_role, parameter_role, dummy_role, object_role
     use syntax, only: classify, statement, unit
+    use flint_statements, only: stmt_declaration, stmt_interface, stmt_type
     implicit none
     private
     public :: metrics, measure
@@ -56,11 +57,11 @@ contains
         call argument_lists(text,lo,hi,stmt,items,args)
         do s = 1, size(stmt)-1
             select case (items(s)%kind)
-            case ('type')
+            case (stmt_type)
                 m%types = m%types+1
-            case ('interface')
+            case (stmt_interface)
                 m%interfaces = m%interfaces+1
-            case ('declaration')
+            case (stmt_declaration)
                 do j=1,size(items(s)%decl%entities)
                     select case(entity_role(text,lo,hi,hash,items,args,declared_entity(items,s,j)))
                     case (component_role)

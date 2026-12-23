@@ -6,6 +6,15 @@ module scope_syntax
     use declarations, only: span, spelling, group_end
     use expansion, only: semantic_source
     use symbols, only: same_name,declared_shape,declared_entity
+    use flint_statements, only: stmt_allocatable, stmt_assignment, stmt_associate, stmt_asynchronous, stmt_bind, &
+        stmt_block, stmt_block_data, stmt_branch, stmt_change, stmt_codimension, stmt_common, stmt_contains, &
+        stmt_contiguous, stmt_critical, stmt_cycle, stmt_data, stmt_declaration, stmt_dimension, stmt_do, stmt_empty, &
+        stmt_end, stmt_end_block_data, stmt_end_construct, stmt_entry, stmt_enum, stmt_enumeration, stmt_equivalence, &
+        stmt_exit, stmt_external, stmt_forall, stmt_format, stmt_function, stmt_generic, stmt_guard, stmt_if, &
+        stmt_if_stmt, stmt_implicit, stmt_import, stmt_include, stmt_intent, stmt_interface, stmt_intrinsic, &
+        stmt_module, stmt_namelist, stmt_optional, stmt_other, stmt_parameter, stmt_pointer, stmt_private, &
+        stmt_procedure, stmt_program, stmt_protected, stmt_public, stmt_save, stmt_select, stmt_submodule, &
+        stmt_subroutine, stmt_target, stmt_type, stmt_use, stmt_value, stmt_volatile, stmt_where
     implicit none
     private
     public :: scope_parts, construct_link, read_parts, read_link, statement_candidate
@@ -32,21 +41,21 @@ contains
             if (j==st(s)%scope) exit
             if (st(j)%scope/=st(s)%scope) cycle
             select case(st(j)%kind)
-            case ('declaration')
+            case (stmt_declaration)
                 do k=1,size(st(j)%decl%entities)
                     t=st(j)%decl%entities(k)%tokens%first
                     if (.not.same_name(v%text,v%lo,v%hi,v%hash,t,a)) cycle
                     shape=declared_shape(v,st,declared_entity(st,j,k))
                     if (shape%first/=0) return
                 end do
-            case ('dimension','target','allocatable','pointer')
+            case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer)
                 do t=st(j)%code+1,v%stmt(j+1)-1
                     if (same_name(v%text,v%lo,v%hi,v%hash,t,a).and.word(t+1)=='(') return
                 end do
-            case ('assignment')
+            case (stmt_assignment)
                 if (.not.bare(j)) return
             case default
-                if (index('EeC',st(j)%tag)>0.and.st(j)%kind/='format') return
+                if (index('EeC', st(j)%tag) > 0 .and. st(j)%kind /= stmt_format) return
             end select
         end do
         found=.true.
@@ -86,11 +95,12 @@ contains
         integer :: i,j,last,first,implicit_start
         logical :: spec
         select case(st(s)%kind)
-        case ('program','module','submodule','function','subroutine','procedure','block-data','block','type','interface')
+        case (stmt_program, stmt_module, stmt_submodule, stmt_function, stmt_subroutine, stmt_procedure, &
+              stmt_block_data, stmt_block, stmt_type, stmt_interface)
         case default
             return
         end select
-        if (st(s)%kind=='procedure'.and..not.st(s)%opens) return
+        if (st(s)%kind == stmt_procedure .and. .not. st(s)%opens) return
         parts%opening=s
         parts%closing=st(s)%closing
         last=parts%closing-1
@@ -103,7 +113,7 @@ contains
                 first=first+1
             end do
         end if
-        if (st(s)%kind=='interface') then
+        if (st(s)%kind == stmt_interface) then
             if (last>=first) parts%interfaces=span(first,last)
             parts%complete=.true.
             return
@@ -114,12 +124,12 @@ contains
         do while(i<=last)
             j=max(i,st(i)%closing)
             if (j>last.or.(st(i)%opens.and.st(i)%closing==0)) return
-            if (st(i)%kind=='contains') then
+            if (st(i)%kind == stmt_contains) then
                 parts%contains_token=st(i)%code
                 select case(st(s)%kind)
-                case ('type')
+                case (stmt_type)
                     parts%bindings=span(i,last)
-                case ('module','submodule')
+                case (stmt_module, stmt_submodule)
                     parts%subprogram_rule=1407
                     parts%subprograms=span(i,last)
                 case default
@@ -128,26 +138,28 @@ contains
                 end select
                 exit
             end if
-            if (st(s)%kind=='type') then
-                if (st(i)%kind=='declaration') then
+            if (st(s)%kind == stmt_type) then
+                if (st(i)%kind == stmt_declaration) then
                     if (parts%components%first==0) parts%components%first=i
                     parts%components%last=j
                 end if
             else
                 if (spec) then
                     select case(st(i)%kind)
-                    case ('use','import')
+                    case (stmt_use, stmt_import)
                         implicit_start=j+1
-                    case ('implicit')
+                    case (stmt_implicit)
                         parts%implicit_part=span(implicit_start,i)
-                    case ('type','enum','enumeration','generic','interface','parameter','procedure','declaration', &
-                          'data','format','entry','empty','public','private','optional','external','dimension','save', &
-                          'intrinsic','allocatable','asynchronous','bind','codimension','common','contiguous', &
-                          'equivalence','intent','pointer','protected','target','value','volatile','namelist')
-                    case ('assignment')
+                    case (stmt_type, stmt_enum, stmt_enumeration, stmt_generic, stmt_interface, stmt_parameter, &
+                          stmt_procedure, stmt_declaration, stmt_data, stmt_format, stmt_entry, stmt_empty, &
+                          stmt_public, stmt_private, stmt_optional, stmt_external, stmt_dimension, stmt_save, &
+                          stmt_intrinsic, stmt_allocatable, stmt_asynchronous, stmt_bind, stmt_codimension, &
+                          stmt_common, stmt_contiguous, stmt_equivalence, stmt_intent, stmt_pointer, stmt_protected, &
+                          stmt_target, stmt_value, stmt_volatile, stmt_namelist)
+                    case (stmt_assignment)
                         spec=statement_candidate(v,st,i)
                         if (spec) parts%ambiguous=.true.
-                    case ('other','include')
+                    case (stmt_other, stmt_include)
                         parts%ambiguous=.true.
                     case default
                         spec=.false.
@@ -171,30 +183,33 @@ contains
         integer, intent(in) :: s
         type(construct_link), intent(out) :: c
         integer :: p,q,b,j,t,owner
-        character(16) :: kind,key
+        character(16) :: key
+        integer :: kind
         logical :: required
         p=st(s)%code
         b=v%stmt(s+1)
         if (p>b) return
-        if (st(s)%kind=='if-stmt'.and.st(s)%action/=0) p=st(s)%action
+        if (st(s)%kind == stmt_if_stmt .and. st(s)%action /= 0) p = st(s)%action
         key=word(p)
         owner=st(s)%parent
         select case(st(s)%kind)
-        case ('end-block-data')
+        case (stmt_end_block_data)
             owner=s-1
             do while(owner>0)
-                if (st(owner)%kind=='block-data'.and.st(owner)%closing==s) exit
+                if (st(owner)%kind == stmt_block_data .and. st(owner)%closing == s) exit
                 owner=owner-1
             end do
-        case ('end','end-construct')
-        case ('cycle','exit','if-stmt')
-            if (key/='cycle'.and.key/='exit') return
-            c%rule=merge(1135,1158,key=='cycle')
+        case (stmt_end, stmt_end_construct)
+        case (stmt_cycle, stmt_exit, stmt_if_stmt)
+            kind = st(s)%kind
+            if (kind == stmt_if_stmt) kind = st(s)%action_kind
+            if (kind /= stmt_cycle .and. kind /= stmt_exit) return
+            c%rule = merge(1135, 1158, kind == stmt_cycle)
             if (p<b) c%name=p+1
             if (b>p+1.or.v%hash(b)==0) c%matches=.false.
             do while(owner>0)
                 if (owner>=size(v%stmt)) exit
-                if (st(owner)%kind=='do'.or.(key=='exit'.and.c%name/=0)) then
+                if (st(owner)%kind == stmt_do .or. (kind == stmt_exit .and. c%name /= 0)) then
                     if (c%name==0) then
                         c%target=owner
                         return
@@ -211,14 +226,14 @@ contains
             end do
             c%matches=.false.
             return
-        case ('branch','guard')
+        case (stmt_branch, stmt_guard)
             c%opening=owner
             c%closing=st(owner)%closing
             c%name=construct_name(owner)
             if (key=='elsewhere'.or.word(p+1)=='where') then
                 c%rule=1049
                 if (word(p+1)=='('.or.word(p+2)=='(') c%rule=1048
-            else if (st(s)%kind=='branch') then
+            else if (st(s)%kind == stmt_branch) then
                 c%rule=merge(1138,1139,key=='elseif'.or.word(p+1)=='if')
             else
                 select case(key)
@@ -250,11 +265,11 @@ contains
             call check_name(.false.)
             return
         case default
-            if (st(s)%opens.or.st(s)%kind=='block-data') then
+            if (st(s)%opens .or. st(s)%kind == stmt_block_data) then
                 c%opening=s
                 c%closing=st(s)%closing
                 c%name=construct_name(s)
-                if (st(s)%kind=='block') c%rule=1108
+                if (st(s)%kind == stmt_block) c%rule = 1108
             end if
             return
         end select
@@ -268,48 +283,48 @@ contains
         c%name=construct_name(owner)
         required=.false.
         select case(kind)
-        case ('program')
+        case (stmt_program)
             c%rule=1403
-        case ('module')
+        case (stmt_module)
             c%rule=1406
-        case ('submodule')
+        case (stmt_submodule)
             c%rule=1419
-        case ('block-data')
+        case (stmt_block_data)
             c%rule=1422
-        case ('function')
+        case (stmt_function)
             c%rule=1536
-        case ('subroutine')
+        case (stmt_subroutine)
             c%rule=1540
-        case ('procedure')
+        case (stmt_procedure)
             c%rule=1543
-        case ('interface')
+        case (stmt_interface)
             c%rule=1504
-        case ('type')
+        case (stmt_type)
             c%rule=730
-        case ('enum')
+        case (stmt_enum)
             c%rule=763
-        case ('enumeration')
+        case (stmt_enumeration)
             c%rule=769
         case default
             required=.true.
             select case(kind)
-            case ('associate')
+            case (stmt_associate)
                 c%rule=1106
-            case ('block')
+            case (stmt_block)
                 c%rule=1110
-            case ('change')
+            case (stmt_change)
                 c%rule=1114
-            case ('critical')
+            case (stmt_critical)
                 c%rule=1118
-            case ('where')
+            case (stmt_where)
                 c%rule=1050
-            case ('forall')
+            case (stmt_forall)
                 c%rule=1055
-            case ('do')
+            case (stmt_do)
                 c%rule=1134
-            case ('if')
+            case (stmt_if)
                 c%rule=1140
-            case ('select')
+            case (stmt_select)
                 j=st(owner)%code
                 c%rule=1145
                 if (word(j)=='selectrank'.or.word(j+1)=='rank') c%rule=1153
@@ -318,15 +333,15 @@ contains
         end select
         q=p+1
         if (key=='end'.and.q<=b) q=q+1
-        if (q<=b.and.kind=='block-data'.and.word(q)=='data') q=q+1
-        if (q<=b.and.kind=='enumeration'.and.word(q)=='type') q=q+1
-        if (q<=b.and.kind=='change'.and.word(q)=='(') then
+        if (q <= b .and. kind == stmt_block_data .and. word(q) == 'data') q = q + 1
+        if (q <= b .and. kind == stmt_enumeration .and. word(q) == 'type') q = q + 1
+        if (q <= b .and. kind == stmt_change .and. word(q) == '(') then
             q=group_end(v%text,v%lo,v%hi,q,b)+1
             if (q==1) c%matches=.false.
         end if
         if (q<=b) then
             c%end_name=q
-            if (kind=='interface') then
+            if (kind == stmt_interface) then
                 j=st(owner)%code+1
                 if (b-q/=v%stmt(owner+1)-j) then
                     c%matches=.false.
@@ -360,11 +375,11 @@ contains
             if (name/=0) return
             name=st(i)%name
             select case(st(i)%kind)
-            case ('block-data')
+            case (stmt_block_data)
                 if (last>=k+merge(2,1,word(k)=='block')) name=last
-            case ('enumeration')
+            case (stmt_enumeration)
                 name=last
-            case ('enum')
+            case (stmt_enum)
                 if (word(last-1)=='::') name=last
             end select
         end function
