@@ -1069,7 +1069,7 @@ contains
                     write(output_unit,'(a)',advance='no') ',"attributes":['
                     do k = 1,size(d%attributes)
                         if (k > 1) write(output_unit,'(a)',advance='no') ','
-                        call offsets(d%attributes(k))
+                        call offsets(d%attributes(k)%span)
                     end do
                     write(output_unit,'(a)',advance='no') '],"entities":['
                     do k = 1,size(d%entities)

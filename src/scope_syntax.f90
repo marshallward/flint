@@ -5,7 +5,7 @@ module scope_syntax
     use syntax, only: statement
     use declarations, only: span, spelling, group_end
     use expansion, only: semantic_source
-    use symbols, only: same_name,declared_shape,declared_entity
+    use symbols, only: same_name
     use flint_statements, only: stmt_allocatable, stmt_assignment, stmt_associate, stmt_asynchronous, stmt_bind, &
         stmt_block, stmt_block_data, stmt_branch, stmt_change, stmt_codimension, stmt_common, stmt_contains, &
         stmt_contiguous, stmt_critical, stmt_cycle, stmt_data, stmt_declaration, stmt_dimension, stmt_do, stmt_empty, &
@@ -45,7 +45,7 @@ contains
                 do k=1,size(st(j)%decl%entities)
                     t=st(j)%decl%entities(k)%tokens%first
                     if (.not.same_name(v%text,v%lo,v%hi,v%hash,t,a)) cycle
-                    shape=declared_shape(v,st,declared_entity(st,j,k))
+                    shape = st(j)%decl%shape(k)
                     if (shape%first/=0) return
                 end do
             case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer)

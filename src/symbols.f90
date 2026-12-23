@@ -2,7 +2,7 @@
 module symbols
     use array_specs, only: array_spec_rank
     use bulk_scanner, only: folded_code, fold_span
-    use declarations, only: span, spelling, group_end, declared_names
+    use declarations, only: span, spelling, group_end, declared_names, attr_intrinsic
     use syntax, only: statement
     use expansion, only: occurrence_set, semantic_source, name_hash
     use preprocessing, only: snapshot_id, initial_snapshot
@@ -294,35 +294,14 @@ contains
 
     ! Binding only needs the presence of array syntax, even for assumed
     ! rank. Avoid reading the type or counting dimensions on that path.
-    function declared_shape(v,items,ref,rank_unknown) result(shape)
-        type(semantic_source), intent(in) :: v
+    function declared_shape(items, ref, rank_unknown) result(shape)
         type(statement), intent(in) :: items(0:)
         type(entity_ref), intent(in) :: ref
         logical, optional, intent(out) :: rank_unknown
         type(span) :: shape
-        integer :: a,b,j
         if (present(rank_unknown)) rank_unknown=.false.
         if (ref%entity<=0) return
-        associate(d=>items(ref%statement)%decl)
-            a=ref%name+1
-            b=d%entities(ref%entity)%tokens%last
-            if (a<=b) then
-                if (spelling(v%text,v%lo,v%hi,a)=='(') then
-                    shape=span(a,group_end(v%text,v%lo,v%hi,a,b))
-                    return
-                end if
-            end if
-            do j=1,size(d%attributes)
-                a=d%attributes(j)%first
-                select case(spelling(v%text,v%lo,v%hi,a))
-                case ('dimension')
-                    shape=span(a+1,d%attributes(j)%last)
-                    if (present(rank_unknown)) rank_unknown=.false.
-                case ('rank')
-                    if (present(rank_unknown)) rank_unknown=.true.
-                end select
-            end do
-        end associate
+        shape = items(ref%statement)%decl%shape(ref%entity, rank_unknown)
     end function
 
     function facts_for(v,items,ref) result(f)
@@ -353,7 +332,7 @@ contains
         logical :: rank_unknown
         rank=-1
         if (ref%callable.or.ref%entity<=0) return
-        shape=declared_shape(v,items,ref,rank_unknown)
+        shape = declared_shape(items, ref, rank_unknown)
         if (present(bounds)) bounds=shape
         if (rank_unknown) return
         if (shape%first == 0) then
@@ -741,11 +720,7 @@ contains
             return
         end if
         if (.not.ref%callable.or.ref%entity<=0) return
-        associate(attrs=>items(ref%statement)%decl%attributes)
-            do j=1,size(attrs)
-                if (spelling(v%text,v%lo,v%hi,attrs(j)%first)=='intrinsic') ok=.true.
-            end do
-        end associate
+        if (items(ref%statement)%decl%has(attr_intrinsic)) ok = .true.
     end function
 
     ! Match both selector tokens and literal suffixes (part of a token).

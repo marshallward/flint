@@ -1,10 +1,10 @@
 ! Structural inquiries over semantic tokens. Bounds stay symbolic.
 module coarray_syntax
-    use declarations, only: span, declaration, spelling, group_end
+    use declarations, only: span, spelling, group_end
     use expansion, only: semantic_source
     implicit none
     private
-    public :: coshape_spec, cobound, read_coshape, declaration_coshape
+    public :: coshape_spec, cobound, read_coshape
 
     type cobound
         type(span) :: lower,upper
@@ -17,33 +17,6 @@ module coarray_syntax
         type(cobound), allocatable :: bounds(:)
     end type
 contains
-    ! The inline specification follows any array shape. A shared
-    ! CODIMENSION attribute applies only when there is no inline one.
-    function declaration_coshape(v,d,k) result(tokens)
-        type(semantic_source), intent(in) :: v
-        type(declaration), intent(in) :: d
-        integer, intent(in) :: k
-        type(span) :: tokens
-        integer :: i,a,b
-        a=d%entities(k)%tokens%first+1
-        b=d%entities(k)%tokens%last
-        if (a<=b) then
-            if (spelling(v%text,v%lo,v%hi,a)=='(') a=group_end(v%text,v%lo,v%hi,a,b)+1
-        end if
-        if (a<=b) then
-            if (spelling(v%text,v%lo,v%hi,a)=='[') then
-                tokens=span(a,group_end(v%text,v%lo,v%hi,a,b))
-                return
-            end if
-        end if
-        do i=1,size(d%attributes)
-            a=d%attributes(i)%first
-            if (spelling(v%text,v%lo,v%hi,a)/='codimension') cycle
-            tokens=span(a+1,d%attributes(i)%last)
-            return
-        end do
-    end function
-
     ! R809-R813 and R940-R941. A deferred list consists entirely of
     ! colons. An explicit list ends in [lower:] *, including in ALLOCATE.
     subroutine read_coshape(v,tokens,result,allocation)

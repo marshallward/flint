@@ -7,6 +7,7 @@ module project_summary
     use expansion, only: semantic_source, expansion_workspace
     use syntax, only: statement, classify
     use declarations, only: spelling, group_end, span
+    use declarations, only: attr_unknown, attr_public, attr_private, attr_external, attr_intrinsic
     use symbols, only: declared_entity, declared_rank, type_specification, read_specification, &
                        unknown, use_head, function_header, argument_lists, numeric_type
     use project_names, only: names
@@ -515,13 +516,12 @@ contains
         subroutine declare(d)
             type(unit_model), intent(inout) :: d
             character(:), allocatable :: key
-            integer :: h
-            character(16) :: access,attr
+            integer :: h, access
             logical :: external,intrinsic
             type(object_info) :: facts
             type(object_type) :: info
             type(type_specification) :: spec
-            access = ''
+            access = attr_unknown
             external = .false.
             intrinsic = .false.
             associate(decl => st(s)%decl)
@@ -533,17 +533,21 @@ contains
                 if (main_file) facts%declaration = s
                 facts%indirect = decl%is_procedure
                 do h=1,size(decl%attributes)
-                    attr = spelling(text, lo, hi, decl%attributes(h)%first)
-                    if (attr == 'public' .or. attr == 'private') access = attr
-                    if (attr == 'external') external = .true.
-                    if (attr == 'intrinsic') intrinsic = .true.
+                    select case (decl%attributes(h)%kind)
+                    case (attr_public, attr_private)
+                        access = decl%attributes(h)%kind
+                    case (attr_external)
+                        external = .true.
+                    case (attr_intrinsic)
+                        intrinsic = .true.
+                    end select
                 end do
                 do h=1,size(decl%entities)
                     if (typed .and. main_file) info%name_token = decl%entities(h)%tokens%first
                     if (typed) info%rank = declared_rank(view, st, declared_entity(st, s, h))
                     key = lower(token(decl%entities(h)%tokens%first))
-                    if (access == 'public') call d%exports%add(key)
-                    if (access == 'private') call d%hidden%add(key)
+                    if (access == attr_public) call d%exports%add(key)
+                    if (access == attr_private) call d%hidden%add(key)
                     if (external) then
                         call d%externals%add(key)
                         call add_object(d, key, facts, info)

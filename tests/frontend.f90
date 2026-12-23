@@ -14,6 +14,7 @@ program test_frontend
     use symbols, only: boolean, unknown
     use bulk_scanner, only: inactive_bit, matches_key
     use syntax, only: statement, classify
+    use declarations, only: span, declared_names, attr_dimension, attr_codimension, attr_target, attr_save, attr_public
     use symbols, only: declared_entity, declaration_facts, facts_for, derived
     use symbols, only: entity_ref, local_names, data_binding, procedure_binding, intrinsic_binding, indirect_binding, &
                         ambiguous_binding, type_binding, real_type, binding_map, binding_result, &
@@ -54,6 +55,7 @@ program test_frontend
     call check_references()
     call check_roles()
     call check_declaration_facts()
+    call check_declaration_parts()
     call check_associations()
     call check_project()
     call check_linked_types()
@@ -128,6 +130,57 @@ contains
             if (x%rank /= -1) error stop 'Inferred rank from incomplete shape'
         end associate
     end subroutine
+
+    subroutine check_declaration_parts()
+        character(*), parameter :: code = 'real, target, save, public, dimension(2), codimension[*] :: a,b,c,d,e; '// &
+            'character :: x(2)[*]*(n+1)="a", y*3, z; integer :: ok, unfinished('
+        type(source_file) :: file
+        type(statement), allocatable :: st(:)
+        type(span) :: shape, coshape, length
+        integer :: tokens(len(code)), count, s
+        logical :: callable
+
+        file%text = transfer(code, [' '])
+        call analyze_buffer('memory', options(), analysis_request(semantic=.true.), file, ok)
+        if (.not. ok) error stop 'Declaration parts input'
+        associate (v => file%index%view)
+            call classify(v%text, v%lo, v%hi, v%hash, v%stmt, v%units, st)
+            do s = 1, 3
+                call declared_names(v%text, v%lo, v%hi, v%hash, v%stmt(s)+1, v%stmt(s+1), tokens, count, callable)
+                if (s == 3) then
+                    if (count /= 0 .or. st(s)%kind == stmt_declaration) error stop 'Partial declaration published'
+                    cycle
+                end if
+                if (st(s)%kind /= stmt_declaration) error stop 'Missed declaration'
+                if (count /= size(st(s)%decl%entities)) error stop 'Names-only count'
+                if (any(tokens(:count) /= st(s)%decl%entities%tokens%first)) error stop 'Names-only positions'
+            end do
+            associate (d => st(1)%decl)
+                if (size(d%attributes) /= 5 .or. size(d%entities) /= 5) error stop 'Declaration list growth'
+                if (any(d%attributes%kind /= [attr_target, attr_save, attr_public, attr_dimension, attr_codimension])) &
+                    error stop 'Attribute order'
+                shape = d%entities(5)%shape()
+                coshape = d%entities(5)%coshape()
+                if (shape%first /= 0 .or. coshape%first /= 0) error stop 'Shared suffix repeated'
+                shape = d%shape(5)
+                coshape = d%coshape(5)
+                if (shape%first /= d%attributes(4)%first+1 .or. coshape%last /= d%attributes(5)%last) &
+                    error stop 'Inherited bounds'
+            end associate
+            associate (e => st(2)%decl%entities)
+                shape = e(1)%shape()
+                coshape = e(1)%coshape()
+                length = e(1)%length_spec()
+                if (shape%first /= e(1)%tokens%first+1 .or. shape%last+1 /= coshape%first) error stop 'Inline bounds'
+                if (coshape%last+2 /= length%first .or. length%last+1 /= e(1)%initialization%first) &
+                    error stop 'Character length boundaries'
+                length = e(2)%length_spec()
+                if (length%first == 0 .or. length%first /= length%last) error stop 'Literal character length'
+                length = e(3)%length_spec()
+                if (length%first /= 0) error stop 'Stale character length'
+            end associate
+        end associate
+    end subroutine check_declaration_parts
 
     subroutine check_roles()
         integer :: role, mode

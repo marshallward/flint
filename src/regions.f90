@@ -2,6 +2,7 @@
 ! to the same semantic view as the statement, never to physical lexemes.
 module expression_regions
     use declarations, only: span, spelling, keyword_length, group_end
+    use declarations, only: attr_dimension, attr_codimension, attr_rank, attr_bind
     use syntax, only: statement
     use expansion, only: semantic_source
     use concurrent_syntax, only: concurrent_header, read_concurrent
@@ -446,7 +447,8 @@ contains
         end subroutine
 
         subroutine declaration_regions()
-            integer :: i,a,b,r
+            integer :: i, a
+            type(span) :: shape, coshape, length
             associate(d=>item%decl)
                 if (d%spec%last>d%spec%first) then
                     select case(word(d%spec%first))
@@ -468,36 +470,25 @@ contains
                 end if
                 do i=1,size(d%attributes)
                     a=d%attributes(i)%first
-                    select case(word(a))
-                    case ('dimension')
+                    select case (d%attributes(i)%kind)
+                    case (attr_dimension)
                         call bounds(a+1, d%attributes(i)%last)
-                    case ('codimension')
+                    case (attr_codimension)
                         call cobounds(a+1,d%attributes(i)%last)
-                    case ('rank')
+                    case (attr_rank)
                         call add(a+2,d%attributes(i)%last-1,role_rank)
-                    case ('bind')
+                    case (attr_bind)
                         call binding(a)
                     end select
                 end do
                 do i=1,size(d%entities)
                     associate(e=>d%entities(i))
-                        a=e%tokens%first+1
-                        b=e%tokens%last
-                        if (e%initialization%first>0) b=e%initialization%first-1
-                        if (a<=b.and.word(a)=='(') then
-                            r=finish(a)
-                            call bounds(a, r)
-                            a=r+1
-                        end if
-                        if (a<=b.and.word(a)=='[') then
-                            r=finish(a)
-                            call cobounds(a,r)
-                            a=r+1
-                        end if
-                        if (a<=b) then
-                            if (word(a)/='*') call incomplete()
-                            if (word(a)=='*') call length_spec(a+1,b)
-                        end if
+                        shape = e%shape()
+                        coshape = e%coshape()
+                        length = e%length_spec()
+                        if (shape%first /= 0) call bounds(shape%first, shape%last)
+                        if (coshape%first /= 0) call cobounds(coshape%first, coshape%last)
+                        if (length%first /= 0) call length_spec(length%first, length%last)
                         if (e%initialization%first>0) then
                             call add(e%initialization%first+1,e%initialization%last,role_initializer)
                         end if

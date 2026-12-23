@@ -4,6 +4,8 @@ module statement_forms
     use syntax, only: statement
     use expansion, only: semantic_source
     use declarations, only: span, spelling, group_end
+    use declarations, only: attribute_kind, attr_abstract, attr_extends, attr_public, attr_private, attr_bind, &
+                           attr_pass, attr_nopass, attr_deferred, attr_non_overridable, attr_intent, attr_rank
     use scope_syntax, only: construct_link, read_link
     use array_specs, only: array_spec, read_array_spec
     use flint_statements, only: stmt_allocatable, stmt_allocate, stmt_assignment, stmt_asynchronous, stmt_bind, &
@@ -101,7 +103,9 @@ contains
                 rule=merge(738,802,in_type)
                 if (proc) rule=merge(742,1514,in_type)
                 do j=1,size(d%attributes)
-                    call attribute(d%attributes(j)%first,d%attributes(j)%last,'attribute',rule)
+                    associate (attr => d%attributes(j))
+                        call attribute(attr%first, attr%last, 'attribute', rule, attr%kind)
+                    end associate
                 end do
                 rule=merge(739,803,in_type)
                 if (proc) rule=merge(0,1515,in_type)
@@ -269,7 +273,7 @@ contains
                 f%rule = merge(852, 835, kind == stmt_intent)
                 r=ending(i)
                 if (r==0) return
-                call attribute(a,r,'attribute',808)
+                call attribute(a, r, 'attribute', 808, attr_bind)
                 i=r+1
                 if (kind == stmt_bind) rule = 836
             case (stmt_external)
@@ -448,42 +452,42 @@ contains
                 ok=.false.
             end select
         end subroutine
-        subroutine attribute(x,y,role,id)
-            integer, intent(in) :: x,y,id
+        subroutine attribute(x, y, role, id, attr)
+            integer, intent(in) :: x, y, id, attr
             character(*), intent(in) :: role
             integer :: rid
             rid=id
             if (role=='type_attr') then
-                select case(word(x))
-                case ('abstract','extends')
+                select case (attr)
+                case (attr_abstract, attr_extends)
                     if (kind /= stmt_type) ok = .false.
-                case ('public','private')
+                case (attr_public, attr_private)
                     if (kind == stmt_enum) ok = .false.
-                case ('bind')
+                case (attr_bind)
                     if (kind == stmt_enumeration .or. y /= x + 3) ok = .false.
                 case default
                     ok=.false.
                 end select
             else if (role=='binding_attr') then
-                select case(word(x))
-                case ('public','private','pass','nopass','deferred','non_overridable')
+                select case (attr)
+                case (attr_public, attr_private, attr_pass, attr_nopass, attr_deferred, attr_non_overridable)
                 case default
                     ok=.false.
                 end select
             end if
-            select case(word(x))
-            case ('public','private')
+            select case (attr)
+            case (attr_public, attr_private)
                 rid=807
                 if (x/=y) ok=.false.
-            case ('abstract','nopass','deferred','non_overridable')
+            case (attr_abstract, attr_nopass, attr_deferred, attr_non_overridable)
                 if (x/=y) ok=.false.
-            case ('bind')
+            case (attr_bind)
                 rid=808
                 if (word(x+1)/='('.or.word(x+2)/='c') ok=.false.
                 if (y/=x+3) then
                     if (y<x+7.or.word(x+3)/=','.or.word(x+4)/='name'.or.word(x+5)/='=') ok=.false.
                 end if
-            case ('intent')
+            case (attr_intent)
                 rid=828
                 select case(word(x+2))
                 case ('in','out','inout')
@@ -491,11 +495,11 @@ contains
                 case default
                     ok=.false.
                 end select
-            case ('rank')
+            case (attr_rank)
                 rid=829
-            case ('extends','pass')
+            case (attr_extends, attr_pass)
                 if (y>x.and.(y/=x+3.or..not.name(x+2))) ok=.false.
-                if (word(x)=='extends'.and.x==y) ok=.false.
+                if (attr == attr_extends .and. x == y) ok = .false.
             end select
             if (.not.name(x)) ok=.false.
             if (y>x) then
@@ -541,7 +545,7 @@ contains
                 end if
                 select case(role)
                 case ('type_attr','binding_attr')
-                    call attribute(x,y,role,id)
+                    call attribute(x, y, role, id, attribute_kind(word(x)))
                 case ('binding','parameter_decl','enumerator')
                     if (.not.name(x)) ok=.false.
                     if (y>x) then

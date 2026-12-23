@@ -177,6 +177,16 @@ the ranges do not enforce the order of every statement in a group.
 Statement-function candidates and unresolved includes can make a
 boundary ambiguous. Inspect ``layout%ambiguous`` and ``layout%complete``.
 
+For a low-level ``declaration`` record ``d``, each ``d%attributes(i)``
+retains its token span and a classified ``kind``. Use ``d%has(attr_intent)``
+to test for an attribute. The entity inquiries ``d%entities(k)%shape()``
+and ``%coshape()`` return only the bounds written on that entity.
+``d%shape(k)`` and ``d%coshape(k)`` also consider shared DIMENSION and
+CODIMENSION attributes. For example, in ``real, dimension(n) :: a, b(2)``,
+the first entity has no inline shape and inherits ``(n)``; the second
+has ``(2)``. For ``character :: x*(n+1)``, ``d%entities(1)%length_spec()``
+returns the span of ``(n+1)``. An absent span has a zero first token.
+
 ``shape`` describes the requested declaration entity, including an
 inherited DIMENSION attribute. ``dims`` records written dimensions in
 order, with lower and upper spans and colon or star tokens. Assumed rank

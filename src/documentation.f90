@@ -10,7 +10,7 @@ module documentation
     use syntax, only: statement
     use symbols, only: entity_role, component_role, parameter_role, dummy_role, procedure_role
     use symbols, only: entity_ref, declared_entity
-    use declarations, only: spelling
+    use declarations, only: spelling, attr_intent
     use flint_statements, only: stmt_block, stmt_declaration, stmt_final, stmt_generic, stmt_procedure, stmt_use
     implicit none
     private
@@ -327,13 +327,10 @@ contains
                 shared=leading(l,r,.false.).or.len_trim(group)>0
                 intent=''
                 do h=1,size(decl%attributes)
-                    x=decl%attributes(h)%first
-                    select case(spelling(text,lo,hi,x))
-                    case ('intent')
-                        do q=x+2,decl%attributes(h)%last-1
-                            intent=intent//token(q)
-                        end do
-                    end select
+                    if (decl%attributes(h)%kind /= attr_intent) cycle
+                    do q = decl%attributes(h)%first+2, decl%attributes(h)%last-1
+                        intent = intent//token(q)
+                    end do
                 end do
                 base=d%count
                 do h=1,size(decl%entities)

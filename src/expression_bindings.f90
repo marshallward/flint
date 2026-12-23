@@ -200,7 +200,7 @@ contains
                 return
             end if
             ! A scalar type declaration alone can also type an external.
-            shape = declared_shape(v, st, ref)
+            shape = declared_shape(st, ref)
             if (shape%first /= 0) category = data_binding
         end function reference_kind
     end subroutine bind_references

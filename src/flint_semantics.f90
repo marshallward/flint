@@ -7,11 +7,11 @@ module flint_semantics
     use flint_source, only: line_map
     use syntax, only: statement, classify
     use expansion, only: semantic_source
-    use declarations, only: span, token_word=>spelling, group_end
+    use declarations, only: span, token_word=>spelling, group_end, attr_allocatable
     use project, only: project_lookup
     use expression_regions, only: expression_region, region_list, collect_regions, implied_do_spec
     use concurrent_syntax, only: concurrent_header, concurrent_control, locality_spec, read_concurrent
-    use coarray_syntax, only: cobound, coshape_spec, declaration_coshape, read_coshape
+    use coarray_syntax, only: cobound, coshape_spec, read_coshape
     use format_syntax, only: format_spec, format_item, read_format
     use array_specs, only: array_spec, dimension_spec, read_array_spec
     use scope_syntax, only: scope_parts, construct_link, read_parts, statement_candidate
@@ -21,7 +21,7 @@ module flint_semantics
     use expression_bindings, only: bind_references, collect_association_names
     use expressions, only: component_node, triplet_node, coindexed_node, image_node, stat_node, team_node, &
                            team_number_node, notify_node, multiple_node, multiple_triplet_node, node_label
-    use symbols, only: local_names, declared_shape, declared_entity, data_binding
+    use symbols, only: local_names, data_binding
     use symbols, only: complex_part_binding, type_parameter_binding
     use expression_types, only: type_fact, reference_binding, association_table, collect_associations, infer_types
     use expression_access, only: classify_access, statement_access, writer_table, access_label, reason_label, dependency_kind
@@ -264,10 +264,10 @@ contains
         if (present(primary)) original=primary
         if (original.or..not.self%trees) then
             t=self%items(s)%decl%entities(k)%tokens%first
-            shape=declared_shape(self%file%source%index%view,self%items,declared_entity(self%items,s,k))
+            shape = self%items(s)%decl%shape(k)
             if (present(coshape)) then
                 associate(v=>self%file%source%index%view)
-                    call read_coshape(v,declaration_coshape(v,self%items(s)%decl,k),coshape)
+                    call read_coshape(v, self%items(s)%decl%coshape(k), coshape)
                 end associate
             end if
             return
@@ -279,9 +279,8 @@ contains
             return
         end if
         t=self%scopes(current)%decl%entities(k)%tokens%first
-        shape=declared_shape(self%context,self%scopes,declared_entity(self%scopes,current,k))
-        if (present(coshape)) call read_coshape(self%context, &
-            declaration_coshape(self%context,self%scopes(current)%decl,k),coshape)
+        shape = self%scopes(current)%decl%shape(k)
+        if (present(coshape)) call read_coshape(self%context, self%scopes(current)%decl%coshape(k), coshape)
     end subroutine
 
     subroutine declaration(self,binding,file,t)
@@ -551,16 +550,12 @@ contains
         integer, intent(in) :: s,k
         type(array_spec), intent(out) :: spec
         type(span) :: tokens
-        integer :: i,t
         logical :: deferred
         if (k<1.or.k>self%entity_count(s)) return
-        call self%declarator(s,k,t,tokens,primary=.true.)
-        if (tokens%first==0) return
         associate(d=>self%items(s)%decl,v=>self%file%source%index%view)
-            deferred=d%is_pointer
-            do i=1,size(d%attributes)
-                if (token_word(v%text,v%lo,v%hi,d%attributes(i)%first)=='allocatable') deferred=.true.
-            end do
+            tokens = d%shape(k)
+            if (tokens%first == 0) return
+            deferred = d%is_pointer .or. d%has(attr_allocatable)
             call read_array_spec(v,tokens,spec,deferred)
         end associate
     end subroutine
