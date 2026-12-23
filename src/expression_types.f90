@@ -7,6 +7,7 @@ module expression_types
     use type_facts, only: type_fact, reference_binding, same_kind, selector
     use intrinsic_types, only: resolve_intrinsic, intrinsic_result
     use symbols, only: data_binding, intrinsic_binding, procedure_binding
+    use symbols, only: complex_part_binding, type_parameter_binding
     use expression_regions, only: region_list, collect_regions
     use concurrent_syntax, only: concurrent_header, read_concurrent
     use expansion, only: semantic_source
@@ -256,6 +257,28 @@ contains
         subroutine append_part(chain,part)
             integer, intent(in) :: chain,part
             integer :: rank
+            ! R915/R916 have component syntax. Only interpret these
+            ! spellings after establishing an intrinsic parent type.
+            if (tree%nodes(chain)%child/=part.and.tree%nodes(part)%kind==name_node.and. &
+                facts(chain)%category/=unknown.and.facts(chain)%category/=derived) then
+                select case(spelling(v%text,v%lo,v%hi,tree%nodes(part)%token))
+                case ('re','im')
+                    if (facts(chain)%category==cmplx_type) then
+                        facts(chain)%category=floating
+                        facts(part)=facts(chain)
+                        if (present(bindings)) bindings(part)%kind=complex_part_binding
+                        return
+                    end if
+                case ('kind','len')
+                    if (facts(chain)%category==string_type.or. &
+                        spelling(v%text,v%lo,v%hi,tree%nodes(part)%token)=='kind') then
+                        facts(chain)=type_fact(whole,0)
+                        facts(part)=facts(chain)
+                        if (present(bindings)) bindings(part)%kind=type_parameter_binding
+                        return
+                    end if
+                end select
+            end if
             rank=facts(chain)%rank
             facts(chain)=facts(part)
             if (tree%nodes(chain)%child==part) return
@@ -372,7 +395,7 @@ contains
             type(linked_type) :: info
             type(entity_ref) :: ref
             logical :: found
-            integer :: parent,part,t,j,slot
+            integer :: parent,part,t,j,slot,component
             t=tree%nodes(id)%token
             part=id
             parent=tree%nodes(part)%parent
@@ -383,8 +406,15 @@ contains
                     parent=tree%nodes(part)%parent
                 end if
             end if
+            component=part
             if (parent/=0) then
-                if (tree%nodes(parent)%kind==component_node.and.tree%nodes(parent)%child/=part) then
+                if (tree%nodes(parent)%kind==coindexed_node) then
+                    component=parent
+                    parent=tree%nodes(component)%parent
+                end if
+            end if
+            if (parent/=0) then
+                if (tree%nodes(parent)%kind==component_node.and.tree%nodes(parent)%child/=component) then
                     if (facts(parent)%definition/=0) then
                         ref=names%find(v%text,v%lo,v%hi,v%hash,t,facts(parent)%definition,.false.)
                         f=declared(ref)
@@ -536,8 +566,11 @@ contains
             integer :: j,count,rank
             f=facts(base)
             j=tree%nodes(base)%next
-            if (f%rank==0.and.f%category==string_type.and.j/=0) then
-                if (tree%nodes(j)%kind==triplet_node.and.tree%nodes(j)%next==0) return
+            if (f%category==string_type.and.j/=0) then
+                if (tree%nodes(j)%kind==triplet_node.and.tree%nodes(j)%next==0) then
+                    ! A substring following a section retains the section's rank.
+                    if (f%rank==0.or.tree%nodes(base)%kind/=name_node) return
+                end if
             end if
             count=0
             rank=0
@@ -613,13 +646,19 @@ contains
                     f=name_type(id)
                 case (literal_node)
                     f=literal(node%first,node%last)
-                case (group_node,keyword_node)
+                case (group_node,keyword_node,coindexed_node)
                     f=facts(a)
                 case (positive,negative)
                     if (facts(a)%category<=cmplx_type) f=facts(a)
                 case (logical_not)
                     if (facts(a)%category==boolean) f=facts(a)
                 case (reference_node)
+                    if (node%parent/=0) then
+                        if (tree%nodes(node%parent)%kind==coindexed_node) then
+                            f=selected(a)
+                            return
+                        end if
+                    end if
                     generic=resolve_intrinsic(v,tree,st,scope,names,facts(a),lookup,id)
                     if (generic/='') then
                         if (present(bindings)) bindings(id)%kind=intrinsic_binding

@@ -1455,7 +1455,7 @@ end program
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root/'provider.f90').write_text('''module provider
-integer, dimension(2,3) :: a,b
+integer, dimension(2,3) :: a[*],b
 contains
 subroutine update()
 a(1,1)=b(1,1)
@@ -1468,6 +1468,7 @@ call run()
 print *, alias(1,1)
 print *, unknown
 print *, alias(1,1)[1]
+print *, alias(1,1)[1,]
 end program
 ''')
             def report(mode):
@@ -1480,7 +1481,8 @@ end program
             self.assertIn('project_subroutine', rows[2]['accesses'][0])
             self.assertEqual(rows[3]['accesses'][0]['project_object'], entities[0]['project_object'])
             issues = [r for r in report('--unresolved') if r['path'].endswith('client.f90')]
-            self.assertEqual([r['line'] for r in issues], [5,6])
+            self.assertEqual(rows[5]['accesses'][0]['project_object'], entities[0]['project_object'])
+            self.assertEqual([r['line'] for r in issues], [5,7])
             self.assertEqual(issues[0]['accesses'][0]['reason'], 'missing_binding')
             self.assertTrue(issues[1]['parse_incomplete'])
 
@@ -2760,10 +2762,87 @@ end program
             self.assertEqual(root(data[16][0])['type']['category'], 'integer')
             self.assertNotIn('associate_token', root(data[16][0]))
             self.assertEqual(root(data[18][0])['type']['category'], 'unknown')
-            self.assertEqual(data[20][0]['parse'], 'unsupported')
+            self.assertEqual(root(data[20][0])['kind'], 'coindexed')
             self.assertEqual(root(data[21][0])['type']['category'], 'unknown')
             self.assertEqual(root(data[21][0])['associate_token'], data[20][0]['associate_token'])
             self.assertEqual(path.read_text(), source)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_intrinsic_designators(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'parts.f90')
+            path.write_text("""program p
+type box
+    logical :: re, kind
+end type
+type(box) :: b
+complex(8) :: z(3)
+character(4) :: words(3)
+print *, z%RE, z(1)%im, z%kind, words%len, b%re, b%kind, missing%im
+z(2)%im = z(1)%re
+end
+""")
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--json', path]
+            def rows(mode):
+                return list(map(json.loads, subprocess.check_output([*cmd, mode]).splitlines()))
+            trees = [e['tree'] for e in rows('--access')[7]['expressions']]
+            roots = [t['nodes'][t['root']-1] for t in trees]
+            self.assertEqual([(n['type']['category'], n['type'].get('rank')) for n in roots[:6]],
+                             [('real',1), ('real',0), ('integer',0), ('integer',0), ('logical',0), ('logical',0)])
+            self.assertEqual(roots[0]['type']['kind'], '8')
+            self.assertEqual([t['nodes'][r['children'][-1]-1].get('rule') for t,r in zip(trees,roots)],
+                             [915,915,916,916,None,None,None])
+            self.assertEqual([(a['name'],a['access']) for a in rows('--dependencies')[8]['accesses']],
+                             [('z','write'), ('z','read')])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_image_selectors(self):
+        source = """program p
+integer :: a(10,10)[*], x[*], i, j, s, y, lo(2), hi(2)
+x[i,stat=s] = a(j,1)[i, team_number=2]
+y = a(@lo)
+y = a(@lo:hi:2)
+x[i,notify=n] = 1
+y = obj%a(1,2)[f(i,j),k,team=t]%value
+y = a(1,:)[i]
+x = 1
+y = x[i]
+y = x
+y = sum([1,2])
+"""
+        bad = ['x[]', 'x[1,]', 'x[,2]', 'x[stat=s]', 'x[i,foo=j]', 'x[i,stat=s,j]',
+               'x[1,stat=s,STAT=t]', 'x[1,team=t,team_number=2]', 'x[1,stat=1]',
+               'x[1:2]', 'x[i][j]', 'x[i](j)', 'x[i](1:3:2)', 'a(@)', 'a(@:)', 'a(@lo:hi:)']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'images.f90')
+            path.write_text(source + ''.join('y = ' + x + '\n' for x in bad) + 'end\n')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--json', path]
+
+            def rows(*args):
+                return list(map(json.loads, subprocess.check_output([*cmd, *args]).splitlines()))
+
+            data = rows('--access')
+            self.assertEqual([e['parse'] for r in data[12:-1] for e in r['expressions'] if e['role']=='rhs'],
+                             ['unsupported']*len(bad))
+            self.assertEqual([r['role'] for r in rows('--expressions', '-L', '3')[0]['expressions']],
+                             ['cosubscript', 'stat', 'rhs'])
+            def rhs(line):
+                return data[line-1]['expressions'][-1]['tree']
+            self.assertEqual([n['rule'] for n in rhs(7)['nodes'] if n['kind'] in ('image_selector','team')],
+                             [926, 928])
+            self.assertEqual([n['slot'] for n in rhs(5)['nodes'] if 'slot' in n], ['lower', 'upper', 'stride'])
+            self.assertEqual(rhs(8)['nodes'][rhs(8)['root']-1]['type']['rank'], 1)
+            deps = rows('--dependencies')
+            self.assertEqual([(x['name'], x['access']) for x in deps[2]['accesses']],
+                             [('x','write'), ('i','read'), ('s','write'), ('a','read'), ('j','read'), ('i','read')])
+            self.assertEqual([d['kind'] for d in deps[2]['dependencies']], ['selector','value','selector','selector'])
+            self.assertTrue(all(d['to']==deps[2]['accesses'][0]['token'] for d in deps[2]['dependencies']))
+            self.assertNotIn('previous_write', deps[10]['accesses'][-1])
+            self.assertEqual([f['feature'] for f in rows('--std=f2008', '-L', '3')],
+                             ['image-stat','image-team-number'])
+            self.assertEqual([f['feature'] for f in rows('--std=f2018')],
+                             ['multiple-subscript','multiple-subscript','image-notify'])
+            self.assertEqual(len(rows('--disable-feature=image-selector')), 6)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_associate_diagnostic(self):

@@ -16,6 +16,7 @@ module symbols
               indirect_binding, type_binding, ambiguous_binding, opaque_binding, numeric_type, integer_type, real_type
     integer, parameter :: unbound=0, data_binding=1, procedure_binding=2, intrinsic_binding=3, &
                           indirect_binding=4, type_binding=5, ambiguous_binding=6, opaque_binding=7
+    integer, parameter, public :: complex_part_binding=8, type_parameter_binding=9
     integer, parameter :: integer_type=-1,real_type=-2
     integer, parameter, public :: projected=1, uncovered=2, unresolved=3, conflicting=4, nonprojectable=5
     ! Identity is relative to one analysis: local scope and declarator

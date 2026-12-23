@@ -13,11 +13,13 @@ module tagging
     use expressions, only: expression_tree, node_label, name_node, literal_node, &
                            reference_node, keyword_node, control_node, defined_unary, defined_binary
     use symbols, only: data_binding, procedure_binding, intrinsic_binding
+    use symbols, only: complex_part_binding, type_parameter_binding
     use expression_types, only: type_fact, type_label, derived, unknown
     use expression_types, only: reference_binding
     use expression_access, only: access_label
     use expression_access, only: statement_access, access_part, reason_label, dependency_kind
-    use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node, complex_node
+    use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node
+    use expressions, only: image_node, stat_node, team_node, team_number_node, notify_node, multiple_node, multiple_triplet_node
     implicit none
     private
     public :: tag_source, tag_options, quoted, list_features
@@ -475,7 +477,7 @@ contains
                 write(output_unit,'(a)',advance='no') ',"dependencies":['
                 n=0
                 do k=1,uses%count
-                    if (k==d) cycle
+                    if (k==d.or.access_label(uses%items(k)%mode)=='write') cycle
                     if (n>0) write(output_unit,'(a)',advance='no') ','
                     write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"from":',uses%items(k)%token-shift, &
                         ',"to":',uses%items(d)%token-shift,',"kind":"'//trim(dependency_kind(uses%items(k)))//'"}'
@@ -524,8 +526,15 @@ contains
             integer :: alias
             character(12) :: rank
             character(:), allocatable :: label
-            if (options%access.and.tree%nodes(id)%kind==name_node) call show_access(id)
-            if (tree%nodes(id)%kind==triplet_node.or.tree%nodes(id)%kind==absent_node) return
+            if (options%access.and.tree%nodes(id)%kind==name_node) then
+                if (bindings(id)%kind/=complex_part_binding.and.bindings(id)%kind/=type_parameter_binding) &
+                    call show_access(id)
+            end if
+            select case(tree%nodes(id)%kind)
+            case (triplet_node,absent_node,image_node,stat_node,team_node,team_number_node,notify_node, &
+                  multiple_node,multiple_triplet_node)
+                return
+            end select
             if (tree%nodes(id)%kind==name_node.and.tree%nodes(id)%parent/=0) then
                 if (tree%nodes(tree%nodes(id)%parent)%kind==type_spec_node) return
             end if
@@ -664,7 +673,7 @@ contains
         end subroutine
 
         subroutine tree_record()
-            integer :: i,c
+            integer :: i,c,rule
             write(output_unit,'(a)',advance='no') ',"parse":"'//trim(tree%status)//'"'
             if (tree%root==0) return
             write(output_unit,'(a,i0,a)',advance='no') ',"tree":{"root":',tree%root,',"nodes":['
@@ -675,7 +684,12 @@ contains
                         '","first":',n%first-shift,',"last":',n%last-shift,',"token":',n%token-shift
                     if (n%kind==reference_node) write(output_unit,'(a)',advance='no') ',"binding":"'//trim(binding(i))//'"'
                     if (n%kind==literal_node) call literal_record(n%first)
-                    if (n%kind==complex_node) write(output_unit,'(a)',advance='no') ',"rule":718'
+                    rule=n%rule()
+                    if (options%types.and.n%kind==name_node) then
+                        if (bindings(i)%kind==complex_part_binding) rule=915
+                        if (bindings(i)%kind==type_parameter_binding) rule=916
+                    end if
+                    if (rule/=0) write(output_unit,'(a,i0)',advance='no') ',"rule":',rule
                     if (options%types) call show_type(i)
                     if (n%slot/=0) write(output_unit,'(a)',advance='no') ',"slot":"'//trim(slots(n%slot))//'"'
                     c=n%child

@@ -43,6 +43,7 @@ program test_analysis
     use flint_source, only: source_file, metrics, index_file
     use flint_analysis, only: analysis_file, options, document, doc_issue, policy
     use flint_semantics, only: semantic_index, region_list, statement_access, dependency_cursor, concurrent_header
+    use flint_semantics, only: expression_tree, type_fact, reference_binding, coindexed_node, image_node
     use flint_standards, only: language_profile, feature_list, collect_features, catalog
     use flint_project, only: project_index, string
     use flint_macros, only: macro_index
@@ -124,7 +125,31 @@ program test_analysis
     if (ok.or.edits%count/=0) error stop 'Fixed form guard'
     if (doc%units(1)%name/='geometry'.or.doc%notes(2)%line/=5) error stop 'Independent documentation'
     call grammar()
+    call designators()
 contains
+    subroutine designators()
+        type(expression_tree) :: tree
+        type(type_fact), allocatable :: facts(:)
+        type(reference_binding), allocatable :: bindings(:)
+        integer :: base,image,cosub,spec
+        snapshot=transfer('x=a(@lo:hi)[p,team_number=team]', [' '])
+        call file%load('designators.f90',ok,config,snapshot=snapshot)
+        if (.not.ok) error stop 'Designator source'
+        call idx%build(file)
+        call idx%regions(1,regions)
+        call idx%expression(1,regions%items(1),tree,facts,bindings)
+        if (tree%root==0) error stop 'Coindexed designator'
+        if (tree%nodes(tree%root)%kind/=coindexed_node) error stop 'Coindexed root'
+        base=tree%nodes(tree%root)%child
+        image=tree%nodes(base)%next
+        if (tree%nodes(image)%kind/=image_node.or.tree%nodes(image)%rule()/=926) error stop 'Selector'
+        if (idx%spelling(tree%nodes(image)%first)/='['.or.idx%spelling(tree%nodes(image)%last)/=']') error stop 'Brackets'
+        cosub=tree%nodes(image)%child
+        spec=tree%nodes(cosub)%next
+        if (idx%spelling(tree%nodes(cosub)%token)/='p'.or.tree%nodes(spec)%rule()/=928) error stop 'Image arguments'
+        if (tree%nodes(tree%nodes(tree%nodes(base)%child)%next)%rule()/=923) error stop 'Multiple triplet'
+    end subroutine
+
     subroutine grammar()
         type(concurrent_header) :: h
         type(language_profile) :: profile

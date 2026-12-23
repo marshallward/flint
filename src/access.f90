@@ -2,9 +2,10 @@
 ! a guarantee of execution or an interprocedural effect summary.
 module expression_access
     use expressions, only: expression_tree, component_node, reference_node, keyword_node, type_spec_node, name_node, &
-        defined_unary, defined_binary
+        defined_unary, defined_binary, coindexed_node, image_node, stat_node, notify_node
     use type_facts, only: reference_binding, type_fact
     use symbols, only: data_binding, procedure_binding, intrinsic_binding, unknown, derived
+    use symbols, only: complex_part_binding, type_parameter_binding
     implicit none
     private
     public :: classify_access, access_label
@@ -71,8 +72,15 @@ contains
         logical :: known
         if (role/='lhs'.and.role/='rhs') self%simple=.false.
         do i=1,tree%count
-            if (tree%nodes(i)%kind==defined_unary.or.tree%nodes(i)%kind==defined_binary) self%simple=.false.
+            select case(tree%nodes(i)%kind)
+            case (defined_unary,defined_binary,coindexed_node)
+                self%simple=.false.
+            end select
             if (tree%nodes(i)%kind/=name_node) cycle
+            if (bindings(i)%kind==complex_part_binding.or.bindings(i)%kind==type_parameter_binding) then
+                self%simple=.false.
+                cycle
+            end if
             j=access_part(tree,i)
             associate(b=>bindings(j),f=>facts(i))
                 known=b%declaration_token/=0.or.b%object_owner/=0.or.b%local_function/=0.or. &
@@ -109,7 +117,7 @@ contains
                     f%index_token,role=role,binding=b)
                 self%items(self%count)%selector=selectors(i)
                 if (reason/=0) self%unresolved=self%unresolved+1
-                if (role=='lhs'.and.access(i)==write_value) self%destination=self%count
+                if (role=='lhs'.and.access(i)==write_value.and..not.selectors(i)) self%destination=self%count
                 if (b%declaration_token==0.or.f%rank/=0.or.f%category==unknown.or.f%category==derived.or. &
                     (access(i)/=read_value.and.access(i)/=write_value).or.j/=i) self%simple=.false.
             end associate
@@ -175,7 +183,7 @@ contains
             selectors(tree%root)=.false.
         end if
         select case(role)
-        case ('lhs','input','stat','errmsg','iostat','iomsg','size','id','loop_variable')
+        case ('lhs','input','stat','notify','errmsg','iostat','iomsg','size','id','loop_variable')
             mode=write_value
         case ('allocate')
             mode=allocate_object
@@ -209,6 +217,20 @@ contains
                     select case(n%kind)
                     case (component_node)
                         mode=merge(base,access(i),tree%nodes(c)%next/=0)
+                        if (tree%nodes(c)%next/=0) then
+                            select case(bindings(tree%nodes(c)%next)%kind)
+                            case (complex_part_binding)
+                                mode=access(i)
+                            case (type_parameter_binding)
+                                mode=read_value
+                            end select
+                        end if
+                    case (coindexed_node)
+                        if (c==n%child) mode=access(i)
+                    case (image_node)
+                        if (present(selectors)) selectors(c)=.true.
+                    case (stat_node,notify_node)
+                        mode=write_value
                     case (keyword_node)
                         mode=access(i)
                     case (type_spec_node)

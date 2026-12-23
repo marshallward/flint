@@ -4,6 +4,7 @@ module flint_standards
     use flint_lexical, only: lexical_form, describe_atom, name_rule
     use flint_semantics, only: semantic_index, concurrent_header, region_list
     use expressions, only: expression_tree, read_expression, conditional_node
+    use expressions, only: image_node, stat_node, team_node, team_number_node, notify_node, multiple_node, multiple_triplet_node
     use syntax, only: action_kind, classify_head
     use declarations, only: spelling
     implicit none
@@ -35,7 +36,9 @@ module flint_standards
         feature('conditional',2023), &
         feature('reduce-locality',2023),feature('notify-wait',2023),feature('enumeration',2023), &
         feature('typeof',2023),feature('classof',2023), &
-        feature('long-name',2003),feature('boz-literal',1990),feature('literal-kind',1990)]
+        feature('long-name',2003),feature('boz-literal',1990),feature('literal-kind',1990), &
+        feature('image-selector',2008),feature('image-stat',2018),feature('image-team',2018), &
+        feature('image-team-number',2018),feature('image-notify',2023),feature('multiple-subscript',2023)]
 
     type language_profile
         private
@@ -223,11 +226,11 @@ contains
                   'event-post','event-wait','fail-image','notify-wait','enumeration')
                 call add(kind,p)
             end select
-            ! The question mark is only a filter. Require a parsed
-            ! conditional node; literals and comments do not qualify.
+            ! Punctuation is only a filter; require a parsed node to
+            ! distinguish selectors from constructors and coshapes.
             do i=item%code,last
                 if (v%hi(i)-v%lo(i)/=1) cycle
-                if (v%text(v%hi(i))=='?') exit
+                if (index('?[@',v%text(v%hi(i)))/=0) exit
             end do
             if (i>last.and.kind/='stop'.and.kind/='error-stop') return
             call idx%regions(s,regions,access=.true.)
@@ -237,7 +240,24 @@ contains
                     call read_expression(v,r%tokens,tree,argument=r%role=='argument')
                     if (tree%root==0) cycle
                     do q=1,tree%count
-                        if (tree%nodes(q)%kind==conditional_node) call add('conditional',tree%nodes(q)%token)
+                        associate(node=>tree%nodes(q))
+                            select case(node%kind)
+                            case (conditional_node)
+                                call add('conditional',node%token)
+                            case (image_node)
+                                call add('image-selector',node%token)
+                            case (stat_node)
+                                call add('image-stat',node%token)
+                            case (team_node)
+                                call add('image-team',node%token)
+                            case (team_number_node)
+                                call add('image-team-number',node%token)
+                            case (notify_node)
+                                call add('image-notify',node%token)
+                            case (multiple_node,multiple_triplet_node)
+                                call add('multiple-subscript',node%token)
+                            end select
+                        end associate
                     end do
                 end associate
             end do

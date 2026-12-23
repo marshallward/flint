@@ -344,7 +344,7 @@ contains
                     r=finish(t)
                     if (r==0) exit
                     if (word(t)=='[') then
-                        call incomplete()
+                        if (.not.targets) call list(t+1,r-1,'cosubscript')
                     else if (r>t+1.and..not.targets) then
                         call list(t+1,r-1,'selector')
                     end if
@@ -415,6 +415,8 @@ contains
             integer, intent(in) :: a,b
             integer :: t,r
             t=a
+            if (word(t)=='@') t=t+1
+            if (t>b) call incomplete()
             do while(t<=b)
                 r=separator(t,b,':')
                 if (r==0) then
@@ -522,6 +524,18 @@ contains
                     end if
                 case ('selector')
                     call selector(left,right)
+                case ('cosubscript')
+                    if (word(left+1)=='=') then
+                        select case(word(left))
+                        case ('stat','team','team_number','notify')
+                            if (n==1) call incomplete()
+                            call add(left+2,right,trim(word(left)))
+                        case default
+                            call incomplete()
+                        end select
+                    else
+                        call add(left,right,role)
+                    end if
                 case ('kind','character')
                     value=left
                     if (left<right.and.word(left+1)=='=') value=left+2

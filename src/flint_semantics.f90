@@ -12,7 +12,10 @@ module flint_semantics
     use expression_regions, only: expression_region, region_list, collect_regions
     use concurrent_syntax, only: concurrent_header, concurrent_control, locality_spec, read_concurrent
     use expressions, only: expression_tree, read_expression, bind_references, name_node, reference_node, literal_node, add, subtract
+    use expressions, only: component_node, triplet_node, coindexed_node, image_node, stat_node, team_node, &
+                           team_number_node, notify_node, multiple_node, multiple_triplet_node, node_label
     use symbols, only: local_names, declared_shape, declared_entity, data_binding
+    use symbols, only: complex_part_binding, type_parameter_binding
     use expression_types, only: type_fact, reference_binding, association_table, collect_associations, infer_types
     use expression_access, only: classify_access, statement_access, writer_table, access_label, reason_label, dependency_kind
     implicit none
@@ -20,6 +23,9 @@ module flint_semantics
     public :: semantic_index, analysis_file, region_list, expression_tree, type_fact, reference_binding, statement_access
     public :: access_label, reason_label, dependency_kind
     public :: name_node, reference_node, literal_node, add, subtract, data_binding, span
+    public :: complex_part_binding, type_parameter_binding
+    public :: component_node, triplet_node, coindexed_node, image_node, stat_node, team_node, &
+              team_number_node, notify_node, multiple_node, multiple_triplet_node, node_label
     public :: concurrent_header, concurrent_control, locality_spec
     public :: lexical_form
 

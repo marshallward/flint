@@ -92,6 +92,9 @@ The enclosing production determines how to read each item:
   (R1523). R1524 also allows non-expression arguments.
 * ``a(i+1:j-1:2)``: a triplet has lower, upper and stride slots (R922).
   Preserve omitted endpoints in ``a(:j)`` and ``a(i:)``.
+  ``a(@lo:hi)`` keeps the same slots on a multiple triplet (R923).
+* ``a(i)[p,stat=s]``: keep the image selector (R926) separate from the
+  ordinary subscripts. Its cosubscripts precede keyword specifiers.
 * ``ocean%grid(i,j)%temperature(k+1)``: attach each list to its own
   part in one flat chain (R911–R912). The component node points to the
   first ``%``; subsequent separators precede each later part. The final

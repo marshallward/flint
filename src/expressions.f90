@@ -12,6 +12,8 @@ module expressions
     private
     public :: expression_tree, expression_node, read_expression, bind_references, node_label
     integer, parameter, public :: conditional_node=34, absent_node=35
+    integer, parameter, public :: coindexed_node=36, image_node=37, stat_node=38, team_node=39, &
+        team_number_node=40, notify_node=41, multiple_node=42, multiple_triplet_node=43
     public :: association_name, association_at
     public :: name_node, literal_node, group_node, reference_node, component_node, keyword_node, triplet_node
     public :: array_node, complex_node, implied_do_node, control_node, type_spec_node, defined_unary, defined_binary
@@ -26,7 +28,8 @@ module expressions
     character(16), parameter :: node_label(*)=[character(16):: &
         'name','literal','group','reference','component','keyword','triplet','array','complex','implied_do', &
         'defined_unary','defined_binary','pos','neg','pow','mul','div','add','sub','concat', &
-        'eq','ne','lt','le','gt','ge','not','and','or','eqv','neqv','control','type_spec','conditional','absent']
+        'eq','ne','lt','le','gt','ge','not','and','or','eqv','neqv','control','type_spec','conditional','absent', &
+        'coindexed','image_selector','stat','team','team_number','notify','multiple','multiple_triplet']
     integer, parameter, public :: max_depth=128
 
     type association_name
@@ -38,6 +41,8 @@ module expressions
         integer :: parent=0, child=0, next=0
         integer :: slot=0 ! Triplet operand: 1 lower, 2 upper, 3 stride.
         integer :: binding=unbound
+    contains
+        procedure :: rule => node_rule
     end type
     type expression_tree
         type(expression_node), allocatable :: nodes(:)
@@ -45,6 +50,26 @@ module expressions
         character(12) :: status='unsupported'
     end type
 contains
+    ! Only productions identified by the node itself. In particular,
+    ! a reference can still be a function call or an array designator.
+    pure integer function node_rule(self) result(rule)
+        class(expression_node), intent(in) :: self
+        select case(self%kind)
+        case (complex_node)
+            rule=718
+        case (multiple_node)
+            rule=920
+        case (multiple_triplet_node)
+            rule=923
+        case (image_node)
+            rule=926
+        case (stat_node,team_node,team_number_node,notify_node)
+            rule=928
+        case default
+            rule=0
+        end select
+    end function
+
     subroutine read_expression(v,region,tree,argument)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: region
@@ -280,20 +305,7 @@ contains
                     left=node(name_node,t,t)
                 case (integer_rule,real_rule,logical_rule,character_rule,binary_rule,octal_rule,hex_rule)
                     left=node(literal_node,t,t)
-                    if (form%rule==character_rule.and.word(pos)=='(') then
-                        ! R908-R910: one substring range, no stride.
-                        right=reference(left,depth)
-                        if (right==0) return
-                        part=tree%nodes(left)%next
-                        if (part==0) return
-                        if (tree%nodes(part)%kind/=triplet_node.or.tree%nodes(part)%next/=0) return
-                        part=tree%nodes(part)%child
-                        do while(part/=0)
-                            if (tree%nodes(part)%slot==3) return
-                            part=tree%nodes(part)%next
-                        end do
-                        left=right
-                    end if
+                    if (form%rule==character_rule.and.word(pos)=='(') left=substring(left,depth)
                     root=left
                     return
                 case default
@@ -302,6 +314,10 @@ contains
             end select
             if (word(pos)=='(') then
                 left=reference(left,depth)
+                if (left==0) return
+            end if
+            if (word(pos)=='[') then
+                left=coindexed(left,depth)
                 if (left==0) return
             end if
             ! R911-R912: keep the parts in source order. Each part owns
@@ -320,16 +336,42 @@ contains
                         part=reference(part,depth)
                         if (part==0) return
                     end if
+                    if (word(pos)=='[') then
+                        part=coindexed(part,depth)
+                        if (part==0) return
+                    end if
                     call attach(left,part,tail)
                 end do
             end if
             ! A further list, e.g. the substring in obj%names(i)(j:k),
             ! applies to the result of the entire designator.
+            if (word(pos)=='('.and.word(pos-1)==']') then
+                root=substring(left,depth)
+                return
+            end if
             do while(word(pos)=='(')
                 left=reference(left,depth)
                 if (left==0) return
             end do
             root=left
+        end function
+
+        ! R908-R910: one substring range, no stride.
+        recursive integer function substring(base,depth) result(root)
+            integer, intent(in) :: base,depth
+            integer :: ref,part
+            root=0
+            ref=reference(base,depth)
+            if (ref==0) return
+            part=tree%nodes(base)%next
+            if (part==0) return
+            if (tree%nodes(part)%kind/=triplet_node.or.tree%nodes(part)%next/=0) return
+            part=tree%nodes(part)%child
+            do while(part/=0)
+                if (tree%nodes(part)%slot==3) return
+                part=tree%nodes(part)%next
+            end do
+            root=ref
         end function
 
         ! R1002/R1526: ordered test, value pairs and a final fallback.
@@ -389,6 +431,70 @@ contains
             complex_part=form%rule==integer_rule.or.form%rule==real_rule
         end function
 
+        ! R912, R926-R928. The brackets belong to one part, even when
+        ! followed by another component or a substring range.
+        recursive integer function coindexed(base,depth) result(root)
+            integer, intent(in) :: base,depth
+            integer :: first,i,tail,t,spec,arg
+            logical :: seen(stat_node:notify_node)
+            root=0
+            if (tree%nodes(base)%kind==reference_node) then
+                arg=tree%nodes(tree%nodes(base)%child)%next
+                if (arg==0) return
+                do while(arg/=0)
+                    if (tree%nodes(arg)%kind==keyword_node) return
+                    arg=tree%nodes(arg)%next
+                end do
+            end if
+            first=pos
+            i=node(image_node,first,first)
+            tail=0
+            seen=.false.
+            do
+                pos=pos+1
+                t=pos
+                spec=0
+                if (word(pos+1)=='=') then
+                    if (tail==0) return
+                    select case(word(pos))
+                    case ('stat')
+                        spec=stat_node
+                    case ('notify')
+                        spec=notify_node
+                    case ('team')
+                        spec=team_node
+                        if (seen(team_number_node)) return
+                    case ('team_number')
+                        spec=team_number_node
+                        if (seen(team_node)) return
+                    case default
+                        return
+                    end select
+                    if (seen(spec)) return
+                    seen(spec)=.true.
+                    pos=pos+2
+                else if (any(seen)) then
+                    return
+                end if
+                arg=expression(1,depth+1)
+                if (arg==0) return
+                if (spec==stat_node.or.spec==notify_node) then
+                    select case(tree%nodes(arg)%kind)
+                    case (name_node,reference_node,component_node)
+                    case default
+                        return
+                    end select
+                end if
+                if (spec/=0) arg=combine(spec,t,0,arg)
+                call attach(i,arg,tail)
+                if (word(pos)/=',') exit
+            end do
+            if (word(pos)/=']') return
+            tree%nodes(i)%last=pos
+            pos=pos+1
+            root=combine(coindexed_node,first,base,i)
+        end function
+
         recursive integer function reference(base,depth) result(root)
             integer, intent(in) :: base,depth
             integer :: i,tail,arg,t
@@ -405,6 +511,18 @@ contains
                         arg=expression(1,depth+1)
                         if (arg==0) return
                         arg=combine(keyword_node,t,0,arg)
+                    else if (word(t)=='@') then
+                        pos=pos+1
+                        arg=selector(depth)
+                        if (arg==0) return
+                        if (tree%nodes(arg)%kind==triplet_node) then
+                            if (tree%nodes(arg)%child==0) return
+                            tree%nodes(arg)%kind=multiple_triplet_node
+                            tree%nodes(arg)%first=t
+                            tree%nodes(arg)%token=t
+                        else
+                            arg=combine(multiple_node,t,0,arg)
+                        end if
                     else
                         arg=selector(depth)
                         if (arg==0) return
@@ -662,11 +780,16 @@ contains
             if (tree%nodes(i)%kind/=reference_node) cycle
             parent=tree%nodes(i)%parent
             if (parent/=0) then
+                if (tree%nodes(parent)%kind==coindexed_node) then
+                    tree%nodes(i)%binding=data_binding
+                    cycle
+                end if
                 if (tree%nodes(parent)%kind==component_node.and.tree%nodes(parent)%child/=i) cycle
             end if
             base=tree%nodes(i)%child
-            ! A literal can only be followed by a substring range.
-            if (tree%nodes(base)%kind==literal_node) tree%nodes(i)%binding=data_binding
+            ! A literal or final image selector can only be followed by a substring range.
+            if (tree%nodes(base)%kind==literal_node.or.v%text(v%hi(tree%nodes(base)%last))==']') &
+                tree%nodes(i)%binding=data_binding
             if (tree%nodes(base)%kind/=name_node) cycle
             t=tree%nodes(base)%token
             if (present(aliases)) then

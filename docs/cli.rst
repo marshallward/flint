@@ -804,6 +804,9 @@ Supported roles include:
   An omitted bound, ``*`` or assumed rank ``..`` contributes no expression.
 * ``rhs`` in assignments and ``selector`` for expressions in parentheses
   on the left, including section endpoints and strides.
+* ``cosubscript``, ``stat``, ``team``, ``team_number`` and ``notify``
+  for image selector operands on the left of assignments. Use ``--access``
+  for the full `coindexed designator <grammar.rst#designators-and-image-selectors>`_.
 * ``association`` for each selector in an ASSOCIATE header. The region
   begins after ``=>``. JSON includes the original ``associate_name``
   and its semantic token number, ``associate_token``.

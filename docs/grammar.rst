@@ -28,8 +28,8 @@ list, use ``pdftotext -layout`` on the linked PDF, match lines beginning
 with a line number followed by ``R`` and a rule number, the rule name
 and ``is``, and deduplicate by rule number. Clause 5 repeats some rules.
 Constraints (``C`` numbers), prose restrictions, deleted syntax and
-extensions require separate tests. Important gaps include coindexed
-designators, DATA and I/O implied DOs, FORMAT items and statement
+extensions require separate tests. Important gaps include allocation
+cobounds, DATA and I/O implied DOs, FORMAT items and statement
 functions.
 
 Names, operators and literals
@@ -86,6 +86,63 @@ and ``long-name`` for 32–63 character names from Fortran 2003
 (compare N1191, R405 and R407 and its 31-character limit with
 J3/04-007 C301). These checks describe spellings outside FORMAT.
 They do not check where each edition permits BOZ literals.
+
+Designators and image selectors
+-------------------------------
+
+For ``y(2)[p,team=t]``, the ``coindexed`` node has two children:
+the reference ``y(2)`` and the ``image_selector`` spanning the brackets.
+The selector has the cosubscript ``p`` and the ``team`` node as children.
+In ``obj%y(2)[p]%field`` the coindexed node belongs to the middle
+part of the component chain. Use ``tag --access`` to see both sides
+of an assignment. Without targets, the expression region inquiry
+returns separate cosubscript and specifier values on the left.
+
+Given an expression tree from ``idx%expression`` and the index ``i``
+of a ``coindexed_node``, use the child and sibling links directly::
+
+    base = tree%nodes(i)%child
+    image = tree%nodes(base)%next
+    arg = tree%nodes(image)%child
+    do while (arg /= 0)
+        if (tree%nodes(arg)%rule() == 928) then
+            print *, idx%spelling(tree%nodes(arg)%token)
+        end if
+        arg = tree%nodes(arg)%next
+    end do
+
+``flint_semantics`` exports the node constants, including ``image_node``
+and ``stat_node``, ``team_node``, ``team_number_node`` and ``notify_node``.
+The children before the first specifier are the cosubscript expressions.
+``%rule()`` returns zero when the node kind alone has no rule mapping.
+For instance, a triplet can be a substring range or a section subscript.
+Literal details come from ``idx%lexical``.
+
+The reader rejects empty selectors, misplaced or repeated specifiers,
+and simultaneous TEAM and TEAM_NUMBER. STAT and NOTIFY operands are
+reported as writes. They do not replace the assignment destination.
+Coindexed accesses stop local previous-write tracking. Flint does not
+check the declared corank, team membership, synchronization, or all
+context restrictions such as the placement of NOTIFY (C933).
+
+Language profiles distinguish ``image-selector`` (Fortran 2008,
+J3/10-007r1 R624), ``image-stat``, ``image-team`` and
+``image-team-number`` (2018, J3/18-007r1 R926), and ``image-notify``
+(2023, J3/24-007 R928). ``multiple-subscript`` covers both ``a(@ix)``
+and ``a(@lo:hi:step)`` (2023, R920 and R923). The latter retains the
+lower, upper and stride slots, including omissions. Flint leaves the
+result rank unknown when it depends on the size of a subscript array.
+Feature detection requires parsed expression regions. A declaration
+such as ``integer :: x[*]`` does not contain an image selector.
+
+Typed queries distinguish a complex object's ``%re`` and ``%im`` (R915)
+from actual components with those names. The result retains the
+object's rank and kind. Intrinsic ``%kind`` and character ``%len``
+inquiries (R916) yield scalar integers. Inspect the suffix's binding
+for ``complex_part_binding`` or ``type_parameter_binding``. These
+interpretations depend on resolving the parent type; the syntax-only
+feature report does not infer them. User-defined type parameters
+still require further binding work.
 
 Concurrent headers
 ------------------
