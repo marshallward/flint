@@ -1,0 +1,636 @@
+! On-demand grammar for specification and control statements. Keep
+! original token numbers even for repeated or macro-generated names.
+module statement_forms
+    use syntax, only: statement
+    use expansion, only: semantic_source
+    use declarations, only: span, spelling, group_end
+    use scope_syntax, only: construct_link, read_link
+    use array_specs, only: array_spec, read_array_spec
+    implicit none
+    private
+    public :: statement_form, syntax_part, read_form
+    type syntax_part
+        character(16) :: role=''
+        integer :: rule=0
+        type(span) :: tokens,value
+    end type
+    type statement_form
+        integer :: rule=0,count=0
+        logical :: complete=.false.
+        type(construct_link) :: link
+        type(syntax_part), allocatable :: parts(:)
+    end type
+contains
+    subroutine read_form(v,st,s,f)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: st(0:)
+        integer, intent(in) :: s
+        type(statement_form), intent(out) :: f
+        integer :: a,b,i,j,k,l,r,t,owner,rule
+        character(16) :: kind
+        logical :: in_type,ok,proc
+        a=st(s)%code
+        b=v%stmt(s+1)
+        if (a>b) return
+        call read_link(v,st,s,f%link)
+        f%rule=f%link%rule
+        kind=st(s)%kind
+        owner=st(s)%scope
+        in_type=st(owner)%kind=='type'
+        ok=.true.
+        i=a+1
+        select case(kind)
+        case ('type','enum','enumeration')
+            select case(kind)
+            case ('type')
+                f%rule=727
+            case ('enum')
+                f%rule=760
+            case ('enumeration')
+                f%rule=767
+                if (word(a)=='enumeration') then
+                    if (word(i)/='type') return
+                    i=i+1
+                end if
+            end select
+            if (word(i)==',') then
+                j=find(i+1,b,'::')
+                if (j>b.and.kind/='enum') return
+                if (kind=='enum'.and.(j/=i+5.or.word(i+1)/='bind')) return
+                if (kind=='enumeration'.and.j/=i+2) return
+                call list(i+1,j-1,'type_attr',728)
+                i=j
+            else if (kind=='enum') then
+                return
+            end if
+            if (word(i)=='::') then
+                if (i==b) return
+                i=i+1
+            end if
+            if (i<=b) then
+                if (.not.name(i)) return
+                call add('name',0,i,i)
+                if (i<b) then
+                    if (kind/='type'.or.ending(i+1)/=b) return
+                    call list(i+2,b-1,'type_parameter',0)
+                end if
+            else if (kind/='enum') then
+                return
+            end if
+        case ('type-parameter')
+            f%rule=732
+            j=find(i,b,',')
+            if (j>b.or.word(j+2)/='::') return
+            if (word(j+1)/='kind'.and.word(j+1)/='len') return
+            call add('parameter_attr',734,j+1,j+1)
+            call list(j+3,b,'parameter_decl',733)
+        case ('declaration')
+            associate(d=>st(s)%decl)
+                f%rule=merge(737,801,in_type)
+                proc=word(a)=='procedure'
+                if (proc) f%rule=merge(741,1512,in_type)
+                call add('type_spec',0,d%spec%first,d%spec%last)
+                if (word(a)=='procedure'.and.d%spec%last>a+2) call add('proc_interface',1513,a+2,d%spec%last-1)
+                rule=merge(738,802,in_type)
+                if (proc) rule=merge(742,1514,in_type)
+                do j=1,size(d%attributes)
+                    call attribute(d%attributes(j)%first,d%attributes(j)%last,'attribute',rule)
+                end do
+                rule=merge(739,803,in_type)
+                if (proc) rule=merge(0,1515,in_type)
+                do j=1,size(d%entities)
+                    associate(e=>d%entities(j))
+                        k=e%tokens%first
+                        call add('entity',rule,k,e%tokens%last,k,k)
+                        l=e%initialization%first
+                        if (l==0) cycle
+                        t=merge(743,805,in_type)
+                        if (word(a)=='procedure') t=1517
+                        call add('initialization',t,l,e%tokens%last,l+1,e%tokens%last)
+                        if (word(l)=='=>') then
+                            if (word(l+1)=='null'.and.ending(l+2)==e%tokens%last) then
+                                call add('null_init',806,l+1,e%tokens%last)
+                            else
+                                call add('initial_target',merge(1518,744,proc),l+1,e%tokens%last)
+                            end if
+                        end if
+                    end associate
+                end do
+            end associate
+        case ('enumerator')
+            f%rule=761
+            if (st(st(s)%parent)%kind=='enumeration') f%rule=768
+            if (word(i)=='::') i=i+1
+            if (f%rule==761) then
+                call list(i,b,'enumerator',762)
+            else
+                call list(i,b,'name',0)
+            end if
+        case ('procedure')
+            if (st(s)%opens) then
+                f%rule=1542
+                if (st(s)%name/=b) return
+                call add('name',0,b,b)
+            else if (in_type) then
+                f%rule=749
+                rule=750
+                if (word(i)=='(') then
+                    if (ending(i)/=i+2.or..not.name(i+1)) return
+                    call add('interface',1516,i+1,i+1)
+                    i=i+3
+                    if (word(i)/=',') return
+                    rule=0
+                end if
+                if (word(i)==',') then
+                    j=find(i+1,b,'::')
+                    if (j>b) return
+                    call list(i+1,j-1,'binding_attr',752)
+                    i=j
+                end if
+                if (word(i)=='::') i=i+1
+                call list(i,b,'binding',rule)
+            else
+                f%rule=1506
+                if (word(a)=='module') i=i+1
+                if (word(i)=='::') i=i+1
+                call list(i,b,'specific',1507)
+            end if
+        case ('generic')
+            f%rule=merge(751,1510,in_type)
+            if (word(i)==',') then
+                if (word(i+1)/='private'.and.word(i+1)/='public') return
+                call add('access',807,i+1,i+1)
+                i=i+2
+            end if
+            if (word(i)/='::') return
+            j=find(i+1,b,'=>')
+            if (j>b) return
+            call generic(i+1,j-1)
+            call list(j+1,b,'specific',merge(0,1507,in_type))
+        case ('interface')
+            f%rule=1503
+            if (word(a)=='abstract') then
+                if (b/=i) return
+                call add('abstract',0,a,a)
+            else if (i<=b) then
+                call generic(i,b)
+            end if
+        case ('use')
+            f%rule=1409
+            if (word(i)==',') then
+                if (word(i+2)/='::') return
+                if (word(i+1)/='intrinsic'.and.word(i+1)/='non_intrinsic') return
+                call add('nature',1410,i+1,i+1)
+                i=i+2
+            end if
+            if (word(i)=='::') i=i+1
+            if (.not.name(i)) return
+            call add('module',0,i,i)
+            if (i<b) then
+                if (word(i+1)/=',') return
+                i=i+2
+                if (word(i)=='only'.and.word(i+1)==':') then
+                    call add('only',0,i,i+1)
+                    if (i+2<=b) call list(i+2,b,'imported',1412)
+                else
+                    call list(i,b,'rename',1411)
+                end if
+            end if
+        case ('public','private')
+            f%rule=830
+            if (in_type.and.kind=='private'.and.a==b) then
+                f%rule=745
+                do j=owner+1,s-1
+                    if (st(j)%kind=='contains'.and.st(j)%scope==owner) f%rule=747
+                end do
+            end if
+            if (i<=b) then
+                if (word(i)=='::') i=i+1
+                call list(i,b,'access_id',831)
+            end if
+        case ('implicit')
+            f%rule=866
+            if (word(i)=='none') then
+                call add('none',0,i,i)
+                if (i<b) then
+                    if (ending(i+1)/=b) return
+                    if (i+2<b) call list(i+2,b-1,'none_spec',869)
+                end if
+            else
+                call list(i,b,'implicit_spec',867)
+            end if
+        case ('import')
+            f%rule=870
+            if (word(i)==',') then
+                select case(word(i+1))
+                case ('all','none')
+                    if (i+1/=b) return
+                    call add('import_mode',0,b,b)
+                    i=b+1
+                case ('only')
+                    if (word(i+2)/=':'.or.i+2>=b) return
+                    call add('import_mode',0,i+1,i+1)
+                    i=i+3
+                case default
+                    return
+                end select
+            end if
+            if (word(i)=='::') then
+                if (i==b) return
+                i=i+1
+            end if
+            if (i<=b) call list(i,b,'name',0)
+        case ('namelist')
+            f%rule=871
+            do
+                if (word(i)/='/'.or..not.name(i+1).or.word(i+2)/='/') return
+                call add('group',0,i+1,i+1)
+                i=i+3
+                j=find(i,b,'/')
+                k=j-1
+                if (j<=b.and.word(k)==',') k=k-1
+                call list(i,k,'member',872)
+                if (j>b.or.j<=i) exit
+                i=j
+            end do
+        case ('intent','bind','external','intrinsic','optional','asynchronous','contiguous','protected','save', &
+              'value','volatile','final','dimension','target','allocatable','pointer','codimension')
+            rule=0
+            select case(kind)
+            case ('intent','bind')
+                f%rule=merge(852,835,kind=='intent')
+                r=ending(i)
+                if (r==0) return
+                call attribute(a,r,'attribute',808)
+                i=r+1
+                if (kind=='bind') rule=836
+            case ('external')
+                f%rule=1511
+            case ('intrinsic')
+                f%rule=1519
+            case ('optional')
+                f%rule=853
+            case ('asynchronous')
+                f%rule=834
+            case ('contiguous')
+                f%rule=839
+            case ('protected')
+                f%rule=858
+            case ('save')
+                f%rule=859
+                rule=860
+            case ('value')
+                f%rule=864
+            case ('volatile')
+                f%rule=865
+            case ('final')
+                f%rule=753
+            case ('dimension')
+                f%rule=851
+            case ('target')
+                f%rule=862
+                rule=863
+            case ('allocatable')
+                f%rule=832
+                rule=833
+            case ('pointer')
+                f%rule=856
+                rule=857
+            case ('codimension')
+                f%rule=837
+                rule=838
+            end select
+            if (word(i)=='::') i=i+1
+            if (kind/='save'.or.a/=b) call list(i,b,'object',rule)
+        case ('allocate')
+            f%rule=929
+            if (ending(i)/=b) return
+            j=find(i+1,b-1,'::')
+            if (j<b) then
+                call add('type_spec',0,i+1,j-1)
+                i=j
+            end if
+            call list(i+1,b-1,'allocation',933)
+        case ('assignment')
+            j=find(a,b,'=>')
+            if (j<=b.and.j>a) then
+                f%rule=1034
+                k=a
+                do while(k<j)
+                    if (word(k)=='(') then
+                        r=ending(k)
+                        if (r==0) return
+                        if (r==j-1) exit
+                        k=r
+                    end if
+                    k=k+1
+                end do
+                call add('pointer_object',0,a,k-1)
+                if (k<j) call bounds(k,j-1,.true.)
+                call add('target',0,j+1,b)
+            else
+                f%rule=1033
+            end if
+            if (st(st(s)%parent)%kind=='where') call add('where_assignment',1046,a,b)
+            if (st(st(s)%parent)%kind=='forall') call add('forall_assign',1054,a,b)
+        case ('nullify')
+            f%rule=942
+            if (ending(i)/=b) return
+            call list(i+1,b-1,'pointer_object',943)
+        case ('sequence','contains','continue','fail-image')
+            select case(kind)
+            case ('sequence')
+                f%rule=731
+            case ('contains')
+                f%rule=1546
+            case ('continue')
+                f%rule=1161
+            case ('fail-image')
+                f%rule=1165
+                if (word(a)=='fail') i=i+1
+            end select
+            if (i/=b+1) return
+        case ('block-data')
+            f%rule=1421
+            if (word(a)=='block') i=i+1
+            if (i<=b) then
+                if (i/=b.or..not.name(i)) return
+                call add('name',0,i,i)
+            end if
+        case ('end')
+            if (f%rule==1504.and.f%link%end_name>0) call generic(f%link%end_name,b)
+        end select
+        f%complete=ok.and.f%rule/=0
+    contains
+        function word(n) result(w)
+            integer, intent(in) :: n
+            character(16) :: w
+            w=''
+            if (n>=a.and.n<=b) w=spelling(v%text,v%lo,v%hi,n)
+        end function
+        logical function name(n)
+            integer, intent(in) :: n
+            name=.false.
+            if (n>=a.and.n<=b) name=v%hash(n)/=0
+        end function
+        integer function ending(n)
+            integer, intent(in) :: n
+            ending=0
+            if (word(n)=='('.or.word(n)=='['.or.word(n)=='(/') ending=group_end(v%text,v%lo,v%hi,n,b)
+        end function
+        integer function find(first,last,key) result(n)
+            integer, intent(in) :: first,last
+            character(*), intent(in) :: key
+            n=first
+            do while(n<=last)
+                if (word(n)==key) return
+                select case(word(n))
+                case ('(','[','(/')
+                    n=ending(n)
+                    if (n==0.or.n>last) then
+                        ok=.false.
+                        n=last+1
+                        return
+                    end if
+                end select
+                n=n+1
+            end do
+        end function
+        subroutine add(role,id,first,last,x,y)
+            character(*), intent(in) :: role
+            integer, intent(in) :: id,first,last
+            integer, optional, intent(in) :: x,y
+            type(syntax_part), allocatable :: more(:)
+            if (first<a.or.last>b.or.last<first) then
+                ok=.false.
+                return
+            end if
+            if (.not.allocated(f%parts)) allocate(f%parts(4))
+            if (f%count==size(f%parts)) then
+                allocate(more(2*f%count))
+                more(:f%count)=f%parts
+                call move_alloc(more,f%parts)
+            end if
+            f%count=f%count+1
+            f%parts(f%count)=syntax_part(role,id,span(first,last),span())
+            if (present(x).and.present(y)) then
+                if (x<first.or.y>last.or.x>y) then
+                    ok=.false.
+                else
+                    f%parts(f%count)%value=span(x,y)
+                end if
+            end if
+        end subroutine
+        subroutine generic(x,y)
+            integer, intent(in) :: x,y
+            if (.not.name(x)) ok=.false.
+            if (x==y) then
+                call add('generic',1508,x,y)
+                return
+            end if
+            if (ending(x+1)/=y) ok=.false.
+            select case(word(x))
+            case ('read','write')
+                if (y/=x+3.or.(word(x+2)/='formatted'.and.word(x+2)/='unformatted')) ok=.false.
+                call add('defined_io',1509,x,y,x+2,y-1)
+            case ('operator','assignment')
+                if (word(x)=='assignment'.and.word(x+2)/='=') ok=.false.
+                call add('generic',1508,x,y,x+2,y-1)
+            case default
+                ok=.false.
+            end select
+        end subroutine
+        subroutine attribute(x,y,role,id)
+            integer, intent(in) :: x,y,id
+            character(*), intent(in) :: role
+            integer :: rid
+            rid=id
+            if (role=='type_attr') then
+                select case(word(x))
+                case ('abstract','extends')
+                    if (kind/='type') ok=.false.
+                case ('public','private')
+                    if (kind=='enum') ok=.false.
+                case ('bind')
+                    if (kind=='enumeration'.or.y/=x+3) ok=.false.
+                case default
+                    ok=.false.
+                end select
+            else if (role=='binding_attr') then
+                select case(word(x))
+                case ('public','private','pass','nopass','deferred','non_overridable')
+                case default
+                    ok=.false.
+                end select
+            end if
+            select case(word(x))
+            case ('public','private')
+                rid=807
+                if (x/=y) ok=.false.
+            case ('abstract','nopass','deferred','non_overridable')
+                if (x/=y) ok=.false.
+            case ('bind')
+                rid=808
+                if (word(x+1)/='('.or.word(x+2)/='c') ok=.false.
+                if (y/=x+3) then
+                    if (y<x+7.or.word(x+3)/=','.or.word(x+4)/='name'.or.word(x+5)/='=') ok=.false.
+                end if
+            case ('intent')
+                rid=828
+                select case(word(x+2))
+                case ('in','out','inout')
+                    if (y/=x+3.and..not.(y==x+4.and.word(x+2)=='in'.and.word(x+3)=='out')) ok=.false.
+                case default
+                    ok=.false.
+                end select
+            case ('rank')
+                rid=829
+            case ('extends','pass')
+                if (y>x.and.(y/=x+3.or..not.name(x+2))) ok=.false.
+                if (word(x)=='extends'.and.x==y) ok=.false.
+            end select
+            if (.not.name(x)) ok=.false.
+            if (y>x) then
+                if (ending(x+1)/=y) ok=.false.
+                call add(role,rid,x,y,x+2,y-1)
+            else
+                call add(role,rid,x,y)
+            end if
+        end subroutine
+        subroutine bounds(x,y,pointer)
+            integer, intent(in) :: x,y
+            logical, intent(in) :: pointer
+            type(array_spec) :: spec
+            integer :: n,z
+            call read_array_spec(v,span(x,y),spec,allocation=.not.pointer,pointer_bounds=pointer)
+            if (.not.spec%complete) then
+                ok=.false.
+                return
+            end if
+            do n=1,size(spec%dims)
+                associate(d=>spec%dims(n))
+                    if (pointer) then
+                        z=max(d%colon,d%upper%last)
+                        call add('pointer_bound',d%rule,d%lower%first,z,d%lower%first,d%lower%last)
+                    else if (d%lower%first/=0) then
+                        call add('lower_bound',merge(937,936,spec%vector_rule/=0),d%lower%first,d%lower%last)
+                    end if
+                    if (d%upper%first/=0) call add('upper_bound',merge(939,938,spec%vector_rule/=0), &
+                        d%upper%first,d%upper%last)
+                end associate
+            end do
+        end subroutine
+        recursive subroutine list(first,last,role,id)
+            integer, intent(in) :: first,last,id
+            character(*), intent(in) :: role
+            integer :: x,y,m,n
+            x=first
+            do
+                y=find(x,last,',')-1
+                if (y<x) then
+                    ok=.false.
+                    return
+                end if
+                select case(role)
+                case ('type_attr','binding_attr')
+                    call attribute(x,y,role,id)
+                case ('binding','parameter_decl','enumerator')
+                    if (.not.name(x)) ok=.false.
+                    if (y>x) then
+                        if (id==0) ok=.false.
+                        if (id==750) then
+                            if (word(x+1)/='=>'.or.y/=x+2.or..not.name(y).or.word(first-1)/='::') ok=.false.
+                        else if (word(x+1)/='=') then
+                            ok=.false.
+                        end if
+                        call add(role,id,x,y,x+2,y)
+                    else
+                        call add(role,id,x,y)
+                    end if
+                case ('imported','rename','access_id')
+                    m=find(x,y,'=>')
+                    if (m<=y) then
+                        if (role=='access_id') ok=.false.
+                        call add('rename',1411,x,y,m+1,y)
+                        if (word(x)=='operator'.and.m>x+1) then
+                            if (ending(x+1)/=m-1.or.word(m+1)/='operator'.or.ending(m+2)/=y) ok=.false.
+                            call add('local_operator',1414,x+2,m-2)
+                            call add('use_operator',1415,m+3,y-1)
+                        else if (m/=x+1.or.m+1/=y.or..not.name(x).or..not.name(y)) then
+                            ok=.false.
+                        end if
+                    else if (role=='rename') then
+                        ok=.false.
+                    else if (x<y) then
+                        call generic(x,y)
+                    else
+                        if (.not.name(x)) ok=.false.
+                        call add(role,id,x,y)
+                    end if
+                case ('implicit_spec')
+                    m=x+1
+                    if (word(x)=='double') m=m+1
+                    if (word(m)=='*') m=m+2
+                    n=ending(m)
+                    if (n>0.and.n<y) m=n+1
+                    if (ending(m)/=y) then
+                        ok=.false.
+                        return
+                    end if
+                    call add(role,id,x,y,x,m-1)
+                    call list(m+1,y-1,'letter',868)
+                case ('letter')
+                    if (x/=y.and.(x+2/=y.or.word(x+1)/='-')) ok=.false.
+                    if (.not.name(x).or..not.name(y).or.len_trim(word(x))/=1.or.len_trim(word(y))/=1) ok=.false.
+                    call add(role,id,x,y)
+                case ('object')
+                    if (word(x)=='/'.and.(id==860.or.id==836)) then
+                        if (y/=x+2.or.word(y)/='/'.or..not.name(x+1)) ok=.false.
+                        call add('common_block',id,x,y,x+1,x+1)
+                    else
+                        if (.not.name(x)) ok=.false.
+                        if (x/=y.and.kind/='target'.and.kind/='pointer'.and.kind/='dimension'.and. &
+                            kind/='allocatable'.and.kind/='codimension') ok=.false.
+                        call add(role,id,x,y,x,x)
+                    end if
+                case ('allocation')
+                    if (.not.name(x)) ok=.false.
+                    if (word(x+1)=='=') then
+                        call add('alloc_opt',930,x,y,x+2,y)
+                    else
+                        call add(role,id,x,y)
+                        m=x+1
+                        do while(m<=y)
+                            if (word(m)=='(') then
+                                n=ending(m)
+                                if (n==0.or.n>y) then
+                                    ok=.false.
+                                    return
+                                end if
+                                if (n==y.or.word(n+1)=='[') call bounds(m,n,.false.)
+                                m=n+1
+                            else if (word(m)=='[') then
+                                if (ending(m)/=y) ok=.false.
+                                exit
+                            else if (word(m)=='%'.and.name(m+1)) then
+                                m=m+2
+                            else
+                                ok=.false.
+                                exit
+                            end if
+                        end do
+                    end if
+                case ('pointer_object')
+                    if (.not.name(x)) ok=.false.
+                    call add(role,id,x,y)
+                case default
+                    if (.not.name(x).or.x/=y) ok=.false.
+                    if (role=='none_spec'.and.word(x)/='external'.and.word(x)/='type') ok=.false.
+                    call add(role,id,x,y)
+                end select
+                if (y==last) exit
+                x=y+2
+            end do
+        end subroutine
+    end subroutine
+end module
