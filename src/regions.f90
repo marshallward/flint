@@ -76,6 +76,12 @@ contains
             end if
         case ('if','where')
             call condition(p+1)
+        case ('arithmetic-if')
+            call condition(p+1)
+            call incomplete() ! Three branch targets are not expressions.
+        case ('forall-stmt')
+            ! The header contains index controls, not an IF condition.
+            call incomplete()
         case ('branch')
             q=p+1
             if (word(q)=='if'.or.word(q)=='where') q=q+1
@@ -99,11 +105,7 @@ contains
               'public','private','interface','format','namelist')
             return
         case default
-            if (word(p)=='where'.and.finish(p+1)>0) then
-                call condition(p+1)
-                call assignment(finish(p+1)+1)
-                return
-            else if (item%action>0) then
+            if (item%action>0) then
                 call condition(p+1)
                 p=item%action
                 action=classify_head(view%text,view%lo,view%hi,view%hash,p,last)

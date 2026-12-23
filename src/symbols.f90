@@ -600,16 +600,8 @@ contains
                     do j=b+2,last
                         if (hash(j)/=0) call self%add(hash,entity_ref(s,s,hides_intrinsic,j))
                     end do
-                case default
-                    if (items(s)%tag/='X'.and.items(s)%kind/='other') cycle
-                    select case(spelling(imports%text,imports%lo,imports%hi,a))
-                    case ('external','dimension','common')
-                        role=hides_intrinsic
-                    case ('intrinsic')
-                        role=explicit_intrinsic
-                    case default
-                        cycle
-                    end select
+                case ('external','dimension','common','intrinsic')
+                    role=merge(explicit_intrinsic,hides_intrinsic,items(s)%kind=='intrinsic')
                     j=a+1
                     do while(j<=last)
                         if (spelling(imports%text,imports%lo,imports%hi,j)=='/') then
@@ -623,7 +615,7 @@ contains
                             cycle
                         end if
                         if (hash(j)/=0) then
-                            if (items(p)%kind=='function'.and.spelling(imports%text,imports%lo,imports%hi,a)=='dimension') then
+                            if (items(p)%kind=='function'.and.items(s)%kind=='dimension') then
                                 prior=self%find(imports%text,imports%lo,imports%hi,hash,j,p,.false.)
                                 if (prior%entity==prefix_result) then
                                     prior%entity=prefix_dimension

@@ -847,11 +847,11 @@ contains
                     end do
                 case default
                     if (st(s)%tag=='X') then
-                        select case(spelling(text,lo,hi,a))
+                        select case(st(s)%kind)
                         case ('external','intrinsic')
                             do j=a+1,last
                                 if (hash(j)==0) cycle
-                                if (spelling(text,lo,hi,a)=='external') then
+                                if (st(s)%kind=='external') then
                                     call d%externals%add(lower(token(j)))
                                 else
                                     call d%intrinsics%add(lower(token(j)))

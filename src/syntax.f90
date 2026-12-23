@@ -5,14 +5,14 @@ module syntax
     private
     public :: statement, classify, intrinsic_name
     public :: unit, collect_units
-    public :: statement_head, classify_head, unit_cursor
+    public :: statement_head, classify_head, action_kind, unit_cursor
 
     ! Common to physical spacing edits and expanded statement analysis.
     ! A designator on the left of an assignment is never a keyword.
     type statement_head
         integer :: label=0, code=0, scope_delta=0, first_group_end=0
         character(keyword_length) :: keyword='', second=''
-        logical :: assignment=.false.
+        logical :: assignment=.false., arithmetic_if=.false.
     end type
 
     ! Statement bounds are inclusive. Parent indexes this table, not the
@@ -239,6 +239,19 @@ contains
             end select
         end do
         select case(head%keyword)
+        case ('if')
+            ! A legacy three-way branch can itself be the action of a
+            ! logical IF. Recognize its labels in both contexts.
+            i=head%first_group_end
+            if (i>0.and.i+5==last) then
+                if (spelling(text,lo,hi,i+2)==','.and.spelling(text,lo,hi,i+4)==',') then
+                    head%arithmetic_if=.true.
+                    do finish=i+1,last,2
+                        if (.not.all(text(lo(finish)+1:hi(finish))>='0'.and. &
+                                     text(lo(finish)+1:hi(finish))<='9')) head%arithmetic_if=.false.
+                    end do
+                end if
+            end if
         case ('type')
             if (head%second/='('.and.head%second/='is') head%scope_delta=1
         case ('interface')
@@ -256,6 +269,60 @@ contains
         end select
     end function
 
+    ! The same action can occur on its own or following a logical IF.
+    ! Dispatch only after classify_head has ruled out a designator on
+    ! the left of = or =>. No expression or operand validation here.
+    pure function action_kind(head) result(kind)
+        type(statement_head), intent(in) :: head
+        character(keyword_length) :: kind
+        kind='other'
+        if (head%assignment) then
+            kind='assignment'
+            return
+        end if
+        select case(head%keyword)
+        case ('allocate','deallocate','nullify','call','continue','cycle','exit','return','stop', &
+              'read','write','print','open','close','inquire','flush','wait','rewind','backspace', &
+              'endfile','goto','lock','unlock','assign','pause')
+            kind=head%keyword
+        case ('go')
+            if (head%second=='to') kind='goto'
+        case ('end')
+            if (head%second=='file') kind='endfile'
+        case ('error')
+            if (head%second=='stop') kind='error-stop'
+        case ('errorstop')
+            kind='error-stop'
+        case ('fail')
+            if (head%second=='image') kind='fail-image'
+        case ('failimage')
+            kind='fail-image'
+        case ('form')
+            if (head%second=='team') kind='form-team'
+        case ('formteam')
+            kind='form-team'
+        case ('sync')
+            select case(head%second)
+            case ('all','images','memory','team')
+                kind='sync-'//head%second
+            end select
+        case ('syncall','syncimages','syncmemory','syncteam')
+            kind='sync-'//head%keyword(5:)
+        case ('event')
+            if (head%second=='post'.or.head%second=='wait') kind='event-'//head%second
+        case ('eventpost','eventwait')
+            kind='event-'//head%keyword(6:)
+        case ('notify')
+            if (head%second=='wait') kind='notify-wait'
+        case ('notifywait')
+            kind='notify-wait'
+        case ('where','forall')
+            if (head%first_group_end/=0) kind=trim(head%keyword)//'-stmt'
+        case ('if')
+            if (head%arithmetic_if) kind='arithmetic-if'
+        end select
+    end function
+
     subroutine classify(text,lo,hi,hash,stmt,units,items)
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)
@@ -263,7 +330,7 @@ contains
         type(statement), allocatable, intent(out) :: items(:)
         type(statement_head) :: head
         type(unit_cursor) :: cursor
-        integer :: s,first,last,p,t,u,scope,container,label,extra
+        integer :: s,first,last,p,t,u,scope,container,label,extra,data_start
         character(keyword_length) :: word,next
         logical :: opening,terminal
 
@@ -274,6 +341,7 @@ contains
         items(0)%tag = 'P'
         scope = 0
         container=0
+        data_start=0
         do s = 1,size(stmt)-1
             first = stmt(s)+1
             last = stmt(s+1)
@@ -331,9 +399,32 @@ contains
                 items(s)%kind = 'assignment'
                 cycle
             end if
+            ! BLOCK DATA is skipped by the program-unit index. Pair its
+            ! statements here without manufacturing a main program or
+            ! treating END BLOCK DATA as the end of a local BLOCK.
+            if (scope==0) then
+                if (word=='blockdata'.or.(word=='block'.and.next=='data')) then
+                    items(s)%kind='block-data'
+                    data_start=s
+                    cycle
+                end if
+                if (data_start/=0) then
+                    if (word=='endblockdata'.or.(word=='endblock'.and.next=='data').or. &
+                        (word=='end'.and.(p==last.or.next=='blockdata'.or.next=='block'))) then
+                        items(s)%kind='end-block-data'
+                        items(data_start)%closing=s
+                        data_start=0
+                        cycle
+                    end if
+                end if
+            end if
             ! SELECT CASE and SELECT TYPE allow the separating blank to
             ! be omitted. Keep the original token for offsets and names.
             if (word=='selectcase'.or.word=='selecttype'.or.word=='selectrank') word='select'
+            if (word=='changeteam') then
+                word='change'
+                next='team'
+            end if
             if (opening) then
                 call begin_scope(units(u)%kind,units(u)%name)
                 items(s)%closing=units(u)%closing
@@ -386,6 +477,12 @@ contains
                 deallocate(items(s)%decl)
                 if (word /= 'procedure' .and. next /= 'is' .and. next /= 'default') then
                     items(s)%tag = 'X'
+                    if (word=='integer'.and.items(scope)%kind=='type') then
+                        t=max(p,head%first_group_end)+1
+                        if (t<last) then
+                            if (token(t)==','.and.(token(t+1)=='kind'.or.token(t+1)=='len')) items(s)%kind='type-parameter'
+                        end if
+                    end if
                     cycle
                 end if
             end select
@@ -416,23 +513,31 @@ contains
             case ('namelist')
                 items(s)%tag = 'N'
                 items(s)%kind = word
-            case ('optional','external','dimension','save','intrinsic')
+            case ('optional','external','dimension','save','intrinsic','allocatable','asynchronous', &
+                  'bind','codimension','common','contiguous','equivalence','intent','pointer', &
+                  'protected','target','value','volatile','enumerator','sequence')
                 items(s)%tag = 'X'
-            case ('call','format')
                 items(s)%kind = word
-            case ('if','do','where','forall','select','associate','critical','change','enum')
+            case ('format','entry','include')
+                items(s)%kind = word
+            case ('if','do','where','forall','select','associate','critical','change','enum','enumeration','enumerationtype')
+                if (word=='enumeration'.and.next/='type') cycle
+                if (word=='enumerationtype') word='enumeration'
                 if (word=='if'.or.word=='where'.or.word=='forall') then
                     if (next/='(') cycle
                     t=head%first_group_end
                     if (t==0) cycle
-                    if (word=='if') then
-                        if (t>=last) cycle
-                        if (t+1/=last.or.token(last)/='then') then
+                    if (word=='if'.and.t==last) cycle
+                    if (t<last) then
+                        if (head%arithmetic_if) then
+                            items(s)%kind='arithmetic-if'
+                            cycle
+                        end if
+                        if (word/='if'.or.t+1/=last.or.token(last)/='then') then
+                            items(s)%kind=trim(word)//'-stmt'
                             items(s)%action=t+1
                             cycle
                         end if
-                    else if (t/=last) then
-                        cycle
                     end if
                 end if
                 if (word=='change'.and.next/='team') cycle
@@ -444,15 +549,23 @@ contains
                 if (items(container)%kind=='if'.or.items(container)%kind=='where') items(s)%kind='branch'
             case ('case','type','class','rank')
                 if (items(container)%kind=='select') items(s)%kind='guard'
-            case ('end','endif','enddo','endwhere','endforall','endselect','endassociate','endcritical','endteam','endenum')
+            case ('end','endif','enddo','endwhere','endforall','endselect','endassociate','endcritical','endteam', &
+                  'endenum','endenumeration')
+                if (word=='end'.and.next=='file') then
+                    items(s)%kind=action_kind(head)
+                    cycle
+                end if
                 if (word/='end') next=word(4:)
                 if (next=='team') next='change'
+                if (next=='enumerationtype') next='enumeration'
                 if (container/=scope.and.items(container)%kind==next) then
                     items(container)%closing=s
                     container=items(container)%parent
                     items(s)%tag = 'C'
                     items(s)%kind = 'end-construct'
                 end if
+            case default
+                items(s)%kind=action_kind(head)
             end select
         end do
     contains

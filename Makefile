@@ -175,15 +175,16 @@ $(OUT)/test_liminals: src/bulk.f90 src/states.inc tests/liminals.f90 Makefile
 	mkdir -p $(OUT)/tests
 	$(FC) -g $(CHECK_FLAGS) $(call module_dir,$(OUT)/tests) $< tests/liminals.f90 -o $@
 
-$(OUT)/test_frontend $(OUT)/test_edits: $(OUT)/test_%: tests/%.f90 $(FRONTEND)
+$(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_recognition: $(OUT)/test_%: tests/%.f90 $(FRONTEND)
 	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
 $(OUT)/test_consumers: tests/consumers.f90 $(OUT)/diagnostics.o $(OUT)/format.o $(OUT)/termination.o $(FRONTEND)
 	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
 check: check-native
-check-native: cli $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers
+check-native: cli $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers $(OUT)/test_recognition
 	$(OUT)/test_liminals
+	$(OUT)/test_recognition
 	$(OUT)/test_frontend
 	$(OUT)/test_edits
 	$(OUT)/test_consumers

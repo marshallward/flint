@@ -1323,6 +1323,39 @@ end program
             self.assertTrue(issues[1]['parse_incomplete'])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_recognition_before_expression_analysis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'actions.F90')
+            path.write_text('''#define RELEASE(x) deallocate(x)
+program demo
+integer, allocatable :: x(:)
+integer :: read(3)
+if (allocated(x)) RELEASE(x)
+if (ready) read(1) = 3; read(*,*) read(2)
+where (read>0) read=0
+forall (i=1:3) read(i)=i
+open(newunit=u,file="in")
+end file u
+end program
+''')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--json', '--cpp', path]
+            plain = list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+            self.assertEqual([r['kind'] for r in plain], [
+                'program', 'declaration', 'declaration', 'if-stmt', 'if-stmt', 'read',
+                'where-stmt', 'forall-stmt', 'open', 'endfile', 'end'])
+            self.assertEqual([r['action'] for r in plain if 'action' in r],
+                             ['deallocate', 'assignment', 'assignment', 'assignment'])
+            self.assertEqual(plain[0]['closing'], len(plain))
+            self.assertTrue(all('closing' not in r for r in plain[1:]))
+            analyzed = list(map(json.loads, subprocess.check_output([*cmd, '--access']).splitlines()))
+            self.assertEqual(analyzed[3]['expressions'][1]['first'], plain[3]['action_token'] + 2)
+            self.assertEqual(analyzed[4]['expressions'][1]['first'], plain[4]['action_token'])
+            self.assertEqual(analyzed[8]['expression_coverage'], 'unsupported')
+            for a, b in zip(plain, analyzed):
+                for key in ('kind', 'tag', 'action', 'action_token', 'scope', 'closing', 'span'):
+                    self.assertEqual(a.get(key), b.get(key))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_statement_access(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'access.f90')

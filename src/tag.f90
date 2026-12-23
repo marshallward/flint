@@ -645,6 +645,7 @@ contains
 
         subroutine record()
             integer :: t,k,start
+            type(statement_head) :: action
             associate(item => items(s))
                 ! Negative scope ids point to the first statement of a
                 ! headerless main, even if that statement opens a scope.
@@ -655,6 +656,11 @@ contains
                     ',"tag":"'//item%tag//'","kind":"'//trim(item%kind)//'","span":'
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') '[',lo(first),',',hi(last),']'
                 if (item%parent/=item%scope) write(output_unit,'(a,i0)',advance='no') ',"construct":',item%parent
+                if (item%action>0) then
+                    action=classify_head(view%text,view%lo,view%hi,view%hash,item%action,view%stmt(s+1))
+                    write(output_unit,'(a,i0)',advance='no') ',"action":"'//trim(action_kind(action))// &
+                        '","action_token":',item%action
+                end if
                 if (main==s) write(output_unit,'(a,i0,a)',advance='no') &
                     ',"implicit_program":{"closing":',items(item%scope)%closing,'}'
                 start=exp

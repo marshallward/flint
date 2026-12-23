@@ -445,8 +445,29 @@ Common tags include ``M`` (module), ``P`` (program or interface procedure),
 ``S`` (subroutine), ``F`` (function), ``T`` (derived type), ``I`` (implicit
 or interface), ``U`` (use), ``D`` (declaration), ``d`` (access or binding),
 ``C`` (construct boundary), ``E`` (executable), ``e`` (inside a construct)
-and ``X`` (unclassified specification). These are structural labels, not
+and ``X`` (other specification or unparsed declaration). These are structural labels, not
 compiler diagnostics.
+
+Use ``tag --json`` for statement recognition without building expression
+trees. ``kind`` distinguishes statements that share a letter, including
+``allocate``, ``nullify``, ``read``, ``open``, ``goto`` and ``sync-all``.
+Standalone specifications such as ``dimension`` have their own kinds;
+``integer, dimension(4) :: a`` remains a ``declaration``. Assignment takes
+precedence over keyword spelling, so ``read(i) = 3`` is an ``assignment``.
+
+Single-line ``if-stmt``, ``where-stmt`` and ``forall-stmt`` records
+also give the ``action`` kind and its first one-based semantic
+``action_token``. For example, ``if (ready) deallocate(a)`` has action
+``deallocate``. The corresponding construct openers are ``if``, ``where``
+and ``forall``. Loop and selection constructs retain ``do`` and ``select``
+across their different forms. Legacy ``arithmetic-if`` has three branch
+labels instead of an action. ``block-data`` and ``end-block-data`` are
+recognized as statement boundaries; they do not add a project unit.
+
+``other`` means no specific statement kind was assigned. Recognition
+does not validate operands or guarantee expression coverage. For example,
+an ``open`` statement can be recognized even when its control list is
+unsupported by ``--expressions``.
 
 JSON output contains one record per indexed statement. ``statement`` and
 ``line`` are one-based within each file. ``scope`` points to the enclosing
