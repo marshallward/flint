@@ -2,7 +2,7 @@
 module flint_cli
     use termination, only: exit_status
     use iso_fortran_env, only: error_unit, output_unit, int64
-    use bulk_scanner, only: kind_names, inactive_bit, matches_key, fixed_form
+    use bulk_scanner, only: matches_key, fixed_form
     use preprocessing, only: options, string, validate_macro, header_cache
     use frontend, only: source_file, analysis_request, analyze_file, analyze_buffer, token_view, logical_tokens
     use conditions, only: identifier
@@ -832,6 +832,28 @@ contains
         end associate
     end subroutine
 
+    subroutine show_fragments(info)
+        use flint_source, only: input_file => source_file, source_fragment
+        type(result), intent(inout) :: info
+        type(input_file), target :: input
+        type(source_fragment) :: part
+        integer :: j,span(2)
+        logical :: ok
+
+        call input%load(info%path,ok,config)
+        info%failed=.not.ok
+        if (.not.ok) return
+        info%tokens=input%token_fragment_count()
+        info%statements=input%statement_count()
+        info%units=input%unit_header_count()
+        do j=1,input%fragment_count()
+            part=input%fragment(j)
+            span=part%offsets()
+            print '(a,i0,a,i0,3a)',info%path//':',span(1),':',span(2),': ', &
+                trim(part%kind()),trim(merge(' inactive','         ',part%inactive()))
+        end do
+    end subroutine
+
     subroutine inspect(info,file_index)
         integer, intent(in) :: file_index
         type(result), intent(inout) :: info
@@ -845,6 +867,10 @@ contains
         character(:), allocatable :: name,failure
         logical :: ok
 
+        if (show_lexemes) then
+            call show_fragments(info)
+            return
+        end if
         if (project_types) then
             call move_alloc(info%snapshot,source%text)
             call analyze_buffer(info%path,config,request,source,ok)
@@ -897,14 +923,6 @@ contains
                 end if
             end if
             call tag_source(json,tags,info%path,raw,begin,finish,stmt,view,joined,mapping,imports)
-        else if (show_lexemes) then
-            start = 0
-            do j = 1, size(kinds)
-                k = kinds(j)
-                print '(a,i0,a,i0,3a)',info%path//':',start,':',ends(j),': ', &
-                    trim(kind_names(iand(k,inactive_bit-1))),trim(merge(' inactive','         ',k >= inactive_bit))
-                start = ends(j)
-            end do
         else if (show_units .and. modern .and. .not. flat) then
             call outline_tree(info%path,raw,text,lo,hi,hash,stmt,idx%units,begin)
         else if (show_units) then

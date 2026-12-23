@@ -69,7 +69,7 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 syntax.f90 expansion.f90 \
                    symbols.f90 continuations.f90 fixed.f90 frontend.f90 regions.f90 expressions.f90 type_facts.f90 \
                    intrinsic_types.f90 expression_types.f90 access.f90 \
-                   project.f90 inclusion.f90 edits.f90 diff.f90
+                   project.f90 inclusion.f90 edits.f90 diff.f90 flint_source.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
 CLI_SOURCES = termination.f90 paths.f90 tag.f90 documentation.f90 graphs.f90 rst.f90 format.f90 format_output.f90 \
               line_checks.f90 config.f90 diagnostics.f90 statistics.f90 navigation.f90 macros.f90 cli.f90 main.f90
@@ -120,6 +120,7 @@ $(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o $(OUT)
 $(OUT)/continuations.o: $(OUT)/bulk.o
 $(OUT)/fixed.o: $(OUT)/bulk.o $(OUT)/continuations.o $(OUT)/preprocess.o
 $(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/continuations.o $(OUT)/fixed.o
+$(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/bulk.o $(OUT)/preprocess.o
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/syntax.o: src/intrinsics.inc $(OUT)/declarations.o
@@ -148,7 +149,7 @@ $(OUT)/config.o: src/toml.inc $(OUT)/preprocess.o $(OUT)/paths.o $(OUT)/format.o
 $(OUT)/diagnostics.o: $(OUT)/format.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o \
                       $(OUT)/expression_types.o
 $(OUT)/cli.o: src/completion.inc src/help.inc $(OUT)/version.inc $(OUT)/explanations.inc \
-              $(filter-out $(OUT)/main.o $(OUT)/cli.o,$(CLI_OBJECTS)) $(OUT)/frontend.o
+              $(filter-out $(OUT)/main.o $(OUT)/cli.o,$(CLI_OBJECTS)) $(OUT)/frontend.o $(OUT)/flint_source.o
 $(OUT)/main.o: $(OUT)/cli.o
 
 $(OUT)/version.inc: FORCE
@@ -176,7 +177,11 @@ $(OUT)/test_liminals: src/bulk.f90 src/states.inc tests/liminals.f90 Makefile
 	mkdir -p $(OUT)/tests
 	$(FC) -g $(CHECK_FLAGS) $(call module_dir,$(OUT)/tests) $< tests/liminals.f90 -o $@
 
-$(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_recognition $(OUT)/test_fixed: $(OUT)/test_%: tests/%.f90 $(FRONTEND)
+$(OUT)/docstrings: examples/docstrings.f90 $(FRONTEND)
+	$(FC) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
+
+$(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_recognition $(OUT)/test_fixed $(OUT)/test_inquiry: \
+    $(OUT)/test_%: tests/%.f90 $(FRONTEND)
 	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
 $(OUT)/test_consumers: tests/consumers.f90 $(OUT)/diagnostics.o $(OUT)/format.o $(OUT)/termination.o $(FRONTEND)
@@ -184,10 +189,12 @@ $(OUT)/test_consumers: tests/consumers.f90 $(OUT)/diagnostics.o $(OUT)/format.o 
 
 check: check-native
 check-native: cli $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers $(OUT)/test_recognition \
-              $(OUT)/test_fixed
+              $(OUT)/test_fixed $(OUT)/test_inquiry $(OUT)/docstrings
 	$(OUT)/test_liminals
 	$(OUT)/test_recognition
 	$(OUT)/test_fixed
+	$(OUT)/test_inquiry
+	$(OUT)/docstrings examples/docstrings.f90
 	$(OUT)/test_frontend
 	$(OUT)/test_edits
 	$(OUT)/test_consumers

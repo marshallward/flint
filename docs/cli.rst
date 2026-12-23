@@ -1165,6 +1165,54 @@ changing the Python grammar, regenerate it from the repository root::
 Lossless source and liminals
 -----------------------------
 
+The experimental ``flint_source`` module provides direct inquiries over
+one file. ``flint lexemes`` uses its physical fragment interface. Build
+and run a standalone consumer with::
+
+    make build/docstrings
+    build/docstrings examples/docstrings.f90
+
+The example implements its own ``docstring(gap)`` function for adjacent
+``!>`` and ``!!`` lines. It reports the following token, without attempting
+to resolve the documented entity. A minimal inquiry looks like this::
+
+    use flint_source, only: source_file, token, liminal
+    implicit none
+    type(source_file), target :: file
+    type(token) :: word
+    type(liminal) :: gap
+    logical :: ok
+    integer :: i
+
+    call file%load('tests/fixed/loops.f',ok)
+    if (.not.ok) error stop 'Cannot read source'
+    do i=1,file%token_count()
+        word=file%token(i)
+        gap=word%before()
+        print *, word%line(), word%column(), word%spelling(), gap%count()
+    end do
+
+``load_string(path,bytes,ok)`` accepts an in-memory source with a path
+for source form and include lookup. Both loaders accept optional
+``config`` of type ``options``. The default is raw source. Configured
+preprocessing selects active tokens without expanding macro bodies.
+Check ``ok`` before inquiries. Declare the owner ``target``; handles
+borrow it and expire on assignment, reload or destruction. Token and
+fragment indices start at one. Out-of-range indices are programming
+errors. ``offsets()`` returns the zero-based half-open byte range;
+``line()`` and ``column()`` are one-based, counting columns in bytes.
+
+``word%text()`` returns the original bytes covered by a logical token;
+``word%spelling()`` returns its reconstructed spelling. ``file%gap(i)``
+is the gap after token ``i`` and before token ``i+1``. Gap zero precedes
+the first token, and covers the entire file if there are no tokens.
+Iterate a gap with ``gap%count()`` and ``gap%fragment(j)``. To include
+fragments *inside* continued tokens, use ``file%fragment_count()`` and
+``file%fragment(j)`` or ``call file%visit_comments(visit)``. The callback
+takes one ``type(source_fragment), intent(in)`` argument. It receives
+every physical fragment classified as a comment, in source order; use
+``inactive()`` to check CPP selection. Opaque disabled lines remain opaque.
+
 The native index retains the complete lexeme stream by default. Inspect
 the zero-based, half-open byte spans and kinds directly::
 
