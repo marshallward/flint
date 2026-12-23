@@ -10,6 +10,7 @@ module tagging
                            reference_node, keyword_node, control_node, defined_unary, defined_binary
     use symbols, only: local_names, data_binding, procedure_binding, intrinsic_binding
     use expression_types, only: type_fact, infer_types, type_label, derived, unknown, association_table, collect_associations
+    use expression_types, only: reference_binding
     use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node
     implicit none
     private
@@ -58,7 +59,7 @@ contains
         type(region_list) :: regions
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
-        integer, allocatable :: bindings(:)
+        type(reference_binding), allocatable :: bindings(:)
         type(association_table) :: aliases
         type(local_names) :: names
         character(6), parameter :: slots(3)=[character(6)::'lower','upper','stride']
@@ -305,7 +306,7 @@ contains
             character(10) :: label
             integer :: kind
             kind=tree%nodes(i)%binding
-            if (options%types) kind=bindings(i)
+            if (options%types) kind=bindings(i)%kind
             select case(kind)
             case (intrinsic_binding)
                 label='intrinsic'

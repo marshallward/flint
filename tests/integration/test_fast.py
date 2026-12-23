@@ -1557,11 +1557,138 @@ end program
             self.assertEqual(text.count('reference[intrinsic] : character(ck)'), 2)
             self.assertIn('reference[intrinsic] : character(trim', text)
             self.assertIn('reference[data] : real(size', text)
-            self.assertIn('reference : unknown(max', text)
+            self.assertIn('reference[procedure] : integer(max', text)
             self.assertIn('reference[data] : integer(abs', text)
             self.assertIn('reference[intrinsic] : complex(8) rank=1', text)
             self.assertIn('reference[intrinsic] : real(8) rank=1', text)
             self.assertIn('reference[intrinsic] : logical(1) rank=1', text)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_declared_function_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = root / 'functions.f90'
+            provider.write_text('''module functions
+implicit none
+integer, parameter :: wp=8
+type :: point
+  integer :: x
+end type
+interface generic
+  module procedure scale
+end interface
+private :: hidden
+contains
+pure real(wp) elemental function scale(a) result(value)
+real(wp), intent(in) :: a
+value = a
+end function
+function matrix(n) result(out)
+integer :: n
+real(wp), dimension(n,n) :: out
+end function
+function flags()
+logical :: flags(2)
+flags = .true.
+end function
+type(point) function origin()
+origin%x = 0
+end function
+integer function step(result)
+integer :: result
+step = result
+step = step+1
+end function
+character(len=4) function hidden()
+hidden = "demo"
+end function
+subroutine run()
+real(wp) :: values(3)
+print *, scale(values), matrix(2), flags(), origin(), step(3), hidden()
+end subroutine
+end module
+''')
+            (root / 'relay.f90').write_text('''module relay
+use functions, only: renamed => scale, matrix, flags, origin, step, generic
+end module
+''')
+            client = root / 'client.f90'
+            client.write_text('''program demo
+use relay
+implicit none
+real(8) :: values(3)
+print *, renamed(values), matrix(2), flags(), origin(), step(3)
+print *, renamed(a=1.0_8), generic(values)
+associate (pt => origin())
+  print *, pt%x
+end associate
+block
+  integer :: matrix(2)
+  print *, matrix(1)
+end block
+end program
+''')
+            def results(source, file, role='output'):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', source]
+                rows = []
+                for record in map(json.loads, subprocess.check_output(cmd).splitlines()):
+                    if Path(record['path']) != file:
+                        continue
+                    for e in record['expressions']:
+                        if e['role'] != role:
+                            continue
+                        tree = e['tree']
+                        node = tree['nodes'][tree['root']-1]
+                        t = node['type']
+                        rows.append((node.get('binding'), t['category'], t.get('kind', t.get('name')), t.get('rank')))
+                return rows
+            expected = [('procedure', 'real', 'wp', 1), ('procedure', 'real', 'wp', 2),
+                        ('procedure', 'logical', 'default', 1), ('procedure', 'derived', 'point', 0),
+                        ('procedure', 'integer', 'default', 0)]
+            for source in (provider, root):
+                self.assertEqual(results(source, provider), expected + [('procedure', 'character', 'default', 0)])
+                self.assertIn((None, 'integer', 'default', 0), results(source, provider, 'rhs'))
+            self.assertEqual(results(root, client), expected + [
+                ('procedure', 'real', 'wp', 0), ('unresolved', 'unknown', None, None),
+                (None, 'integer', 'default', 0), ('data', 'integer', 'default', 0)])
+            self.assertEqual(results(client, client)[0], ('unresolved', 'unknown', None, None))
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_function_identity_boundaries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'client.f90'
+            path.write_text('''program demo
+interface choose
+  procedure choose, other
+end interface
+print *, choose(2), vector(), missing(1), untyped()
+contains
+integer function choose(i)
+integer :: i
+choose = i
+end function
+real function other(x)
+real :: x
+other = x
+end function
+real function vector() result(r)
+dimension r(2)
+r = 1.
+end function
+function untyped()
+untyped = 2.
+end function
+end program
+''')
+            (root / 'unrelated.f90').write_text('integer function missing(i)\nmissing=i\nend function\n')
+            for source in (path, root):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--compact', source]
+                out = subprocess.check_output(cmd, text=True)
+                self.assertIn('unknown(choose : unknown', out)
+                self.assertIn('reference[procedure] : real rank=?(vector', out)
+                self.assertIn('reference : unknown(missing', out)
+                self.assertIn('reference[procedure] : unknown(untyped', out)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_inquiry_results(self):

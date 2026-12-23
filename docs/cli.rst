@@ -738,8 +738,24 @@ arguments follow the same rules as ``size``. A BOZ literal such as
 ``any(mask,dim=1)`` reduces the rank by one. If the mask rank is
 unknown, the latter result has unknown rank.
 
+For a directly resolved function, ``--types`` reports
+``reference[procedure]`` and reads the result from the type prefix or
+the declaration of the result variable. This works with ``result(out)``
+and with the function's own name as the result. For example::
+
+    function make(n) result(out)
+      integer :: n
+      real(wp) :: out(n,n)
+    end function
+
+``make(3)`` has rank two. For an elemental function the declared scalar
+result takes the rank of the array arguments. A single file can resolve
+contained functions; select the defining modules as well to follow USE
+association, including renames and re-exports. The procedure name node
+itself has no data type. This pass does not validate argument conformance.
+
 Type inference does not check conformance or resolve inherited components, dynamic
-dispatch, generic calls, imported procedure results, other intrinsic calls, implicit
+dispatch, generic calls, indirect calls, other intrinsic calls, implicit
 typing or all forms of shadowing. SELECT TYPE
 and SELECT RANK associate names hide outer declarations and intrinsics,
 but their guards do not yet refine types or ranks.

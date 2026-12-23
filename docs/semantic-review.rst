@@ -611,3 +611,34 @@ linked providers, and zero needs no scope. When a block redeclares
 ``wp``, the host variable and ``real(1,wp)`` can have different kinds
 despite identical spelling. The analysis does not evaluate the two
 parameters or order their precision.
+
+Declared function results
+-------------------------
+
+``symbols::function_header`` reads the prefix and RESULT suffix without
+searching inside dummy lists, BIND clauses or nested kind selectors.
+An explicit result declaration uses the ordinary object lookup. A type
+prefix supplies a result variable in the function's scope. Project
+summaries use the same selector pool and derived-type links for these
+objects as for other declarations. The function stores a result slot
+after its declarations have been collected.
+
+The binding for a call carries either a local function opening or a
+linked function ID. Its result object is separate. This distinction
+allows a call to ``make`` to return a derived object whose components
+can be queried through an ASSOCIATE name. Reading the result variable
+in the body does not create a recursive call. The elemental rank rule
+applies to the call only.
+
+For a project example at MOM6 revision ``a90e165cf``::
+
+    src=samples/mom6/src
+    build/flint tag --types -L 403 -I "$src/framework" \
+        -I samples/mom6/config_src/memory/dynamic_symmetric \
+        "$src/ALE/MOM_ALE.F90" "$src/framework/MOM_diag_mediator.F90"
+
+``register_diag_field`` has a scalar integer result from its prefix at
+``MOM_diag_mediator.F90:2250``. The call can carry that fact even when
+some argument types are unknown. A matching global spelling alone
+does not establish a target. Generic selection, procedure pointers
+and dynamic dispatch require further resolution.

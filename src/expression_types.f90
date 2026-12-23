@@ -2,9 +2,9 @@
 ! even when a declaration or the meaning of an operator is unknown.
 module expression_types
     use expressions
-    use type_facts, only: type_fact, same_kind, selector
+    use type_facts, only: type_fact, reference_binding, same_kind, selector
     use intrinsic_types, only: resolve_intrinsic, intrinsic_result
-    use symbols, only: data_binding, intrinsic_binding
+    use symbols, only: data_binding, intrinsic_binding, procedure_binding
     use expression_regions, only: region_list, collect_regions
     use expansion, only: semantic_source
     use project, only: project_lookup, linked_type
@@ -15,7 +15,7 @@ module expression_types
     use bulk_scanner, only: lower
     implicit none
     private
-    public :: type_fact, infer_types, type_label
+    public :: type_fact, reference_binding, infer_types, type_label
     public :: association_table, collect_associations
     public :: unknown, whole, floating, cmplx_type, boolean, string_type, derived
     character(10), parameter :: type_label(0:6)=[character(10):: &
@@ -100,7 +100,7 @@ contains
         type(project_lookup), optional, intent(inout) :: lookup
         ! Refine the caller's reference bindings for this tree only. Never
         ! propagate them with a result through a group, operator or alias.
-        integer, allocatable, optional, intent(inout) :: bindings(:)
+        type(reference_binding), allocatable, optional, intent(inout) :: bindings(:)
         integer :: i,p,nested,controls(max_depth)
 
         if (tree%root==0) return
@@ -114,7 +114,8 @@ contains
                 if (size(bindings)<tree%count) deallocate(bindings)
             end if
             if (.not.allocated(bindings)) allocate(bindings(size(facts)))
-            bindings(:tree%count)=tree%nodes(:tree%count)%binding
+            bindings(:tree%count)=reference_binding()
+            bindings(:tree%count)%kind=tree%nodes(:tree%count)%binding
         end if
         ! Iterative postorder: list parents can precede children in storage,
         ! and left-associative arithmetic chains have no fixed depth limit.
@@ -299,7 +300,7 @@ contains
             end if
             ! Even an unresolved explicit import hides a host declaration.
             if (owner==0) return
-            if (present(bindings).and.present(part)) bindings(part)=data_binding
+            if (present(bindings).and.present(part)) bindings(part)%kind=data_binding
             f=linked_fact(info,owner)
         end function
 
@@ -343,7 +344,7 @@ contains
                     else if (facts(parent)%project_definition/=0.and.present(lookup)) then
                         call lookup%component(v,scope,facts(parent)%project_definition,t,info,found)
                         if (found) then
-                            if (present(bindings)) bindings(part)=data_binding
+                            if (present(bindings)) bindings(part)%kind=data_binding
                             f=linked_fact(info,facts(parent)%project_definition)
                         end if
                     end if
@@ -418,6 +419,60 @@ contains
             same_type=.false.
             if (a%type_name/=0.and.b%type_name/=0) &
                 same_type=same_name(v%text,v%lo,v%hi,v%hash,a%type_name,b%type_name)
+        end function
+
+        ! Ordinary functions return the declared rank independently of
+        ! the actual arguments. For an elemental function the scalar
+        ! result is applied at each element of conformable arrays.
+        integer function elemental_rank(base) result(rank)
+            integer, intent(in) :: base
+            integer :: j,r
+            rank=0
+            j=tree%nodes(base)%next
+            do while(j/=0)
+                r=facts(j)%rank
+                if (r>0) then
+                    if (rank>0.and.rank/=r) then
+                        rank=-1
+                        return
+                    end if
+                    rank=r
+                else if (r<0.and.rank==0) then
+                    rank=-1
+                end if
+                j=tree%nodes(j)%next
+            end do
+        end function
+
+        logical function function_call(id,base,f) result(found)
+            integer, intent(in) :: id,base
+            type(type_fact), intent(out) :: f
+            type(entity_ref) :: ref
+            type(linked_type) :: info
+            type(reference_binding) :: binding
+            integer :: t,p
+            logical :: elemental
+            found=.false.
+            if (tree%nodes(base)%kind/=name_node.or.facts(base)%category/=unknown) return
+            if (facts(base)%associate_token/=0.or.facts(base)%index_token/=0) return
+            p=tree%nodes(id)%parent
+            if (p/=0) then
+                if (tree%nodes(p)%kind==component_node.and.tree%nodes(p)%child/=id) return
+            end if
+            t=tree%nodes(base)%token
+            if (present(lookup)) then
+                call lookup%function_result(v,scope,t,binding%project_function,elemental,info)
+                if (binding%project_function==0) return
+                f=linked_fact(info,binding%project_function)
+            else
+                ref=names%local_function(v,st,t,scope,binding%local_function,elemental)
+                if (binding%local_function==0) return
+                f=declared(ref)
+            end if
+            binding%kind=procedure_binding
+            if (present(bindings)) bindings(id)=binding
+            if (elemental.and.f%rank==0) f%rank=elemental_rank(base)
+            found=.true.
         end function
 
         function selected(base) result(f)
@@ -512,10 +567,10 @@ contains
                 case (reference_node)
                     generic=resolve_intrinsic(v,tree,st,scope,names,facts(a),lookup,id)
                     if (generic/='') then
-                        if (present(bindings)) bindings(id)=intrinsic_binding
+                        if (present(bindings)) bindings(id)%kind=intrinsic_binding
                         facts(a)=type_fact()
                         f=intrinsic_result(generic,v,tree,scope,names,facts,a)
-                    else
+                    else if (.not.function_call(id,a,f)) then
                         f=selected(a)
                     end if
                 case (conditional_node)

@@ -8,7 +8,7 @@ module symbols
     implicit none
     private
     public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
-    public :: argument_lists, use_head
+    public :: argument_lists, use_head, function_header
     public :: local_names, entity_ref, declared_entity, same_name
     public :: declaration_facts, facts_for, declared_shape, declared_rank, type_specification, read_specification
     integer, parameter, public :: unknown=0, whole=1, floating=2, cmplx_type=3, boolean=4, string_type=5, derived=6
@@ -46,9 +46,10 @@ module symbols
         integer :: scope=0, statement=0, entity=0, name=0
         logical :: callable=.false.
     end type
-    ! Scope entries used only when deciding whether an implicit intrinsic
-    ! is hidden. They have no declarator or data type of their own.
-    integer, parameter :: hides_intrinsic=-2, explicit_intrinsic=-3
+    ! Special entries have no ordinary declarator index. Prefix results
+    ! are data objects; the function itself is a separate scoped name.
+    integer, parameter :: imported_name=-1, prefix_result=-2, prefix_dimension=-3, function_name=-4
+    integer, parameter :: hides_intrinsic=-5, explicit_intrinsic=-6
     ! Borrow token spans from the same view as the entity_ref. The selector
     ! may be an expression; its meaning belongs to the declaring scope.
     type type_specification
@@ -84,6 +85,7 @@ module symbols
         procedure :: build
         procedure :: find
         procedure :: allows_intrinsic
+        procedure :: local_function
         procedure :: kind_origin
         procedure :: lookup
         procedure, private :: add
@@ -239,6 +241,52 @@ contains
         end if
     end function
 
+    ! Only a top-level prefix supplies the type. Skip whole
+    ! selector and dummy lists so names like RESULT cannot be mistaken
+    ! for a suffix. The result token belongs to the function's scope.
+    subroutine function_header(v,item,s,result_name,spec,elemental)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: item
+        integer, intent(in) :: s
+        integer, intent(out) :: result_name
+        type(type_specification), intent(out) :: spec
+        logical, intent(out) :: elemental
+        integer :: j,b,last
+        character(16) :: key
+        result_name=item%name
+        elemental=.false.
+        if (result_name==0) return
+        j=item%code
+        do while(j<item%name-1)
+            key=spelling(v%text,v%lo,v%hi,j)
+            b=j
+            if (key=='elemental') elemental=.true.
+            if (intrinsic_category(key)/=unknown.or.key=='type'.or.key=='class') then
+                if (key=='double') b=j+1
+                if (spelling(v%text,v%lo,v%hi,j+1)=='(') then
+                    b=group_end(v%text,v%lo,v%hi,j+1,item%name-2)
+                    if (b==0) return
+                end if
+                spec=read_specification(v,j,b)
+            end if
+            j=b+1
+        end do
+        last=v%stmt(s+1)
+        j=item%name+1
+        do while(j<=last)
+            key=spelling(v%text,v%lo,v%hi,j)
+            if (key=='(') then
+                j=group_end(v%text,v%lo,v%hi,j,last)
+                if (j==0) return
+            else if (key=='result'.and.j+3<=last) then
+                if (spelling(v%text,v%lo,v%hi,j+1)=='('.and.v%hash(j+2)/=0.and. &
+                    spelling(v%text,v%lo,v%hi,j+3)==')') result_name=j+2
+                return
+            end if
+            j=j+1
+        end do
+    end subroutine
+
     ! Binding only needs the presence of array syntax, even for assumed
     ! rank. Avoid reading the type or counting dimensions on that path.
     function declared_shape(v,items,ref,rank_unknown) result(shape)
@@ -277,6 +325,13 @@ contains
         type(statement), intent(in) :: items(0:)
         type(entity_ref), intent(in) :: ref
         type(declaration_facts) :: f
+        integer :: t
+        logical :: elemental
+        if (ref%entity==prefix_result.or.ref%entity==prefix_dimension) then
+            call function_header(v,items(ref%scope),ref%scope,t,f%spec,elemental)
+            if (ref%entity==prefix_result) f%rank=0
+            return
+        end if
         if (ref%entity<=0) return
         associate(s=>items(ref%statement)%decl%spec)
             f%spec=read_specification(v,s%first,s%last)
@@ -468,7 +523,9 @@ contains
         integer, intent(in) :: hash(:)
         type(semantic_source), optional, intent(in) :: imports
         integer :: s,j,m,last,p,a,b,role
-        logical :: wildcard,standard
+        logical :: wildcard,standard,elemental
+        type(type_specification) :: spec
+        type(entity_ref) :: prior
         call self%init(ubound(items,1))
         do s=1,ubound(items,1)
             self%parent(s)=items(s)%scope
@@ -491,7 +548,7 @@ contains
                     if (hash(j)/=0) then
                         ! A zero statement stops local lookup without
                         ! manufacturing a declarator for the imported name.
-                        call self%add(hash,entity_ref(items(s)%scope,0,-1,j))
+                        call self%add(hash,entity_ref(items(s)%scope,0,imported_name,j))
                         if (j+2<=last) then
                             if (spelling(imports%text,imports%lo,imports%hi,j+1)=='=>') j=j+2
                         end if
@@ -530,7 +587,13 @@ contains
                     ! An external definition is not visible in unrelated
                     ! program units merely because they share a file.
                     if (p==0) p=s
-                    call self%add(hash,entity_ref(p,s,hides_intrinsic,b))
+                    if (items(s)%kind=='function') then
+                        call self%add(hash,entity_ref(p,s,function_name,b,.true.))
+                        call function_header(imports,items(s),s,j,spec,elemental)
+                        if (spec%category/=unknown) call self%add(hash,entity_ref(s,s,prefix_result,j))
+                    else
+                        call self%add(hash,entity_ref(p,s,hides_intrinsic,b))
+                    end if
                     if (items(s)%kind=='interface'.or.b>=last) cycle
                     if (spelling(imports%text,imports%lo,imports%hi,b+1)/='(') cycle
                     last=group_end(imports%text,imports%lo,imports%hi,b+1,last)-1
@@ -559,7 +622,16 @@ contains
                             j=j+1
                             cycle
                         end if
-                        if (hash(j)/=0) call self%add(hash,entity_ref(p,s,role,j))
+                        if (hash(j)/=0) then
+                            if (items(p)%kind=='function'.and.spelling(imports%text,imports%lo,imports%hi,a)=='dimension') then
+                                prior=self%find(imports%text,imports%lo,imports%hi,hash,j,p,.false.)
+                                if (prior%entity==prefix_result) then
+                                    prior%entity=prefix_dimension
+                                    call self%add(hash,prior)
+                                end if
+                            end if
+                            call self%add(hash,entity_ref(p,s,role,j))
+                        end if
                         if (spelling(imports%text,imports%lo,imports%hi,j)=='(') then
                             j=group_end(imports%text,imports%lo,imports%hi,j,last)
                             if (j==0) exit
@@ -606,6 +678,49 @@ contains
         end do
     end function
 
+    ! In a single-file view use only a visible, named specific. Do not
+    ! search unrelated program units or guess a generic's specific.
+    function local_function(self,v,items,t,scope,target,elemental) result(ref)
+        class(local_names), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        integer, intent(in) :: t,scope
+        integer, intent(out) :: target
+        logical, intent(out) :: elemental
+        type(entity_ref) :: ref,proc
+        type(type_specification) :: spec
+        integer :: s,j,p
+        target=0
+        elemental=.false.
+        proc=self%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.,procedures=.true.)
+        if (proc%entity/=function_name) return
+        s=proc%statement
+        if (items(items(s)%scope)%kind=='interface') return
+        ! A generic can share its name with one specific. Declaration
+        ! order cannot select the specific on behalf of the caller.
+        j=self%head(modulo(ieor(v%hash(t),proc%scope),size(self%head)))
+        do while(j/=0)
+            associate(other=>self%entries(j)%ref)
+                if (other%scope==proc%scope.and.other%entity==hides_intrinsic) then
+                    if (items(other%statement)%kind=='interface'.and. &
+                        same_name(v%text,v%lo,v%hi,v%hash,t,other%name)) return
+                end if
+            end associate
+            j=self%entries(j)%next
+        end do
+        p=scope
+        do while(p/=proc%scope)
+            if (allocated(self%wildcard)) then
+                if (self%wildcard(p)/=0) return
+            end if
+            p=self%parent(p)
+        end do
+        call function_header(v,items(s),s,j,spec,elemental)
+        target=s
+        ref=self%find(v%text,v%lo,v%hi,v%hash,j,s,.false.)
+        if (ref%callable) ref=entity_ref()
+    end function
+
     logical function allows_intrinsic(self,v,items,t,scope,linked) result(ok)
         class(local_names), intent(in) :: self
         type(semantic_source), intent(in) :: v
@@ -647,7 +762,7 @@ contains
             end do
             return
         end if
-        if (.not.ref%callable) return
+        if (.not.ref%callable.or.ref%entity<=0) return
         associate(attrs=>items(ref%statement)%decl%attributes)
             do j=1,size(attrs)
                 if (spelling(v%text,v%lo,v%hi,attrs(j)%first)=='intrinsic') ok=.true.

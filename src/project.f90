@@ -8,7 +8,7 @@ module project
     use expansion, only: semantic_source, expansion_workspace
     use syntax, only: statement, classify, intrinsic_name
     use declarations, only: spelling, group_end, span
-    use symbols, only: declared_entity, declared_rank, type_specification, read_specification, unknown, use_head
+    use symbols, only: declared_entity, declared_rank, type_specification, read_specification, unknown, use_head, function_header
     use symbols, only: argument_lists, binding_result, binding_map, unbound, data_binding, procedure_binding, &
                        intrinsic_binding, indirect_binding, ambiguous_binding, type_binding, opaque_binding, numeric_type
     implicit none
@@ -55,6 +55,8 @@ module project
     type type_table
         type(object_type), allocatable :: objects(:)
         type(names) :: selectors
+        integer :: result_slot=0
+        logical :: elemental=.false.
     end type
     type linked_type
         integer :: category=unknown, rank=-1, definition=0
@@ -143,6 +145,7 @@ module project
         procedure :: link => link_types
         procedure :: select_view
         procedure :: imported_object
+        procedure :: function_result
         procedure :: allows_intrinsic
         procedure :: declared_definition
         procedure :: component
@@ -280,6 +283,42 @@ contains
         if (answer%kind/=data_binding) return
         owner=answer%owner
         info=self%entries(owner)%type_of(answer%entity)
+    end subroutine
+
+    ! Resolve only a visible specific. An explicit result object belongs
+    ! to the provider, and its slot never identifies the procedure itself.
+    subroutine function_result(self,v,scope,t,target,elemental,info)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,t
+        integer, intent(out) :: target
+        logical, intent(out) :: elemental
+        type(linked_type), intent(out) :: info
+        type(binding_result) :: answer
+        character(:), allocatable :: source,symbol
+        character(v%hi(t)-v%lo(t)) :: name
+        integer :: idx,slot
+        logical :: incomplete
+        target=0
+        elemental=.false.
+        if (.not.allocated(self%owner)) return
+        if (.not.self%snapshot%matches(v%snapshot)) return
+        idx=self%owner(scope)
+        if (idx==0) return
+        name=transfer(v%text(v%lo(t)+1:v%hi(t)),name)
+        ! Omit CALLED: a global spelling alone is not a binding.
+        answer=resolve(self%entries,self%cache,idx,lower(name),source,symbol,incomplete=incomplete)
+        if (incomplete.or.answer%kind/=procedure_binding.or.answer%owner<=1) return
+        associate(e=>self%entries(answer%owner))
+            if (e%unit%kind/='function'.or.e%unit%abstract.or.e%parent==1) return
+            if (.not.allocated(e%unit%types)) return
+            target=answer%owner
+            elemental=e%unit%types%elemental
+            slot=e%unit%types%result_slot
+            if (slot==0) return
+            if (e%unit%facts(slot)%indirect) return
+            info=e%type_of(slot)
+        end associate
     end subroutine
 
     ! The caller has already matched a supported intrinsic spelling. Use
@@ -799,6 +838,17 @@ contains
                 end select
             end associate
         end do
+        ! Resolve RESULT after collecting all declarators. Prefix types
+        ! use the same object slots, selector pool and linked type sites.
+        if (typed) then
+            do p=1,n
+                associate(d=>file%units(p))
+                    if (d%kind/='function') cycle
+                    s=d%opening
+                    call record_result(d)
+                end associate
+            end do
+        end if
         call move_alloc(st,map%st)
         call move_alloc(args,map%args)
         call move_alloc(owner,map%owner)
@@ -810,9 +860,49 @@ contains
             value=transfer(text(lo(idx)+1:hi(idx)),value)
         end function
 
+        subroutine record_result(d)
+            type(unit_model), intent(inout) :: d
+            type(type_specification) :: spec
+            type(object_type) :: info
+            integer :: t,slot
+            logical :: elemental
+            call function_header(view,st(s),s,t,spec,elemental)
+            if (t==0) return
+            if (.not.allocated(d%types)) allocate(d%types)
+            d%types%elemental=elemental
+            key=lower(token(t))
+            slot=d%objects%locate(key)
+            if (spec%category/=unknown) then
+                call store_spec(d,spec,info)
+                info%rank=0
+                if (slot>0) info%rank=-1 ! Standalone DIMENSION.
+                call add_object(d,key,object_info(declaration=s),info)
+                slot=d%objects%locate(key)
+            end if
+            d%types%result_slot=slot
+        end subroutine
+
+        subroutine store_spec(d,spec,info)
+            type(unit_model), intent(inout) :: d
+            type(type_specification), intent(in) :: spec
+            type(object_type), intent(out) :: info
+            integer :: t
+            if (spec%type_name/=0) then
+                call add_site(d,spec%type_name,'T')
+                info%site=d%count
+            end if
+            if (.not.typed) return
+            if (.not.allocated(d%types)) allocate(d%types)
+            info%category=spec%category
+            if (spec%default_kind) info%kind=default_kind
+            if (spec%double_precision) info%kind=double_kind
+            t=spec%selector%first
+            if (t>0) call d%types%selectors%add(selector(t,spec%selector%last),info%kind)
+        end subroutine
+
         subroutine declare(d)
             type(unit_model), intent(inout) :: d
-            integer :: h,t
+            integer :: h
             character(16) :: access,attr
             logical :: external,intrinsic
             type(object_info) :: facts
@@ -824,18 +914,7 @@ contains
             associate(decl=>st(s)%decl)
                 if (typed.or.relations) then
                     spec=read_specification(view,decl%spec%first,decl%spec%last)
-                    if (spec%type_name/=0) then
-                        call add_site(d,spec%type_name,'T')
-                        info%site=d%count
-                    end if
-                end if
-                if (typed) then
-                    if (.not.allocated(d%types)) allocate(d%types)
-                    info%category=spec%category
-                    if (spec%default_kind) info%kind=default_kind
-                    if (spec%double_precision) info%kind=double_kind
-                    t=spec%selector%first
-                    if (t>0) call d%types%selectors%add(selector(t,spec%selector%last),info%kind)
+                    call store_spec(d,spec,info)
                 end if
                 facts%numeric=numeric_type(spelling(text,lo,hi,decl%spec%first))
                 if (main_file) facts%declaration=s

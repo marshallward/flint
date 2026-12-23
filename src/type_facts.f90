@@ -1,11 +1,16 @@
 ! Semantic facts shared by expression and intrinsic result inference.
 module type_facts
-    use symbols, only: unknown
+    use symbols, only: unknown, unbound
     use expansion, only: semantic_source
     use bulk_scanner, only: fold_span
     implicit none
     private
-    public :: type_fact, same_kind, selector
+    public :: type_fact, reference_binding, same_kind, selector
+    ! A target is either an opening statement in this view or a unit
+    ! in this link. Neither is the result variable's declaration.
+    type reference_binding
+        integer :: kind=unbound, local_function=0, project_function=0
+    end type
     type type_fact
         integer :: category=unknown, rank=-1
         integer :: definition=0, type_name=0
