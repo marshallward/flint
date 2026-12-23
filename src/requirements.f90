@@ -8,6 +8,16 @@ module expression_requirements
     use declarations, only: spelling
     use expansion, only: semantic_source
     use expression_regions, only: expression_region
+    use flint_roles, only: role_access, role_acquired_lock, role_action, role_advance, role_allocate, &
+        role_asynchronous, role_bind_name, role_blank, role_case_lower, role_case_upper, role_case_value, &
+        role_condition, role_cosubscript, role_data_object, role_data_repeat, role_data_value, role_deallocate, &
+        role_decimal, role_delim, role_encoding, role_errmsg, role_file, role_form, role_goto_index, role_id, &
+        role_image_set, role_initializer, role_input, role_iolength, role_iomsg, role_iostat, role_kind, &
+        role_label_variable, role_leading_zero, role_length, role_lhs, role_loop_end, role_loop_start, role_loop_step, &
+        role_loop_variable, role_lower_bound, role_lower_cobound, role_mask, role_mold, role_new_index, role_newunit, &
+        role_nullify, role_pad, role_parameter, role_pointer, role_pos, role_position, role_quiet, role_rank, role_rec, &
+        role_recl, role_return_code, role_round, role_sign, role_size, role_source, role_stat, role_status, &
+        role_target, role_team_number, role_unit, role_until_count, role_upper_bound, role_upper_cobound, role_wait_id
     implicit none
     private
     public :: expression_requirement, read_requirement
@@ -60,78 +70,79 @@ contains
         type(expression_requirement), intent(out) :: e
         character(16) :: kind
         kind=item%kind
-        if (item%action/=0.and.r%role/='condition') kind=spelling(v%text,v%lo,v%hi,item%action)
+        if (item%action/=0.and.r%role /= role_condition) kind=spelling(v%text,v%lo,v%hi,item%action)
         select case(r%role)
-        case ('condition','mask','quiet')
+        case (role_condition, role_mask, role_quiet)
             e=expression_requirement(1025,'logical','scalar')
             if (kind=='arithmetic-if') e=expression_requirement(1028,'numeric','scalar')
             if (kind=='where'.or.kind=='where-stmt') e%rank='array'
             if (kind=='branch') e%rank=''
-        case ('lhs','input')
+        case (role_lhs, role_input)
             e=expression_requirement(902,variable=.true.)
-        case ('nullify')
+        case (role_nullify)
             e=expression_requirement(943,variable=.true.)
-        case ('allocate','deallocate')
+        case (role_allocate, role_deallocate)
             e=expression_requirement(934,variable=.true.)
-        case ('pointer','target')
+        case (role_pointer, role_target)
             e%rule=1034
-            e%variable=r%role=='pointer'
-        case ('stat')
+            e%variable=r%role == role_pointer
+        case (role_stat)
             e=expression_requirement(946,'integer','scalar',variable=.true.)
-        case ('errmsg')
+        case (role_errmsg)
             e=expression_requirement(931,'character','scalar',variable=.true.,default_kind=.true.)
-        case ('iomsg')
+        case (role_iomsg)
             e=expression_requirement(1207,'character','scalar',variable=.true.,default_kind=.true.)
-        case ('newunit','iolength','iostat','size','id','label_variable')
+        case (role_newunit, role_iolength, role_iostat, role_size, role_id, role_label_variable)
             e=expression_requirement(907,'integer','scalar',variable=.true.)
-            if (r%role=='id') e%rule=1214
-        case ('acquired_lock')
+            if (r%role == role_id) e%rule=1214
+        case (role_acquired_lock)
             e=expression_requirement(904,'logical','scalar',variable=.true.)
-        case ('source','mold')
+        case (role_source, role_mold)
             e%rule=932
-        case ('unit')
+        case (role_unit)
             e%rule=1201
             if (kind/='read'.and.kind/='write') e=expression_requirement(1202,'integer','scalar')
-        case ('file')
+        case (role_file)
             e=expression_requirement(1206,'character','scalar',default_kind=.true.)
-        case ('advance','asynchronous','blank','decimal','delim','pad','round','sign','access','action', &
-              'encoding','form','position','status','leading_zero')
+        case (role_advance, role_asynchronous, role_blank, role_decimal, role_delim, role_pad, role_round, role_sign, &
+              role_access, role_action, role_encoding, role_form, role_position, role_status, role_leading_zero)
             e=expression_requirement(1026,'character','scalar',default_kind=.true.)
-        case ('bind_name')
+        case (role_bind_name)
             e=expression_requirement(1031,'character','scalar',constant=.true.,default_kind=.true.)
-        case ('kind','rank','data_repeat')
+        case (role_kind, role_rank, role_data_repeat)
             e=expression_requirement(1032,'integer','scalar',constant=.true.)
-            if (r%role=='data_repeat') e%rule=847
-        case ('parameter','data_value')
+            if (r%role == role_data_repeat) e%rule=847
+        case (role_parameter, role_data_value)
             e=expression_requirement(1030,constant=.true.)
-            if (r%role=='data_value') e%rule=848
-        case ('data_object')
+            if (r%role == role_data_value) e%rule=848
+        case (role_data_object)
             e=expression_requirement(842,variable=.true.)
             if (r%implied_index/=0) e%rule=844
-        case ('initializer')
+        case (role_initializer)
             if (allocated(item%decl)) then
                 if (spelling(v%text,v%lo,v%hi,r%tokens%first-1)=='=') e=expression_requirement(1030,constant=.true.)
             else if (kind=='enumerator'.or.kind=='type-parameter') then
                 e=expression_requirement(1032,'integer','scalar',constant=.true.)
             end if
-        case ('length','lower_bound','upper_bound','lower_cobound','upper_cobound')
+        case (role_length, role_lower_bound, role_upper_bound, role_lower_cobound, role_upper_cobound)
             e=expression_requirement(1029,'integer','scalar')
             if (kind=='allocate'.or.kind=='change') e%rule=1027
-            if (r%role=='lower_bound'.or.r%role=='upper_bound') then
+            if (r%role == role_lower_bound.or.r%role == role_upper_bound) then
                 e%rank='scalar_or_1'
                 e%rule=1027
             end if
-        case ('loop_variable')
+        case (role_loop_variable)
             e=expression_requirement(1124,'integer','scalar',variable=.true.)
             if (r%data_set/=0) e=expression_requirement(845,'integer','scalar',variable=.true.)
-        case ('loop_start','loop_end','loop_step')
+        case (role_loop_start, role_loop_end, role_loop_step)
             e=expression_requirement(1027,'integer','scalar')
             if (r%data_set/=0) e%constant=.true.
-        case ('image_set')
+        case (role_image_set)
             e=expression_requirement(1171,'integer','scalar_or_1')
-        case ('cosubscript','team_number','new_index','until_count','rec','pos','recl','goto_index','return_code','wait_id')
+        case (role_cosubscript, role_team_number, role_new_index, role_until_count, role_rec, role_pos, role_recl, &
+              role_goto_index, role_return_code, role_wait_id)
             e=expression_requirement(1027,'integer','scalar')
-        case ('case_lower','case_upper','case_value')
+        case (role_case_lower, role_case_upper, role_case_value)
             e=expression_requirement(1149,rank='scalar',constant=.true.)
         end select
     end subroutine

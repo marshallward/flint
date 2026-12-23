@@ -6,9 +6,25 @@ module expression_access
     use type_facts, only: reference_binding, type_fact
     use symbols, only: data_binding, procedure_binding, intrinsic_binding, unknown, derived
     use symbols, only: complex_part_binding, type_parameter_binding
+    use flint_roles, only: role_access, role_acquired_lock, role_action, role_advance, role_allocate, role_argument, &
+        role_assigned_label, role_association, role_asynchronous, role_bind_name, role_blank, role_callee, &
+        role_case_lower, role_case_upper, role_case_value, role_condition, role_convert, role_cosubscript, &
+        role_data_object, role_data_repeat, role_data_value, role_deallocate, role_decimal, role_delim, role_direct, &
+        role_encoding, role_errmsg, role_event_variable, role_exist, role_file, role_fmt, role_form, &
+        role_format, role_formatted, role_goto_index, role_id, role_image_set, role_initializer, role_input, &
+        role_inquiry_result, role_iolength, role_iomsg, role_iostat, role_kind, role_label_variable, role_leading_zero, &
+        role_length, role_lhs, role_lock_variable, role_loop_end, role_loop_start, role_loop_step, role_loop_variable, &
+        role_lower_bound, role_lower_cobound, role_mask, role_mold, role_name, role_named, role_new_index, &
+        role_newunit, role_nextrec, role_none, role_notify, role_notify_variable, role_nullify, role_number, &
+        role_opened, role_output, role_pad, role_parameter, role_pause_code, role_pending, role_pointer, role_pos, &
+        role_position, role_quiet, role_rank, role_read, role_readwrite, role_rec, role_recl, role_return_code, &
+        role_rhs, role_round, role_select_case, role_select_source, role_selector, role_sequential, role_sign, &
+        role_size, role_source, role_stat, role_status, role_stop_code, role_stream, role_target, role_team, &
+        role_team_association, role_team_number, role_team_variable, role_type_parameter, role_type_source, &
+        role_unformatted, role_unit, role_until_count, role_upper_bound, role_upper_cobound, role_wait_id, role_write
     implicit none
     private
-    public :: classify_access, access_label
+    public :: classify_access, access_label, root_access, write_value
     public :: image_token
     public :: occurrence, statement_access, writer_table, access_part, reason_label, dependency_kind
     integer, parameter :: read_value=1,write_value=2,base=3,call_site=4,actual=5,uncertain=6, &
@@ -20,7 +36,7 @@ module expression_access
         'argument_effect','call_target','unknown_access']
     type occurrence
         integer :: token,mode,reason,alias,index,previous=0
-        character(16) :: role
+        integer :: role = role_none
         type(reference_binding) :: binding
         logical :: selector=.false.
         integer :: image_token=0
@@ -89,13 +105,13 @@ contains
         type(expression_tree), intent(in) :: tree
         type(reference_binding), intent(in) :: bindings(:)
         type(type_fact), intent(in) :: facts(:)
-        character(*), intent(in) :: role
+        integer, intent(in) :: role
         integer, intent(in) :: access(:)
         logical, intent(in) :: selectors(:)
         type(occurrence), allocatable :: more(:)
         integer :: i,j,p,reason
         logical :: known
-        if (role/='lhs'.and.role/='rhs') self%simple=.false.
+        if (role /= role_lhs.and.role /= role_rhs) self%simple=.false.
         do i=1,tree%count
             select case(tree%nodes(i)%kind)
             case (defined_unary,defined_binary,coindexed_node)
@@ -143,7 +159,7 @@ contains
                 self%items(self%count)%selector=selectors(i)
                 self%items(self%count)%image_token=image_token(tree,i)
                 if (reason/=0) self%unresolved=self%unresolved+1
-                if (role=='lhs'.and.access(i)==write_value.and..not.selectors(i)) self%destination=self%count
+                if (role == role_lhs.and.access(i)==write_value.and..not.selectors(i)) self%destination=self%count
                 if (b%declaration_token==0.or.f%rank/=0.or.f%category==unknown.or.f%category==derived.or. &
                     (access(i)/=read_value.and.access(i)/=write_value).or.j/=i) self%simple=.false.
             end associate
@@ -160,9 +176,9 @@ contains
             return
         end if
         select case(item%role)
-        case ('lhs')
+        case (role_lhs)
             kind='selector'
-        case ('condition')
+        case (role_condition)
             kind='condition'
         case default
             kind='value'
@@ -189,10 +205,55 @@ contains
         self%last(uses%items(uses%destination)%binding%declaration_token)=s
     end subroutine
 
+    ! Cover every role explicitly. A new definition site must never
+    ! silently acquire read access just because it is absent here.
+    integer function root_access(role) result(mode)
+        integer, intent(in) :: role
+        select case(role)
+        case (role_lhs, role_input, role_stat, role_notify, role_errmsg, role_iostat, role_iomsg, role_size, role_id, &
+              role_loop_variable, role_team_variable, role_acquired_lock, role_data_object, role_newunit, &
+              role_iolength, role_inquiry_result, role_nullify, role_label_variable)
+            mode=write_value
+        case (role_lock_variable, role_event_variable, role_notify_variable)
+            mode=update
+        case (role_allocate)
+            mode=allocate_object
+        case (role_deallocate)
+            mode=deallocate_object
+        case (role_pointer)
+            mode=pointer
+        case (role_target)
+            mode=target
+        case (role_association, role_team_association)
+            mode=associate_name
+        case (role_argument)
+            mode=actual
+        case (role_callee)
+            mode=call_site
+        case (role_unit, role_mold, role_type_source, role_select_source)
+            mode=uncertain
+        case (role_access, role_action, role_advance, role_assigned_label, role_asynchronous, role_bind_name, &
+              role_blank, role_case_lower, role_case_upper, role_case_value, role_condition, role_convert, &
+              role_cosubscript, role_data_repeat, role_data_value, role_decimal, role_delim, role_direct, &
+              role_encoding, role_exist, role_file, role_fmt, role_form, role_format, role_formatted, &
+              role_goto_index, role_image_set, role_initializer, role_kind, role_leading_zero, role_length, &
+              role_loop_end, role_loop_start, role_loop_step, role_lower_bound, role_lower_cobound, role_mask, &
+              role_name, role_named, role_new_index, role_nextrec, role_number, role_opened, role_output, role_pad, &
+              role_parameter, role_pause_code, role_pending, role_pos, role_position, role_quiet, role_rank, role_read, &
+              role_readwrite, role_rec, role_recl, role_return_code, role_rhs, role_round, role_select_case, &
+              role_selector, role_sequential, role_sign, role_source, role_status, role_stop_code, role_stream, &
+              role_team, role_team_number, role_type_parameter, role_unformatted, role_until_count, role_upper_bound, &
+              role_upper_cobound, role_wait_id, role_write)
+            mode = read_value
+        case default
+            error stop 'expression_access: unknown expression role'
+        end select
+    end function root_access
+
     subroutine classify_access(tree,bindings,role,access,selectors)
         type(expression_tree), intent(in) :: tree
         type(reference_binding), intent(in) :: bindings(:)
-        character(*), intent(in) :: role
+        integer, intent(in) :: role
         integer, allocatable, intent(inout) :: access(:)
         logical, optional, allocatable, intent(inout) :: selectors(:)
         integer :: i,c,mode
@@ -208,31 +269,7 @@ contains
             if (.not.allocated(selectors)) allocate(selectors(size(access)))
             selectors(tree%root)=.false.
         end if
-        select case(role)
-        case ('lhs','input','stat','notify','errmsg','iostat','iomsg','size','id','loop_variable','team_variable','acquired_lock', &
-              'data_object','newunit','iolength','inquiry_result','nullify','label_variable')
-            mode=write_value
-        case ('lock_variable','event_variable','notify_variable')
-            mode=update
-        case ('allocate')
-            mode=allocate_object
-        case ('deallocate')
-            mode=deallocate_object
-        case ('pointer')
-            mode=pointer
-        case ('target')
-            mode=target
-        case ('association','team_association')
-            mode=associate_name
-        case ('argument')
-            mode=actual
-        case ('callee')
-            mode=call_site
-        case ('unit','mold','type_source','select_source')
-            mode=uncertain
-        case default
-            mode=read_value
-        end select
+        mode = root_access(role)
         ! Preorder: pass the enclosing use down the designator only.
         ! A selector inside a written object is still a value expression.
         i=tree%root

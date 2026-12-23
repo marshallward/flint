@@ -942,6 +942,29 @@ takes the semantic view, statement number and corresponding classified
 when the count is zero. Collecting regions is optional and leaves the
 source index unchanged.
 
+Native ``expression_region%role`` and ``occurrence%role`` are integer
+codes. Compare them with named constants from ``flint_roles``. Use
+``role_label`` to obtain the text used in the CLI and JSON reports::
+
+    use flint_roles, only: role_rhs, role_label
+    use flint_semantics, only: region_list
+    type(region_list) :: regions
+    integer :: i
+
+    call idx%regions(s, regions)
+    do i = 1, regions%count
+        associate (region => regions%items(i))
+            if (region%role /= role_rhs) cycle
+            print *, trim(role_label(region%role)), region%tokens%first, region%tokens%last
+        end associate
+    end do
+
+For example, replace ``region%role == 'rhs'`` with
+``region%role == role_rhs``. Store the label when persisting a role
+across releases. ``role_none`` denotes an unset record; populated
+regions have roles in ``1:role_count``. Statement grammar parts have
+their own separate textual roles.
+
 Statement accesses
 ~~~~~~~~~~~~~~~~~~
 

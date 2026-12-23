@@ -19,7 +19,8 @@ module tagging
     use symbols, only: complex_part_binding, type_parameter_binding
     use expression_types, only: type_fact, type_label, derived, unknown
     use expression_types, only: reference_binding
-    use expression_access, only: access_label
+    use expression_access, only: access_label, write_value
+    use flint_roles, only: role_label
     use expression_access, only: statement_access, access_part, reason_label, dependency_kind, image_token
     use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node
     use expressions, only: image_node, stat_node, team_node, team_number_node, notify_node, multiple_node, multiple_triplet_node
@@ -442,7 +443,7 @@ contains
             if (json) write(output_unit,'(a)',advance='no') &
                 ',"expression_coverage":"'//trim(regions%coverage)//'","expressions":['
             do k=1,regions%count
-                associate(r=>regions%items(k)%tokens,role=>regions%items(k)%role)
+                associate(r=>regions%items(k)%tokens,role=>role_label(regions%items(k)%role))
                     a=regions%items(k)%associate_name
                     if (options%access) then
                         call idx%expression(s,regions%items(k),tree,facts,bindings,access,selectors)
@@ -547,7 +548,7 @@ contains
                     if (json) then
                         if (n>0) write(output_unit,'(a)',advance='no') ','
                         write(output_unit,'(a,i0,a)',advance='no') '{"name":'//quoted(token(t))//',"token":',t, &
-                            ',"access":"'//label//'","role":"'//trim(x%role)//'","span":'
+                            ',"access":"'//label//'","role":"'//trim(role_label(x%role))//'","span":'
                         call offsets(span(t,t))
                         call identity(x%binding)
                         if (x%image_token/=0) write(output_unit,'(a,i0)',advance='no') ',"image_token":',x%image_token-shift
@@ -583,7 +584,7 @@ contains
                 write(output_unit,'(a)',advance='no') ',"dependencies":['
                 n=0
                 do k=1,uses%count
-                    if (k==d.or.access_label(uses%items(k)%mode)=='write') cycle
+                    if (k==d.or.uses%items(k)%mode==write_value) cycle
                     if (n>0) write(output_unit,'(a)',advance='no') ','
                     write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"from":',uses%items(k)%token-shift, &
                         ',"to":',uses%items(d)%token-shift,',"kind":"'//trim(dependency_kind(uses%items(k)))//'"}'

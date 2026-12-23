@@ -4,6 +4,8 @@ program test_frontend
     use preprocessing, only: options, macro_table, header_cache
     use expansion, only: occurrence_set
     use expression_regions, only: region_list, collect_regions
+    use flint_roles, only: role_count, role_label, role_lhs, role_rhs, role_input, role_output
+    use expression_access, only: root_access, access_label, write_value
     use expressions, only: expression_tree, read_expression, multiply, literal_node
     use expression_types, only: association_table, collect_associations, type_fact, infer_types, floating, whole
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names, file_bindings
@@ -49,6 +51,7 @@ program test_frontend
     if (size(source%index%units)/=2) error stop 'Missing physical units'
     if (source%index%statements/=active+1) error stop 'Expected both branches'
     call check_references()
+    call check_roles()
     call check_declaration_facts()
     call check_associations()
     call check_project()
@@ -120,6 +123,21 @@ contains
         end associate
     end subroutine
 
+    subroutine check_roles()
+        integer :: role, mode
+
+        do role = 1, role_count
+            if (len_trim(role_label(role)) == 0) error stop 'Empty role label'
+            if (any(role_label(:role-1) == role_label(role))) error stop 'Duplicate role label'
+            mode = root_access(role)
+            if (mode < 1 .or. mode > size(access_label)) error stop 'Missing root access mode'
+        end do
+        if (root_access(role_lhs) /= write_value .or. root_access(role_input) /= write_value) &
+            error stop 'Expected a definition site'
+        if (access_label(root_access(role_rhs)) /= 'read' .or. access_label(root_access(role_output)) /= 'read') &
+            error stop 'Expected a value expression'
+    end subroutine check_roles
+
     subroutine check_regions()
         type(statement), allocatable :: st(:)
         type(region_list) :: regions
@@ -131,7 +149,7 @@ contains
             call collect_regions(v,s,st(s),regions)
             if (regions%count/=1.or.regions%coverage/='complete') error stop 'Missing assignment region'
             associate(r=>regions%items(1))
-                if (r%role/='rhs'.or.r%tokens%first/=v%expansions(1)%first.or.r%tokens%last/=v%stmt(s+1)) &
+                if (r%role /= role_rhs .or. r%tokens%first /= v%expansions(1)%first .or. r%tokens%last /= v%stmt(s+1)) &
                     error stop 'Wrong semantic region'
                 call read_expression(v,r%tokens,tree)
                 if (tree%count/=5.or.tree%status/='complete') error stop 'Missing product tree'

@@ -7,6 +7,7 @@ module flint_standards
     use expressions, only: image_node, stat_node, team_node, team_number_node, notify_node, multiple_node, multiple_triplet_node
     use syntax, only: action_kind, classify_head
     use declarations, only: spelling
+    use flint_roles, only: role_argument, role_loop_variable, role_quiet
     implicit none
     private
     public :: language_profile, feature, catalog, feature_list, collect_features
@@ -271,11 +272,11 @@ contains
             end do
             do i=1,regions%count
                 associate(r=>regions%items(i))
-                    if (r%role=='quiet') call add('quiet',r%tokens%first-2)
-                    if (kind=='data'.and.r%role=='loop_variable') then
+                    if (r%role == role_quiet) call add('quiet',r%tokens%first-2)
+                    if (kind=='data'.and.r%role == role_loop_variable) then
                         if (word(r%tokens%first-1)=='::') call add('typed-data-index',r%tokens%first)
                     end if
-                    call read_expression(v,r%tokens,tree,argument=r%role=='argument')
+                    call read_expression(v,r%tokens,tree,argument=r%role == role_argument)
                     if (tree%root==0) cycle
                     do q=1,tree%count
                         associate(node=>tree%nodes(q))

@@ -25,6 +25,7 @@ module flint_semantics
     use expression_types, only: type_fact, reference_binding, association_table, collect_associations, infer_types
     use expression_access, only: classify_access, statement_access, writer_table, access_label, reason_label, dependency_kind
     use expression_access, only: image_token
+    use flint_roles, only: role_argument, role_callee
     implicit none
     private
     public :: semantic_index, analysis_file, region_list, expression_tree, type_fact, reference_binding, statement_access
@@ -602,7 +603,7 @@ contains
         call self%translate(s,current,shift)
         scope=self%scopes(current)%scope
         associate(v=>self%context,r=>region%tokens,role=>region%role,a=>self%aliases)
-            call read_expression(v,span(r%first+shift,r%last+shift),tree,argument=role=='argument')
+            call read_expression(v,span(r%first+shift,r%last+shift),tree,argument=role == role_argument)
             if (a%count>0) then
                 call bind_references(v,tree,self%scopes,scope,self%names,aliases=a%names(:a%count))
             else
@@ -610,7 +611,7 @@ contains
             end if
             if (self%typed) then
                 call infer_types(v,tree,self%scopes,scope,self%names,facts,a,self%lookup,bindings,track)
-                if (role=='callee'.and.associated(self%lookup).and.tree%root/=0) then
+                if (role == role_callee.and.associated(self%lookup).and.tree%root/=0) then
                     associate(root=>tree%nodes(tree%root))
                         if (root%kind==name_node) bindings(tree%root)%project_subroutine= &
                             self%lookup%specific_procedure(v,scope,root%token,'subroutine')
