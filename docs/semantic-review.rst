@@ -430,8 +430,7 @@ the linked object's owner and slot. Retain that owner as the environment
 for the returned selector. A derived object's ``definition`` is the
 project unit of the type, or zero if unresolved. Each link resolves
 the shared declaration site independently, so reusing a summary without
-its former provider cannot retain a stale target. Member lookup must
-still enforce accessibility.
+its former provider cannot retain a stale target.
 
 A serial native probe composed includes, discarded the views, linked
 with ``bindings_only=.true.`` and queried every object. On configured
@@ -463,3 +462,30 @@ hides an associate name. The defining unit accompanies a symbolic kind
 so equal spellings from unrelated providers do not establish equal kinds.
 This is conservative: proving equivalence of two selectors that refer
 to the same parameter through different modules remains separate work.
+
+Components of imported types
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``project_lookup%select_view`` indexes linked type definitions by
+declaration statement for the active snapshot. Multiple declarators
+share that index and retain their individual ranks. A local type token
+still supplies the displayed spelling, including a USE rename. When
+the local definition agrees with the project link, the reader can
+continue using its original declaration spans.
+
+For other linked definitions, each component lookup searches only the
+declared type's object slots. Access to a private member requires a scope
+inside the defining environment. A type specification on a component
+is resolved in the enclosing scope, so ``type(box) :: box`` works.
+Subscripts apply to their own part before its rank is combined with
+the rest of the chain. Inheritance and dynamic dispatch remain open.
+
+To reproduce the original MOM6 example with just the two relevant
+modules, run from the repository root::
+
+    src=samples/mom6/src
+    build/flint tag --types -L 264 -I "$src/framework" \
+        -I samples/mom6/config_src/memory/dynamic_symmetric \
+        "$src/ALE/MOM_ALE.F90" "$src/core/MOM_verticalGrid.F90"
+
+Both occurrences of ``GV%H_subroundoff`` now report scalar default real.

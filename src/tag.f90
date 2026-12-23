@@ -335,16 +335,16 @@ contains
                     if (alias/=0) write(output_unit,'(a,i0)',advance='no') ',"associate_token":',alias
                     write(output_unit,'(a)',advance='no') ',"type":{"category":"'//label//'"'
                     if (f%type_name/=0) write(output_unit,'(a)',advance='no') ',"name":'//quoted(type_spelling(f%type_name))
-                    if (f%project_definition/=0) write(output_unit,'(a)',advance='no') &
+                    if (f%type_name==0.and.f%project_definition/=0) write(output_unit,'(a)',advance='no') &
                         ',"name":'//quoted(lookup%type_name(f%project_definition))
                     if (f%kind/='') write(output_unit,'(a)',advance='no') ',"kind":'//quoted(trim(f%kind))
                     if (f%rank>=0) write(output_unit,'(a,i0)',advance='no') ',"rank":',f%rank
                     write(output_unit,'(a)',advance='no') '}'
                 else
-                    if (f%project_definition/=0) then
-                        label='type('//lookup%type_name(f%project_definition)//')'
-                    else if (f%category==derived.and.f%type_name/=0) then
+                    if (f%category==derived.and.f%type_name/=0) then
                         label='type('//type_spelling(f%type_name)//')'
+                    else if (f%project_definition/=0) then
+                        label='type('//lookup%type_name(f%project_definition)//')'
                     else if (f%category/=unknown.and.f%kind/='default') then
                         if (f%kind=='') then
                             label=label//'(?)'

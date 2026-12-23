@@ -156,6 +156,7 @@ contains
                 ! local type shadows it at the use site.
                 def=names%find(v%text,v%lo,v%hi,v%hash,f%type_name,ref%scope,.true.,derived=.true.)
                 f%definition=def%statement
+                if (present(lookup)) call lookup%declared_definition(v,ref%statement,f%definition,f%project_definition)
             end if
         end function
 
@@ -267,6 +268,13 @@ contains
             end if
             ! Even an unresolved explicit import hides a host declaration.
             if (owner==0) return
+            f=linked_fact(info,owner)
+        end function
+
+        function linked_fact(info,owner) result(f)
+            type(linked_type), intent(in) :: info
+            integer, intent(in) :: owner
+            type(type_fact) :: f
             f%imported=.true.
             f%category=info%category
             f%rank=info%rank
@@ -284,6 +292,8 @@ contains
         function name_type(id) result(f)
             integer, intent(in) :: id
             type(type_fact) :: f
+            type(linked_type) :: info
+            logical :: found
             integer :: parent,part,t,j
             t=tree%nodes(id)%token
             part=id
@@ -297,8 +307,12 @@ contains
             end if
             if (parent/=0) then
                 if (tree%nodes(parent)%kind==component_node.and.tree%nodes(parent)%child/=part) then
-                    if (facts(parent)%definition/=0) &
+                    if (facts(parent)%definition/=0) then
                         f=declared(names%find(v%text,v%lo,v%hi,v%hash,t,facts(parent)%definition,.false.))
+                    else if (facts(parent)%project_definition/=0.and.present(lookup)) then
+                        call lookup%component(v,scope,facts(parent)%project_definition,t,info,found)
+                        if (found) f=linked_fact(info,facts(parent)%project_definition)
+                    end if
                     return
                 end if
             end if
@@ -363,9 +377,10 @@ contains
 
         logical function same_type(a,b)
             type(type_fact), intent(in) :: a,b
-            same_type=a%category==b%category.and.a%definition==b%definition.and. &
-                a%project_definition==b%project_definition
-            if (.not.same_type.or.a%category/=derived.or.a%definition/=0.or.a%project_definition/=0) return
+            same_type=a%category==b%category.and.a%project_definition==b%project_definition
+            if (.not.same_type.or.a%category/=derived.or.a%project_definition/=0) return
+            same_type=a%definition==b%definition
+            if (.not.same_type.or.a%definition/=0) return
             same_type=.false.
             if (a%type_name/=0.and.b%type_name/=0) &
                 same_type=same_name(v%text,v%lo,v%hi,v%hash,a%type_name,b%type_name)

@@ -623,7 +623,7 @@ list items. A ``component`` node lists the parts of a ``%`` chain in order.
 For example, ``CS%h_u(I,j,k)`` gives ``component(CS, reference(h_u, I, j, k))``.
 The three subscripts are siblings. The CLI uses same-scope declarations to annotate some
 references with ``binding`` values ``data`` or ``procedure``. Others
-remain ``unresolved``, including component references. Triplet children
+remain ``unresolved`` in untyped trees, including component references. Triplet children
 have a ``slot`` of ``lower``, ``upper`` or ``stride``; omitted bounds
 have no child.
 
@@ -666,6 +666,14 @@ paths, not modules. Select the module source explicitly or include its
 directory. An explicit import hides a host variable of the same name
 even if the provider is missing.
 
+With the defining module selected, ``--types`` also follows data
+components through imported types. For example, in ``g%box%values(2)``,
+Flint looks up ``box`` in the declared type of ``g``, then looks up
+``values`` in the type of ``box``. An integer subscript selects a scalar
+from a rank-one array; ``values(:)`` retains rank one. A missing or
+inaccessible member stays unknown even if a local variable has the same
+name. A renamed type keeps its local spelling in the displayed declaration.
+
 ``tag --types`` uses the same `project include rules <#included-procedures>`_
 as navigation. A declaration included inside a subroutine is local to
 that subroutine. For example, if the module declares ``integer :: x``
@@ -686,15 +694,15 @@ the body with ``-L`` preserves these links.
 without evaluating it. ``real(?)`` means the kind is unknown. ``rank=1``
 denotes a vector, ``rank=?`` an unknown rank. Scalars omit the rank.
 ``unknown`` means the category could not be established. Type inference
-does not check conformance or resolve components through imported types,
-generic dispatch, imported procedure results, intrinsic calls, implicit
+does not check conformance or resolve inherited components, dynamic
+dispatch, generic calls, imported procedure results, intrinsic calls, implicit
 typing or all forms of shadowing. SELECT TYPE
 and SELECT RANK guards do not yet refine types or ranks.
 
 With ``--json``, typed nodes carry a ``type`` object with ``category``
 and optional ``kind``, derived type ``name`` and integer ``rank`` (zero
 for scalar). Unknown kind and rank are omitted. The ``binding`` field
-can additionally identify an imported array reference as ``data``.
+can additionally identify an imported array or component reference as ``data``.
 
 In ``[i, (i**2, i=1,n)]``, only the second ``i`` in the values is marked
 ``[index]``. Its ``index_token`` and the control's ``index_token`` both

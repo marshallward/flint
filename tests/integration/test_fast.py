@@ -1534,6 +1534,109 @@ end module
             self.assertEqual(rows(root)[7][0], {'category': 'unknown'})
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_project_component_types(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = root / 'model.f90'
+            provider.write_text('''module model
+implicit none
+integer, parameter :: wp = kind(1.d0)
+type :: box
+  private
+  real(wp), public :: values(3)
+  integer :: secret
+end type
+type :: field
+  type(box) :: box
+  logical, private :: flag
+end type
+type(field) :: shared
+contains
+subroutine inside
+block
+  print *, shared%box%secret, shared%flag
+end block
+end subroutine
+end module
+''')
+            client = root / 'client.F90'
+            client.write_text('''program client
+use model, only: grid => field, shared
+implicit none
+#include "locals.inc"
+integer :: values, secret
+print *, g%box%values, g%box%values(2), g%box%values(1:2)
+print *, shared%box%values(1)+1, many(:)%box%values(2)
+print *, g%box%secret, shared%flag, g%missing
+associate (b => g%box)
+  print *, b%values(3)
+end associate
+end program
+''')
+            (root / 'locals.inc').write_text('type(grid) :: g, many(2)\n')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--cpp', '--json']
+
+            def rows(*args):
+                return {(r['path'], r['line']): [e['tree'] for e in r['expressions']]
+                        for r in map(json.loads, subprocess.check_output([*cmd, *args]).splitlines())
+                        if r['expressions']}
+
+            def types(path, line):
+                return [t['nodes'][t['root']-1]['type'] for t in data[str(path), line]]
+
+            data = rows(client, provider)
+            self.assertEqual(data, rows(provider, client))
+            vector = {'category': 'real', 'kind': 'wp', 'rank': 1}
+            scalar = dict(vector, rank=0)
+            self.assertEqual(types(client, 6), [vector, scalar, vector])
+            self.assertEqual(types(client, 7), [scalar, vector])
+            self.assertEqual(types(client, 8), [{'category': 'unknown'}]*3)
+            self.assertEqual(types(client, 10), [scalar])
+            self.assertEqual([t['category'] for t in types(provider, 17)], ['integer', 'logical'])
+            self.assertEqual(rows(root, '-L', '10')[str(client), 10], data[str(client), 10])
+            nodes = data[str(client), 6][1]['nodes']
+            self.assertEqual([n['type']['name'] for n in nodes if 'name' in n.get('type', {})],
+                             ['grid', 'box'])
+            self.assertEqual(next(n['binding'] for n in nodes if n['kind'] == 'reference'), 'data')
+            data = rows(client)
+            self.assertEqual(types(client, 6), [{'category': 'unknown'}]*3)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_component_type_shadowing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'model.f90').write_text('''module model
+type :: point
+  integer :: i
+contains
+  private
+  procedure :: reset
+end type
+contains
+subroutine reset(this)
+class(point) :: this
+this%i = 0
+end subroutine
+end module
+''')
+            (root / 'client.f90').write_text('''program demo
+use model, only: point
+type(point) :: outer
+block
+  type :: point
+    real :: x
+  end type
+  type(point) :: inner
+  print *, outer%i, inner%x
+end block
+end program
+''')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--compact', root]
+            out = subprocess.check_output(cmd, text=True)
+            self.assertIn('component : integer(outer : type(point), i : integer)', out)
+            self.assertIn('component : real(inner : type(point), x : real)', out)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_import_environments(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

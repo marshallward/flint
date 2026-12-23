@@ -135,12 +135,14 @@ module project
         private
         type(project_unit), allocatable :: entries(:)
         type(lookup_cache), allocatable :: cache
-        integer, allocatable :: base(:),owner(:)
+        integer, allocatable :: base(:),owner(:),definitions(:)
         type(snapshot_id) :: snapshot
     contains
         procedure :: link => link_types
         procedure :: select_view
         procedure :: imported_object
+        procedure :: declared_definition
+        procedure :: component
         procedure :: type_name
     end type
 contains
@@ -166,20 +168,90 @@ contains
         integer, intent(in) :: file
         type(semantic_source), intent(in) :: view
         logical, intent(out) :: ok
-        integer :: i,first,last
+        integer :: i,first,last,j,s,site
         ok=.false.
-        if (allocated(self%owner)) deallocate(self%owner)
+        if (allocated(self%owner)) deallocate(self%owner,self%definitions)
         if (.not.allocated(self%base)) return
         if (file<1.or.file>=size(self%base)) return
         if (.not.self%entries(1)%unit%snapshots(file)%matches(view%snapshot)) return
         first=self%base(file)+1
         last=self%base(file+1)
         allocate(self%owner(0:size(view%stmt)+last-first+1),source=0)
+        ! A declaration has one type site even when its declarators have
+        ! different ranks. Index only this view's declarations, once.
+        allocate(self%definitions(size(view%stmt)-1),source=0)
         do i=first,last
             self%owner(self%entries(i)%unit%opening)=i
+            if (.not.allocated(self%entries(i)%bindings)) cycle
+            associate(d=>self%entries(i)%unit)
+                if (.not.allocated(d%types)) cycle
+                do j=1,d%objects%n
+                    site=d%types%objects(j)%site
+                    s=d%facts(j)%declaration
+                    if (site==0.or.s==0) cycle
+                    associate(answer=>self%entries(i)%bindings(site))
+                        select case(answer%kind)
+                        case (type_binding)
+                            self%definitions(s)=answer%owner
+                        case (ambiguous_binding,opaque_binding)
+                            self%definitions(s)=-1
+                        end select
+                    end associate
+                end do
+            end associate
         end do
         self%snapshot=view%snapshot
         ok=.true.
+    end subroutine
+
+    ! Keep the local definition (and its original component spellings)
+    ! only if it agrees with the linked declaration. An opaque or ambiguous
+    ! import must not fall through to a like-named host type.
+    subroutine declared_definition(self,v,statement,local,definition)
+        class(project_lookup), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: statement
+        integer, intent(inout) :: local
+        integer, intent(out) :: definition
+        definition=0
+        if (.not.allocated(self%definitions)) return
+        if (.not.self%snapshot%matches(v%snapshot)) return
+        if (statement<1.or.statement>size(self%definitions)) return
+        if (self%definitions(statement)==0) return
+        if (self%owner(local)/=self%definitions(statement)) local=0
+        definition=max(0,self%definitions(statement))
+    end subroutine
+
+    ! Search only the receiver's declared type. A private component is
+    ! accessible from its defining scope and descendants (including BLOCK).
+    subroutine component(self,v,scope,definition,t,info,found)
+        class(project_lookup), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,definition,t
+        type(linked_type), intent(out) :: info
+        logical, intent(out) :: found
+        character(v%hi(t)-v%lo(t)) :: key
+        integer :: slot,p
+        found=.false.
+        if (.not.allocated(self%owner)) return
+        if (.not.self%snapshot%matches(v%snapshot)) return
+        if (definition<=1.or.definition>size(self%entries)) return
+        associate(e=>self%entries(definition))
+            if (e%unit%kind/='type') return
+            key=lower(transfer(v%text(v%lo(t)+1:v%hi(t)),key))
+            slot=e%unit%objects%locate(key)
+            if (slot==0) return
+            if (e%unit%facts(slot)%indirect) return
+            if (.not.visible(e%unit,key)) then
+                p=self%owner(scope)
+                do while(p>1.and.p/=e%parent)
+                    p=self%entries(p)%parent
+                end do
+                if (p<=1) return
+            end if
+            info=e%type_of(slot)
+            found=.true.
+        end associate
     end subroutine
 
     subroutine imported_object(self,v,scope,t,opening,owner,info)
@@ -477,7 +549,7 @@ contains
         integer, allocatable :: owner(:),wildcards(:)
         character, contiguous, pointer :: text(:)
         integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:)
-        integer :: n,s,p,a,b,j,k,last,implicit_mains
+        integer :: n,s,p,a,b,j,k,last,implicit_mains,binding_part
         character(:), allocatable :: word,key
         logical :: unrestricted,include_operands,relations,typed,executable
 
@@ -537,6 +609,7 @@ contains
         end do
         file%units(0)%name='External'
         file%units(0)%kind='external'
+        binding_part=-1
         do s=1,size(stmt)-1
             p=owner(st(s)%scope)
             last=stmt(s+1)
@@ -605,7 +678,11 @@ contains
             end if
             associate(d=>file%units(p))
                 select case(st(s)%kind)
+                case ('contains')
+                    if (d%kind=='type') binding_part=p
                 case ('public','private')
+                    ! PRIVATE after CONTAINS governs type-bound procedures.
+                    if (p==binding_part) cycle
                     if (a==last) d%default_public=st(s)%kind=='public'
                     do j=a+1,last
                         if (hash(j)==0) cycle
@@ -936,6 +1013,9 @@ contains
                     e%key=lower(d%name)
                     if (d%kind=='block') then
                         e%parent=base+d%parent
+                        ! Make BLOCK-local types searchable for typed
+                        ! queries. Documentation excludes BLOCK subtrees.
+                        if (cache%typing) e%root=entries(e%parent)%root
                         cycle
                     end if
                     if (d%kind=='module'.or.d%kind=='submodule') then
@@ -1137,6 +1217,9 @@ contains
                         if (site%form=='D') cycle
                         key=lower(d%spellings(site%first:site%last))
                         scope=i-entries(i)%local+site%scope
+                        ! Component names do not hide type names in the
+                        ! enclosing scope (e.g. type(box) :: box).
+                        if (site%form=='T'.and.d%kind=='type') scope=entries(i)%parent
                         ! Query identity includes BLOCK scope and call form.
                         ! Chain the first occurrences within this caller only.
                         h=modulo(ieor(bucket(key,size(queries)),scope),size(queries))+1
