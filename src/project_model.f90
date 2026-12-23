@@ -10,9 +10,13 @@ module project_model
     public :: project_file, unit_model, project_unit, call_ref, linked_type, visible
     public :: call_site, object_info, object_type, default_kind, double_kind
 
+    ! Form describes the written occurrence before resolution. In particular,
+    ! a designator followed by parentheses may turn out to be an array.
+    integer, parameter, public :: site_call = 1, site_designator = 2, site_operand = 3
+    integer, parameter, public :: site_import = 4, site_extends = 5, site_type = 6, site_dispatch = 7
+
     type call_site
-        integer :: scope,offset,token,first,last
-        character :: form   ! C: CALL, F: designator, V: operand; navigation: I import, E extends, T type, D dispatch
+        integer :: scope, offset, token, first, last, form
     end type
 
     type use_edge

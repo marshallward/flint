@@ -8,6 +8,7 @@ program test_frontend
     use expression_types, only: association_table, collect_associations, type_fact, infer_types, floating, whole
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names, file_bindings
     use project, only: linked_type, project_lookup
+    use project, only: site_call, site_designator, site_operand, site_import, site_extends, site_type, site_dispatch
     use symbols, only: boolean, unknown
     use bulk_scanner, only: inactive_bit, matches_key
     use syntax, only: statement, classify
@@ -61,6 +62,7 @@ program test_frontend
     call check_refresh()
     call check_projection()
     call check_edges()
+    call check_site_forms()
     call check_paste()
 contains
     subroutine check_paste()
@@ -344,6 +346,31 @@ contains
         end associate
     end subroutine
 
+    subroutine check_site_forms()
+        character(*), parameter :: code = 'module client; use provider, only: base; '// &
+            'type, extends(base) :: child; end type; contains; subroutine run; '// &
+            'type(base) :: x; call x%work(); call work(); z=f(y)+a+b; end; end module'
+        type(project_file), target :: files(1)
+        type(project_unit), allocatable :: units(:)
+        type(unit_model), target :: external
+        integer, parameter :: forms(*) = [site_type, site_dispatch, site_call, site_designator, &
+                                           site_operand, site_operand, site_operand]
+
+        call summarize_buffer(code, files(1), navigation=.true., operands=.true.)
+        associate(scopes => files(1)%units)
+            if (scopes(1)%sites(1)%form /= site_import) error stop 'Missing USE site'
+            if (scopes(2)%sites(1)%form /= site_extends) error stop 'Missing parent type site'
+            if (scopes(3)%count /= size(forms)) error stop 'Unexpected procedure site count'
+            if (any(scopes(3)%sites(:size(forms))%form /= forms)) error stop 'Incorrect occurrence forms'
+        end associate
+
+        ! Only the bare CALL and the designator are eligible for call edges.
+        call collect_project(files, external, units, ok)
+        if (.not. ok) error stop 'Failed to link site forms'
+        if (size(units(4)%calls) /= 2) error stop 'Non-call site contributed a call edge'
+        if (units(4)%bindings(2)%kind /= unbound) error stop 'Component dispatch bound by spelling'
+    end subroutine check_site_forms
+
     subroutine check_edges()
         type(project_file), target :: files(2)
         type(unit_model), target :: external
@@ -491,10 +518,10 @@ contains
         end do
     end subroutine
 
-    subroutine summarize_buffer(code,file,types)
+    subroutine summarize_buffer(code,file,types,navigation,operands)
         character(*), intent(in) :: code
         type(project_file), intent(out) :: file
-        logical, optional, intent(in) :: types
+        logical, optional, intent(in) :: types,navigation,operands
         type(source_index) :: idx
         type(macro_table) :: macros
         character :: text(len(code))
@@ -502,7 +529,7 @@ contains
         text=transfer(code,text)
         call index_buffer('memory',text,idx,ok,standard=.true.,physical_units=.false.,macros=macros)
         if (.not.ok) error stop 'Project source analysis failed'
-        call summarize(idx%view,file,ok,types=types)
+        call summarize(idx%view,file,ok,types=types,navigation=navigation,operands=operands)
         if (.not.ok) error stop 'Project summary failed'
     end subroutine
 

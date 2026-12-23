@@ -43,7 +43,7 @@ The relevant decisions in the native frontend are:
   lookup in the declaring scope, but ``definition`` is a local statement
   number. There is no way to follow it into another file.
 * ``summarize_source`` in ``src/project_summary.f90`` records a site of form
-  ``T`` for a declared type name when navigation is requested. The
+  ``site_type`` for a declared type name when navigation is requested. The
   linker can follow a USE rename at that site. The ordinary formatter
   summary omits those sites. Its operand selection is tailored to sums
   containing at least two plus signs. Passing that map to the tree

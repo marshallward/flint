@@ -325,7 +325,13 @@ semantic token indices and lexical scopes. Each site's inclusive ``first``
 and ``last`` index its original spelling in ``unit%spellings``.
 A BLOCK can introduce a binding
 without becoming the caller. ``project_unit%bindings(j)`` corresponds to
-``unit%sites(j)`` even for repeated references. ``binding_result`` distinguishes
+``unit%sites(j)`` even for repeated references. The site's integer ``form``
+describes the source occurrence. Use the named constants from ``project``:
+``site_call`` (CALL), ``site_designator`` (a name followed by parentheses),
+``site_operand``, ``site_import``, ``site_extends``, ``site_type`` and
+``site_dispatch`` (a component call). These replace the former single
+characters C, F, V, I, E, T and D respectively. A designator may resolve
+to an array reference. ``binding_result`` distinguishes
 data, procedures, intrinsics, indirect procedures, derived types, ambiguous
 references, opaque imports and unknown names. Project object identities use
 the owning unit and object slot. ``file_bindings`` maps these answers back

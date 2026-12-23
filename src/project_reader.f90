@@ -287,7 +287,7 @@ contains
         ok = .false.
         idx = self%scope_owner(v, scope)
         if (idx == 0) return
-        answer = resolve(self%entries, self%cache, idx, name, source, symbol, .false., incomplete=incomplete)
+        answer = resolve(self%entries, self%cache, idx, name, source, symbol, called=.false., incomplete=incomplete)
         if (incomplete) return
         ! At a project root resolve stops before implicit intrinsic lookup.
         ok = answer%kind == intrinsic_binding .or. answer%kind == unbound

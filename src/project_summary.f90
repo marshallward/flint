@@ -11,6 +11,7 @@ module project_summary
                        unknown, use_head, function_header, argument_lists, numeric_type
     use project_names, only: names
     use project_model, only: project_file, unit_model, call_site, object_info, object_type, default_kind, double_kind
+    use project_model, only: site_call, site_designator, site_operand, site_import, site_extends, site_type, site_dispatch
     implicit none
     private
     public :: summarize, project_map, source_map
@@ -171,9 +172,8 @@ contains
         integer, allocatable :: owner(:),wildcards(:)
         character, contiguous, pointer :: text(:)
         integer, contiguous, pointer :: lo(:),hi(:),hash(:),stmt(:)
-        integer :: n,s,p,a,b,j,k,last,implicit_mains,binding_part
-        character(:), allocatable :: word,key
-        logical :: unrestricted,standard_module,include_operands,relations,typed,executable
+        integer :: s, p, a, j, k, last, binding_part
+        logical :: include_operands, relations, typed, executable
 
         ok = .false.
         file%snapshot = view%snapshot
@@ -192,45 +192,9 @@ contains
         stmt => view%stmt
         call classify(text, lo, hi, hash, stmt, view%units, st)
         call argument_lists(text, lo, hi, stmt, st, args)
-        allocate(owner(0:ubound(st, 1)), source=0)
-        n = 0
-        if (main_file) then
-            do s=size(stmt),ubound(st, 1)
-                n = n + 1
-                owner(s) = n
-            end do
-        end if
-        implicit_mains = n
-        do s=1,size(stmt)-1
-            if (st(s)%name > 0 .or. st(s)%kind == 'interface' .or. st(s)%kind == 'block') then
-                if (st(s)%closing == 0) return
-                n = n + 1
-                owner(s) = n
-            end if
-        end do
-        allocate(file%units(0:n))
-        ! Size each scope's unrestricted imports once. Appending with an
-        ! array constructor repeatedly deep-copies nested exclusion lists.
-        allocate(wildcards(0:n), source=0)
-        do s=1,size(stmt)-1
-            if (st(s)%kind /= 'use') cycle
-            call use_head(view, st(s)%code, stmt(s+1), j, k, unrestricted)
-            if (.not. unrestricted) cycle
-            p = owner(st(s)%scope)
-            wildcards(p) = wildcards(p) + 1
-        end do
-        do p=0,n
-            if (wildcards(p) > 0) allocate(file%units(p)%uses(wildcards(p)))
-        end do
-        wildcards = 0
-        do j=1,implicit_mains
-            file%units(j)%opening = size(stmt) + j - 1
-            file%units(j)%name = '(unnamed)'
-            file%units(j)%kind = 'program'
-            file%units(j)%offset = view%source_lo(st(size(stmt)+j-1)%code)
-        end do
-        file%units(0)%name = 'External'
-        file%units(0)%kind = 'external'
+
+        call prepare_units(ok)
+        if (.not. ok) return
         binding_part = -1
         do s=1,size(stmt)-1
             p = owner(st(s)%scope)
@@ -238,64 +202,7 @@ contains
             a = st(s)%code
             if (a > last) cycle
             if (owner(s) > 0) then
-                associate(d => file%units(owner(s)))
-                    d%opening = s
-                    d%parent = p
-                    d%offset = view%source_lo(a)
-                    d%kind = st(s)%kind
-                    d%name = ''
-                    b = st(s)%name
-                    if (b > 0) d%name = token(b)
-                    if (d%kind == 'function') then
-                        ! Only explicit intrinsic type prefixes. Do not
-                        ! infer a result from a name inside a selector.
-                        do j=a,b-2
-                            word = spelling(text, lo, hi, j)
-                            if (word == '(') exit
-                            d%result_numeric = numeric_type(word)
-                            if (d%result_numeric /= 0) exit
-                        end do
-                    end if
-                    if (d%kind == 'submodule') then
-                        d%host = lower(token(a+2))
-                        d%name = token(a+2)//'@'//d%name
-                        if (last == a + 6) d%host = d%host//'@'//lower(token(a+4))
-                    end if
-                    d%abstract = spelling(text, lo, hi, a) == 'abstract'
-                    if (d%kind == 'type') then
-                        do j=a+1,b-1
-                            if (token(j-1) /= ',') cycle
-                            select case(spelling(text, lo, hi, j))
-                            case ('abstract')
-                                d%abstract = .true.
-                            case ('public')
-                                call file%units(p)%exports%add(lower(d%name))
-                            case ('private')
-                                call file%units(p)%hidden%add(lower(d%name))
-                            case ('extends')
-                                if (.not. relations .or. j + 3 >= b .or. p == 0) cycle
-                                if (token(j+1) == '(' .and. hash(j+2) /= 0 .and. token(j+3) == ')') &
-                                    call add_site(d, j+2, 'E')
-                            end select
-                        end do
-                    end if
-                    if (d%kind == 'interface' .and. b > 0) then
-                        do j=b+1,last
-                            d%name = d%name//token(j)
-                        end do
-                    end if
-                    if (file%units(p)%kind == 'interface') then
-                        d%body = .true.
-                        d%abstract = file%units(p)%abstract
-                        call file%units(p)%specifics%add(lower(d%name))
-                        d%parent = file%units(p)%parent
-                    end if
-                    if (args(s)%first > 0) then
-                        do j=args(s)%first,args(s)%last
-                            if (hash(j) /= 0) call d%args%add(lower(token(j)))
-                        end do
-                    end if
-                end associate
+                call record_opening(s, p, a, last)
                 cycle
             end if
             associate(d => file%units(p))
@@ -315,26 +222,7 @@ contains
                         end if
                     end do
                 case ('use')
-                    call use_head(view, a, last, j, k, unrestricted, standard_module)
-                    if (j == 0) cycle
-                    key = lower(token(j))
-                    if (unrestricted) then
-                        wildcards(p) = wildcards(p) + 1
-                        d%uses(wildcards(p))%module_name = key
-                        d%uses(wildcards(p))%standard = standard_module
-                    end if
-                    do while(k <= last)
-                        if (hash(k) /= 0) then
-                            word = lower(token(k))
-                            if (relations) call add_site(d, k, 'I')
-                            if (k + 2 <= last) then
-                                if (token(k+1) == '=>') k = k + 2
-                            end if
-                            call d%imports%add(word//':'//key//':'//lower(token(k)))
-                            if (unrestricted) call d%uses(wildcards(p))%excluded%add(lower(token(k)))
-                        end if
-                        k = k + 1
-                    end do
+                    call record_use(d, a, last, wildcards(p))
                 case ('declaration')
                     call declare(d)
                     if (include_operands) then
@@ -347,18 +235,7 @@ contains
                         end do
                     end if
                 case ('procedure','generic','final')
-                    if (d%kind /= 'interface') cycle
-                    j = a + 1
-                    do k=j,last
-                        if (token(k) == '::' .or. spelling(text, lo, hi, k) == 'procedure') j = k + 1
-                    end do
-                    do k=j,last
-                        if (hash(k) == 0) cycle
-                        if (k > j) then
-                            if (token(k-1) /= ',') cycle
-                        end if
-                        call d%specifics%add(lower(token(k)))
-                    end do
+                    if (d%kind == 'interface') call record_specifics(d, a, last)
                 case default
                     if (st(s)%tag == 'X') then
                         select case(st(s)%kind)
@@ -372,23 +249,7 @@ contains
                                 end if
                             end do
                         case ('dimension')
-                            if (typed .and. .not. allocated(d%types)) allocate(d%types)
-                            j = a + 1
-                            do while(j < last)
-                                if (hash(j) /= 0 .and. token(j+1) == '(') then
-                                    key = lower(token(j))
-                                    k = d%objects%locate(key)
-                                    if (k == 0) then
-                                        call add_object(d, key, object_info())
-                                    else
-                                        d%facts(k)%scalar_type_only = .false.
-                                        if (typed) d%types%objects(k)%rank = -1
-                                    end if
-                                    j = group_end(text, lo, hi, j+1, last)
-                                    if (j == 0) exit
-                                end if
-                                j = j + 1
-                            end do
+                            call record_dimensions(d, a, last)
                         end select
                     end if
                     if (.not. executable .or. index('EeC', st(s)%tag) == 0 .or. st(s)%kind == 'format') cycle
@@ -399,7 +260,7 @@ contains
         ! Resolve RESULT after collecting all declarators. Prefix types
         ! use the same object slots, selector pool and linked type sites.
         if (typed) then
-            do p=1,n
+            do p=1,ubound(file%units, 1)
                 associate(d => file%units(p))
                     if (d%kind /= 'function') cycle
                     s = d%opening
@@ -410,7 +271,6 @@ contains
         call move_alloc(st, map%st)
         call move_alloc(args, map%args)
         call move_alloc(owner, map%owner)
-        ok = .true.
     contains
         function token(idx) result(value)
             integer, intent(in) :: idx
@@ -418,8 +278,199 @@ contains
             value = transfer(text(lo(idx)+1:hi(idx)), value)
         end function
 
+        ! Assign slots before visiting the bodies. Headerless main programs
+        ! have synthetic scope IDs beyond the physical statement table.
+        subroutine prepare_units(complete)
+            logical, intent(out) :: complete
+            integer :: i, scope, module_token, first_item, implicit_mains, n
+            logical :: unrestricted
+
+            complete = .false.
+            allocate(owner(0:ubound(st, 1)), source=0)
+            n = 0
+            if (main_file) then
+                do i=size(stmt),ubound(st, 1)
+                    n = n + 1
+                    owner(i) = n
+                end do
+            end if
+            implicit_mains = n
+            do i=1,size(stmt)-1
+                if (st(i)%name > 0 .or. st(i)%kind == 'interface' .or. st(i)%kind == 'block') then
+                    if (st(i)%closing == 0) return
+                    n = n + 1
+                    owner(i) = n
+                end if
+            end do
+            allocate(file%units(0:n))
+            ! Size each scope's unrestricted imports once. Appending with an
+            ! array constructor repeatedly deep-copies nested exclusion lists.
+            allocate(wildcards(0:n), source=0)
+            do i=1,size(stmt)-1
+                if (st(i)%kind /= 'use') cycle
+                call use_head(view, st(i)%code, stmt(i+1), module_token, first_item, unrestricted)
+                if (.not. unrestricted) cycle
+                scope = owner(st(i)%scope)
+                wildcards(scope) = wildcards(scope) + 1
+            end do
+            do scope=0,n
+                if (wildcards(scope) > 0) allocate(file%units(scope)%uses(wildcards(scope)))
+            end do
+            wildcards = 0
+            do i=1,implicit_mains
+                file%units(i)%opening = size(stmt) + i - 1
+                file%units(i)%name = '(unnamed)'
+                file%units(i)%kind = 'program'
+                file%units(i)%offset = view%source_lo(st(size(stmt)+i-1)%code)
+            end do
+            file%units(0)%name = 'External'
+            file%units(0)%kind = 'external'
+            complete = .true.
+        end subroutine prepare_units
+
+        subroutine record_opening(statement_id, parent, first, finish)
+            integer, intent(in) :: statement_id, parent, first, finish
+            integer :: name_token, j
+            character(:), allocatable :: word
+
+            associate(d => file%units(owner(statement_id)))
+                d%opening = statement_id
+                d%parent = parent
+                d%offset = view%source_lo(first)
+                d%kind = st(statement_id)%kind
+                d%name = ''
+                name_token = st(statement_id)%name
+                if (name_token > 0) d%name = token(name_token)
+                if (d%kind == 'function') then
+                    ! Only explicit intrinsic type prefixes. Do not
+                    ! infer a result from a name inside a selector.
+                    do j=first,name_token-2
+                        word = spelling(text, lo, hi, j)
+                        if (word == '(') exit
+                        d%result_numeric = numeric_type(word)
+                        if (d%result_numeric /= 0) exit
+                    end do
+                end if
+                if (d%kind == 'submodule') then
+                    d%host = lower(token(first+2))
+                    d%name = token(first+2)//'@'//d%name
+                    if (finish == first + 6) d%host = d%host//'@'//lower(token(first+4))
+                end if
+                d%abstract = spelling(text, lo, hi, first) == 'abstract'
+                if (d%kind == 'type') then
+                    do j=first+1,name_token-1
+                        if (token(j-1) /= ',') cycle
+                        select case(spelling(text, lo, hi, j))
+                        case ('abstract')
+                            d%abstract = .true.
+                        case ('public')
+                            call file%units(parent)%exports%add(lower(d%name))
+                        case ('private')
+                            call file%units(parent)%hidden%add(lower(d%name))
+                        case ('extends')
+                            if (.not. relations .or. j + 3 >= name_token .or. parent == 0) cycle
+                            if (token(j+1) == '(' .and. hash(j+2) /= 0 .and. token(j+3) == ')') &
+                                call add_site(d, j+2, site_extends)
+                        end select
+                    end do
+                end if
+                if (d%kind == 'interface' .and. name_token > 0) then
+                    do j=name_token+1,finish
+                        d%name = d%name//token(j)
+                    end do
+                end if
+                if (file%units(parent)%kind == 'interface') then
+                    d%body = .true.
+                    d%abstract = file%units(parent)%abstract
+                    call file%units(parent)%specifics%add(lower(d%name))
+                    d%parent = file%units(parent)%parent
+                end if
+                if (args(statement_id)%first > 0) then
+                    do j=args(statement_id)%first,args(statement_id)%last
+                        if (hash(j) /= 0) call d%args%add(lower(token(j)))
+                    end do
+                end if
+            end associate
+        end subroutine record_opening
+
+        ! An unrestricted USE with renames excludes the remote spellings
+        ! from wildcard lookup. Explicit imports keep both spellings.
+        subroutine record_use(d, first, finish, count_used)
+            type(unit_model), intent(inout) :: d
+            integer, intent(in) :: first, finish
+            integer, intent(inout) :: count_used
+            integer :: module_token, item
+            logical :: unrestricted, standard_module
+            character(:), allocatable :: module_name, local_name
+
+            call use_head(view, first, finish, module_token, item, unrestricted, standard_module)
+            if (module_token == 0) return
+            module_name = lower(token(module_token))
+            if (unrestricted) then
+                count_used = count_used + 1
+                d%uses(count_used)%module_name = module_name
+                d%uses(count_used)%standard = standard_module
+            end if
+            do while(item <= finish)
+                if (hash(item) /= 0) then
+                    local_name = lower(token(item))
+                    if (relations) call add_site(d, item, site_import)
+                    if (item + 2 <= finish) then
+                        if (token(item+1) == '=>') item = item + 2
+                    end if
+                    call d%imports%add(local_name//':'//module_name//':'//lower(token(item)))
+                    if (unrestricted) call d%uses(count_used)%excluded%add(lower(token(item)))
+                end if
+                item = item + 1
+            end do
+        end subroutine record_use
+
+        subroutine record_specifics(d, first, finish)
+            type(unit_model), intent(inout) :: d
+            integer, intent(in) :: first, finish
+            integer :: start, i
+
+            start = first + 1
+            do i=start,finish
+                if (token(i) == '::' .or. spelling(text, lo, hi, i) == 'procedure') start = i + 1
+            end do
+            do i=start,finish
+                if (hash(i) == 0) cycle
+                if (i > start) then
+                    if (token(i-1) /= ',') cycle
+                end if
+                call d%specifics%add(lower(token(i)))
+            end do
+        end subroutine record_specifics
+
+        subroutine record_dimensions(d, first, finish)
+            type(unit_model), intent(inout) :: d
+            integer, intent(in) :: first, finish
+            integer :: i, slot
+            character(:), allocatable :: key
+
+            if (typed .and. .not. allocated(d%types)) allocate(d%types)
+            i = first + 1
+            do while(i < finish)
+                if (hash(i) /= 0 .and. token(i+1) == '(') then
+                    key = lower(token(i))
+                    slot = d%objects%locate(key)
+                    if (slot == 0) then
+                        call add_object(d, key, object_info())
+                    else
+                        d%facts(slot)%scalar_type_only = .false.
+                        if (typed) d%types%objects(slot)%rank = -1
+                    end if
+                    i = group_end(text, lo, hi, i+1, finish)
+                    if (i == 0) exit
+                end if
+                i = i + 1
+            end do
+        end subroutine record_dimensions
+
         subroutine record_result(d)
             type(unit_model), intent(inout) :: d
+            character(:), allocatable :: key
             type(type_specification) :: spec
             type(object_type) :: info
             integer :: t,slot
@@ -446,7 +497,7 @@ contains
             type(object_type), intent(out) :: info
             integer :: t
             if (spec%type_name /= 0) then
-                call add_site(d, spec%type_name, 'T')
+                call add_site(d, spec%type_name, site_type)
                 info%site = d%count
             end if
             if (.not. typed) return
@@ -460,6 +511,7 @@ contains
 
         subroutine declare(d)
             type(unit_model), intent(inout) :: d
+            character(:), allocatable :: key
             integer :: h
             character(16) :: access,attr
             logical :: external,intrinsic
@@ -541,6 +593,7 @@ contains
         subroutine candidates(d,left,right)
             type(unit_model), intent(inout) :: d
             integer, intent(in) :: left,right
+            character(:), allocatable :: word, key
             integer :: t,action
             logical :: terms,operand
             terms = .false.
@@ -557,7 +610,7 @@ contains
                     if (token(t+1) /= '%') exit
                     t = t + 2
                 end do
-                if (t > action + 1) call add_site(d, t, 'D')
+                if (t > action + 1) call add_site(d, t, site_dispatch)
             end if
             do t=left,right
                 if (hash(t) == 0) cycle
@@ -571,7 +624,13 @@ contains
                 if (text(lo(t-1)+1) == '%') cycle
                 key = lower(token(t))
                 if (keyword_group(t, key, word)) cycle
-                call add_site(d, t, merge('V', merge('C', 'F', t == action+1), operand))
+                if (operand) then
+                    call add_site(d, t, site_operand)
+                else if (t == action + 1) then
+                    call add_site(d, t, site_call)
+                else
+                    call add_site(d, t, site_designator)
+                end if
             end do
         end subroutine
 
@@ -580,7 +639,7 @@ contains
         subroutine add_site(d,t,form)
             type(unit_model), intent(inout) :: d
             integer, intent(in) :: t
-            character, intent(in) :: form
+            integer, intent(in) :: form
             type(call_site), allocatable :: more(:)
             character(:), allocatable :: larger
             integer :: used,n

@@ -8,6 +8,7 @@ module flint_project
     use preprocessing, only: string, options
     use frontend, only: source_file, analysis_request, analyze_file
     use project, only: project_file, project_unit, unit_model, collect_project, names
+    use project, only: site_call, site_import, site_extends, site_type, site_dispatch
     use symbols, only: procedure_binding, type_binding, ambiguous_binding, indirect_binding
     use graphs, only: graph_node, connect
     implicit none
@@ -156,16 +157,16 @@ contains
                         if (answer%kind/=procedure_binding.and.answer%kind/=type_binding) cycle
                         if (answer%owner<=1) cycle
                         if (command=='extends') then
-                            if (site%form=='E'.and.answer%kind==type_binding) call connect(nodes,answer%owner,i)
+                            if (site%form == site_extends .and. answer%kind == type_binding) call connect(nodes,answer%owner,i)
                             cycle
                         end if
                         if (answer%owner/=root) cycle
                         select case(site%form)
-                        case ('I')
+                        case (site_import)
                             kind='import'
-                        case ('E')
+                        case (site_extends)
                             kind='extends'
-                        case ('T')
+                        case (site_type)
                             kind='declaration'
                         case default
                             kind='call'
@@ -208,10 +209,10 @@ contains
                     allocate(offsets(size(u%bindings)))
                     do h=1,size(u%bindings)
                         associate(s=>u%unit%sites(h),b=>u%bindings(h))
-                            if (s%form/='C'.and.s%form/='D') cycle
+                            if (s%form /= site_call .and. s%form /= site_dispatch) cycle
                             if (b%kind==procedure_binding.and.b%owner>1) cycle
                             name=u%unit%spellings(s%first:s%last)
-                            if (s%form=='D') name='%'//name
+                            if (s%form == site_dispatch) name='%'//name
                             if (b%kind==ambiguous_binding) name=name//' (ambiguous)'
                             if (b%kind==indirect_binding) name=name//' (indirect)'
                             if (missing%has(name)) cycle

@@ -9,6 +9,7 @@ module project_link
                        indirect_binding, ambiguous_binding, type_binding, opaque_binding
     use project_names, only: names
     use project_model, only: project_file, project_unit, unit_model, call_ref, visible
+    use project_model, only: site_call, site_designator, site_operand, site_import, site_extends, site_type, site_dispatch
     implicit none
     private
     public :: collect_project, published
@@ -210,12 +211,12 @@ contains
                 n = 0
                 sites: do j=1,d%count
                     associate(site => d%sites(j))
-                        if (site%form == 'D') cycle
+                        if (site%form == site_dispatch) cycle
                         key = lower(d%spellings(site%first:site%last))
                         scope = i - entries(i)%local + site%scope
                         ! Component names do not hide type names in the
                         ! enclosing scope (e.g. type(box) :: box).
-                        if (site%form == 'T' .and. d%kind == 'type') scope = entries(i)%parent
+                        if (site%form == site_type .and. d%kind == 'type') scope = entries(i)%parent
                         ! Query identity includes BLOCK scope and call form.
                         ! Chain the first occurrences within this caller only.
                         h = modulo(ieor(bucket(key, size(queries)), scope), size(queries)) + 1
@@ -233,13 +234,19 @@ contains
                         end do
                         previous(j) = queries(h)
                         queries(h) = j
-                        if (index('VIET', site%form) > 0) then
+                        select case (site%form)
+                        case (site_operand, site_import, site_extends, site_type)
+                            ! Lexical lookup only. These sites cannot add call edges.
                             answer = resolve(entries, cache, scope, key, edge%origin, edge%remote)
-                        else
-                            answer = resolve(entries, cache, scope, key, edge%origin, edge%remote, site%form == 'C')
-                        end if
+                            entries(i)%bindings(j) = answer
+                            cycle sites
+                        case (site_call, site_designator)
+                            answer = resolve(entries, cache, scope, key, edge%origin, edge%remote, called=site%form == site_call)
+                        case default
+                            error stop 'project_link: unknown reference form'
+                        end select
                         entries(i)%bindings(j) = answer
-                        if (.not. emit_edges .or. index('CF', site%form) == 0) cycle
+                        if (.not. emit_edges) cycle
                         edge%target = 0
                         edge%ambiguous = answer%kind == ambiguous_binding
                         select case(answer%kind)
@@ -426,153 +433,204 @@ contains
         ! A missing wildcard provider may export the queried name. Keep
         ! that uncertainty separate from positive data/navigation answers.
         logical, optional, intent(out) :: incomplete
-        logical :: partial
-        type(binding_result) :: answer,imported
-        integer :: scope,h,m,b,c,candidate,wildcards,slot,next
-        character(:), allocatable :: module_name,via,remote_name
+        type(binding_result) :: answer
+        integer :: scope
+        logical :: function_reference
+
         answer = binding_result()
         source = ''
         symbol = ''
-        scope = idx
         if (present(import_scope)) import_scope = 0
         if (present(incomplete)) incomplete = .false.
-        do while(scope > 1)
-            associate(d => entries(scope)%unit)
-                slot = d%objects%locate(name)
-                if (d%args%has(name)) then
-                    answer = binding_result(indirect_binding, scope)
-                    if (slot > 0) then
-                        associate(facts => d%facts(slot))
-                            answer = binding_result(data_binding, scope, slot, facts%numeric, facts%declaration)
-                            if (facts%indirect .or. d%externals%has(name)) answer%kind = indirect_binding
-                        end associate
-                    end if
-                    return
-                end if
-                if (d%intrinsics%has(name)) then
-                    answer = binding_result(intrinsic_binding, scope)
-                    return
-                end if
-                if (d%externals%has(name)) then
-                    answer = binding_result(procedure_binding, child(entries, 1, name, .true.))
-                    if (slot > 0) answer%numeric = d%facts(slot)%numeric
-                    return
-                end if
-                if (slot /= 0) then
+
+        ! Only a designator in the starting scope can reinterpret a scalar
+        ! type declaration as the result type of an external function.
+        function_reference = .false.
+        if (present(called)) function_reference = .not. called
+        scope = idx
+        do while (scope > 1)
+            answer = local_binding(entries, scope, name, function_reference .and. scope == idx)
+            if (answer%kind /= unbound) return
+
+            call resolve_imports(entries, cache, scope, name, answer, source, symbol, import_scope, incomplete)
+            if (answer%kind /= unbound .or. len(source) > 0) return
+            scope = entries(scope)%parent
+        end do
+
+        if (entries(idx)%root == idx .or. .not. present(called)) return
+        answer = external_binding(entries, name, called)
+    end function resolve
+
+    function local_binding(entries, scope, name, function_reference) result(answer)
+        type(project_unit), intent(in) :: entries(:)
+        integer, intent(in) :: scope
+        character(*), intent(in) :: name
+        logical, intent(in) :: function_reference
+        type(binding_result) :: answer
+        integer :: slot, candidate
+
+        answer = binding_result()
+        associate(d => entries(scope)%unit)
+            slot = d%objects%locate(name)
+            if (d%args%has(name)) then
+                answer = binding_result(indirect_binding, scope)
+                if (slot > 0) then
                     associate(facts => d%facts(slot))
                         answer = binding_result(data_binding, scope, slot, facts%numeric, facts%declaration)
-                        if (facts%indirect) answer%kind = indirect_binding
-                        ! A type-only declaration can specify an external
-                        ! function's result. Never override explicit shape.
-                        if (facts%scalar_type_only .and. scope == idx .and. present(called)) then
-                            if (.not. called) then
-                                candidate = child(entries, 1, name, .true.)
-                                if (candidate > 0) then
-                                    if (entries(candidate)%unit%kind == 'function') &
-                                        answer = binding_result(procedure_binding, candidate, numeric=facts%numeric)
-                                end if
-                            end if
-                        end if
+                        if (facts%indirect .or. d%externals%has(name)) answer%kind = indirect_binding
                     end associate
-                    return
                 end if
-                candidate = child(entries, scope, name, .false., include_types=.true.)
-                if (candidate /= 0) then
-                    answer = binding_result(procedure_binding, candidate, numeric=entries(candidate)%unit%result_numeric)
-                    if (entries(candidate)%unit%kind == 'type') answer%kind = type_binding
-                    return
-                end if
-                if (entries(scope)%key == name .and. entries(scope)%root /= scope .and. &
-                    d%kind /= 'type' .and. d%kind /= 'interface') then
-                    answer = binding_result(procedure_binding, scope, numeric=d%result_numeric)
-                    return
-                end if
-                wildcards = 0
-                if (allocated(d%uses)) wildcards = size(d%uses)
-                next = 1
-                associate(idx => cache%imports(scope))
-                    if (allocated(idx%head)) then
-                        next = idx%head(bucket(name, size(idx%head)))
-                        if (next == 0) next = d%imports%n + 1
+                return
+            end if
+            if (d%intrinsics%has(name)) then
+                answer = binding_result(intrinsic_binding, scope)
+                return
+            end if
+            if (d%externals%has(name)) then
+                answer = binding_result(procedure_binding, child(entries, 1, name, .true.))
+                if (slot > 0) answer%numeric = d%facts(slot)%numeric
+                return
+            end if
+            if (slot /= 0) then
+                associate(facts => d%facts(slot))
+                    answer = binding_result(data_binding, scope, slot, facts%numeric, facts%declaration)
+                    if (facts%indirect) answer%kind = indirect_binding
+                    ! A type-only declaration can specify an external
+                    ! function's result. Never override explicit shape.
+                    if (facts%scalar_type_only .and. function_reference) then
+                        candidate = child(entries, 1, name, .true.)
+                        if (candidate > 0) then
+                            if (entries(candidate)%unit%kind == 'function') &
+                                answer = binding_result(procedure_binding, candidate, numeric=facts%numeric)
+                        end if
                     end if
                 end associate
-                do while(next <= d%imports%n+wildcards)
-                    h = next
-                    next = h + 1
-                    if (h <= d%imports%n) then
-                        if (allocated(cache%imports(scope)%next)) then
-                            next = cache%imports(scope)%next(h)
-                            if (next == 0) next = d%imports%n + 1
-                        end if
-                        associate(item => d%imports%list(h)%value)
-                            b = index(item, ':')
-                            if (item(:b-1) /= name) cycle
-                            c = index(item, ':', back=.true.)
-                            module_name = item(b+1:c-1)
-                            symbol = item(c+1:)
-                        end associate
-                    else
-                        associate(use_stmt => d%uses(h-d%imports%n))
-                            if (use_stmt%excluded%has(name)) cycle
-                            module_name = use_stmt%module_name
-                        end associate
-                        symbol = name
+                return
+            end if
+            candidate = child(entries, scope, name, .false., include_types=.true.)
+            if (candidate /= 0) then
+                answer = binding_result(procedure_binding, candidate, numeric=entries(candidate)%unit%result_numeric)
+                if (entries(candidate)%unit%kind == 'type') answer%kind = type_binding
+                return
+            end if
+            if (entries(scope)%key == name .and. entries(scope)%root /= scope .and. &
+                d%kind /= 'type' .and. d%kind /= 'interface') then
+                answer = binding_result(procedure_binding, scope, numeric=d%result_numeric)
+                return
+            end if
+        end associate
+    end function local_binding
+
+    ! Search explicit imports first, then unrestricted USE statements.
+    ! A missing wildcard provider keeps the answer incomplete across host
+    ! scopes. Re-export chains can recursively enter this routine.
+    recursive subroutine resolve_imports(entries, cache, scope, name, answer, source, symbol, import_scope, incomplete)
+        type(project_unit), intent(in) :: entries(:)
+        type(lookup_cache), intent(inout) :: cache
+        integer, intent(in) :: scope
+        character(*), intent(in) :: name
+        type(binding_result), intent(inout) :: answer
+        character(:), allocatable, intent(inout) :: source, symbol
+        integer, optional, intent(inout) :: import_scope
+        logical, optional, intent(inout) :: incomplete
+        type(binding_result) :: imported
+        integer :: item_id, provider, first_colon, last_colon, wildcards, next
+        character(:), allocatable :: module_name, via, remote_name
+        logical :: partial
+
+        associate(d => entries(scope)%unit)
+            wildcards = 0
+            if (allocated(d%uses)) wildcards = size(d%uses)
+            next = 1
+            associate(idx => cache%imports(scope))
+                if (allocated(idx%head)) then
+                    next = idx%head(bucket(name, size(idx%head)))
+                    if (next == 0) next = d%imports%n + 1
+                end if
+            end associate
+            do while(next <= d%imports%n+wildcards)
+                item_id = next
+                next = item_id + 1
+                if (item_id <= d%imports%n) then
+                    if (allocated(cache%imports(scope)%next)) then
+                        next = cache%imports(scope)%next(item_id)
+                        if (next == 0) next = d%imports%n + 1
                     end if
-                    m = cache%modules%locate(module_name)
-                    if (m == 0) then
-                        if (h > d%imports%n) then
-                            if (d%uses(h-d%imports%n)%standard) cycle
-                            if (present(incomplete)) incomplete = .true.
-                            cycle
-                        end if
-                        if (present(import_scope)) import_scope = scope
-                        source = module_name
-                        answer = binding_result(opaque_binding)
-                        return
+                    associate(item => d%imports%list(item_id)%value)
+                        first_colon = index(item, ':')
+                        if (item(:first_colon-1) /= name) cycle
+                        last_colon = index(item, ':', back=.true.)
+                        module_name = item(first_colon+1:last_colon-1)
+                        symbol = item(last_colon+1:)
+                    end associate
+                else
+                    associate(use_stmt => d%uses(item_id-d%imports%n))
+                        if (use_stmt%excluded%has(name)) cycle
+                        module_name = use_stmt%module_name
+                    end associate
+                    symbol = name
+                end if
+                provider = cache%modules%locate(module_name)
+                if (provider == 0) then
+                    if (item_id > d%imports%n) then
+                        if (d%uses(item_id-d%imports%n)%standard) cycle
+                        if (present(incomplete)) incomplete = .true.
+                        cycle
                     end if
-                    m = cache%module_id(m)
-                    if (m == 0) then
-                        if (present(import_scope)) import_scope = scope
+                    if (present(import_scope)) import_scope = scope
+                    source = module_name
+                    answer = binding_result(opaque_binding)
+                    return
+                end if
+                provider = cache%module_id(provider)
+                if (provider == 0) then
+                    if (present(import_scope)) import_scope = scope
+                    answer = binding_result(ambiguous_binding)
+                    return
+                end if
+                if (.not. visible(entries(provider)%unit, symbol)) then
+                    if (.not. cache%typing .or. item_id > d%imports%n) cycle
+                    if (present(import_scope)) import_scope = scope
+                    answer = binding_result(opaque_binding)
+                    return
+                end if
+                if (cache%visiting(provider)) then
+                    cache%cycles = cache%cycles + 1
+                    cycle
+                end if
+                imported = exported(entries, cache, provider, symbol, via, remote_name, partial)
+                if (present(incomplete) .and. partial) incomplete = .true.
+                if (len(via) > 0 .and. .not. cache%typing) then
+                    source = via
+                    symbol = remote_name
+                    answer = imported
+                    return
+                end if
+                if (imported%kind == unbound) then
+                    if (.not. cache%typing .or. item_id > d%imports%n) cycle
+                    imported = binding_result(opaque_binding)
+                end if
+                if (present(import_scope)) import_scope = scope
+                if (answer%kind /= unbound) then
+                    if (answer%kind /= imported%kind .or. answer%owner /= imported%owner .or. &
+                        answer%entity /= imported%entity) then
                         answer = binding_result(ambiguous_binding)
                         return
                     end if
-                    if (.not. visible(entries(m)%unit, symbol)) then
-                        if (.not. cache%typing .or. h > d%imports%n) cycle
-                        if (present(import_scope)) import_scope = scope
-                        answer = binding_result(opaque_binding)
-                        return
-                    end if
-                    if (cache%visiting(m)) then
-                        cache%cycles = cache%cycles + 1
-                        cycle
-                    end if
-                    imported = exported(entries, cache, m, symbol, via, remote_name, partial)
-                    if (present(incomplete) .and. partial) incomplete = .true.
-                    if (len(via) > 0 .and. .not. cache%typing) then
-                        source = via
-                        symbol = remote_name
-                        answer = imported
-                        return
-                    end if
-                    if (imported%kind == unbound) then
-                        if (.not. cache%typing .or. h > d%imports%n) cycle
-                        imported = binding_result(opaque_binding)
-                    end if
-                    if (present(import_scope)) import_scope = scope
-                    if (answer%kind /= unbound) then
-                        if (answer%kind /= imported%kind .or. answer%owner /= imported%owner .or. &
-                            answer%entity /= imported%entity) then
-                            answer = binding_result(ambiguous_binding)
-                            return
-                        end if
-                    end if
-                    answer = imported
-                end do
-                if (answer%kind /= unbound) return
-            end associate
-            scope = entries(scope)%parent
-        end do
-        if (entries(idx)%root == idx .or. .not. present(called)) return
+                end if
+                answer = imported
+            end do
+        end associate
+    end subroutine resolve_imports
+
+    function external_binding(entries, name, called) result(answer)
+        type(project_unit), intent(in) :: entries(:)
+        character(*), intent(in) :: name
+        logical, intent(in) :: called
+        type(binding_result) :: answer
+        integer :: candidate
+
+        answer = binding_result()
         ! A global definition alone cannot override an intrinsic function.
         ! CALL, however, can refer to an external subroutine named MAX.
         if (intrinsic_name(name)) then
@@ -595,5 +653,5 @@ contains
                 answer = binding_result(procedure_binding, candidate, numeric=entries(candidate)%unit%result_numeric)
             end if
         end if
-    end function
+    end function external_binding
 end module project_link
