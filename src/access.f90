@@ -191,7 +191,7 @@ contains
             mode=actual
         case ('callee')
             mode=call_site
-        case ('unit','mold')
+        case ('unit','mold','type_source')
             mode=uncertain
         case default
             mode=read_value

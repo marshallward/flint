@@ -4,6 +4,7 @@ module expression_regions
     use declarations, only: span, spelling, keyword_length, group_end
     use syntax, only: statement, statement_head, classify_head
     use expansion, only: semantic_source
+    use concurrent_syntax, only: concurrent_header, read_concurrent
     implicit none
     private
     public :: region_list, expression_region, collect_regions
@@ -79,9 +80,8 @@ contains
         case ('arithmetic-if')
             call condition(p+1)
             call incomplete() ! Three branch targets are not expressions.
-        case ('forall-stmt')
-            ! The header contains index controls, not an IF condition.
-            call incomplete()
+        case ('forall','forall-stmt')
+            call concurrent_regions()
         case ('branch')
             q=p+1
             if (word(q)=='if'.or.word(q)=='where') q=q+1
@@ -100,6 +100,8 @@ contains
                 call list(q+2,last,'loop')
             else if (word(q)=='while') then
                 call condition(q+1)
+            else if (word(q)=='concurrent') then
+                call concurrent_regions()
             else
                 call incomplete()
             end if
@@ -160,8 +162,35 @@ contains
                 if (q>0.and.q<last) call list(q+1,last,merge('output','input ',word(p)=='write'))
             case ('continue','cycle','exit','else')
                 return
-            case ('return','stop')
-                if (p<last) call incomplete()
+            case ('return')
+                if (p<last) call add(p+1,last,'return_code')
+            case ('stop','errorstop','error')
+                q=p+1
+                if (word(p)=='error') then
+                    if (word(q)/='stop') then
+                        call incomplete()
+                        return
+                    end if
+                    q=q+1
+                end if
+                call stop_regions(q)
+            case ('goto','go')
+                q=p+1
+                if (word(p)=='go'.and.word(q)=='to') q=q+1
+                if (word(q)=='(') then
+                    q=finish(q)
+                    if (q==0) then
+                        call incomplete()
+                    else
+                        q=q+1
+                        if (word(q)==',') q=q+1
+                        call add(q,last,'goto_index')
+                    end if
+                else if (q/=last) then
+                    call incomplete()
+                else if (view%hash(q)/=0) then
+                    call add(q,q,'assigned_label')
+                end if
             case ('implicit')
                 if (word(p+1)/='none') call incomplete()
             case default
@@ -213,6 +242,8 @@ contains
             associate(d=>item%decl)
                 if (d%spec%last>d%spec%first) then
                     select case(word(d%spec%first))
+                    case ('typeof','classof')
+                        call add(d%spec%first+2,d%spec%last-1,'type_source')
                     case ('type','class','procedure')
                         if (d%spec%last>d%spec%first+3) call incomplete()
                     case ('double')
@@ -253,6 +284,39 @@ contains
                     end associate
                 end do
             end associate
+        end subroutine
+
+        subroutine stop_regions(start)
+            integer, intent(in) :: start
+            integer :: comma
+            comma=separator(start,last,',')
+            if (comma>start) call add(start,comma-1,'stop_code')
+            if (comma>last) return
+            if (comma==0.or.word(comma+1)/='quiet'.or.word(comma+2)/='=') then
+                call incomplete()
+            else
+                call add(comma+3,last,'quiet')
+            end if
+        end subroutine
+
+        subroutine concurrent_regions()
+            type(concurrent_header) :: h
+            integer :: i
+            call read_concurrent(view,s,item,h)
+            if (.not.h%complete) then
+                call incomplete()
+                return
+            end if
+            if (h%kind_expr%first/=0) call add(h%kind_expr%first,h%kind_expr%last,'kind')
+            do i=1,size(h%controls)
+                associate(c=>h%controls(i))
+                    call add(c%lower%first,c%lower%last,'loop_start')
+                    call add(c%upper%first,c%upper%last,'loop_end')
+                    if (c%step%first/=0) call add(c%step%first,c%step%last,'loop_step')
+                end associate
+            end do
+            if (h%mask%first/=0) call add(h%mask%first,h%mask%last,'mask')
+            if (item%action/=0) call assignment(item%action)
         end subroutine
 
         subroutine condition(opening)

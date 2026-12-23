@@ -765,6 +765,18 @@ Token pasting, stringification,
 variadic macros and replacements generating multiple statements are
 outside the supported source macro subset.
 
+Language editions and feature reports
+-------------------------------------
+
+``flint tag --list-features`` lists the tracked features and their
+history. ``flint tag --std=f2018 file.f90`` lists disallowed uses.
+Add ``--features`` to include permitted uses, or ``--json`` for one
+record per occurrence. ``--enable-feature`` and ``--disable-feature``
+override individual permissions. Add ``--strict`` to exit 1 for
+disallowed uses. See `language profiles <grammar.rst>`_
+for coverage, sources and the native API. This report is separate from
+the expression and dependency modes.
+
 Expression regions
 ------------------
 
@@ -796,7 +808,12 @@ Supported roles include:
   begins after ``=>``. JSON includes the original ``associate_name``
   and its semantic token number, ``associate_token``.
 * ``condition`` in IF, ELSE IF, block WHERE and DO WHILE, and
-  ``loop_start``, ``loop_end`` and ``loop_step`` in counted DO loops.
+  ``loop_start``, ``loop_end`` and ``loop_step`` in counted DO loops,
+  DO CONCURRENT and FORALL. Concurrent headers may also have ``kind``
+  and ``mask`` expressions.
+* ``type_source`` in TYPEOF and CLASSOF, ``stop_code`` and ``quiet``
+  in STOP and ERROR STOP, ``goto_index`` in computed GO TO, and
+  ``return_code`` in RETURN with an alternate return selector.
 * ``argument`` in CALL statements, excluding keyword labels, and
   ``output`` for list-directed PRINT and supported WRITE output items.
 

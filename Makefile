@@ -67,11 +67,11 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 	$(FC) -O3 $(RECURSIVE_FLAG) -fPIC -shared $(call module_dir,$(OUT)/shared) $< -o $@
 
 FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 syntax.f90 expansion.f90 \
-                   symbols.f90 continuations.f90 fixed.f90 frontend.f90 regions.f90 expressions.f90 type_facts.f90 \
+                   symbols.f90 continuations.f90 fixed.f90 frontend.f90 concurrent.f90 regions.f90 expressions.f90 type_facts.f90 \
                    intrinsic_types.f90 expression_types.f90 access.f90 \
                    project.f90 inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
                    termination.f90 format.f90 diagnostics.f90 line_checks.f90 documentation.f90 \
-                   flint_analysis.f90 flint_semantics.f90 graphs.f90 flint_project.f90 flint_macros.f90
+                   flint_analysis.f90 flint_semantics.f90 flint_standards.f90 graphs.f90 flint_project.f90 flint_macros.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
 CLI_SOURCES = paths.f90 tag.f90 doc_checks.f90 index_output.f90 rst.f90 format_output.f90 \
               config.f90 navigation.f90 macros.f90 cli.f90 main.f90
@@ -133,13 +133,15 @@ $(OUT)/syntax.o: src/intrinsics.inc $(OUT)/declarations.o
 $(OUT)/symbols.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/preprocess.o
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
 $(OUT)/index_output.o: $(OUT)/flint_source.o
-$(OUT)/regions.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o
+$(OUT)/concurrent.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o
+$(OUT)/regions.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/concurrent.o
 $(OUT)/expressions.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/symbols.o
 $(OUT)/type_facts.o: $(OUT)/symbols.o $(OUT)/bulk.o $(OUT)/expansion.o
 $(OUT)/intrinsic_types.o: $(OUT)/type_facts.o $(OUT)/expressions.o $(OUT)/project.o
 $(OUT)/expression_types.o: $(OUT)/intrinsic_types.o $(OUT)/regions.o $(OUT)/bulk.o $(OUT)/symbols.o $(OUT)/declarations.o $(OUT)/project.o
 $(OUT)/access.o: $(OUT)/expressions.o $(OUT)/type_facts.o
-$(OUT)/tag.o: $(OUT)/flint_semantics.o
+$(OUT)/flint_standards.o: $(OUT)/flint_semantics.o
+$(OUT)/tag.o: $(OUT)/flint_semantics.o $(OUT)/flint_standards.o
 $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
                         $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o $(OUT)/frontend.o $(OUT)/project.o
 $(OUT)/doc_checks.o: $(OUT)/paths.o $(OUT)/documentation.o

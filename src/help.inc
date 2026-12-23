@@ -151,6 +151,12 @@ subroutine usage(unit)
             '  flint tag --tree -L 40:45 --cpp step.F90', &
             '  flint tag --json -I include src/', '', &
             '  -L, --lines N[:M]  Select statements touching lines N through M (inclusive).', &
+            '  --list-features  List known feature names and their history without reading files.', &
+            '  --features     List tracked feature uses, their history and policy status.', &
+            '  --std EDITION  Report disallowed features (f66, f77, f90, f95, f2003, f2008, f2018, f2023).', &
+            '  --enable-feature NAME   Allow a feature regardless of edition.', &
+            '  --disable-feature NAME  Disallow a feature regardless of edition.', &
+            '  --strict       Exit 1 if the feature report finds a disallowed use.', &
             '  --expressions  List top-level expression roles and semantic tokens.', &
             '                 With --json add regions and coverage to each statement.', &
             '  --tree         Show source statements and expression trees (experimental).', &

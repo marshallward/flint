@@ -20,6 +20,7 @@ Native command-line tool (flint)
 * `Selecting files and preprocessor branches <cli.rst#source-selection>`_.
 * `Statement tags <cli.rst#statement-tags-and-declaration-spans>`_ and
   `expression regions <cli.rst#expression-regions>`_.
+* `Grammar inventory and language profiles <grammar.rst>`_.
 * `Expression trees <cli.rst#expression-trees>`_ and the
   `expression grammar <expression-grammar.rst>`_.
 * `Checking and applying formatting changes <cli.rst#native-formatter>`_.

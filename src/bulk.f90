@@ -223,7 +223,7 @@ contains
             if (first > last) cycle
             if (word(first,'integer') .or. word(first,'real') .or. word(first,'complex') .or. &
                 word(first,'double') .or. word(first,'doubleprecision') .or. word(first,'doublecomplex') .or. &
-                word(first,'byte') .or. &
+                word(first,'byte') .or. word(first,'typeof') .or. word(first,'classof') .or. &
                 word(first,'logical') .or. word(first,'character') .or. &
                 word(first,'type') .or. word(first,'class') .or. word(first,'procedure')) candidate(s) = 1
             if (word(first,'interface').or.word(first,'abstract')) then

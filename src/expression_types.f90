@@ -6,9 +6,10 @@ module expression_types
     use intrinsic_types, only: resolve_intrinsic, intrinsic_result
     use symbols, only: data_binding, intrinsic_binding, procedure_binding
     use expression_regions, only: region_list, collect_regions
+    use concurrent_syntax, only: concurrent_header, read_concurrent
     use expansion, only: semantic_source
     use project, only: project_lookup, linked_type
-    use declarations, only: spelling
+    use declarations, only: spelling, span
     use syntax, only: statement
     use symbols, only: local_names, entity_ref, same_name, declaration_facts, facts_for, &
                        type_specification, read_specification, unknown, whole, floating, cmplx_type, boolean, string_type, derived
@@ -39,12 +40,19 @@ contains
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
         type(region_list) :: regions
-        integer :: s,k,n,needed,t,alias
+        type(concurrent_header) :: header
+        integer :: s,k,n,needed,t,alias,closing
         do s=1,size(v%stmt)-1
-            if (st(s)%closing<=s) cycle
+            closing=st(s)%closing
+            if (st(s)%kind=='forall-stmt') closing=s
+            if (closing<s) cycle
             n=table%count
             alias=0
             select case(st(s)%kind)
+            case ('do','forall','forall-stmt')
+                call read_concurrent(v,s,st(s),header)
+                if (.not.header%complete) cycle
+                needed=n+size(header%controls)
             case ('associate')
                 call collect_regions(v,s,st(s),regions)
                 if (regions%count==0) cycle
@@ -71,6 +79,34 @@ contains
                 call move_alloc(more%names,table%names)
                 call move_alloc(more%values,table%values)
             end if
+            if (st(s)%kind=='do'.or.st(s)%kind=='forall'.or.st(s)%kind=='forall-stmt') then
+                ! 19.4: inherit only integer kind from the enclosing
+                ! environment. Expose all controls together, even for
+                ! a FORALL whose assignment is on the same statement.
+                do k=1,size(header%controls)
+                    t=header%controls(k)%name
+                    table%names(n+k)=association_name(t,s,closing,.true.)
+                    associate(f=>table%values(n+k),spec=>header%integer_spec)
+                        if (spec%first/=0) then
+                            f=specification(v,names,read_specification(v,spec%first,spec%last),st(s)%scope)
+                        else
+                            call read_expression(v,span(t,t),tree)
+                            if (tree%root/=0) then
+                                call infer_types(v,tree,st,st(s)%scope,names,facts,table,lookup)
+                                if (facts(tree%root)%category==whole) then
+                                    f%kind=facts(tree%root)%kind
+                                    f%kind_owner=facts(tree%root)%kind_owner
+                                end if
+                            end if
+                        end if
+                        f%category=whole
+                        f%rank=0
+                        f%index_token=t
+                    end associate
+                end do
+                table%count=needed
+                cycle
+            end if
             if (alias/=0) then
                 table%names(needed)=association_name(alias,s,st(s)%closing)
                 table%count=needed
@@ -88,6 +124,26 @@ contains
             table%count=needed
         end do
     end subroutine
+
+    function specification(v,names,spec,owner) result(f)
+        type(semantic_source), intent(in) :: v
+        type(local_names), intent(in) :: names
+        type(type_specification), intent(in) :: spec
+        integer, intent(in) :: owner
+        type(type_fact) :: f
+        integer :: k
+        f%category=spec%category
+        f%type_name=spec%type_name
+        k=spec%selector%first
+        if (spec%double_precision) then
+            f%kind='double'
+        else if (spec%default_kind) then
+            f%kind='default'
+        else if (k/=0.and.k==spec%selector%last) then
+            f%kind=selector(v,v%lo(k),v%hi(k))
+            f%kind_owner=names%kind_origin(v,owner,f%kind)
+        end if
+    end function
 
     subroutine infer_types(v,tree,st,scope,names,facts,aliases,lookup,bindings,access)
         type(semantic_source), intent(in) :: v
@@ -148,24 +204,6 @@ contains
             key=spelling(v%text,v%lo,v%hi,t)
         end function
 
-        function specification(spec,owner) result(f)
-            type(type_specification), intent(in) :: spec
-            integer, intent(in) :: owner
-            type(type_fact) :: f
-            integer :: k
-            f%category=spec%category
-            f%type_name=spec%type_name
-            k=spec%selector%first
-            if (spec%double_precision) then
-                f%kind='double'
-            else if (spec%default_kind) then
-                f%kind='default'
-            else if (k/=0.and.k==spec%selector%last) then
-                f%kind=selector(v,v%lo(k),v%hi(k))
-                f%kind_owner=names%kind_origin(v,owner,f%kind)
-            end if
-        end function
-
         function declared(ref) result(f)
             type(entity_ref), intent(in) :: ref
             type(type_fact) :: f
@@ -173,7 +211,7 @@ contains
             type(declaration_facts) :: info
             if (ref%statement==0) return
             info=facts_for(v,st,ref)
-            f=specification(info%spec,ref%scope)
+            f=specification(v,names,info%spec,ref%scope)
             if (f%category==unknown) return
             f%rank=info%rank
             if (f%category==derived) then
@@ -261,7 +299,7 @@ contains
             controls(nested)=j
             t=tree%nodes(j)%token
             if (tree%nodes(j)%first<t) then
-                facts(j)=specification(read_specification(v,tree%nodes(j)%first,t-2),scope)
+                facts(j)=specification(v,names,read_specification(v,tree%nodes(j)%first,t-2),scope)
             else
                 outer=visible_name(t)
                 facts(j)%category=whole
@@ -293,7 +331,10 @@ contains
                     end if
                     if (k/=0) then
                         f=aliases%values(k)
-                        f%associate_token=aliases%names(k)%token
+                        if (.not.aliases%names(k)%concurrent_index) then
+                            f%index_token=0
+                            f%associate_token=aliases%names(k)%token
+                        end if
                         return
                     end if
                 end if
@@ -612,7 +653,7 @@ contains
                     ! An implied DO contributes values, not an array expression.
                     if (node%kind==implied_do_node) f%rank=-1
                 case (type_spec_node)
-                    f=specification(read_specification(v,node%first,node%last),scope)
+                    f=specification(v,names,read_specification(v,node%first,node%last),scope)
                 case (complex_node)
                     f=type_fact(cmplx_type,0)
                     b=tree%nodes(a)%next

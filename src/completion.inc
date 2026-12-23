@@ -71,6 +71,12 @@ subroutine candidates()
         call suggest(cur,prefix,'plain rst doxygen')
     case ('--call-graphs')
         call suggest(cur,prefix,'dot d2')
+    case ('--std')
+        call suggest(cur,prefix,'f66 f77 f90 f95 f2003 f2008 f2018 f2023')
+    case ('--enable-feature','--disable-feature')
+        do j=1,size(catalog)
+            call suggest(cur,prefix,trim(catalog(j)%name))
+        end do
     case ('--link-format')
         call suggest(cur,prefix,'html')
     case ('--include','-I','--output','-o','--reports')
@@ -105,6 +111,7 @@ subroutine candidates()
         case ('index')
             options=options//' --extended --json'
         case ('tag')
+            options=options//' --features --list-features --std --enable-feature --disable-feature --strict'
             options=options//' --json --expressions --tree --types --access --dependencies --unresolved'// &
                 ' --compact --ascii -L --lines'
         case ('check-docs')

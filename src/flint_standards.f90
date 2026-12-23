@@ -1,0 +1,253 @@
+! Feature history and project policy are independent of recognition.
+! Years denote editions (including the informal names F90 and F95).
+module flint_standards
+    use flint_semantics, only: semantic_index, concurrent_header, region_list
+    use expressions, only: expression_tree, read_expression, conditional_node
+    use syntax, only: action_kind, classify_head
+    use declarations, only: spelling
+    implicit none
+    private
+    public :: language_profile, feature, catalog, feature_list, collect_features
+
+    type feature
+        character(24) :: name
+        integer :: introduced,obsolescent=0,deleted=0
+    end type
+    ! Sources and scope of each group: docs/grammar.rst.
+    type(feature), parameter :: catalog(*)=[ &
+        feature('pause',1966,1990,1995),feature('assign',1966,1990,1995), &
+        feature('assigned-goto',1966,1990,1995),feature('arithmetic-if',1966,1990,2018), &
+        feature('nonblock-do',1966,1990,2018),feature('label-do',1966,2018), &
+        feature('computed-goto',1966,1995),feature('fixed-form',1966,1995), &
+        feature('common',1966,2018),feature('equivalence',1966,2018),feature('block-data',1966,2018), &
+        feature('character-star',1977,1995),feature('entry',1977,2008), &
+        feature('free-form',1990),feature('where',1990),feature('select-case',1990),feature('module',1990), &
+        feature('forall',1995,2018),feature('associate',2003),feature('select-type',2003), &
+        feature('enum',2003),feature('flush',2003),feature('wait',2003), &
+        feature('do-concurrent',2008),feature('typed-forall',2008),feature('block',2008), &
+        feature('submodule',2008),feature('critical',2008),feature('error-stop',2008), &
+        feature('sync-all',2008),feature('sync-images',2008),feature('sync-memory',2008), &
+        feature('lock',2008),feature('unlock',2008), &
+        feature('locality',2018),feature('select-rank',2018),feature('change-team',2018), &
+        feature('form-team',2018),feature('sync-team',2018),feature('event-post',2018), &
+        feature('event-wait',2018),feature('fail-image',2018),feature('quiet',2018), &
+        feature('conditional',2023), &
+        feature('reduce-locality',2023),feature('notify-wait',2023),feature('enumeration',2023), &
+        feature('typeof',2023),feature('classof',2023)]
+
+    type language_profile
+        private
+        integer :: year=2023
+        integer :: override(size(catalog))=0
+    contains
+        procedure :: select_standard
+        procedure :: set_feature
+        procedure :: status
+        procedure :: permits
+    end type
+    type feature_use
+        integer :: id,token
+    end type
+    type feature_list
+        integer :: count=0
+        type(feature_use), allocatable :: items(:)
+    end type
+contains
+    subroutine select_standard(self,name,ok)
+        class(language_profile), intent(inout) :: self
+        character(*), intent(in) :: name
+        logical, intent(out) :: ok
+        integer, parameter :: years(*)=[1966,1977,1990,1995,2003,2008,2018,2023]
+        character(5), parameter :: labels(*)=[character(5)::'f66','f77','f90','f95','f2003','f2008','f2018','f2023']
+        integer :: i
+        ok=.false.
+        do i=1,size(labels)
+            if (name/=labels(i)) cycle
+            self%year=years(i)
+            ok=.true.
+            return
+        end do
+    end subroutine
+
+    subroutine set_feature(self,name,enabled,ok)
+        class(language_profile), intent(inout) :: self
+        character(*), intent(in) :: name
+        logical, intent(in) :: enabled
+        logical, intent(out) :: ok
+        integer :: i
+        ok=.false.
+        do i=1,size(catalog)
+            if (catalog(i)%name/=name) cycle
+            self%override(i)=merge(1,-1,enabled)
+            ok=.true.
+            return
+        end do
+    end subroutine
+
+    function status(self,id) result(label)
+        class(language_profile), intent(in) :: self
+        integer, intent(in) :: id
+        character(16) :: label
+        type(feature) :: f
+        f=catalog(id)
+        label='standard'
+        if (self%year<f%introduced) label='not-introduced'
+        if (f%obsolescent/=0.and.self%year>=f%obsolescent) label='obsolescent'
+        if (f%deleted/=0.and.self%year>=f%deleted) label='deleted'
+    end function
+
+    logical function permits(self,id)
+        class(language_profile), intent(in) :: self
+        integer, intent(in) :: id
+        if (self%override(id)/=0) then
+            permits=self%override(id)>0
+        else
+            permits=self%year>=catalog(id)%introduced.and. &
+                (catalog(id)%deleted==0.or.self%year<catalog(id)%deleted)
+        end if
+    end function
+
+    subroutine collect_features(idx,s,list)
+        type(semantic_index), intent(in) :: idx
+        integer, intent(in) :: s
+        type(feature_list), intent(inout) :: list
+        type(concurrent_header) :: h
+        type(region_list) :: regions
+        type(expression_tree) :: tree
+        character(16) :: kind
+        integer :: p,q,last,i,terminal
+        list%count=0
+        associate(v=>idx%file%source%index%view,item=>idx%items(s))
+            p=item%code
+            last=v%stmt(s+1)
+            if (p>last) return
+            if (s==1) then
+                if (idx%file%source%index%fixed) then
+                    call add('fixed-form',p)
+                else
+                    call add('free-form',p)
+                end if
+            end if
+            kind=item%kind
+            if (item%action/=0.and.kind/='forall-stmt'.and.kind/='where-stmt') then
+                p=item%action
+                kind=action_kind(classify_head(v%text,v%lo,v%hi,v%hash,p,last))
+            end if
+            select case(kind)
+            case ('do','forall','forall-stmt')
+                if (kind=='do') then
+                    q=p+1
+                    if (q>last) return
+                    associate(label=>v%text(v%lo(q)+1:v%hi(q)))
+                        if (all(label>='0'.and.label<='9')) then
+                            terminal=item%closing
+                            if (terminal>0) then
+                                if (idx%items(terminal)%shared_terminal.or. &
+                                    (idx%items(terminal)%kind/='continue'.and.idx%items(terminal)%kind/='end-construct')) then
+                                    call add('nonblock-do',q)
+                                    return
+                                end if
+                            end if
+                            call add('label-do',q)
+                        end if
+                    end associate
+                else
+                    call add('forall',p)
+                end if
+                call idx%concurrent(s,h)
+                if (h%tokens%first==0) return
+                if (kind=='do') call add('do-concurrent',h%tokens%first-1)
+                if (.not.h%complete) return
+                if (kind/='do'.and.h%integer_spec%first/=0) call add('typed-forall',h%integer_spec%first)
+                do i=1,size(h%locality)
+                    q=h%locality(i)%keyword
+                    if (h%locality(i)%operation/=0) then
+                        call add('reduce-locality',q)
+                    else
+                        call add('locality',q)
+                    end if
+                end do
+            case ('goto')
+                q=p+1
+                if (word(p)=='go') q=q+1
+                if (q>last) return
+                if (word(q)=='(') then
+                    call add('computed-goto',p)
+                else if (v%hash(q)/=0) then
+                    call add('assigned-goto',p)
+                end if
+            case ('select')
+                select case(word(p))
+                case ('select')
+                    if (p<last) call add('select-'//word(p+1),p)
+                case ('selecttype','selectcase','selectrank')
+                    kind=word(p)
+                    call add('select-'//kind(7:),p)
+                end select
+            case ('declaration')
+                select case(word(p))
+                case ('character')
+                    if (p<last) then
+                        if (word(p+1)=='*') call add('character-star',p)
+                    end if
+                case ('typeof','classof')
+                    call add(word(p),p)
+                end select
+            case ('where','where-stmt')
+                call add('where',p)
+            case ('change')
+                call add('change-team',p)
+            case ('pause','assign','arithmetic-if','common','equivalence','block-data','entry', &
+                  'module','associate','enum','flush','wait','block','submodule','critical','error-stop', &
+                  'sync-all','sync-images','sync-memory','lock','unlock','form-team','sync-team', &
+                  'event-post','event-wait','fail-image','notify-wait','enumeration')
+                call add(kind,p)
+            end select
+            ! The question mark is only a filter. Require a parsed
+            ! conditional node; literals and comments do not qualify.
+            do i=item%code,last
+                if (v%hi(i)-v%lo(i)/=1) cycle
+                if (v%text(v%hi(i))=='?') exit
+            end do
+            if (i>last.and.kind/='stop'.and.kind/='error-stop') return
+            call idx%regions(s,regions,access=.true.)
+            do i=1,regions%count
+                associate(r=>regions%items(i))
+                    if (r%role=='quiet') call add('quiet',r%tokens%first-2)
+                    call read_expression(v,r%tokens,tree,argument=r%role=='argument')
+                    if (tree%root==0) cycle
+                    do q=1,tree%count
+                        if (tree%nodes(q)%kind==conditional_node) call add('conditional',tree%nodes(q)%token)
+                    end do
+                end associate
+            end do
+        end associate
+    contains
+        function word(t) result(w)
+            integer, intent(in) :: t
+            character(16) :: w
+            associate(v=>idx%file%source%index%view)
+                w=spelling(v%text,v%lo,v%hi,t)
+            end associate
+        end function
+
+        subroutine add(name,t)
+            character(*), intent(in) :: name
+            integer, intent(in) :: t
+            type(feature_use), allocatable :: more(:)
+            integer :: j
+            do j=1,size(catalog)
+                if (catalog(j)%name/=name) cycle
+                if (.not.allocated(list%items)) allocate(list%items(4))
+                if (list%count==size(list%items)) then
+                    allocate(more(2*list%count))
+                    more(:list%count)=list%items
+                    call move_alloc(more,list%items)
+                end if
+                list%count=list%count+1
+                list%items(list%count)=feature_use(j,t)
+                return
+            end do
+        end subroutine
+    end subroutine
+end module

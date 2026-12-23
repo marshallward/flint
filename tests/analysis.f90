@@ -41,7 +41,8 @@ program test_analysis
     use analysis_visitors, only: references, directives
     use flint_source, only: source_file, metrics, index_file
     use flint_analysis, only: analysis_file, options, document, doc_issue, policy
-    use flint_semantics, only: semantic_index, region_list, statement_access, dependency_cursor
+    use flint_semantics, only: semantic_index, region_list, statement_access, dependency_cursor, concurrent_header
+    use flint_standards, only: language_profile, feature_list, collect_features, catalog
     use flint_project, only: project_index, string
     use flint_macros, only: macro_index
     use source_edits, only: edit_batch, apply_edits
@@ -118,7 +119,43 @@ program test_analysis
     call file%spacing_edits(style,edits,ok,blocked)
     if (ok.or.edits%count/=0) error stop 'Fixed form guard'
     if (doc%units(1)%name/='geometry'.or.doc%notes(2)%line/=5) error stop 'Independent documentation'
+    call grammar()
 contains
+    subroutine grammar()
+        type(concurrent_header) :: h
+        type(language_profile) :: profile
+        type(feature_list) :: features
+        character, parameter :: nl=new_line(' ')
+        character(*), parameter :: text='program p'//nl// &
+            'outer: do concurrent(integer(kind=4) :: i=1:size(a,1):2, j=max(1,2):n, a(i)>j) &'//nl// &
+            ' local(x,y) local_init(z) shared(a) default(none) reduce(+:total) reduce(.and.:ok)'//nl// &
+            'end do outer'//nl//'forall(integer=1:n) a(integer)=1'//nl//'end'//nl
+        integer :: id
+        snapshot=transfer(text,[' '])
+        call file%load('grammar.f90',ok,config,snapshot=snapshot)
+        if (.not.ok) error stop 'Grammar source'
+        call idx%build(file)
+        call idx%concurrent(2,h)
+        if (.not.h%complete) error stop 'Concurrent header'
+        if (size(h%controls)/=2.or.size(h%locality)/=6) error stop 'Concurrent lists'
+        if (idx%spelling(h%kind_expr%first)/='4'.or.idx%spelling(h%controls(1)%step%first)/='2') error stop 'Control'
+        if (idx%spelling(h%controls(2)%name)/='j'.or.h%controls(2)%step%first/=0) error stop 'Second index'
+        if (idx%spelling(h%mask%last)/='j'.or.idx%spelling(h%locality(1)%names%last)/='y') error stop 'Mask/locality'
+        if (idx%spelling(h%locality(6)%operation)/='.and.'.or.h%locality(4)%names%first/=0) error stop 'Reduction'
+        call collect_features(idx,2,features)
+        if (features%count/=7) error stop 'Concurrent features'
+        id=features%items(6)%id
+        if (catalog(id)%name/='reduce-locality') error stop 'Feature name'
+        call profile%select_standard('f2018',ok)
+        if (.not.ok.or.profile%permits(id)) error stop 'F2018 reduction'
+        call profile%set_feature('reduce-locality',.true.,ok)
+        if (.not.ok.or..not.profile%permits(id).or.profile%status(id)/='not-introduced') error stop 'Feature override'
+        call idx%concurrent(4,h)
+        if (.not.h%complete.or.h%integer_spec%first/=0) error stop 'Index named integer'
+        call idx%concurrent(3,h)
+        if (h%complete.or.h%tokens%first/=0.or.allocated(h%controls)) error stop 'Stale header'
+    end subroutine
+
     subroutine spacing(text)
         character(*), intent(in) :: text
         snapshot=transfer(text,[' '])

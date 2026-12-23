@@ -260,7 +260,7 @@ contains
                 p = p+1
             case ('doubleprecision','doublecomplex','byte')
                 p = p+1
-            case ('type','class')
+            case ('type','class','typeof','classof')
                 p = p+1
                 if (.not. at('(')) return
                 if (.not. consume_group()) return

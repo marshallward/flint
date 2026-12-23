@@ -9,7 +9,8 @@ module flint_cli
     use flint_analysis, only: analysis_file, analysis_set, analysis_request, format_plan, format_request, document
     use conditions, only: identifier
     use paths, is_source_file => source_file
-    use tagging, only: tag_source, tag_options, quoted
+    use tagging, only: tag_source, tag_options, quoted, list_features
+    use flint_standards, only: catalog
     use doc_checks, only: check_docs
     use rst, only: generate, doc_options
     use graphs, only: graph_options
@@ -108,7 +109,7 @@ subroutine run_cli()
             if (k==0) k=len(arg)+1
             select case(arg(:k-1))
             case ('--fixed-line-length','--markup','--call-graphs','--graph-depth','--depth','--link-format','--index', &
-                  '--index-title', &
+                  '--index-title','--std','--enable-feature','--disable-feature', &
                   '--reports','--jobs','-j','--defer-include','--exclude','--include','--output','-o','-L','--lines')
                 if (k<=len(arg)) then
                     value=arg(k+1:)
@@ -161,7 +162,7 @@ subroutine run_cli()
             doc_discovery=generating
             config%enabled=.true.
         case ('--arguments','--strict')
-            if (.not.checking) call usage()
+            if (.not.checking.and..not.(show_tags.and.arg=='--strict')) call usage()
             if (arg=='--arguments') arguments=.true.
             if (arg=='--strict') strict=.true.
         case ('--include')
@@ -276,6 +277,24 @@ subroutine run_cli()
         case ('--extended')
             if (command /= 'index') call usage()
             extended = .true.
+        case ('--features','--list-features','--std','--enable-feature','--disable-feature')
+            if (.not.show_tags) call usage()
+            tags%features=.true.
+            valid=.true.
+            select case(arg)
+            case ('--features')
+                tags%inventory=.true.
+            case ('--list-features')
+                tags%list_features=.true.
+            case ('--std')
+                call tags%profile%select_standard(value,valid)
+            case default
+                call tags%profile%set_feature(value,arg=='--enable-feature',valid)
+            end select
+            if (.not.valid) then
+                write(error_unit,'(a)') 'flint tag: unknown value for '//arg//': '//value
+                call exit_status(2)
+            end if
         case ('--expressions','--tree','--types','--access','--dependencies','--unresolved')
             if (.not.show_tags) call usage()
             tags%expressions=.true.
@@ -365,6 +384,13 @@ subroutine run_cli()
         first = first+1
     end do
     if (json .and. context > 0) call usage()
+    if (tags%features.and.tags%expressions) call usage()
+    if (show_tags.and.strict.and.(.not.tags%features.or.tags%list_features)) call usage()
+    if (tags%list_features) then
+        if (paths_given.or.first<=n.or.tags%first/=0.or.tags%inventory) call usage()
+        call list_features(json,tags%profile)
+        return
+    end if
     if ((tags%compact.or.tags%ascii).and..not.tags%trees) call usage()
     if (inventory.and.config%enabled) call usage()
     if (config%standard) then
@@ -519,6 +545,7 @@ subroutine run_cli()
         stop
     end if
     if (modern .and. len(query) > 0 .and. sum(results%matches) == 0) call exit_status(1)
+    if (show_tags.and.strict.and.any(results%issues)) call exit_status(1)
     if (modern .and. (len(query) > 0 .or. show_units .or. show_lexemes .or. show_tags)) stop
     label = 'Raw source: '
     if (config%enabled) label = 'Active source: '
@@ -825,7 +852,7 @@ contains
                     return
                 end if
             end if
-            call tag_source(json,tags,info%path,file,project%imports)
+            call tag_source(json,tags,info%path,file,project%imports,info%issues)
         end if
     end subroutine
 

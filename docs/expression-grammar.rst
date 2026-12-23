@@ -206,8 +206,6 @@ can hide further examples. They measure the sample mix, not conformance.
   ``f(i)=...`` in a specification part can define a statement function.
   Resolving that ambiguity requires context beyond the assignment tokens.
 
-For the next scope extension, test the same index spelling in a one-line
-FORALL, a FORALL construct and a DO CONCURRENT loop. The first introduces
-a statement entity, the others construct entities. In every case verify
-which declaration is visible immediately before, inside and after the
-construct or statement.
+The `concurrent header inquiry <grammar.rst#concurrent-headers>`_ now
+describes the shared grammar of DO CONCURRENT and FORALL, including
+the index scopes of single-line and construct forms.

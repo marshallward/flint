@@ -2,6 +2,7 @@ module tagging
     use iso_fortran_env, only: output_unit
     use syntax, only: statement, statement_head, classify_head, action_kind
     use flint_semantics, only: semantic_index, analysis_file, dependency_cursor
+    use flint_standards, only: language_profile, feature_list, collect_features, catalog, feature
     use frontend, only: token_view
     use declarations, only: span
     use expansion, only: semantic_source
@@ -18,14 +19,50 @@ module tagging
     use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node
     implicit none
     private
-    public :: tag_source, tag_options, quoted
+    public :: tag_source, tag_options, quoted, list_features
     type tag_options
+        type(language_profile) :: profile
+        logical :: features=.false.,inventory=.false.,list_features=.false.
         logical :: access=.false.
         logical :: dependencies=.false.,unresolved=.false.
         logical :: expressions=.false., trees=.false., compact=.false., ascii=.false., types=.false.
         integer :: first=0,last=huge(0)
     end type
 contains
+    subroutine list_features(json,profile)
+        logical, intent(in) :: json
+        type(language_profile), intent(in) :: profile
+        integer :: id
+        do id=1,size(catalog)
+            if (json) write(output_unit,'(a)',advance='no') '{'
+            call report_feature(json,profile,id)
+        end do
+    end subroutine
+
+    subroutine report_feature(json,profile,id)
+        logical, intent(in) :: json
+        type(language_profile), intent(in) :: profile
+        integer, intent(in) :: id
+        type(feature) :: f
+        logical :: allowed
+        character(16) :: status
+        f=catalog(id)
+        allowed=profile%permits(id)
+        status=profile%status(id)
+        if (json) then
+            write(output_unit,'(a,i0)',advance='no') '"feature":"'//trim(f%name)// &
+                '","status":"'//trim(status)//'","introduced":',f%introduced
+            if (f%obsolescent/=0) write(output_unit,'(a,i0)',advance='no') ',"obsolescent":',f%obsolescent
+            if (f%deleted/=0) write(output_unit,'(a,i0)',advance='no') ',"deleted":',f%deleted
+            write(output_unit,'(a)') ',"allowed":'//trim(merge('true ','false',allowed))//'}'
+        else
+            write(output_unit,'(a,i0)',advance='no') trim(f%name)//' ('//trim(status)//'; introduced ',f%introduced
+            if (f%obsolescent/=0) write(output_unit,'(a,i0)',advance='no') ', obsolescent ',f%obsolescent
+            if (f%deleted/=0) write(output_unit,'(a,i0)',advance='no') ', deleted ',f%deleted
+            print '(a)',trim(merge('): allowed ','): disabled',allowed))
+        end if
+    end subroutine
+
     function quoted(path) result(value)
         character(*), intent(in) :: path
         character(:), allocatable :: value
@@ -49,21 +86,23 @@ contains
         value = value(:pos-1)//'"'
     end function
 
-    subroutine tag_source(json,options,path,file,lookup)
+    subroutine tag_source(json,options,path,file,lookup,issues)
         logical, intent(in) :: json
         type(tag_options), intent(in) :: options
         character(*), intent(in) :: path
         type(analysis_file), target, intent(in) :: file
         type(project_lookup), optional, target, intent(inout) :: lookup
+        logical, intent(out) :: issues
         type(semantic_index), target :: idx
         type(token_view) :: v
         call file%tokens(v)
         call idx%build(file,options%trees,options%types,lookup)
         call render(json,options,path,file%source%text,v%source_lo,v%source_hi,v%stmt,file%source%index%view, &
-                    file%joined,file%mapping,lookup,idx)
+                    file%joined,file%mapping,lookup,idx,issues)
     end subroutine
 
-    subroutine render(json,options,path,text,lo,hi,stmt,view,joined,mapping,lookup,idx)
+    subroutine render(json,options,path,text,lo,hi,stmt,view,joined,mapping,lookup,idx,issues)
+        logical, intent(out) :: issues
         type(semantic_index), target, intent(inout) :: idx
         logical, intent(in) :: json
         type(tag_options), intent(in) :: options
@@ -78,6 +117,7 @@ contains
         type(statement), pointer :: scopes(:)
         integer :: current,shift
         type(region_list) :: regions
+        type(feature_list) :: features
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
         type(reference_binding), allocatable :: bindings(:)
@@ -92,6 +132,7 @@ contains
         character :: marker
         logical :: pretty
 
+        issues=.false.
         items=>idx%items
         scopes=>idx%scopes
         context=>idx%context
@@ -138,6 +179,10 @@ contains
                     call show_regions(.true.)
                     cycle
                 end if
+            end if
+            if (options%features) then
+                call show_features()
+                cycle
             end if
             if (options%expressions) call idx%regions(s,regions,options%access)
             if (options%dependencies) then
@@ -189,6 +234,30 @@ contains
         end do
         if (used > 0) print '(a)',buffer(:used-1)
     contains
+        subroutine show_features()
+            integer :: k,t,id,row,col
+            call collect_features(idx,s,features)
+            do k=1,features%count
+                id=features%items(k)%id
+                t=features%items(k)%token
+                if (options%profile%permits(id)) then
+                    if (.not.options%inventory) cycle
+                else
+                    issues=.true.
+                end if
+                call idx%location(t,row,col)
+                if (json) then
+                    write(output_unit,'(a,i0,a,i0,a,i0,a)',advance='no') '{"path":'//json_path// &
+                        ',"line":',row,',"column":',col,',"token":',t,',"span":'
+                    call offsets(span(t,t))
+                    write(output_unit,'(a)',advance='no') ','
+                else
+                    write(output_unit,'(a,i0,a,i0,a)',advance='no') path//':',row,':',col,': '
+                end if
+                call report_feature(json,options%profile,id)
+            end do
+        end subroutine
+
         logical function reaches_selection()
             integer :: p,number
             number=line
@@ -375,7 +444,8 @@ contains
                         call identity(x%binding)
                         a=original(x%alias)
                         if (a/=0) write(output_unit,'(a,i0)',advance='no') ',"associate_token":',a
-                        if (x%index/=0) write(output_unit,'(a,i0)',advance='no') ',"index_token":',x%index-shift
+                        a=original(x%index)
+                        if (a/=0) write(output_unit,'(a,i0)',advance='no') ',"index_token":',a
                         if (x%previous/=0) write(output_unit,'(a,i0)',advance='no') ',"previous_write":',x%previous
                         if (reason/='') write(output_unit,'(a)',advance='no') ',"reason":"'//reason//'"'
                         write(output_unit,'(a)',advance='no') '}'
@@ -461,7 +531,8 @@ contains
             associate(f=>facts(id))
                 label=trim(type_label(f%category))
                 if (json) then
-                    if (f%index_token/=0) write(output_unit,'(a,i0)',advance='no') ',"index_token":',f%index_token-shift
+                    alias=original(f%index_token)
+                    if (alias/=0) write(output_unit,'(a,i0)',advance='no') ',"index_token":',alias
                     alias=f%associate_token
                     if (alias/=0.and.allocated(joined%stmt)) alias=mapping%original_token(alias)
                     if (alias/=0) write(output_unit,'(a,i0)',advance='no') ',"associate_token":',alias

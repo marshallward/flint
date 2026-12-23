@@ -9,6 +9,7 @@ module flint_semantics
     use declarations, only: span
     use project, only: project_lookup
     use expression_regions, only: expression_region, region_list, collect_regions
+    use concurrent_syntax, only: concurrent_header, concurrent_control, locality_spec, read_concurrent
     use expressions, only: expression_tree, read_expression, bind_references, name_node, reference_node, literal_node, add, subtract
     use symbols, only: local_names, declared_shape, declared_entity, data_binding
     use expression_types, only: type_fact, reference_binding, association_table, collect_associations, infer_types
@@ -18,6 +19,7 @@ module flint_semantics
     public :: semantic_index, analysis_file, region_list, expression_tree, type_fact, reference_binding, statement_access
     public :: access_label, reason_label, dependency_kind
     public :: name_node, reference_node, literal_node, add, subtract, data_binding, span
+    public :: concurrent_header, concurrent_control, locality_spec
 
     type semantic_index
         type(analysis_file), pointer :: file=>null()
@@ -41,6 +43,7 @@ module flint_semantics
         procedure :: declarator
         procedure :: declaration
         procedure :: regions
+        procedure :: concurrent
         procedure :: may_subscript
         procedure :: translate
         procedure :: expression
@@ -260,6 +263,13 @@ contains
             end do
         end associate
     end function
+
+    subroutine concurrent(self,s,header)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        type(concurrent_header), intent(out) :: header
+        call read_concurrent(self%file%source%index%view,s,self%items(s),header)
+    end subroutine
 
     subroutine regions(self,s,list,access)
         class(semantic_index), intent(in) :: self

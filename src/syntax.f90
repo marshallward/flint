@@ -1,5 +1,6 @@
 ! Statement and scope metadata shared by tag and documentation consumers.
 module syntax
+    use iso_c_binding, only: c_bool
     use declarations
     implicit none
     private
@@ -36,6 +37,7 @@ module syntax
         ! Parent includes executable constructs; scope tracks name ownership.
         integer :: parent=0, action=0
         logical :: opens=.false.
+        logical(c_bool) :: shared_terminal=.false.
         character :: tag='E'
         character(16) :: kind='other'
         ! Only declarations need the two span-array descriptors.
@@ -384,6 +386,7 @@ contains
                     if (t>stmt(container+1)) exit
                     if (label_key(t)/=label_key(label)) exit
                     items(container)%closing=s
+                    if (terminal) items(s)%shared_terminal=.true.
                     items(s)%parent=container
                     items(s)%tag = 'C'
                     terminal=.true.
@@ -467,7 +470,7 @@ contains
             end if
             select case(word)
             case ('integer','real','logical','complex','double','doubleprecision','doublecomplex','byte', &
-                  'character','class','type','procedure')
+                  'character','class','type','typeof','classof','procedure')
                 allocate(items(s)%decl)
                 call parse_declaration(text,lo,hi,hash,p,last,items(s)%decl)
                 if (allocated(items(s)%decl%entities)) then

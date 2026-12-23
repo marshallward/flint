@@ -375,7 +375,8 @@ contains
             'endprogram','endmodule','endsubmodule','endsubroutine','endfunction','endprocedure','endinterface', &
             'endblockdata','endblock','endtype','endselect','endwhere','endforall','enddo','endif','endassociate', &
             'endcritical','endteam','endenum','endenumeration','endfile','integer','real','complex','logical', &
-            'doubleprecision','doublecomplex','byte','character','type','class','implicit','use','import','include', &
+            'doubleprecision','doublecomplex','byte','character','type','class','typeof','classof', &
+            'implicit','use','import','include', &
             'data','dimension','parameter','common','save','equivalence','namelist','external','intrinsic', &
             'public','private','protected','optional','intent','value','target','allocatable','pointer','volatile', &
             'asynchronous','bind','codimension','contiguous','generic','final','enumerator','entry', &
