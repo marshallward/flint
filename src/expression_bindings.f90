@@ -8,6 +8,7 @@ module expression_bindings
     use concurrent_syntax, only: concurrent_header, read_concurrent
     use flint_statements, only: stmt_associate, stmt_change, stmt_data, stmt_do, stmt_forall, stmt_forall_stmt, stmt_select
     use syntax, only: statement
+    use type_facts, only: reference_binding
     use symbols, only: local_names, entity_ref, same_name, binding_map, binding_result, unbound, data_binding, &
                        procedure_binding, intrinsic_binding, indirect_binding, type_binding, declared_shape
     implicit none
@@ -126,65 +127,81 @@ contains
 
     ! Bind bare names with lists only. A component needs its base type;
     ! a local declaration of the same spelling is not evidence for it.
-    subroutine bind_references(v,tree,st,scope,names,linked,aliases)
+    subroutine bind_references(v, tree, st, scope, names, bindings, linked, aliases, kinds)
         type(semantic_source), intent(in) :: v
-        type(expression_tree), intent(inout) :: tree
+        type(expression_tree), intent(in) :: tree
         type(statement), intent(in) :: st(0:)
         integer, intent(in) :: scope
         type(local_names), intent(in) :: names
+        type(reference_binding), optional, intent(out) :: bindings(:)
+        integer, optional, intent(out) :: kinds(:)
         type(binding_map), optional, intent(in) :: linked
         type(association_name), optional, intent(in) :: aliases(:)
-        type(entity_ref) :: ref
-        type(binding_result) :: answer
-        type(span) :: shape
-        integer :: i,base,t,parent
-        logical :: covered
-        if (tree%count==0) return
-        tree%nodes(:tree%count)%binding=unbound
+        integer :: i, kind
+
+        ! Write records directly: passing bindings(:)%kind as an array
+        ! argument can create a temporary for every expression.
+        if (present(bindings) .eqv. present(kinds)) error stop 'bind_references: expected one result array'
+        if (present(kinds)) kinds(:tree%count) = unbound
+        ! INTENT(OUT) restores the default values of all record fields.
         if (present(linked)) then
-            if (.not.linked%valid_for(v)) return
+            if (.not. linked%valid_for(v)) return
         end if
-        do i=1,tree%count
-            if (tree%nodes(i)%kind/=reference_node) cycle
-            parent=tree%nodes(i)%parent
-            if (parent/=0) then
-                if (tree%nodes(parent)%kind==coindexed_node) then
-                    tree%nodes(i)%binding=data_binding
-                    cycle
+        do i = 1, tree%count
+            if (tree%nodes(i)%kind /= reference_node) cycle
+            kind = reference_kind(i)
+            if (present(kinds)) kinds(i) = kind
+            if (present(bindings)) bindings(i)%kind = kind
+        end do
+    contains
+        integer function reference_kind(node) result(category)
+            integer, intent(in) :: node
+            type(entity_ref) :: ref
+            type(binding_result) :: answer
+            type(span) :: shape
+            integer :: base, t, parent
+            logical :: covered
+
+            category = unbound
+            parent = tree%nodes(node)%parent
+            if (parent /= 0) then
+                if (tree%nodes(parent)%kind == coindexed_node) then
+                    category = data_binding
+                    return
                 end if
-                if (tree%nodes(parent)%kind==component_node.and.tree%nodes(parent)%child/=i) cycle
+                if (tree%nodes(parent)%kind == component_node .and. tree%nodes(parent)%child /= node) return
             end if
-            base=tree%nodes(i)%child
+            base = tree%nodes(node)%child
             ! A literal or final image selector can only be followed by a substring range.
-            if (tree%nodes(base)%kind==literal_node.or.v%text(v%hi(tree%nodes(base)%last))==']') &
-                tree%nodes(i)%binding=data_binding
-            if (tree%nodes(base)%kind/=name_node) cycle
-            t=tree%nodes(base)%token
+            if (tree%nodes(base)%kind == literal_node .or. v%text(v%hi(tree%nodes(base)%last)) == ']') &
+                category = data_binding
+            if (tree%nodes(base)%kind /= name_node) return
+            t = tree%nodes(base)%token
             if (present(aliases)) then
-                if (association_at(v,t,scope,names,aliases)/=0) then
-                    tree%nodes(i)%binding=data_binding
-                    cycle
+                if (association_at(v, t, scope, names, aliases) /= 0) then
+                    category = data_binding
+                    return
                 end if
             end if
             if (present(linked)) then
-                call linked%at(t,answer,covered)
+                call linked%at(t, answer, covered)
                 if (covered) then
-                    select case(answer%kind)
-                    case (procedure_binding,intrinsic_binding,indirect_binding,data_binding,type_binding)
-                        tree%nodes(i)%binding=answer%kind
+                    select case (answer%kind)
+                    case (procedure_binding, intrinsic_binding, indirect_binding, data_binding, type_binding)
+                        category = answer%kind
                     end select
-                    cycle
+                    return
                 end if
             end if
-            ref=names%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.false.)
-            if (ref%statement==0) cycle
+            ref = names%find(v%text, v%lo, v%hi, v%hash, t, scope, host=.false.)
+            if (ref%statement == 0) return
             if (ref%callable) then
-                tree%nodes(i)%binding=procedure_binding
-                cycle
+                category = procedure_binding
+                return
             end if
             ! A scalar type declaration alone can also type an external.
-            shape=declared_shape(v,st,ref)
-            if (shape%first/=0) tree%nodes(i)%binding=data_binding
-        end do
-    end subroutine
+            shape = declared_shape(v, st, ref)
+            if (shape%first /= 0) category = data_binding
+        end function reference_kind
+    end subroutine bind_references
 end module expression_bindings

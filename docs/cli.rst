@@ -1146,6 +1146,13 @@ remain ``unresolved`` in untyped trees, including component references. Triplet 
 have a ``slot`` of ``lower``, ``upper`` or ``stride``; omitted bounds
 have no child.
 
+Native callers now use ``call idx%bind(s, tree, bindings)`` and read
+``bindings(i)%kind`` in place of ``tree%nodes(i)%binding``. Declare
+``type(reference_binding), allocatable :: bindings(:)`` using
+``reference_binding`` from ``flint_semantics``. The combined
+``idx%expression`` call also fills this array with ``types=.false.``.
+The JSON representation still places the binding on the reference node.
+
 Expression types
 ----------------
 

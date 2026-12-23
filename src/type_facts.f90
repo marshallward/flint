@@ -1,4 +1,4 @@
-! Semantic facts shared by expression and intrinsic result inference.
+! Node-indexed results shared by binding, inference and access analysis.
 module type_facts
     use symbols, only: unknown, unbound
     use expansion, only: semantic_source

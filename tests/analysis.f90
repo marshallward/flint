@@ -156,12 +156,12 @@ contains
                 if (regions%count /= 1) error stop 'Alias output region'
                 call idx%parse(s, regions%items(1), tree)
                 if (tree%root == 0) error stop 'Alias reference syntax'
-                call idx%bind(s, tree)
+                call idx%bind(s, tree, bindings)
                 if (s == 7) then
-                    if (tree%nodes(tree%root)%binding == data_binding) error stop 'Alias escaped its scope'
+                    if (bindings(tree%root)%kind == data_binding) error stop 'Alias escaped its scope'
                     cycle
                 end if
-                if (tree%nodes(tree%root)%binding /= data_binding) error stop 'Missing nested alias'
+                if (bindings(tree%root)%kind /= data_binding) error stop 'Missing nested alias'
                 if (mode == 1) cycle
                 call idx%infer(s, regions%items(1), tree, facts, bindings)
                 if (facts(tree%root)%rank /= 0) error stop 'Nested selector lost its shape'
@@ -173,9 +173,7 @@ contains
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
         type(reference_binding), allocatable :: bindings(:)
-        integer, allocatable :: access(:)
-        logical, allocatable :: selectors(:)
-        integer :: root, base, subscript
+        integer :: root
 
         snapshot = transfer('program p; integer i, a(4); a(i) = 2; end', [' '])
         call file%load('stages.f90', ok, config, snapshot=snapshot)
@@ -190,18 +188,32 @@ contains
 
         call idx%build(file, types=.false.)
         call idx%regions(3, regions, access=.true.)
-        call idx%parse(3, regions%items(1), tree)
-        call idx%bind(3, tree)
-        if (tree%nodes(tree%root)%binding /= data_binding) error stop 'Binding without inference'
+        call idx%expression(3, regions%items(1), tree, facts, bindings)
+        if (bindings(tree%root)%kind /= data_binding) error stop 'Binding without inference'
+        if (allocated(facts)) error stop 'Untyped pass allocated facts'
 
         call idx%build(file)
         call idx%regions(3, regions, access=.true.)
+        call idx%parse(3, regions%items(1), tree)
+        call check_read_only_tree(tree)
+    end subroutine expression_stages
+
+    ! INTENT(IN) makes mutating the parsed tree a compile-time error.
+    subroutine check_read_only_tree(tree)
+        type(expression_tree), intent(in) :: tree
+        type(type_fact), allocatable :: facts(:)
+        type(reference_binding), allocatable :: bindings(:), second(:)
+        integer, allocatable :: kinds(:)
+        integer, allocatable :: access(:)
+        logical, allocatable :: selectors(:)
+        integer :: root, base, subscript
+
         associate (lhs => regions%items(1))
-            call idx%parse(3, lhs, tree)
             root = tree%root
-            if (tree%nodes(root)%binding == data_binding) error stop 'Premature binding'
-            call idx%bind(3, tree)
-            if (tree%nodes(root)%binding /= data_binding) error stop 'Missing local binding'
+            call idx%bind(3, tree, bindings)
+            if (bindings(root)%kind /= data_binding) error stop 'Missing local binding'
+            call idx%bind(3, tree, kinds)
+            if (any(kinds(:tree%count) /= bindings(:tree%count)%kind)) error stop 'Inconsistent compact bindings'
             call idx%infer(3, lhs, tree, facts, bindings, resolve_data=.true.)
             if (facts(root)%rank /= 0) error stop 'Expected scalar element'
             base = tree%nodes(root)%child
@@ -211,10 +223,15 @@ contains
             call idx%effects(tree, bindings, lhs%role, access, selectors)
             if (access_label(access(base)) /= 'write') error stop 'Array write'
             if (access_label(access(subscript)) /= 'read' .or. .not. selectors(subscript)) error stop 'Subscript read'
-            call idx%parse(3, lhs, tree)
-            if (tree%nodes(root)%binding == data_binding) error stop 'Stale binding after parse'
+            call idx%bind(3, tree, second)
+            if (second(root)%declaration_token /= 0) error stop 'Unexpected declaration at bind time'
+            if (bindings(root)%declaration_token == 0) error stop 'Lost independent result'
+            call idx%bind(3, tree, bindings)
+            if (any(bindings(:tree%count)%declaration_token /= 0)) error stop 'Stale links after rebinding'
+            call idx%infer(3, lhs, tree, facts, bindings)
+            if (bindings(root)%kind /= data_binding) error stop 'Lost binding after reuse'
         end associate
-    end subroutine expression_stages
+    end subroutine check_read_only_tree
 
     subroutine statement_grammar()
         type(format_spec) :: fmt

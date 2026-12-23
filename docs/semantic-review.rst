@@ -597,10 +597,9 @@ parenthesized reference:
   example, ``null()`` has a known binding and context-dependent result.
   ``int(z'ff')`` has a scalar integer result without requiring a numeric
   interpretation of the bit string.
-* Which occurrence owns the binding? ``infer_types`` can return a
-  parallel array of binding categories for the current tree. The
-  array starts with the syntax reader's binding annotations and is
-  reused between expressions. Copying ``type_fact`` through a group or
+* Which occurrence owns the binding? ``bind_references`` initializes
+  a parallel array of bindings for the current tree. ``infer_types``
+  refines that array in place. Copying ``type_fact`` through a group or
   ASSOCIATE selector never transfers the procedure binding. In
   ``associate (v => abs(a))``, ``v(1)`` refers to data.
 

@@ -43,7 +43,7 @@ Each stage answers a different question about the same source:
    Parentheses alone leave the distinction between an array reference
    and a procedure reference open.
 3. **Bind.** ``idx%bind`` uses local declarations and associations to
-   mark that reference as data in ``tree%nodes(root)%binding``.
+   mark that reference as data in ``bindings(tree%root)%kind``.
    This preliminary classification can remain unknown.
 4. **Infer.** ``idx%infer`` returns a scalar integer fact for the array
    element. It can refine bindings using types and project information.
@@ -72,7 +72,7 @@ named ``idx`` (both declared with ``target``), and statement number ``s``::
             associate (r => regions%items(k))
                 call idx%parse(s, r, tree)
                 if (tree%root == 0) cycle
-                call idx%bind(s, tree)
+                call idx%bind(s, tree, bindings)
                 call idx%infer(s, r, tree, facts, bindings, resolve_data=.true.)
                 call idx%effects(tree, bindings, r%role, access, selectors)
             end associate
@@ -104,22 +104,34 @@ after a reload. The stages share token numbers only within a view.
   the region list. Its spans refer to primary tokens and its entries
   expire when the list is reused. Check expression coverage separately
   from statement recognition.
-* **Parse** replaces the contents of the caller's tree, including prior
-  binding annotations. Its node tokens refer to the index's active view.
+* **Parse** replaces the contents of the caller's tree. Later stages
+  accept it with ``intent(in)``. Node tokens refer to the index's active view.
   A successful parse consumes the region; it does not establish legality.
 * **Bind** reads the index's local declarations and name visibility
-  intervals. It changes only the preliminary binding fields in the tree.
+  intervals. It allocates or reuses ``bindings`` and initializes its
+  first ``tree%count`` entries, clearing earlier declaration links.
   With ``types=.false.``, building the index records associate names and
   loop indices without inferring selector types or allocating alias facts.
-* **Infer** reads the bound tree and writes separate fact and binding
-  arrays. A typed build also prepares selector facts once per file.
+* **Infer** reads the tree, refines ``bindings`` in place and writes
+  ``facts``. A typed build also prepares selector facts once per file.
   For ``associate (x => a, y => x)``, both selectors see the enclosing
   scope. A nested header can see the new ``x``. Unresolved facts remain
-  unknown; subsequent inference leaves the tree's binding fields intact.
+  unknown.
 * **Effects** reads the tree, refined bindings and region role. Access
   modes and selector flags belong to the caller. They describe direct
   syntactic uses. Previous-write tracking belongs to a separate
   ``dependency_cursor`` and requires a forward pass in one file.
+
+Call ``idx%bind`` before each independent inference, including after
+reusing a tree for another parse. To retain two sets of results for the
+same parse, pass separate binding and fact arrays. The index checks
+buffer capacity but cannot detect an array from a different expression
+of the same size. A failed parse leaves no valid result entries.
+
+For binding alone, declare ``integer, allocatable :: kinds(:)`` and use
+``call idx%bind(s, tree, kinds)``. This stores one integer per node.
+``kinds(i)`` equals the preliminary ``bindings(i)%kind``. If you later
+need inference, bind the same tree into full records first.
 
 Statement forms and scope parts
 -------------------------------

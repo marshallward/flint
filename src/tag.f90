@@ -187,6 +187,7 @@ contains
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
         type(reference_binding), allocatable :: bindings(:)
+        integer, allocatable :: binding_kinds(:)
         integer, allocatable :: access(:)
         logical, allocatable :: selectors(:)
         type(statement_access) :: uses
@@ -449,8 +450,11 @@ contains
                     a=regions%items(k)%associate_name
                     if (options%access) then
                         call idx%expression(s,regions%items(k),tree,facts,bindings,access,selectors)
-                    else if (options%trees) then
+                    else if (options%types) then
                         call idx%expression(s,regions%items(k),tree,facts,bindings)
+                    else if (options%trees) then
+                        call idx%parse(s, regions%items(k), tree)
+                        call idx%bind(s, tree, binding_kinds)
                     end if
                     if (json) then
                         if (k>1) write(output_unit,'(a)',advance='no') ','
@@ -601,9 +605,12 @@ contains
             integer, intent(in) :: i
             character(10) :: label
             integer :: kind
-            kind=tree%nodes(i)%binding
-            if (options%types) kind=bindings(i)%kind
-            select case(kind)
+            if (options%types) then
+                kind = bindings(i)%kind
+            else
+                kind = binding_kinds(i)
+            end if
+            select case (kind)
             case (intrinsic_binding)
                 label='intrinsic'
             case (data_binding)

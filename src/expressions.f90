@@ -5,7 +5,6 @@ module expressions
                              character_rule, logical_rule, binary_rule, octal_rule, hex_rule
     use declarations, only: span, spelling
     use expansion, only: semantic_source
-    use symbols, only: unbound
     implicit none
     private
     public :: expression_tree, expression_node, read_expression, node_label
@@ -33,7 +32,6 @@ module expressions
         integer :: kind, first, last, token
         integer :: parent=0, child=0, next=0
         integer :: slot=0 ! Triplet operand: 1 lower, 2 upper, 3 stride.
-        integer :: binding=unbound
     contains
         procedure :: rule => node_rule
     end type

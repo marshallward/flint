@@ -84,7 +84,8 @@ module flint_semantics
         procedure :: may_subscript
         procedure :: translate
         procedure :: parse
-        procedure :: bind
+        procedure, private :: bind_records, bind_kinds
+        generic :: bind => bind_records, bind_kinds
         procedure :: infer
         procedure, nopass :: effects => classify_access
         procedure :: expression
@@ -618,24 +619,56 @@ contains
         scope = self%scopes(current)%scope
     end function expression_scope
 
-    ! Classify references on the existing tree. Type-dependent decisions
-    ! are left for inference, which returns separate, refined bindings.
-    subroutine bind(self, s, tree)
+    ! The tree is read-only after parsing. Bind initializes a parallel
+    ! result array; infer refines the entries for this occurrence in place.
+    subroutine bind_records(self, s, tree, bindings)
         class(semantic_index), intent(in) :: self
         integer, intent(in) :: s
-        type(expression_tree), intent(inout) :: tree
+        type(expression_tree), intent(in) :: tree
+        type(reference_binding), allocatable, intent(inout) :: bindings(:)
+
+        if (tree%count == 0) return
+        if (allocated(bindings)) then
+            if (size(bindings) < tree%count) deallocate(bindings)
+        end if
+        if (.not. allocated(bindings)) allocate(bindings(max(16, 2 * tree%count)))
+        call classify_references(self, s, tree, bindings=bindings(:tree%count))
+    end subroutine bind_records
+
+    ! Binding alone needs one integer per node, without declaration links.
+    subroutine bind_kinds(self, s, tree, kinds)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        type(expression_tree), intent(in) :: tree
+        integer, allocatable, intent(inout) :: kinds(:)
+
+        if (tree%count == 0) return
+        if (allocated(kinds)) then
+            if (size(kinds) < tree%count) deallocate(kinds)
+        end if
+        if (.not. allocated(kinds)) allocate(kinds(max(16, 2 * tree%count)))
+        call classify_references(self, s, tree, kinds=kinds(:tree%count))
+    end subroutine bind_kinds
+
+    subroutine classify_references(self, s, tree, bindings, kinds)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        type(expression_tree), intent(in) :: tree
+        type(reference_binding), optional, intent(inout) :: bindings(:)
+        integer, optional, intent(out) :: kinds(:)
         integer :: scope
 
         if (.not. self%trees) error stop 'flint_semantics: binding requires trees'
         scope = expression_scope(self, s)
         associate (a => self%aliases)
             if (a%count > 0) then
-                call bind_references(self%context, tree, self%scopes, scope, self%names, aliases=a%names(:a%count))
+                call bind_references(self%context, tree, self%scopes, scope, self%names, bindings, &
+                                     aliases=a%names(:a%count), kinds=kinds)
             else
-                call bind_references(self%context, tree, self%scopes, scope, self%names)
+                call bind_references(self%context, tree, self%scopes, scope, self%names, bindings, kinds=kinds)
             end if
         end associate
-    end subroutine bind
+    end subroutine classify_references
 
     subroutine infer(self, s, region, tree, facts, bindings, resolve_data)
         class(semantic_index), intent(in) :: self
@@ -649,6 +682,8 @@ contains
 
         if (.not. self%trees .or. .not. self%typed) error stop 'flint_semantics: inference requires trees and types'
         if (tree%root == 0) return
+        if (.not. allocated(bindings)) error stop 'flint_semantics: bind before inference'
+        if (size(bindings) < tree%count) error stop 'flint_semantics: insufficient bindings for this tree'
         scope = expression_scope(self, s)
         call infer_types(self%context, tree, self%scopes, scope, self%names, facts, self%aliases, &
                          self%lookup, bindings, resolve_data)
@@ -676,7 +711,7 @@ contains
         if (present(resolve_data)) track=track.or.resolve_data
         if (track.and..not.self%typed) error stop 'flint_semantics: resolving data requires types'
         call self%parse(s, region, tree)
-        call self%bind(s, tree)
+        call self%bind(s, tree, bindings)
         if (.not. self%typed .or. tree%root == 0) return
         call self%infer(s, region, tree, facts, bindings, track)
         if (present(access)) call self%effects(tree, bindings, region%role, access, selectors)

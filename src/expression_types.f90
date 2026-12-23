@@ -124,7 +124,7 @@ contains
         type(project_lookup), optional, intent(inout) :: lookup
         ! Refine the caller's reference bindings for this tree only. Never
         ! propagate them with a result through a group, operator or alias.
-        type(reference_binding), allocatable, optional, intent(inout) :: bindings(:)
+        type(reference_binding), optional, intent(inout) :: bindings(:)
         logical, optional, intent(in) :: access
         logical :: track
         integer :: i,p,nested,controls(max_depth)
@@ -137,14 +137,6 @@ contains
         end if
         if (.not.allocated(facts)) allocate(facts(max(16,2*tree%count)))
         facts(:tree%count)=type_fact()
-        if (present(bindings)) then
-            if (allocated(bindings)) then
-                if (size(bindings)<tree%count) deallocate(bindings)
-            end if
-            if (.not.allocated(bindings)) allocate(bindings(size(facts)))
-            bindings(:tree%count)=reference_binding()
-            bindings(:tree%count)%kind=tree%nodes(:tree%count)%binding
-        end if
         ! Iterative postorder: list parents can precede children in storage,
         ! and left-associative arithmetic chains have no fixed depth limit.
         nested=0

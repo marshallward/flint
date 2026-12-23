@@ -123,8 +123,11 @@ with a reusable ``expression_tree`` per worker. On success, traverse
 indices (zero ends a list). Node indices expire on the next read.
 Pass ``argument=.true.`` for a CALL argument region to allow an absent
 alternative at its root. Nested argument lists supply their own context.
-``expression_bindings::bind_references`` can then annotate references using local declarations
-and an optional matching project map. Each node records its kind,
+``expression_bindings::bind_references`` uses local declarations and an
+optional matching project map to populate either ``bindings=`` (full
+records) or ``kinds=`` (integer categories). Supply exactly one array
+with space for ``tree%count`` entries.
+The tree stays read-only. Each node records its kind,
 inclusive semantic token range and any operator token. Keep list order
 and refer back to the view for spellings and provenance. Two occurrences
 from a macro can share a physical range. Never use that range as a node
