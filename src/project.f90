@@ -147,6 +147,7 @@ module project
         procedure :: imported_object
         procedure :: local_object
         procedure :: function_result
+        procedure :: specific_procedure
         procedure :: allows_intrinsic
         procedure :: declared_definition
         procedure :: component
@@ -318,20 +319,17 @@ contains
 
     ! Resolve only a visible specific. An explicit result object belongs
     ! to the provider, and its slot never identifies the procedure itself.
-    subroutine function_result(self,v,scope,t,target,elemental,info)
+    integer function specific_procedure(self,v,scope,t,kind) result(target)
         class(project_lookup), intent(inout) :: self
         type(semantic_source), intent(in) :: v
         integer, intent(in) :: scope,t
-        integer, intent(out) :: target
-        logical, intent(out) :: elemental
-        type(linked_type), intent(out) :: info
+        character(*), intent(in) :: kind
         type(binding_result) :: answer
         character(:), allocatable :: source,symbol
         character(v%hi(t)-v%lo(t)) :: name
-        integer :: idx,slot
+        integer :: idx
         logical :: incomplete
         target=0
-        elemental=.false.
         if (.not.allocated(self%owner)) return
         if (.not.self%snapshot%matches(v%snapshot)) return
         idx=self%owner(scope)
@@ -341,9 +339,24 @@ contains
         answer=resolve(self%entries,self%cache,idx,lower(name),source,symbol,incomplete=incomplete)
         if (incomplete.or.answer%kind/=procedure_binding.or.answer%owner<=1) return
         associate(e=>self%entries(answer%owner))
-            if (e%unit%kind/='function'.or.e%unit%abstract.or.e%parent==1) return
-            if (.not.allocated(e%unit%types)) return
+            if (e%unit%kind/=kind.or.e%unit%abstract.or.e%parent==1) return
             target=answer%owner
+        end associate
+    end function
+
+    subroutine function_result(self,v,scope,t,target,elemental,info)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,t
+        integer, intent(out) :: target
+        logical, intent(out) :: elemental
+        type(linked_type), intent(out) :: info
+        integer :: slot
+        elemental=.false.
+        target=self%specific_procedure(v,scope,t,'function')
+        if (target==0) return
+        associate(e=>self%entries(target))
+            if (.not.allocated(e%unit%types)) return
             elemental=e%unit%types%elemental
             slot=e%unit%types%result_slot
             if (slot==0) return

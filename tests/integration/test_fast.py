@@ -1248,6 +1248,81 @@ end module
             self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 2)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_direct_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'deps.F90')
+            path.write_text('''#define TWICE(x) x+x
+program demo
+integer :: i,x,y,a(10),b(10)
+x=1; y=x
+x=TWICE(x)
+if (y>0) a(I)=b(i)+x
+y=x
+call work(y)
+x=y
+x=missing(y)
+y=abs(x)
+end program
+''')
+            def report(*options):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--json', '--cpp', *options, path]
+                return list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+            rows = report('--dependencies')
+            self.assertEqual(rows[3]['accesses'][1]['previous_write'], rows[2]['statement'])
+            twice = rows[4]['accesses'][1:]
+            self.assertEqual([x['previous_write'] for x in twice], [rows[2]['statement']]*2)
+            self.assertEqual(twice[0]['span'], twice[1]['span'])
+            self.assertNotEqual(twice[0]['token'], twice[1]['token'])
+            self.assertEqual(report('--dependencies', '-L', '5'), rows[4:5])
+            guarded = rows[5]
+            self.assertEqual([x['name'] for x in guarded['accesses']], ['y','a','I','b','i','x'])
+            self.assertEqual(guarded['accesses'][2]['declaration_token'], guarded['accesses'][4]['declaration_token'])
+            self.assertEqual([e['kind'] for e in guarded['dependencies']],
+                             ['condition','selector','value','selector','value'])
+            self.assertEqual({e['to'] for e in guarded['dependencies']}, {guarded['accesses'][1]['token']})
+            for row in rows[5:]:
+                self.assertFalse(any('previous_write' in x for x in row['accesses']))
+            problems = report('--unresolved')
+            self.assertEqual([r['line'] for r in problems], [8,10])
+            self.assertEqual([[x['reason'] for x in r['accesses']] for r in problems],
+                             [['call_target','argument_effect'], ['ambiguous_reference','argument_effect']])
+            self.assertTrue(rows[10]['accesses'][1]['intrinsic'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_dependency_project_targets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'provider.f90').write_text('''module provider
+integer, dimension(2,3) :: a,b
+contains
+subroutine update()
+a(1,1)=b(1,1)
+end subroutine
+end module
+''')
+            (root/'client.f90').write_text('''program main
+use provider, only: alias=>a, run=>update
+call run()
+print *, alias(1,1)
+print *, unknown
+print *, alias(1,1)[1]
+end program
+''')
+            def report(mode):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', mode, '--json', root]
+                return list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+            entities = next(row['entities'] for row in report('--access') if 'entities' in row)
+            self.assertEqual(entities[0]['shape_tokens'], entities[1]['shape_tokens'])
+            self.assertNotEqual(entities[0]['token'], entities[1]['token'])
+            rows = report('--dependencies')
+            self.assertIn('project_subroutine', rows[2]['accesses'][0])
+            self.assertEqual(rows[3]['accesses'][0]['project_object'], entities[0]['project_object'])
+            issues = [r for r in report('--unresolved') if r['path'].endswith('client.f90')]
+            self.assertEqual([r['line'] for r in issues], [5,6])
+            self.assertEqual(issues[0]['accesses'][0]['reason'], 'missing_binding')
+            self.assertTrue(issues[1]['parse_incomplete'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_statement_access(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'access.f90')

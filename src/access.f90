@@ -1,28 +1,179 @@
 ! Direct syntactic accesses. A role describes a use at this site, not
 ! a guarantee of execution or an interprocedural effect summary.
 module expression_access
-    use expressions, only: expression_tree, component_node, reference_node, keyword_node, type_spec_node
-    use type_facts, only: reference_binding
-    use symbols, only: data_binding, procedure_binding, intrinsic_binding
+    use expressions, only: expression_tree, component_node, reference_node, keyword_node, type_spec_node, name_node, &
+        defined_unary, defined_binary
+    use type_facts, only: reference_binding, type_fact
+    use symbols, only: data_binding, procedure_binding, intrinsic_binding, unknown, derived
     implicit none
     private
     public :: classify_access, access_label
+    public :: occurrence, statement_access, writer_table, access_part, reason_label, dependency_kind
     integer, parameter :: read_value=1,write_value=2,base=3,call_site=4,actual=5,uncertain=6, &
                           allocate_object=7,deallocate_object=8,pointer=9,target=10,associate_name=11,type_name=12
     character(12), parameter :: access_label(*)=[character(12)::'read','write','base','call','argument','unknown', &
         'allocate','deallocate','pointer','target','association','type']
+    integer, parameter :: missing=1, ambiguous=2, effect=3, callee=4, unit=5
+    character(20), parameter :: reason_label(0:*)=[character(20)::'','missing_binding','ambiguous_reference', &
+        'argument_effect','call_target','unknown_access']
+    type occurrence
+        integer :: token,mode,reason,alias,index,previous=0
+        character(16) :: role
+        type(reference_binding) :: binding
+        logical :: selector=.false.
+    end type
+    type statement_access
+        type(occurrence), allocatable :: items(:)
+        integer :: count=0,destination=0,unresolved=0
+        logical :: parsed=.true.,simple=.true.
+    contains
+        procedure :: reset
+        procedure :: append
+    end type
+    ! One entry per semantic token, indexed by the local declaration.
+    ! A barrier invalidates all prior writers in constant time.
+    type writer_table
+        integer, allocatable :: last(:)
+        integer :: barrier=0
+    contains
+        procedure :: connect
+    end type
 contains
-    subroutine classify_access(tree,bindings,role,access)
+    integer function access_part(tree,id) result(part)
+        type(expression_tree), intent(in) :: tree
+        integer, intent(in) :: id
+        integer :: p
+        part=id
+        p=tree%nodes(id)%parent
+        if (p==0) return
+        if (tree%nodes(p)%kind==reference_node.and.tree%nodes(p)%child==id) part=p
+    end function
+
+    subroutine reset(self)
+        class(statement_access), intent(inout) :: self
+        self%count=0
+        self%destination=0
+        self%unresolved=0
+        self%parsed=.true.
+        self%simple=.true.
+    end subroutine
+
+    subroutine append(self,tree,bindings,facts,role,access,selectors)
+        class(statement_access), intent(inout) :: self
+        type(expression_tree), intent(in) :: tree
+        type(reference_binding), intent(in) :: bindings(:)
+        type(type_fact), intent(in) :: facts(:)
+        character(*), intent(in) :: role
+        integer, intent(in) :: access(:)
+        logical, intent(in) :: selectors(:)
+        type(occurrence), allocatable :: more(:)
+        integer :: i,j,p,reason
+        logical :: known
+        if (role/='lhs'.and.role/='rhs') self%simple=.false.
+        do i=1,tree%count
+            if (tree%nodes(i)%kind==defined_unary.or.tree%nodes(i)%kind==defined_binary) self%simple=.false.
+            if (tree%nodes(i)%kind/=name_node) cycle
+            j=access_part(tree,i)
+            associate(b=>bindings(j),f=>facts(i))
+                known=b%declaration_token/=0.or.b%object_owner/=0.or.b%local_function/=0.or. &
+                      b%project_function/=0.or.b%project_subroutine/=0.or.b%kind==intrinsic_binding.or. &
+                      f%associate_token/=0.or.f%index_token/=0
+                reason=0
+                if (.not.known) reason=missing
+                select case(access(i))
+                case (call_site)
+                    if (.not.known) reason=callee
+                case (uncertain)
+                    reason=merge(ambiguous,unit,j/=i)
+                case (actual)
+                    p=tree%nodes(j)%parent
+                    do while(p/=0)
+                        if (tree%nodes(p)%kind/=keyword_node.and.tree%nodes(p)%kind/=component_node) exit
+                        p=tree%nodes(p)%parent
+                    end do
+                    if (known) then
+                        reason=effect
+                        if (p/=0) then
+                            if (bindings(p)%kind==intrinsic_binding) reason=0
+                        end if
+                    end if
+                end select
+                if (.not.allocated(self%items)) allocate(self%items(8))
+                if (self%count==size(self%items)) then
+                    allocate(more(2*self%count))
+                    more(:self%count)=self%items
+                    call move_alloc(more,self%items)
+                end if
+                self%count=self%count+1
+                self%items(self%count)=occurrence(tree%nodes(i)%token,access(i),reason,f%associate_token, &
+                    f%index_token,role=role,binding=b)
+                self%items(self%count)%selector=selectors(i)
+                if (reason/=0) self%unresolved=self%unresolved+1
+                if (role=='lhs'.and.access(i)==write_value) self%destination=self%count
+                if (b%declaration_token==0.or.f%rank/=0.or.f%category==unknown.or.f%category==derived.or. &
+                    (access(i)/=read_value.and.access(i)/=write_value).or.j/=i) self%simple=.false.
+            end associate
+        end do
+    end subroutine
+
+    function dependency_kind(item) result(kind)
+        type(occurrence), intent(in) :: item
+        character(12) :: kind
+        kind=access_label(item%mode)
+        if (item%mode/=read_value) return
+        if (item%selector) then
+            kind='selector'
+            return
+        end if
+        select case(item%role)
+        case ('lhs')
+            kind='selector'
+        case ('condition')
+            kind='condition'
+        case default
+            kind='value'
+        end select
+    end function
+
+    subroutine connect(self,uses,s,ntokens,straight)
+        class(writer_table), intent(inout) :: self
+        type(statement_access), intent(inout) :: uses
+        integer, intent(in) :: s,ntokens
+        logical, intent(in) :: straight
+        integer :: i,t
+        if (.not.straight.or..not.uses%parsed.or..not.uses%simple.or.uses%destination==0) then
+            self%barrier=s
+            return
+        end if
+        if (.not.allocated(self%last)) allocate(self%last(ntokens),source=0)
+        ! All reads precede the update, including x = x + 1.
+        do i=1,uses%count
+            if (uses%items(i)%mode/=read_value) cycle
+            t=uses%items(i)%binding%declaration_token
+            if (self%last(t)>self%barrier) uses%items(i)%previous=self%last(t)
+        end do
+        self%last(uses%items(uses%destination)%binding%declaration_token)=s
+    end subroutine
+
+    subroutine classify_access(tree,bindings,role,access,selectors)
         type(expression_tree), intent(in) :: tree
         type(reference_binding), intent(in) :: bindings(:)
         character(*), intent(in) :: role
         integer, allocatable, intent(inout) :: access(:)
+        logical, optional, allocatable, intent(inout) :: selectors(:)
         integer :: i,c,mode
         if (tree%root==0) return
         if (allocated(access)) then
             if (size(access)<tree%count) deallocate(access)
         end if
         if (.not.allocated(access)) allocate(access(2*tree%count))
+        if (present(selectors)) then
+            if (allocated(selectors)) then
+                if (size(selectors)<tree%count) deallocate(selectors)
+            end if
+            if (.not.allocated(selectors)) allocate(selectors(size(access)))
+            selectors(tree%root)=.false.
+        end if
         select case(role)
         case ('lhs','input','stat','errmsg','iostat','iomsg','size','id','loop_variable')
             mode=write_value
@@ -54,6 +205,7 @@ contains
                 c=n%child
                 do while(c/=0)
                     mode=read_value
+                    if (present(selectors)) selectors(c)=selectors(i)
                     select case(n%kind)
                     case (component_node)
                         mode=merge(base,access(i),tree%nodes(c)%next/=0)
@@ -71,7 +223,9 @@ contains
                             case default
                                 if (mode==read_value.or.mode==actual) mode=uncertain
                             end select
-                        else if (bindings(i)%kind/=data_binding.and.access(i)/=write_value) then
+                        else if (bindings(i)%kind==data_binding.or.access(i)==write_value) then
+                            if (present(selectors)) selectors(c)=.true.
+                        else
                             mode=actual
                         end if
                     end select

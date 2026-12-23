@@ -590,11 +590,55 @@ joining uses across a single project run, including USE renames.
 These numbers can change on the next run. An included declaration may
 have no primary-file token.
 
+With ``--access --json``, each declared entity also has its own ``token``
+and, when available, ``project_object``. ``shape_tokens`` is the inclusive
+semantic token range of the parenthesized shape. Several entities can
+share a DIMENSION range. Match this range to the lower and upper bound
+regions, even if several bounds came from one macro expansion.
+
 Access labels describe expression occurrences. They do not establish
 execution order, aliasing, transitive effects or independence. Check
 statement coverage and each region's parse status before interpreting
 the absence of an access. Declaration names, I/O implied DO controls
 and indirect procedure effects are outside this first pass.
+
+Direct dependencies and unresolved accesses
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Two summary modes use the same analysis without printing trees::
+
+    flint tag --dependencies tests/fixtures/demo.f90
+    flint tag --dependencies --json tests/imports
+    flint tag --unresolved -L 4 tests/fixtures/demo.f90
+
+``--dependencies`` reports the names used by each statement. For an
+ordinary assignment, ``a(i) = b(j) + x`` gives ``a <- selector:i value:b
+selector:j value:x`` when both arrays are known. JSON ``accesses`` retain
+the spelling, role, token, source span and available declaration links.
+``dependencies`` links each named input occurrence (``from``) to the
+destination token (``to``). An IF or WHERE condition is a guard; a base
+identifies the object containing a component. Calls and arguments remain
+distinct from value reads. A ``project_subroutine`` identifies a linked
+specific CALL target. Other statements, including pointer assignments,
+report their accesses without fabricating a single destination.
+
+``previous_write`` (``@#N`` in text) is the statement number of an earlier
+explicit write to the same local declaration in a straight-line run of
+simple scalar assignments. For ``x=x+1`` the read sees the preceding
+write. Labels, calls, incomplete coverage, array and component accesses,
+and changes of control flow break the run. Line selection preserves
+earlier write numbers. These are lexical links; they do not model aliases,
+hidden effects, branch joins or dependencies between loop iterations.
+
+``--unresolved`` filters the summary to names with a ``reason``:
+``missing_binding`` (no declaration identity), ``ambiguous_reference``
+(for example, a function or subscript), ``call_target`` (no known
+target), ``argument_effect`` (the argument's read/write effect is
+unknown), or ``unknown_access`` (for example, a possible internal file).
+It also reports partial or unsupported statement coverage and
+``parse_incomplete`` when a region could not be parsed. An empty
+``accesses`` list in such a record indicates a coverage gap. This query
+does not diagnose invalid Fortran or filter on unknown result types.
 
 Expression trees
 ----------------

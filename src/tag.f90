@@ -9,15 +9,18 @@ module tagging
     use expressions, only: expression_tree, read_expression, bind_references, node_label, name_node, literal_node, &
                            reference_node, keyword_node, control_node, defined_unary, defined_binary
     use symbols, only: local_names, data_binding, procedure_binding, intrinsic_binding
+    use symbols, only: declared_shape, declared_entity
     use expression_types, only: type_fact, infer_types, type_label, derived, unknown, association_table, collect_associations
     use expression_types, only: reference_binding
     use expression_access, only: classify_access, access_label
+    use expression_access, only: statement_access, writer_table, access_part, reason_label, dependency_kind
     use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node
     implicit none
     private
     public :: tag_source, tag_options, quoted
     type tag_options
         logical :: access=.false.
+        logical :: dependencies=.false.,unresolved=.false.
         logical :: expressions=.false., trees=.false., compact=.false., ascii=.false., types=.false.
         integer :: first=0,last=huge(0)
     end type
@@ -63,6 +66,10 @@ contains
         type(type_fact), allocatable :: facts(:)
         type(reference_binding), allocatable :: bindings(:)
         integer, allocatable :: access(:)
+        logical, allocatable :: selectors(:)
+        type(statement_access) :: uses
+        type(writer_table) :: writers
+        integer :: previous
         type(association_table) :: aliases
         type(local_names) :: names
         character(6), parameter :: slots(3)=[character(6)::'lower','upper','stride']
@@ -94,6 +101,7 @@ contains
         main=0
         exp=1
         line = 1
+        previous=0
         used = 0
         i = 1
         left = 1
@@ -126,10 +134,17 @@ contains
                             exp=exp+1
                         end do
                     end if
+                    if (.not.options%dependencies.or.options%unresolved) cycle
+                    call collect_regions(view,s,items(s),regions,.true.)
+                    call show_regions(.true.)
                     cycle
                 end if
             end if
             if (options%expressions) call collect_regions(view,s,items(s),regions,options%access)
+            if (options%dependencies) then
+                call show_regions()
+                cycle
+            end if
             if (json) then
                 call record()
                 cycle
@@ -244,13 +259,15 @@ contains
             word=transfer(context%text(context%lo(t)+1:context%hi(t)),word)
         end function
 
-        subroutine show_regions()
+        subroutine show_regions(silent)
+            logical, optional, intent(in) :: silent
             integer :: k,t,a
             character(:), allocatable :: title
             current=s
             shift=0
             if (allocated(joined%stmt).and.regions%count>0) call mapping%translate(s,current,shift)
-            if (json) write(output_unit,'(a)',advance='no') &
+            if (options%dependencies) call uses%reset()
+            if (json.and..not.options%dependencies) write(output_unit,'(a)',advance='no') &
                 ',"expression_coverage":"'//trim(regions%coverage)//'","expressions":['
             do k=1,regions%count
                 associate(r=>regions%items(k)%tokens,role=>regions%items(k)%role)
@@ -265,7 +282,21 @@ contains
                         end if
                         if (options%types) call infer_types(context,tree,scopes,scopes(current)%scope, &
                                                           names,facts,aliases,lookup,bindings,options%access)
-                        if (options%access.and.tree%root/=0) call classify_access(tree,bindings,role,access)
+                        if (role=='callee'.and.present(lookup).and.tree%root/=0) then
+                            associate(root=>tree%nodes(tree%root))
+                                if (root%kind==name_node) bindings(tree%root)%project_subroutine= &
+                                    lookup%specific_procedure(context,scopes(current)%scope,root%token,'subroutine')
+                            end associate
+                        end if
+                        if (options%access.and.tree%root/=0) call classify_access(tree,bindings,role,access,selectors)
+                    end if
+                    if (options%dependencies) then
+                        if (tree%root==0) then
+                            uses%parsed=.false.
+                        else
+                            call uses%append(tree,bindings,facts,role,access,selectors)
+                        end if
+                        cycle
                     end if
                     if (json) then
                         if (k>1) write(output_unit,'(a)',advance='no') ','
@@ -302,7 +333,114 @@ contains
                     end if
                 end associate
             end do
-            if (json) write(output_unit,'(a)',advance='no') ']'
+            if (options%dependencies) then
+                if (.not.options%unresolved) then
+                    if (current/=previous+1) writers%barrier=s-1
+                    call writers%connect(uses,s,size(context%hash),items(s)%kind=='assignment'.and. &
+                        regions%coverage=='complete'.and.items(s)%code==view%stmt(s)+1)
+                    previous=current
+                end if
+                if (.not.present(silent)) call show_dependencies()
+            else if (json) then
+                write(output_unit,'(a)',advance='no') ']'
+            end if
+        end subroutine
+
+        integer function original(t) result(id)
+            integer, intent(in) :: t
+            id=t
+            if (t/=0.and.allocated(joined%stmt)) id=mapping%original_token(t)
+        end function
+
+        subroutine identity(b)
+            type(reference_binding), intent(in) :: b
+            integer :: t
+            t=original(b%declaration_token)
+            if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"declaration_token":',t
+            if (b%object_owner/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') &
+                ',"project_object":[',b%object_owner,',',b%object_slot,']'
+            if (b%project_function/=0) write(output_unit,'(a,i0)',advance='no') ',"project_function":',b%project_function
+            if (b%project_subroutine/=0) write(output_unit,'(a,i0)',advance='no') ',"project_subroutine":',b%project_subroutine
+            if (b%local_function/=0) then
+                t=original(scopes(b%local_function)%name)
+                if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"function_token":',t
+            end if
+            if (b%kind==intrinsic_binding) write(output_unit,'(a)',advance='no') ',"intrinsic":true'
+        end subroutine
+
+        subroutine show_dependencies()
+            integer :: k,t,d,n,a
+            character(:), allocatable :: label,reason
+            logical :: gap
+            gap=regions%coverage/='complete'.or..not.uses%parsed
+            if (options%unresolved.and.uses%unresolved==0.and..not.gap) return
+            d=uses%destination
+            if (json) then
+                write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"path":'//json_path//',"statement":',s,',"line":',line, &
+                    ',"kind":"'//trim(items(s)%kind)//'","expression_coverage":"'//trim(regions%coverage)//'"'
+                if (.not.uses%parsed) write(output_unit,'(a)',advance='no') ',"parse_incomplete":true'
+                write(output_unit,'(a)',advance='no') ',"accesses":['
+            else
+                if (uses%count==0.and..not.gap) return
+                write(output_unit,'(a,i0,a,i0,a)',advance='no') path//':',line,': #',s,':'
+                if (regions%coverage/='complete') write(output_unit,'(a)',advance='no') ' ['//trim(regions%coverage)//']'
+                if (.not.uses%parsed) write(output_unit,'(a)',advance='no') ' [parse_incomplete]'
+                if (d>0.and..not.options%unresolved) &
+                    write(output_unit,'(a)',advance='no') ' '//token(uses%items(d)%token-shift)//' <-'
+            end if
+            n=0
+            do k=1,uses%count
+                associate(x=>uses%items(k))
+                    if (options%unresolved.and.x%reason==0) cycle
+                    t=x%token-shift
+                    label=trim(access_label(x%mode))
+                    reason=trim(reason_label(x%reason))
+                    if (json) then
+                        if (n>0) write(output_unit,'(a)',advance='no') ','
+                        write(output_unit,'(a,i0,a)',advance='no') '{"name":'//quoted(token(t))//',"token":',t, &
+                            ',"access":"'//label//'","role":"'//trim(x%role)//'","span":'
+                        call offsets(span(t,t))
+                        call identity(x%binding)
+                        a=original(x%alias)
+                        if (a/=0) write(output_unit,'(a,i0)',advance='no') ',"associate_token":',a
+                        if (x%index/=0) write(output_unit,'(a,i0)',advance='no') ',"index_token":',x%index-shift
+                        if (x%previous/=0) write(output_unit,'(a,i0)',advance='no') ',"previous_write":',x%previous
+                        if (reason/='') write(output_unit,'(a)',advance='no') ',"reason":"'//reason//'"'
+                        write(output_unit,'(a)',advance='no') '}'
+                    else
+                        if (d>0.and..not.options%unresolved) then
+                            if (k==d) then
+                                if (reason/='') write(output_unit,'(a)',advance='no') ' [target:'//reason//']'
+                                cycle
+                            end if
+                            label=trim(dependency_kind(x))
+                        end if
+                        write(output_unit,'(a)',advance='no') ' '//label//':'//token(t)
+                        if (x%previous/=0) write(output_unit,'(a,i0)',advance='no') '@#',x%previous
+                        if (reason/='') write(output_unit,'(a)',advance='no') '['//reason//']'
+                    end if
+                    n=n+1
+                end associate
+            end do
+            if (.not.json) then
+                if (d>0.and.n==0.and..not.options%unresolved) write(output_unit,'(a)',advance='no') ' (no named inputs)'
+                write(output_unit,'()')
+                return
+            end if
+            write(output_unit,'(a)',advance='no') ']'
+            if (.not.options%unresolved.and.d>0) then
+                write(output_unit,'(a)',advance='no') ',"dependencies":['
+                n=0
+                do k=1,uses%count
+                    if (k==d) cycle
+                    if (n>0) write(output_unit,'(a)',advance='no') ','
+                    write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"from":',uses%items(k)%token-shift, &
+                        ',"to":',uses%items(d)%token-shift,',"kind":"'//trim(dependency_kind(uses%items(k)))//'"}'
+                    n=n+1
+                end do
+                write(output_unit,'(a)',advance='no') ']'
+            end if
+            print '(a)', '}'
         end subroutine
 
         function binding(i) result(label)
@@ -325,7 +463,7 @@ contains
 
         subroutine show_access(id)
             integer, intent(in) :: id
-            integer :: part,p,t
+            integer :: t
             character(:), allocatable :: label
             label=trim(access_label(access(id)))
             if (.not.json) then
@@ -335,19 +473,7 @@ contains
             write(output_unit,'(a)',advance='no') ',"access":"'//label//'","span":'
             t=tree%nodes(id)%token-shift
             call offsets(span(t,t))
-            part=id
-            p=tree%nodes(id)%parent
-            if (p/=0) then
-                if (tree%nodes(p)%kind==reference_node.and.tree%nodes(p)%child==id) part=p
-            end if
-            associate(b=>bindings(part))
-                t=b%declaration_token
-                if (t/=0.and.allocated(joined%stmt)) t=mapping%original_token(t)
-                if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"declaration_token":',t
-                if (b%object_owner/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') &
-                    ',"project_object":[',b%object_owner,',',b%object_slot,']'
-                if (b%project_function/=0) write(output_unit,'(a,i0)',advance='no') ',"project_function":',b%project_function
-            end associate
+            call identity(bindings(access_part(tree,id)))
         end subroutine
 
         subroutine show_type(id)
@@ -497,6 +623,26 @@ contains
             write(output_unit,'(a)',advance='no') ']}'
         end subroutine
 
+        ! Expose the declarator and the semantic range of its shape,
+        ! including shared DIMENSION attributes and expanded bounds.
+        subroutine entity_identity(k)
+            integer, intent(in) :: k
+            integer :: owner,slot,opening,delta,t
+            type(span) :: shape
+            t=items(s)%decl%entities(k)%tokens%first
+            write(output_unit,'(a,i0)',advance='no') ',"token":',t
+            shape=declared_shape(view,items,declared_entity(items,s,k))
+            if (shape%first>0.and.shape%last>shape%first) write(output_unit,'(a,i0,a,i0,a)',advance='no') &
+                ',"shape_tokens":[',shape%first,',',shape%last,']'
+            if (.not.present(lookup)) return
+            opening=s
+            delta=0
+            if (allocated(joined%stmt)) call mapping%translate(s,opening,delta)
+            if (opening==0) return
+            call lookup%local_object(context,scopes(opening)%scope,opening,t+delta,owner,slot)
+            if (owner/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') ',"project_object":[',owner,',',slot,']'
+        end subroutine
+
         subroutine record()
             integer :: t,k,start
             associate(item => items(s))
@@ -549,6 +695,7 @@ contains
                         t = d%entities(k)%tokens%first
                         write(output_unit,'(a)',advance='no') '{"name":'//quoted(token(t))//',"span":'
                         call offsets(d%entities(k)%tokens)
+                        if (options%access) call entity_identity(k)
                         if (d%entities(k)%initialization%first > 0) then
                             write(output_unit,'(a)',advance='no') ',"initialization":'
                             call offsets(d%entities(k)%initialization)

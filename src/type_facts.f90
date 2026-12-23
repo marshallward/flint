@@ -11,6 +11,7 @@ module type_facts
     type reference_binding
         integer :: kind=unbound, local_function=0, project_function=0
         integer :: declaration_token=0, object_owner=0, object_slot=0
+        integer :: project_subroutine=0
     end type
     type type_fact
         integer :: category=unknown, rank=-1

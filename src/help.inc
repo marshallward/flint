@@ -158,6 +158,8 @@ subroutine usage(unit)
             '  --types        Annotate --tree with inferred types, kinds and ranks.', &
             '  --access       Show assignment targets and name accesses with --types.', &
             '                 Directories and multiple files resolve imported objects.', &
+            '  --dependencies Show direct assignment dependencies and statement accesses.', &
+            '  --unresolved   List uncertain accesses and incomplete coverage only.', &
             '  --compact      Print one line per expression with --tree.', &
             '  --ascii        Draw --tree branches with ASCII characters.', &
             '  --json         Emit one JSON object per statement with scope, declaration', &
