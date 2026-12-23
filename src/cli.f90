@@ -3,7 +3,7 @@ module flint_cli
     use termination, only: exit_status
     use iso_fortran_env, only: error_unit, output_unit, int64
     use bulk_scanner, only: fixed_form
-    use flint_source, only: input_file => source_file, source_fragment, name_search, name_match
+    use flint_source, only: input_file => source_file, source_fragment, name_search, name_match, source_outline, outline_entry
     use preprocessing, only: options, string, validate_macro, header_cache
     use frontend, only: source_file, analysis_request, analyze_file, analyze_buffer, token_view, logical_tokens
     use conditions, only: identifier
@@ -24,7 +24,6 @@ module flint_cli
     use index_statistics, only: metrics, measure, report_index
     use navigation, only: navigate
     use macro_inventory, only: report_macros
-    use syntax, only: unit
     use project, only: project_file, unit_model, project_unit, project_lookup, summarize, collect_project, file_bindings
     use symbols, only: binding_map
     use iso_c_binding, only: c_int
@@ -447,7 +446,7 @@ subroutine run_cli()
     if (.not.style%write_file) config%cache=>cache
     bind_names=formatting_mode.and.(style%enabled(commas).or.style%enabled(addition))
     request%semantic=show_tags.or.diagnostics.or.bind_names.or.(formatting_mode.and.config%enabled.and.any(style%enabled(1:commas)))
-    request%physical_units=command=='index'.or.show_units.or.(formatting_mode.and..not.request%semantic)
+    request%physical_units=command=='index'.or.(formatting_mode.and..not.request%semantic)
     request%capture_headers=checking.or.generating.or.bind_names.or.tags%types
     if (tags%types) then
         policy_includes%roots=roots
@@ -819,7 +818,10 @@ contains
         info%tokens=input%token_fragment_count()
         info%statements=input%statement_count()
         info%units=input%unit_header_count()
-        if (.not.show_lexemes) then
+        if (show_units) then
+            call show_outline(info%path,input)
+            return
+        else if (.not.show_lexemes) then
             shown=0
             call search%start(input)
             do while(search%next(hit))
@@ -847,11 +849,10 @@ contains
         type(token_view) :: tokens
         type(edit_batch) :: changes
         type(diagnostic_batch) :: report
-        integer :: k, j, cursor, line, start, t
         character(:), allocatable :: failure
         logical :: ok
 
-        if (show_lexemes.or.len(query)>0) then
+        if (show_units.or.show_lexemes.or.len(query)>0) then
             call inspect_source(info)
             return
         end if
@@ -871,9 +872,6 @@ contains
                   lo=>tokens%lo, hi=>tokens%hi, hash=>tokens%hash, stmt=>tokens%stmt, finish=>tokens%source_hi, &
                   begin=>tokens%source_lo, &
                   ends=>source%index%ends(:source%index%lexemes), kinds=>source%index%kinds(:source%index%lexemes))
-        cursor = 1
-        line = 1
-        start = 1
         if (checking.or.generating) then
             call extract(view,source%history,ends,kinds,docs(file_index),ok)
             info%failed=.not.ok
@@ -907,67 +905,35 @@ contains
                 end if
             end if
             call tag_source(json,tags,info%path,raw,begin,finish,stmt,view,joined,mapping,imports)
-        else if (show_units .and. modern .and. .not. flat) then
-            call outline_tree(info%path,raw,text,lo,hi,hash,stmt,idx%units,begin)
-        else if (show_units) then
-            do k = 1,size(idx%units)
-                j=idx%units(k)%keyword
-                if (j==0) then
-                    t=begin(stmt(idx%units(k)%first)+1)+1
-                    call advance_line(raw,t,cursor,line,start)
-                    print '(a,i0,a,i0,a)',info%path//':',line,':',t-start+1,': program (unnamed)'
-                else
-                    call display(info%path,raw,begin(j)+1,finish(idx%units(k)%name),cursor,line,start)
-                end if
-            end do
         end if
         end associate
     end subroutine
 
-    subroutine outline_tree(path,raw,text,lo,hi,hash,stmt,units,begin)
-        use syntax, only: classify, statement
-        use declarations, only: spelling
-        integer, intent(in) :: begin(:)
+    subroutine show_outline(path,input)
         character(*), intent(in) :: path
-        character, intent(in) :: raw(:),text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)
-        type(unit), intent(in) :: units(:)
-        type(statement), allocatable :: items(:)
-        integer, allocatable :: last_child(:), lines(:), order(:)
-        integer :: s, p, t, cursor, line, start, width, j, nodes, pos
+        type(input_file), target, intent(in) :: input
+        type(source_outline) :: tree
+        type(outline_entry) :: node,ancestor
+        integer :: p,width,pos
         character(16) :: number
-        character(:), allocatable :: branch, elbow, bar, prefix, label
+        character(:), allocatable :: branch, elbow, bar, prefix, label, name
 
-        call classify(text,lo,hi,hash,stmt,units,items)
-        allocate(last_child(0:ubound(items,1)),lines(ubound(items,1)),order(ubound(items,1)),source=0)
-        nodes=0
-        cursor = 1
-        line = 1
-        start = 1
-        do s = 1, size(stmt)-1
-            p=items(s)%scope
-            if (p>=size(stmt)) then
-                if (lines(p)==0) then
-                    nodes=nodes+1
-                    order(nodes)=p
-                    call advance_line(raw,begin(items(p)%code)+1,cursor,line,start)
-                    lines(p)=line
+        call input%outline(tree,units_only=flat.or..not.modern)
+        if (tree%count()==0) return
+        if (flat.or..not.modern) then
+            do pos=1,tree%count()
+                node=tree%entry(pos)
+                if (node%is_implicit()) then
+                    label='program (unnamed)'
+                else
+                    label=node%text()
                 end if
-            end if
-            if (items(s)%name == 0 .and. items(s)%kind /= 'interface') cycle
-            ! Anonymous BLOCK scopes have no node in the outline.
-            do while(items(p)%kind=='block')
-                p=items(p)%scope
+                print '(a,i0,a,i0,2a)',path//':',node%line(),':',node%column(),': ',label
             end do
-            items(s)%scope=p
-            last_child(items(s)%scope) = s
-            nodes=nodes+1
-            order(nodes)=s
-            call advance_line(raw,begin(items(s)%code)+1,cursor,line,start)
-            lines(s) = line
-        end do
-        if (nodes==0) return
-        write(number,'(i0)') line
+            return
+        end if
+        node=tree%entry(tree%count())
+        write(number,'(i0)') node%line()
         width = len_trim(number)
         branch = '├── '
         elbow = '└── '
@@ -980,61 +946,33 @@ contains
         if (printed_tree) print '(a)', ''
         print '(a)', path
         printed_tree = .true.
-        do pos=1,nodes
-            s=order(pos)
-            p = items(s)%scope
+        do pos=1,tree%count()
+            node=tree%entry(pos)
+            p=node%parent()
             prefix = ''
-            if (p > 0) prefix = merge(elbow,branch,last_child(p) == s)
+            if (p > 0) prefix = merge(elbow,branch,node%is_last_child())
             do while (p > 0)
-                if (items(p)%scope == 0) exit
-                if (last_child(items(p)%scope) == p) then
+                ancestor=tree%entry(p)
+                p=ancestor%parent()
+                if (p==0) exit
+                if (ancestor%is_last_child()) then
                     prefix = '    '//prefix
                 else
                     prefix = bar//prefix
                 end if
-                p = items(p)%scope
             end do
-            label = trim(items(s)%kind)
-            t = items(s)%name
-            if (s>=size(stmt)) then
+            if (node%is_implicit()) then
                 label='program (unnamed)'
-            else if (t > 0) then
-                label = label//' '
-                do j = t, stmt(s+1)
-                    label = label//transfer(text(lo(j)+1:hi(j)),repeat(' ',hi(j)-lo(j)))
-                    if (items(s)%kind /= 'interface') exit
-                end do
-            else if (spelling(text,lo,hi,items(s)%code) == 'abstract') then
+            else if (node%is_abstract()) then
                 label = 'abstract interface'
+            else
+                label=trim(node%kind())
+                name=node%name()
+                if (len(name)>0) label=label//' '//name
             end if
-            write(number,'(i0)') lines(s)
+            write(number,'(i0)') node%line()
             print '(4a)', adjustr(number(:width)), '  ', prefix, label
         end do
-    end subroutine
-
-    subroutine advance_line(text,a,cursor,line,start)
-        character, intent(in) :: text(:)
-        integer, intent(in) :: a
-        integer, intent(inout) :: cursor, line, start
-        do while (cursor < a)
-            if (text(cursor) == achar(10) .or. text(cursor) == achar(13)) then
-                if (text(cursor) == achar(13) .and. cursor+1 < a) then
-                    if (text(cursor+1) == achar(10)) cursor = cursor+1
-                end if
-                line = line+1
-                start = cursor+1
-            end if
-            cursor = cursor+1
-        end do
-    end subroutine
-
-    subroutine display(path, text, a, b, cursor, line, start)
-        character(*), intent(in) :: path
-        character, intent(in) :: text(:)
-        integer, intent(in) :: a, b
-        integer, intent(inout) :: cursor, line, start
-        call advance_line(text,a,cursor,line,start)
-        print '(a,i0,a,i0,a,*(a))', path//':', line, ':', a-start+1, ': ', text(a:b)
     end subroutine
 end subroutine run_cli
 end module flint_cli

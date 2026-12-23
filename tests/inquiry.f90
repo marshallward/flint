@@ -1,5 +1,6 @@
 program test_inquiry
     use flint_source, only: source_file, token, liminal, source_fragment, options, name_search, name_match
+    use flint_source, only: source_outline, outline_entry
     implicit none
     character(*), parameter :: nl=achar(10),crlf=achar(13)//nl
     character(*), parameter :: inside='a& ! in name'//crlf//'! inside'//crlf//'  &bc'
@@ -49,7 +50,58 @@ program test_inquiry
     comments=0
     call file%visit_comments(visit)
     if (comments/=2) error stop 'Fixed comments'
+    call check_outline()
 contains
+    subroutine check_outline()
+        type(source_outline) :: tree
+        type(outline_entry) :: node,saved
+        type(token) :: word
+        type(liminal) :: gap
+        integer :: j
+        integer, parameter :: parents(*)=[0,1,1,1,4,1,6,0]
+
+        call check('empty.f90','! only')
+        call file%outline(tree)
+        if (tree%count()/=0) error stop 'Invented scope'
+        call check('structure.F90','module M'//crlf//'type :: State; end type'//crlf// &
+            'interface operator ( + ); end interface'//crlf// &
+            'abstract interface; subroutine S; end; end interface'//crlf// &
+            'contains'//crlf//'!> Compute'//crlf//'pure real &'//crlf//'  function F(x)'//crlf// &
+            'block; type :: Local; end type; end block'//crlf//'end function; end module'//crlf// &
+            '#if 0'//crlf//'module Hidden; end module'//crlf//'#endif'//crlf//'subroutine unfinished')
+        call file%outline(tree)
+        if (tree%count()/=size(parents)) error stop 'Full outline'
+        do j=1,tree%count()
+            node=tree%entry(j)
+            if (node%parent()/=parents(j)) error stop 'Outline parent'
+        end do
+        if (node%closing_statement()/=0) error stop 'Invented closing statement'
+        node=tree%entry(3)
+        if (node%kind()/='interface'.or.node%name()/='operator(+)') error stop 'Generic name'
+        if (node%is_last_child().or.node%is_abstract()) error stop 'Sibling or abstract classification'
+        node=tree%entry(4)
+        if (.not.node%is_abstract().or.len(node%name())/=0) error stop 'Abstract interface'
+        saved=tree%entry(6)
+        if (saved%opening_statement()/=11.or.saved%closing_statement()/=16) error stop 'Function extent'
+        if (.not.saved%is_last_child().or.saved%line()/=7) error stop 'Prefixed function'
+        word=saved%first_token()
+        gap=word%before()
+        if (.not.word%matches('pure').or.index(gap%text(),'!> Compute')==0) error stop 'Outline to liminal'
+        call file%outline(tree,units_only=.true.)
+        if (tree%count()/=4.or.saved%name()/='F') error stop 'Rebuilding outline invalidated entry'
+        node=tree%entry(3)
+        if (node%text()/='function F'.or.node%line()/=8.or.node%column()/=3) error stop 'Unit keyword'
+        if (node%parent()/=1.or.node%opening_statement()/=11) error stop 'Unit parent'
+
+        call check('main.f','      INTERFACE'//nl//'      END INTERFACE'//nl//'      END')
+        call file%outline(tree)
+        if (tree%count()/=2) error stop 'Headerless program'
+        node=tree%entry(1)
+        if (.not.node%is_implicit().or.len(node%text())/=0.or.node%closing_statement()/=3) error stop 'Implicit header'
+        node=tree%entry(2)
+        if (node%parent()/=1.or.node%opening_statement()/=1.or.node%is_abstract()) error stop 'First scope'
+    end subroutine
+
     subroutine check_search()
         type(name_search) :: search
         type(name_match) :: hit,prior

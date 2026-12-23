@@ -7,10 +7,16 @@ module flint_source
     use preprocessing, only: options, string
     use conditions, only: identifier
     use expansion, only: name_hash
+    use syntax, only: classify, statement
     implicit none
     private
     public :: source_file, token, liminal, source_fragment, options
     public :: name_search, name_match
+    public :: source_outline, outline_entry
+
+    ! Keep the sparse program-unit table produced from the scanner events.
+    ! The larger statement table is only needed for a full outline.
+    type(analysis_request), parameter :: source_request=analysis_request(physical_units=.true.)
 
     type source_file
         private
@@ -22,6 +28,7 @@ module flint_source
         procedure :: line_count
         procedure :: line_text
         procedure :: statement_count
+        procedure :: outline => build_outline
         procedure :: unit_header_count
         procedure :: token_fragment_count
         procedure :: token_count
@@ -92,6 +99,31 @@ module flint_source
         procedure :: is_comment
         procedure :: inactive
     end type
+
+    type, extends(source_span) :: outline_entry
+        private
+        character(16) :: category
+        integer :: owner=0,opening=0,closing=0,name_first=0,name_last=0
+        logical :: implicit_main=.false.,abstract_interface=.false.,last_child=.true.
+    contains
+        procedure :: kind => entry_kind
+        procedure :: name => entry_name
+        procedure :: parent => entry_parent
+        procedure :: opening_statement
+        procedure :: closing_statement
+        procedure :: first_token
+        procedure :: is_implicit
+        procedure :: is_abstract
+        procedure :: is_last_child
+    end type
+
+    type source_outline
+        private
+        type(outline_entry), allocatable :: entries(:)
+    contains
+        procedure :: count => entry_count
+        procedure :: entry
+    end type
 contains
     subroutine load(self,path,ok,config)
         class(source_file), intent(out) :: self
@@ -99,9 +131,9 @@ contains
         logical, intent(out) :: ok
         type(options), optional, intent(in) :: config
         if (present(config)) then
-            call analyze_file(path,config,analysis_request(),self%data,ok)
+            call analyze_file(path,config,source_request,self%data,ok)
         else
-            call analyze_file(path,options(),analysis_request(),self%data,ok)
+            call analyze_file(path,options(),source_request,self%data,ok)
         end if
         if (ok) call index_lines(self)
     end subroutine
@@ -138,9 +170,9 @@ contains
         type(options), optional, intent(in) :: config
         self%data%text=transfer(bytes,' ',len(bytes))
         if (present(config)) then
-            call analyze_buffer(path,config,analysis_request(),self%data,ok)
+            call analyze_buffer(path,config,source_request,self%data,ok)
         else
-            call analyze_buffer(path,options(),analysis_request(),self%data,ok)
+            call analyze_buffer(path,options(),source_request,self%data,ok)
         end if
         if (ok) call index_lines(self)
     end subroutine
@@ -367,18 +399,27 @@ contains
     function match_spelling(self) result(value)
         class(name_match), intent(in) :: self
         character(:), allocatable :: value
+        call join_tokens(self%file,self%first,self%last,value)
+    end function
+
+    ! Component chains and generic interface names can span multiple
+    ! tokens. Keep original case, omitting the intervening liminals.
+    subroutine join_tokens(file,first,last,value)
+        class(source_file), target, intent(in) :: file
+        integer, intent(in) :: first,last
+        character(:), allocatable, intent(out) :: value
         type(token_view) :: v
         integer :: j,n,p
-        call logical_tokens(self%file%data%text,self%file%data%index,v)
-        n=sum(v%hi(self%first:self%last)-v%lo(self%first:self%last))
+        call logical_tokens(file%data%text,file%data%index,v)
+        n=sum(v%hi(first:last)-v%lo(first:last))
         allocate(character(n) :: value)
         p=0
-        do j=self%first,self%last
+        do j=first,last
             n=v%hi(j)-v%lo(j)
             value(p+1:p+n)=transfer(v%text(v%lo(j)+1:v%hi(j)),repeat(' ',n))
             p=p+n
         end do
-    end function
+    end subroutine
 
     function after(self) result(g)
         class(token), intent(in) :: self
@@ -473,4 +514,150 @@ contains
             if (iand(self%data%index%kinds(i),inactive_bit-1_int8)==comment) call visit(self%fragment(i))
         end do
     end subroutine
+
+    subroutine build_outline(self,tree,units_only)
+        class(source_file), target, intent(in) :: self
+        type(source_outline), intent(out) :: tree
+        logical, optional, intent(in) :: units_only
+        type(token_view) :: v
+        type(statement), allocatable :: items(:)
+        integer, allocatable :: position(:),last_child(:)
+        integer :: s,p,i,n,total,ns
+        logical :: sparse
+
+        sparse=.false.
+        if (present(units_only)) sparse=units_only
+        call logical_tokens(self%data%text,self%data%index,v)
+        ns=size(v%stmt)-1
+        n=0
+        if (sparse) then
+            total=size(v%units)
+            allocate(tree%entries(total),last_child(0:total))
+            last_child=0
+            do i=1,total
+                associate(u=>v%units(i))
+                    call add(u%kind,u%parent,u%first,u%closing,u%keyword,u%name)
+                end associate
+            end do
+            return
+        end if
+
+        call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,items)
+        ! Headerless programs occupy extra scope slots. Emit each just
+        ! before its first statement, which may itself open an interface.
+        total=ubound(items,1)-ns+count(items(1:ns)%name/=0.or.items(1:ns)%kind=='interface')
+        allocate(tree%entries(total),last_child(0:total),position(0:ubound(items,1)))
+        last_child=0
+        position=0
+        do s=1,ns
+            p=items(s)%scope
+            if (p>ns.and.position(p)==0) then
+                call add('program',0,s,items(p)%closing,0,0)
+                position(p)=n
+            end if
+            if (items(s)%name==0.and.items(s)%kind/='interface') cycle
+            ! Anonymous blocks are scopes, but have no outline entry.
+            do while(items(p)%kind=='block')
+                p=items(p)%scope
+            end do
+            call add(items(s)%kind,position(p),s,items(s)%closing,items(s)%code,items(s)%name)
+            position(s)=n
+        end do
+    contains
+        subroutine add(category,parent,opening,closing,code,name)
+            character(*), intent(in) :: category
+            integer, intent(in) :: parent,opening,closing,code,name
+            integer :: previous
+            n=n+1
+            previous=last_child(parent)
+            if (previous>0) tree%entries(previous)%last_child=.false.
+            last_child(parent)=n
+            associate(node=>tree%entries(n))
+                node%file=>self
+                node%category=category
+                node%owner=parent
+                node%opening=opening
+                node%closing=closing
+                node%name_first=name
+                node%name_last=name
+                node%implicit_main=code==0
+                if (code==0) then
+                    node%left=v%source_lo(v%stmt(opening)+1)
+                    node%right=node%left
+                    return
+                end if
+                node%left=v%source_lo(code)
+                if (category=='interface') then
+                    node%abstract_interface=matches_key(v%text,v%lo(code),v%hi(code),'abstract')
+                    node%name_last=v%stmt(opening+1)
+                end if
+                node%right=v%source_hi(node%name_last)
+            end associate
+        end subroutine
+    end subroutine
+
+    integer function entry_count(self)
+        class(source_outline), intent(in) :: self
+        entry_count=size(self%entries)
+    end function
+
+    function entry(self,i) result(node)
+        class(source_outline), intent(in) :: self
+        integer, intent(in) :: i
+        type(outline_entry) :: node
+        if (i<1.or.i>self%count()) error stop 'flint_source: outline index out of range'
+        node=self%entries(i)
+    end function
+
+    function entry_kind(self) result(category)
+        class(outline_entry), intent(in) :: self
+        character(16) :: category
+        category=self%category
+    end function
+
+    function entry_name(self) result(value)
+        class(outline_entry), intent(in) :: self
+        character(:), allocatable :: value
+        if (self%name_first==0) then
+            value=''
+        else
+            call join_tokens(self%file,self%name_first,self%name_last,value)
+        end if
+    end function
+
+    integer function entry_parent(self)
+        class(outline_entry), intent(in) :: self
+        entry_parent=self%owner
+    end function
+
+    integer function opening_statement(self)
+        class(outline_entry), intent(in) :: self
+        opening_statement=self%opening
+    end function
+
+    integer function closing_statement(self)
+        class(outline_entry), intent(in) :: self
+        closing_statement=self%closing
+    end function
+
+    function first_token(self) result(t)
+        class(outline_entry), intent(in) :: self
+        type(token) :: t
+        t=self%file%token(self%file%data%index%stmt(self%opening)+1)
+    end function
+
+    logical function is_implicit(self)
+        class(outline_entry), intent(in) :: self
+        is_implicit=self%implicit_main
+    end function
+
+    logical function is_abstract(self)
+        class(outline_entry), intent(in) :: self
+        is_abstract=self%abstract_interface
+    end function
+
+    logical function is_last_child(self)
+        class(outline_entry), intent(in) :: self
+        is_last_child=self%last_child
+    end function
 end module

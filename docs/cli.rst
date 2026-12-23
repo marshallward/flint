@@ -374,6 +374,53 @@ program with no header. Flint requires a matching ``end`` or ``end program``
 before inferring a main program, so a declaration fragment alone does not
 create one. Even a file consisting of just ``end`` is a main program.
 
+Native outline inquiries
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``flint outline`` uses the experimental ``flint_source`` interface.
+The same entries can be read in source order without parsing CLI output::
+
+    use flint_source, only: source_file, source_outline, outline_entry
+    implicit none
+    type(source_file), target :: file
+    type(source_outline) :: tree
+    type(outline_entry) :: node
+    integer :: i
+    logical :: ok
+
+    call file%load('tests/fixtures/geometry.F90',ok)
+    if (.not.ok) error stop 'Cannot read source'
+    call file%outline(tree)
+    do i=1,tree%count()
+        node=tree%entry(i)
+        print '(i0,4a)',node%line(),': ',trim(node%kind()),' ',node%name()
+    end do
+
+``parent()`` gives the enclosing entry's one-based index in this outline,
+or zero at file scope. ``is_last_child()`` is true when no later entry
+has the same parent. Anonymous blocks are skipped. ``opening_statement()``
+and ``closing_statement()`` are one-based file statement numbers; zero
+means no matching close was found. ``is_implicit()`` identifies a
+headerless program. Its opening is the first statement of the program,
+its header span is empty and it has no name. ``is_abstract()`` distinguishes
+an abstract interface from an unnamed ordinary interface.
+
+``name()`` preserves case and joins generic names such as ``operator(+)``.
+``text()`` preserves the physical bytes from the first code token through
+the name, including any procedure prefix. For just the program units,
+``call file%outline(tree,units_only=.true.)`` skips statement classification
+and starts each explicit heading at the unit keyword, as in ``--flat``.
+Parent indices refer to the selected view. Entries borrow the file and
+remain usable when the outline is rebuilt, until the file is reloaded
+or released.
+
+``first_token()`` returns the first token of the opening statement in
+either view. Its preceding liminal can contain documentation. Try the
+standalone example on its own source::
+
+    make build/docstrings
+    build/docstrings --outline examples/docstrings.f90
+
 Tab completion
 --------------
 
@@ -1171,10 +1218,12 @@ and run a standalone consumer with::
 
     make build/docstrings
     build/docstrings examples/docstrings.f90
+    build/docstrings --outline examples/docstrings.f90
 
 The example implements its own ``docstring(gap)`` function for adjacent
-``!>`` and ``!!`` lines. It reports the following token, without attempting
-to resolve the documented entity. A minimal inquiry looks like this::
+``!>`` and ``!!`` lines. By default it reports the following token;
+``--outline`` limits it to explicit outline entries and prints their
+kinds and names. A minimal inquiry looks like this::
 
     use flint_source, only: source_file, token, liminal
     implicit none

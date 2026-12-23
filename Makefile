@@ -120,7 +120,7 @@ $(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o $(OUT)
 $(OUT)/continuations.o: $(OUT)/bulk.o
 $(OUT)/fixed.o: $(OUT)/bulk.o $(OUT)/continuations.o $(OUT)/preprocess.o
 $(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/continuations.o $(OUT)/fixed.o
-$(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/conditions.o
+$(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/conditions.o $(OUT)/syntax.o
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/syntax.o: src/intrinsics.inc $(OUT)/declarations.o
@@ -195,6 +195,7 @@ check-native: cli $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits $(
 	$(OUT)/test_fixed
 	$(OUT)/test_inquiry
 	$(OUT)/docstrings examples/docstrings.f90
+	$(OUT)/docstrings --outline examples/docstrings.f90
 	$(OUT)/test_frontend
 	$(OUT)/test_edits
 	$(OUT)/test_consumers
