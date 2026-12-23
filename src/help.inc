@@ -157,6 +157,7 @@ subroutine usage(unit)
             '  --enable-feature NAME   Allow a feature regardless of edition.', &
             '  --disable-feature NAME  Disallow a feature regardless of edition.', &
             '  --strict       Exit 1 if the feature report finds a disallowed use.', &
+            '  --expanded     Show semantic tokens with origins, including all resolved includes.', &
             '  --expressions  List top-level expression roles and semantic tokens.', &
             '                 With --json add regions and coverage to each statement.', &
             '  --tree         Show source statements and expression trees (experimental).', &
@@ -197,6 +198,7 @@ subroutine usage(unit)
             if (command=='format') write(out,'(a)') '                     Physical line checks still cover all branches.'
         end if
         write(out,'(a)') '  --exclude PATH     Skip a file or directory (repeatable)', &
+            '  --cpp-mode MODE    Enable CPP with default, traditional or paste source expansion.', &
             '  -DNAME[=VALUE]     Define a macro and enable preprocessing', &
             '  -UNAME             Undefine a macro and enable preprocessing', &
             '  -I, --include DIR  Search DIR for headers and enable preprocessing', &

@@ -61,7 +61,29 @@ program test_frontend
     call check_refresh()
     call check_projection()
     call check_edges()
+    call check_paste()
 contains
+    subroutine check_paste()
+        character(*), parameter :: code='#define CAT(a,b) a ## b'//new_line(' ')//'integer :: CAT(my,Var)'
+        type(source_file) :: file
+        type(occurrence_set) :: hits
+        integer :: k,left
+        file%text=transfer(code,[' '])
+        call analyze_buffer('memory',options(enabled=.true.,cpp_mode='paste'),analysis_request(semantic=.true.),file,ok)
+        if (.not.ok) error stop 'Paste failed'
+        associate(v=>file%index%view)
+            k=v%expansions(1)%first
+            if (.not.matches_key(v%text,v%lo(k),v%hi(k),'myvar')) error stop 'Wrong pasted name'
+            left=index(code,'CAT(my')-1
+            if (v%source_lo(k)/=left.or.v%source_hi(k)/=len(code)) error stop 'Lost paste site'
+            call v%occurrences(1,left+4,left+6,hits)
+            if (.not.hits%opaque.or..not.hits%expanded) error stop 'Unprotected paste argument'
+            if (allocated(hits%tokens)) then
+                if (size(hits%tokens)/=0) error stop 'Generated name attributed to one argument'
+            end if
+        end associate
+    end subroutine
+
     subroutine check_declaration_facts()
         character(*), parameter :: code='subroutine demo(arg); integer, parameter :: wp=8; '// &
             'real(kind=wp), dimension(3) :: a, b(max(1,2),2); real :: arg(..); '// &

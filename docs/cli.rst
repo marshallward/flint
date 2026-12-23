@@ -761,9 +761,53 @@ truth for display and formatting edits. ``index`` and ``outline`` use
 logical tokens before macro expansion. In the semantic view, a name split
 as ``VA&`` and ``&L`` does not invoke a macro named ``VAL``. Object macros
 on the individual fragments can contribute to a continued identifier.
-Token pasting, stringification,
-variadic macros and replacements generating multiple statements are
-outside the supported source macro subset.
+
+Template macros and included statements
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``--cpp-mode`` enables preprocessing and selects how Flint joins names
+in source macro replacements. Plain ``--cpp`` retains the ``default``
+behavior: adjacent tokens stay separate and ``##`` is unsupported.
+Native callers set ``config%enabled=.true.`` and ``config%cpp_mode``
+on the analysis options. No compiler macros are predefined.
+
+* ``traditional`` handles the GNU Fortran idiom below. After expanding
+  the nested call, Flint joins its result with the adjacent identifier.
+  A space between ``)`` and ``b`` prevents the join. The resulting
+  spelling is not rescanned as another macro::
+
+      #define ID(a) a
+      #define CAT(a,b) ID(a)b
+      #define T Int
+      integer :: CAT(field,T)
+
+* ``paste`` handles explicit ``##`` between identifier fragments or
+  decimal digits. An argument touching ``##`` contributes its original
+  tokens. A wrapper expands the argument first. The pasted token is
+  rescanned for macro names::
+
+      #define RAW(a,b) a ## b
+      #define CAT(a,b) RAW(a,b)
+      #define T Int
+      integer :: RAW(field,T), CAT(field,T)
+
+The first example declares ``fieldInt``; the second declares ``fieldT``
+and ``fieldInt``. Generated names retain their invocation as origin.
+Flint treats spelling-sensitive invocations as opaque for editing.
+
+``tag --expanded`` shows the active statements in include order, including
+resolved headers outside the project. This is useful when a driver
+contains only directives. For example, from a checkout of the
+`Fortran Template Library <https://github.com/SCM-NV/ftl>`_::
+
+    flint tag --expanded --cpp-mode=traditional -D__GFORTRAN__ -Isrc instantiations/ftlDynArrayInt.F90
+    flint tag --expanded --cpp-mode=paste -Isrc instantiations/ftlDynArrayInt.F90
+
+Both show ``module ftlDynArrayIntModule`` at its template line.
+``--json`` reports ``driver``, origin ``path`` and ``line``, composed
+``statement`` number, ``kind`` and ``tokens``. ``-L`` filters origin
+lines. Output is a token listing; spacing is for display. Use ordinary
+``tag --json`` for primary invocation spans.
 
 Language editions and feature reports
 -------------------------------------

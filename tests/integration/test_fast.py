@@ -3151,6 +3151,52 @@ y = SIZE
             self.assertEqual(path.read_bytes(), data)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_cpp_source_modes(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            driver = Path(tmp, 'driver.F90')
+            header = Path(tmp, 'template.inc')
+            driver.write_text('#define T Int\n#include "template.inc"\n')
+            header.write_text('''#ifdef TRAD
+#define ID(a) a
+#define CAT(a,b) ID(a)b
+#define CAT3(a,b,c) CAT(a,b)c
+#else
+#define RAW(a,b) a ## b
+#define CAT(a,b) RAW(a,b)
+#define CAT3(a,b,c) CAT(CAT(a,b),c)
+#endif
+module CAT3(Vector,T,Module)
+integer :: CAT(field,T)
+end module
+''')
+            def run(*args):
+                return list(map(json.loads, subprocess.check_output(
+                    [cli, 'tag', '--expanded', '--json', *args, driver]).splitlines()))
+            trad = run('--cpp-mode=traditional', '-DTRAD')
+            self.assertEqual(trad, run('--cpp-mode', 'paste'))
+            self.assertEqual(trad[0], dict(driver=str(driver), path=str(header), line=10,
+                                           statement=1, kind='module', tokens=['module','VectorIntModule']))
+            self.assertEqual(trad[1]['tokens'], ['integer','::','fieldInt'])
+            self.assertEqual(run('-DTRAD')[0]['tokens'], ['module','Vector','Int','Module'])
+            driver.write_text('''#define T Int
+#define RAW(a,b) a##b
+#define WRAP(a,b) RAW(a,b)
+#define THREE(a,b,c) a##b##c
+#define fieldInt resolved
+#define OBJ foo ## 2
+print *, RAW(field,T), WRAP(field,T), THREE(x,,z), RAW(,y), RAW(z,), OBJ
+print *, "a" // "b"
+''')
+            rows = run('--cpp-mode=paste')
+            self.assertEqual(rows[0]['tokens'][3::2], ['fieldT','resolved','xz','y','z','foo2'])
+            self.assertEqual(rows[1]['tokens'][-3:], ['"a"','//','"b"'])
+            for body in ['a ##', '## a', 'a ## ## b', 'a ## +', 'a ## "s"']:
+                driver.write_text(f'#define BAD(a,b) {body}\ninteger :: BAD(x,y)\n')
+                with self.assertRaises(subprocess.CalledProcessError, msg=body):
+                    run('--cpp-mode=paste')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_macro_generated_documentation(self):
         cli = os.environ['FLINT_NATIVE']
         with tempfile.TemporaryDirectory() as tmp:

@@ -38,6 +38,16 @@ variadic macros, stringification or token pasting in conditions.
 ``flint macros`` inventories directives across all branches without
 evaluating conditions or following includes.
 
+The native `source macro modes <cli.rst#template-macros-and-included-statements>`_
+cover two name construction idioms. Neither emulates a complete compiler
+preprocessor. ``traditional`` handles adjacency after a nested call at
+the top level of a function macro replacement. It does not implement
+general text substitution, comment-based joining or substitution inside
+quotes. ``paste`` supports identifier and decimal digit joins, without
+general C tokenization. Both preserve Fortran ``//`` concatenation.
+Stringification, variadic macros and multiple-statement replacements
+remain unsupported. The mode does not change conditional evaluation.
+
 `Project navigation <cli.rst#included-procedures>`_ joins whole statements
 from project includes. It cannot splice an include into a continued
 statement. Missing Fortran INCLUDE files are skipped, so results can be

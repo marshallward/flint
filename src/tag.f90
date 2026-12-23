@@ -1,6 +1,6 @@
 module tagging
     use iso_fortran_env, only: output_unit
-    use syntax, only: statement, statement_head, classify_head, action_kind
+    use syntax, only: statement, statement_head, classify_head, action_kind, classify
     use flint_semantics, only: semantic_index, analysis_file, dependency_cursor
     use flint_semantics, only: coshape_spec
     use flint_lexical, only: lexical_form, spelling_part
@@ -8,7 +8,8 @@ module tagging
     use frontend, only: token_view
     use declarations, only: span
     use expansion, only: semantic_source
-    use inclusion, only: primary_map
+    use inclusion, only: primary_map, compose_includes, include_policy, source_locations
+    use preprocessing, only: options
     use project, only: project_lookup
     use expression_regions, only: region_list
     use expressions, only: expression_tree, node_label, name_node, literal_node, &
@@ -23,16 +24,73 @@ module tagging
     use expressions, only: image_node, stat_node, team_node, team_number_node, notify_node, multiple_node, multiple_triplet_node
     implicit none
     private
-    public :: tag_source, tag_options, quoted, list_features
+    public :: tag_source, tag_options, quoted, list_features, tag_expanded
+    type, extends(include_policy) :: all_headers
+    contains
+        procedure :: owned => include_all
+    end type
     type tag_options
         type(language_profile) :: profile
         logical :: features=.false.,inventory=.false.,list_features=.false.
         logical :: access=.false.
+        logical :: expanded=.false.
         logical :: dependencies=.false.,unresolved=.false.
         logical :: expressions=.false., trees=.false., compact=.false., ascii=.false., types=.false.
         integer :: first=0,last=huge(0)
     end type
 contains
+    logical function include_all(self,name)
+        class(all_headers), intent(in) :: self
+        character(*), intent(in) :: name
+        include_all=.true.
+    end function
+
+    ! A composed view has its own occurrence numbering. Display the
+    ! origin of each statement, never a synthetic byte range for edits.
+    subroutine tag_expanded(json,settings,path,file,config,ok)
+        logical, intent(in) :: json
+        type(tag_options), intent(in) :: settings
+        character(*), intent(in) :: path
+        type(analysis_file), target, intent(inout) :: file
+        type(options), intent(in) :: config
+        logical, intent(out) :: ok
+        type(all_headers) :: policy
+        type(source_locations) :: locations
+        type(semantic_source), pointer :: v
+        type(statement), allocatable :: items(:)
+        character(:), allocatable :: origin,word
+        integer :: s,t,a,b,line
+        call compose_includes(path,file%source,config,policy,file%joined,ok,locations)
+        if (.not.ok) return
+        v=>file%source%index%view
+        if (allocated(file%joined%stmt)) v=>file%joined
+        call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,items)
+        do s=1,size(v%stmt)-1
+            a=v%stmt(s)+1
+            b=v%stmt(s+1)
+            if (a>b) cycle
+            call locations%locate(v%source_lo(a),origin,line)
+            if (line<settings%first.or.line>settings%last) cycle
+            if (json) then
+                write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"driver":'//quoted(path)//',"path":'//quoted(origin)// &
+                    ',"line":',line,',"statement":',s,',"kind":"'//trim(items(s)%kind)//'","tokens":['
+            else
+                write(output_unit,'(a,i0,a)',advance='no') origin//':',line,':'
+            end if
+            do t=a,b
+                word=transfer(v%text(v%lo(t)+1:v%hi(t)),repeat(' ',v%hi(t)-v%lo(t)))
+                if (json) then
+                    if (t>a) write(output_unit,'(a)',advance='no') ','
+                    write(output_unit,'(a)',advance='no') quoted(word)
+                else
+                    write(output_unit,'(a)',advance='no') ' '//word
+                end if
+            end do
+            if (json) write(output_unit,'(a)',advance='no') ']}'
+            write(output_unit,'()')
+        end do
+    end subroutine
+
     subroutine list_features(json,profile)
         logical, intent(in) :: json
         type(language_profile), intent(in) :: profile

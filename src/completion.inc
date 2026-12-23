@@ -57,6 +57,8 @@ subroutine candidates()
         cur=cur(pos+1:)
     end if
     select case(prev)
+    case ('--cpp-mode')
+        call suggest(cur,prefix,'default traditional paste')
     case ('--fixed-line-length')
         call suggest(cur,prefix,'72 132 0')
     case ('--only','--skip','--explain')
@@ -93,7 +95,7 @@ subroutine candidates()
             return
         end if
         options='-h --help --version --standard --no-standard --fixed-form --free-form --exclude --include --cpp -I -D -U'
-        options=options//' --fixed-line-length'
+        options=options//' --fixed-line-length --cpp-mode'
         select case(cmd)
         case ('format')
             options=options//' --config --only --skip --list-rules --explain --diff --write --strict --no-strict'// &
@@ -112,7 +114,7 @@ subroutine candidates()
             options=options//' --extended --json'
         case ('tag')
             options=options//' --features --list-features --std --enable-feature --disable-feature --strict'
-            options=options//' --json --expressions --tree --types --access --dependencies --unresolved'// &
+            options=options//' --json --expanded --expressions --tree --types --access --dependencies --unresolved'// &
                 ' --compact --ascii -L --lines'
         case ('check-docs')
             options=options//' --arguments --strict --defer-include'

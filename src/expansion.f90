@@ -46,10 +46,14 @@ module expansion
     type sequence
         type(piece), allocatable :: tokens(:)
         integer :: n=0
+        ! Boundaries after nested calls in traditional replacement text.
+        integer, allocatable :: joins(:)
+        integer :: njoin=0
     end type
     type definition
         type(argument), allocatable :: params(:)
         type(piece), allocatable :: body(:)
+        logical, allocatable :: paste(:)
         logical :: busy=.false.
         integer :: touched=0
     end type
@@ -89,7 +93,7 @@ contains
                     i=work%touched
                     work%touched=work%defs(i)%touched
                     ! GNU Fortran 10 needs explicit unallocated arrays of derived types.
-                    work%defs(i)=definition(params=null(),body=null())
+                    work%defs(i)=definition(params=null(),body=null(),paste=null())
                 end do
                 return
             end if
@@ -241,7 +245,7 @@ contains
         integer, allocatable :: starts(:)
         integer, allocatable :: events(:)
         integer :: point,next_change
-        integer :: epoch,used,s,nt,ns,i,j,first,last,ne,budget,where
+        integer :: epoch,used,s,nt,ns,i,j,first,last,ne,budget,where,join_budget
 
         logical :: opaque
         view%configured=history%configured
@@ -274,6 +278,7 @@ contains
             where=lo(first)
             view%stmt(s)=output%n
             budget=1048576
+            join_budget=1048576
             ! A directive may even occur between continuation lines.
             do while(first<=last)
                 call advance(loc(first))
@@ -570,9 +575,52 @@ contains
             end do
         end function
 
+        ! Join two identifier fragments into a fresh spelling. Never
+        ! borrow an argument's physical range for the generated name.
+        subroutine join_name(left,right)
+            type(piece), intent(inout) :: left
+            type(piece), intent(in) :: right
+            integer :: a,b,n,h,k
+            a=left%hi-left%lo
+            b=right%hi-right%lo
+            if (a>join_budget.or.b>join_budget-a) then
+                call fail('macro concatenation exceeds byte limit')
+                return
+            end if
+            n=a+b
+            join_budget=join_budget-n
+            call reserve(n)
+            view%text(used+1:used+a)=view%text(left%lo+1:left%hi)
+            view%text(used+a+1:used+n)=view%text(right%lo+1:right%hi)
+            h=0
+            do k=used+1,used+n
+                select case(view%text(k))
+                case ('a':'z','A':'Z','_','0':'9')
+                case default
+                    call fail('unsupported token paste (expected identifier fragments)')
+                    return
+                end select
+                h=ieor(ishftc(h,5),folded_code(view%text(k)))
+            end do
+            if (left%hash==0) then
+                if (any(view%text(used+1:used+n)<'0'.or.view%text(used+1:used+n)>'9')) then
+                    call fail('invalid pasted identifier')
+                    return
+                end if
+                h=0
+            else if (h==0) then
+                h=1
+            end if
+            left=piece(used,used+n,h)
+            used=used+n
+            opaque=.true.
+        end subroutine
+
         subroutine compile(idx)
             integer, intent(in) :: idx
-            integer :: p,m,n,x,counts(4)
+            integer :: p,m,n,x,counts(4),k,j
+            integer, allocatable :: markers(:)
+            character :: quote
             integer, allocatable :: a(:),b(:),keys(:),bounds(:),ev(:),cand(:),ends(:)
             integer(int8), allocatable :: kinds(:)
             logical :: parsed
@@ -603,6 +651,27 @@ contains
                 end if
                 call reserve(m)
                 view%text(used+1:used+m)=transfer(macro%replacement(p:),[' '])
+                ! Keep ## out of the Fortran lexer. Remember its byte
+                ! position so it can be attached to the right operand.
+                k=0
+                if (history%cpp_mode=='paste'.and.index(macro%replacement(p:),'##')/=0) then
+                    allocate(markers(m/2))
+                    quote=' '
+                    j=1
+                    do while(j<m)
+                        if (quote/=' ') then
+                            if (view%text(used+j)==quote) quote=' '
+                        else if (view%text(used+j)=='"'.or.view%text(used+j)=="'") then
+                            quote=view%text(used+j)
+                        else if (all(view%text(used+j:used+j+1)=='#')) then
+                            k=k+1
+                            markers(k)=j
+                            view%text(used+j:used+j+1)=' '
+                            j=j+1
+                        end if
+                        j=j+1
+                    end do
+                end if
                 allocate(a(m),b(m),keys(m),bounds(m+1),ev(m),cand(m),ends(2*m+1),kinds(2*m+1))
                 call index_source(view%text(used+1:used+m),a,b,bounds,keys,ev,cand,ends,kinds,counts)
                 if (counts(1)<0.or.counts(2)>1) then
@@ -618,6 +687,25 @@ contains
                 d%body%lo=used+a(:n)
                 d%body%hi=used+b(:n)
                 d%body%hash=keys(:n)
+                if (k>0) then
+                    allocate(d%paste(n),source=.false.)
+                    x=1
+                    do j=1,k
+                        do while(x<=n)
+                            if (a(x)>=markers(j)) exit
+                            x=x+1
+                        end do
+                        if (x<2.or.x>n) then
+                            call fail('missing paste operand in '//macro%name)
+                            return
+                        end if
+                        if (d%paste(x)) then
+                            call fail('missing paste operand in '//macro%name)
+                            return
+                        end if
+                        d%paste(x)=.true.
+                    end do
+                end if
                 used=used+m
             end associate
         end subroutine
@@ -688,14 +776,18 @@ contains
             call compile(idx)
             if (.not.ok) return
             prior=dest%n
-            if (allocated(defs(idx)%params)) then
+            if (allocated(defs(idx)%params).or.allocated(defs(idx)%paste)) then
                 ! Traditional CPP can substitute parameters inside quotes.
                 ! Propagate spelling sensitivity through aliases and nested calls.
                 if (scan(history%entries(idx)%item%replacement,'''#"')/=0) opaque=.true.
                 call substitute(idx,tokens,pos,substituted,depth)
                 if (.not.ok) return
                 defs(idx)%busy=.true.
-                if (substituted%n>0) call expand(substituted%tokens(:substituted%n),dest,depth+1)
+                if (substituted%njoin>0) then
+                    call traditional(substituted,dest,depth+1)
+                else if (substituted%n>0) then
+                    call expand(substituted%tokens(:substituted%n),dest,depth+1)
+                end if
             else
                 defs(idx)%busy=.true.
                 call expand(defs(idx)%body,dest,depth+1)
@@ -717,19 +809,79 @@ contains
             defs(idx)%busy=.false.
         end subroutine
 
+        ! Traditional CPP writes the expansion of a call directly against
+        ! the following text. Each side is rescanned independently; the
+        ! resulting Fortran identifier is not a fresh macro invocation.
+        recursive subroutine traditional(body,dest,depth)
+            type(sequence), intent(in) :: body
+            type(sequence), intent(inout) :: dest
+            integer, intent(in) :: depth
+            type(sequence) :: part
+            integer :: a,b,k,prior
+            prior=dest%n
+            a=1
+            do k=1,body%njoin+1
+                b=body%n
+                if (k<=body%njoin) b=body%joins(k)
+                part%n=0
+                call expand(body%tokens(a:b),part,depth)
+                if (.not.ok) return
+                if (part%n>0) then
+                    if (dest%n>prior.and.k>1) then
+                        call join_name(dest%tokens(dest%n),part%tokens(1))
+                        if (.not.ok) return
+                        call append(dest,part%tokens(2:part%n))
+                    else
+                        call append(dest,part%tokens(:part%n))
+                    end if
+                end if
+                a=b+1
+            end do
+        end subroutine
+
+        subroutine emit(body,items,paste,empty)
+            type(sequence), intent(inout) :: body
+            type(piece), intent(in) :: items(:)
+            logical, intent(in) :: paste
+            logical, intent(inout) :: empty
+            ! An empty actual next to ## is a placemarker. In a chain
+            ! it must not consume a token preceding the chain.
+            if (size(items)==0) then
+                if (.not.paste) empty=.true.
+                return
+            end if
+            if (paste.and..not.empty) then
+                call join_name(body%tokens(body%n),items(1))
+                if (.not.ok) return
+                call append(body,items(2:))
+            else
+                call append(body,items)
+            end if
+            empty=.false.
+        end subroutine
+
         recursive subroutine substitute(idx,tokens,pos,body,depth)
             integer, intent(in) :: idx,depth
             type(piece), intent(in) :: tokens(:)
             integer, intent(inout) :: pos
             type(sequence), intent(out) :: body
             type(sequence), allocatable :: values(:)
-            integer :: n,level,start,p,q
-            allocate(values(size(defs(idx)%params)))
-            level=1
+            integer, allocatable :: first_arg(:),last_arg(:)
+            logical, allocatable :: expanded(:)
+            logical :: raw,paste,empty,adjacent
+            integer :: n,level,start,p,q,count
+            count=0
+            if (allocated(defs(idx)%params)) count=size(defs(idx)%params)
+            allocate(values(count),first_arg(count),last_arg(count),expanded(count))
+            expanded=.false.
+            level=0
             n=0
-            pos=pos+1
+            if (allocated(defs(idx)%params)) then
+                level=1
+                pos=pos+1
+            end if
             start=pos
-            do while(pos<=size(tokens))
+            do while(level>0.and.pos<=size(tokens))
                 associate(t=>tokens(pos))
                     if (is(t,'(').or.is(t,'[').or.is(t,'(/')) level=level+1
                     if (is(t,')').or.is(t,']').or.is(t,'/)')) level=level-1
@@ -737,8 +889,15 @@ contains
                         if (level==0.and.start==pos.and.n==0.and.size(values)==0) exit
                         n=n+1
                         if (n>size(values)) exit
-                        call expand(tokens(start:pos-1),values(n),depth+1)
-                        if (.not.ok) return
+                        first_arg(n)=start
+                        last_arg(n)=pos-1
+                        ! Only ## needs the original tokens. Preserve the
+                        ! usual eager checks even for discarded arguments.
+                        if (.not.allocated(defs(idx)%paste)) then
+                            call expand(tokens(start:pos-1),values(n),depth+1)
+                            if (.not.ok) return
+                            expanded(n)=.true.
+                        end if
                         if (level==0) exit
                         start=pos+1
                     end if
@@ -749,15 +908,53 @@ contains
                 call fail('invalid arguments for '//history%entries(idx)%item%name)
                 return
             end if
-            pos=pos+1
+            if (allocated(defs(idx)%params)) pos=pos+1
+            empty=.true.
             associate(d=>defs(idx))
                 parts: do p=1,size(d%body)
+                    if (.not.ok) return
+                    paste=.false.
+                    raw=.false.
+                    if (allocated(d%paste)) then
+                        paste=d%paste(p)
+                        raw=paste
+                        if (p<size(d%body)) raw=raw.or.d%paste(p+1)
+                    end if
+                    adjacent=.false.
+                    if (history%cpp_mode=='traditional'.and.p>1.and.level==0) then
+                        adjacent=d%body(p-1)%hi==d%body(p)%lo.and.is(d%body(p-1),')').and.d%body(p)%hash/=0
+                    end if
+                    if (is(d%body(p),'(')) level=level+1
+                    if (is(d%body(p),')')) level=level-1
+                    if (adjacent) then
+                        if (.not.allocated(body%joins)) allocate(body%joins(size(d%body)))
+                        body%njoin=body%njoin+1
+                        body%joins(body%njoin)=body%n
+                    end if
                     do q=1,n
                         if (.not.is(d%body(p),d%params(q)%text)) cycle
-                        if (values(q)%n>0) call append(body,values(q)%tokens(:values(q)%n))
+                        if (adjacent.and.first_arg(q)<=last_arg(q)) then
+                            ! Forwarded arguments can have a different
+                            ! spelling buffer from the enclosing comma.
+                            start=tokens(first_arg(q))%lo
+                            if (start>0.and.start<size(text)) then
+                                if (index(' '//achar(9),view%text(start))/=0) body%njoin=body%njoin-1
+                            end if
+                        end if
+                        if (raw) then
+                            call emit(body,tokens(first_arg(q):last_arg(q)),paste,empty)
+                        else
+                            if (.not.expanded(q)) then
+                                call expand(tokens(first_arg(q):last_arg(q)),values(q),depth+1)
+                                if (.not.ok) return
+                                expanded(q)=.true.
+                            end if
+                            if (values(q)%n>0) call append(body,values(q)%tokens(:values(q)%n))
+                            empty=values(q)%n==0
+                        end if
                         cycle parts
                     end do
-                    call append(body,d%body(p:p))
+                    call emit(body,d%body(p:p),paste,empty)
                 end do parts
             end associate
         end subroutine

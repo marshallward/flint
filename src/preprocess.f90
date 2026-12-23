@@ -41,6 +41,7 @@ module preprocessing
     end type
     type options
         character(5) :: form='auto'
+        character(16) :: cpp_mode='default'
         integer :: fixed_length=72
         type(header_cache), pointer :: cache=>null()
         integer :: log_unit=0
@@ -59,6 +60,7 @@ module preprocessing
     end type
     type macro_table
         type(snapshot_id) :: inputs=initial_snapshot
+        character(16) :: cpp_mode='default'
         type(macro_event), allocatable :: entries(:)
         logical :: configured=.false.
         integer :: used = 0
@@ -330,8 +332,16 @@ contains
         integer :: i
         env = config%initial
         mask = achar(0)
+        select case(config%cpp_mode)
+        case ('default','traditional','paste')
+        case default
+            ok=.false.
+            return
+        end select
         if (present(history)) then
             history%configured=.true.
+            history%cpp_mode=config%cpp_mode
+            call history%inputs%add_string(trim(config%cpp_mode))
             call history%inputs%add_integer(config%ndirs)
             do i=1,config%ndirs
                 call history%inputs%add_string(config%dirs(i)%value)

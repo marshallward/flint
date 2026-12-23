@@ -9,7 +9,7 @@ module flint_cli
     use flint_analysis, only: analysis_file, analysis_set, analysis_request, format_plan, format_request, document
     use conditions, only: identifier
     use paths, is_source_file => source_file
-    use tagging, only: tag_source, tag_options, quoted, list_features
+    use tagging, only: tag_source, tag_options, quoted, list_features, tag_expanded
     use flint_standards, only: catalog
     use doc_checks, only: check_docs
     use rst, only: generate, doc_options
@@ -109,7 +109,7 @@ subroutine run_cli()
             if (k==0) k=len(arg)+1
             select case(arg(:k-1))
             case ('--fixed-line-length','--markup','--call-graphs','--graph-depth','--depth','--link-format','--index', &
-                  '--index-title','--std','--enable-feature','--disable-feature', &
+                  '--index-title','--std','--enable-feature','--disable-feature','--cpp-mode', &
                   '--reports','--jobs','-j','--defer-include','--exclude','--include','--output','-o','-L','--lines')
                 if (k<=len(arg)) then
                     value=arg(k+1:)
@@ -295,6 +295,10 @@ subroutine run_cli()
                 write(error_unit,'(a)') 'flint tag: unknown value for '//arg//': '//value
                 call exit_status(2)
             end if
+        case ('--expanded')
+            if (.not.show_tags) call usage()
+            config%enabled=.true.
+            tags%expanded=.true.
         case ('--expressions','--tree','--types','--access','--dependencies','--unresolved')
             if (.not.show_tags) call usage()
             tags%expressions=.true.
@@ -333,6 +337,14 @@ subroutine run_cli()
             if (status /= 0) call usage()
         case ('--cpp')
             config%enabled = .true.
+        case ('--cpp-mode')
+            select case(value)
+            case ('default','traditional','paste')
+                config%cpp_mode=value
+                config%enabled=.true.
+            case default
+                call usage()
+            end select
         case ('--fixed-form','--free-form')
             config%form=arg(3:index(arg,'-form')-1)
         case ('--fixed-line-length')
@@ -385,6 +397,7 @@ subroutine run_cli()
     end do
     if (json .and. context > 0) call usage()
     if (tags%features.and.tags%expressions) call usage()
+    if (tags%expanded.and.(tags%features.or.tags%expressions)) call usage()
     if (show_tags.and.strict.and.(.not.tags%features.or.tags%list_features)) call usage()
     if (tags%list_features) then
         if (paths_given.or.first<=n.or.tags%first/=0.or.tags%inventory) call usage()
@@ -476,7 +489,7 @@ subroutine run_cli()
     end do
     if (.not.style%write_file) config%cache=>cache
     request%semantic=show_tags
-    request%capture_headers=checking.or.generating.or.tags%types
+    request%capture_headers=checking.or.generating.or.tags%types.or.tags%expanded
     if (formatting_mode) request=format_request(style,config)
     bind_names=formatting_mode.and.request%capture_headers
     if (tags%types) then
@@ -843,6 +856,9 @@ contains
         else if (formatting_mode) then
             call file%prepare_format(style,plan)
             call emit_format(info,file,plan)
+        else if (tags%expanded) then
+            call tag_expanded(json,tags,info%path,file,config,ok)
+            info%failed=.not.ok
         else if (show_tags) then
             if (project_types) then
                 call project%select_file(file_index,file,ok)
