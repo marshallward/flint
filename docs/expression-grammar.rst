@@ -123,7 +123,7 @@ with a reusable ``expression_tree`` per worker. On success, traverse
 indices (zero ends a list). Node indices expire on the next read.
 Pass ``argument=.true.`` for a CALL argument region to allow an absent
 alternative at its root. Nested argument lists supply their own context.
-``bind_references`` can then annotate references using local declarations
+``expression_bindings::bind_references`` can then annotate references using local declarations
 and an optional matching project map. Each node records its kind,
 inclusive semantic token range and any operator token. Keep list order
 and refer back to the view for spellings and provenance. Two occurrences

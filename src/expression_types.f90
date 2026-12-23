@@ -8,8 +8,7 @@ module expression_types
     use intrinsic_types, only: resolve_intrinsic, intrinsic_result
     use symbols, only: data_binding, intrinsic_binding, procedure_binding
     use symbols, only: complex_part_binding, type_parameter_binding
-    use expression_regions, only: region_list, collect_regions
-    use concurrent_syntax, only: concurrent_header, read_concurrent
+    use expression_bindings, only: association_name, association_at, collect_association_names
     use expansion, only: semantic_source
     use project, only: project_lookup, linked_type
     use declarations, only: spelling, span
@@ -17,8 +16,6 @@ module expression_types
     use symbols, only: local_names, entity_ref, same_name, declaration_facts, facts_for, &
                        type_specification, read_specification, unknown, whole, floating, cmplx_type, boolean, string_type, derived
     use bulk_scanner, only: lower
-    use flint_statements, only: stmt_associate, stmt_change, stmt_data, stmt_do, stmt_forall, stmt_forall_stmt, &
-        stmt_select
     implicit none
     private
     public :: type_fact, reference_binding, infer_types, type_label
@@ -33,120 +30,68 @@ module expression_types
         integer :: count=0
     end type
 contains
-    ! Resolve each selector once, in the enclosing environment. Store only
-    ! the result and its visibility interval, never a borrowed tree node.
-    subroutine collect_associations(v,st,names,table,lookup)
+    ! Publish one header at a time. Selectors and inherited index kinds
+    ! see enclosing associations, never a sibling from the same header.
+    subroutine collect_associations(v, st, names, table, lookup)
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: st(0:)
         type(local_names), intent(in) :: names
         type(association_table), intent(out) :: table
         type(project_lookup), optional, intent(inout) :: lookup
-        type(association_table) :: more
+        type(span), allocatable :: sources(:)
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
-        type(region_list) :: regions
-        type(concurrent_header) :: header
-        integer :: s,k,n,needed,t,alias,closing
-        do s=1,size(v%stmt)-1
-            closing=st(s)%closing
-            if (st(s)%kind == stmt_forall_stmt .or. st(s)%kind == stmt_data) closing = s
-            if (closing<s) cycle
-            n=table%count
-            alias=0
-            select case(st(s)%kind)
-            case (stmt_data)
-                call collect_regions(v,s,st(s),regions)
-                if (regions%nloops==0.or.regions%coverage/='complete') cycle
-                needed=n+regions%nloops
-            case (stmt_do, stmt_forall, stmt_forall_stmt)
-                call read_concurrent(v,s,st(s),header)
-                if (.not.header%complete) cycle
-                needed=n+size(header%controls)
-            case (stmt_associate, stmt_change)
-                call collect_regions(v,s,st(s),regions)
-                needed=n
-                do k=1,regions%count
-                    if (regions%items(k)%associate_name/=0) needed=needed+1
-                end do
-                if (needed==n) cycle
-            case (stmt_select)
-                ! SELECT TYPE/RANK aliases hide outer names throughout
-                ! the construct, even before guard refinement is available.
-                t=st(s)%code+1
-                if (t+2>v%stmt(s+1)) cycle
-                if (spelling(v%text,v%lo,v%hi,t)/='(') t=t+1
-                if (t+2>v%stmt(s+1)) cycle
-                if (spelling(v%text,v%lo,v%hi,t)/='('.or.v%hash(t+1)==0) cycle
-                if (spelling(v%text,v%lo,v%hi,t+2)/='=>') cycle
-                alias=t+1
-                needed=n+1
-            case default
-                cycle
-            end select
-            if (.not.allocated(table%names)) allocate(table%names(max(8,needed)),table%values(max(8,needed)))
-            if (needed>size(table%names)) then
-                allocate(more%names(2*needed),more%values(2*needed))
-                more%names(:n)=table%names(:n)
-                more%values(:n)=table%values(:n)
-                call move_alloc(more%names,table%names)
-                call move_alloc(more%values,table%values)
-            end if
-            if (st(s)%kind == stmt_do .or. st(s)%kind == stmt_forall .or. &
-                st(s)%kind == stmt_forall_stmt .or. st(s)%kind == stmt_data) then
-                ! 19.4: inherit only integer kind from the enclosing
-                ! environment. Expose all controls together, even for
-                ! a FORALL whose assignment is on the same statement.
-                do k=1,needed-n
-                    if (st(s)%kind == stmt_data) then
-                        associate(loop=>regions%loops(k))
-                            t=loop%variable
-                            header%integer_spec=loop%integer_spec
-                            table%names(n+k)=association_name(t,s,s,.true.,loop%tokens%first,loop%tokens%last)
-                        end associate
-                    else
-                        t=header%controls(k)%name
-                        table%names(n+k)=association_name(t,s,closing,.true.)
-                    end if
-                    associate(f=>table%values(n+k),spec=>header%integer_spec)
-                        if (spec%first/=0) then
-                            f=specification(v,names,read_specification(v,spec%first,spec%last),st(s)%scope)
-                        else
-                            call read_expression(v,span(t,t),tree)
-                            if (tree%root/=0) then
-                                call infer_types(v,tree,st,st(s)%scope,names,facts,table,lookup)
-                                if (facts(tree%root)%category==whole) then
-                                    f%kind=facts(tree%root)%kind
-                                    f%kind_owner=facts(tree%root)%kind_owner
-                                end if
-                            end if
-                        end if
-                        f%category=whole
-                        f%rank=0
-                        f%index_token=t
-                    end associate
-                end do
-                table%count=needed
-                cycle
-            end if
-            if (alias/=0) then
-                table%names(needed)=association_name(alias,s,st(s)%closing)
-                table%count=needed
-                cycle
-            end if
-            do k=1,regions%count
-                associate(r=>regions%items(k))
-                    if (r%associate_name==0) cycle
-                    n=n+1
-                    table%names(n)=association_name(r%associate_name,s,st(s)%closing)
-                    call read_expression(v,r%tokens,tree)
-                    if (tree%root==0) cycle
-                    call infer_types(v,tree,st,st(s)%scope,names,facts,table,lookup)
-                    table%values(n)=facts(tree%root)
-                end associate
+        integer :: total, k, opening, scope
+
+        call collect_association_names(v, st, table%names, total, sources)
+        if (total == 0) return
+        allocate(table%values(total))
+        k = 1
+        do while (k <= total)
+            opening = table%names(k)%opening
+            scope = st(opening)%scope
+            do while (k <= total)
+                if (table%names(k)%opening /= opening) exit
+                if (table%names(k)%concurrent_index) then
+                    table%values(k) = index_fact(table%names(k)%token, sources(k))
+                else if (sources(k)%first /= 0) then
+                    table%values(k) = selector_fact(sources(k))
+                end if
+                k = k + 1
             end do
-            table%count=needed
+            table%count = k - 1
         end do
-    end subroutine
+    contains
+        function selector_fact(tokens) result(f)
+            type(span), intent(in) :: tokens
+            type(type_fact) :: f
+
+            call read_expression(v, tokens, tree)
+            if (tree%root == 0) return
+            call infer_types(v, tree, st, scope, names, facts, table, lookup)
+            f = facts(tree%root)
+        end function selector_fact
+
+        function index_fact(token, spec) result(f)
+            integer, intent(in) :: token
+            type(span), intent(in) :: spec
+            type(type_fact) :: f, outer
+
+            if (spec%first /= 0) then
+                f = specification(v, names, read_specification(v, spec%first, spec%last), scope)
+            else
+                ! 19.4: inherit only integer kind from the enclosing name.
+                outer = selector_fact(span(token, token))
+                if (outer%category == whole) then
+                    f%kind = outer%kind
+                    f%kind_owner = outer%kind_owner
+                end if
+            end if
+            f%category = whole
+            f%rank = 0
+            f%index_token = token
+        end function index_fact
+    end subroutine collect_associations
 
     function specification(v,names,spec,owner) result(f)
         type(semantic_source), intent(in) :: v

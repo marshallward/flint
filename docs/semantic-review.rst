@@ -36,7 +36,7 @@ The relevant decisions in the native frontend are:
 * ``src/cli.f90`` requests project summaries for selected formatting
   rules. ``tag_source`` in ``src/tag.f90`` builds a file-local name table.
   The ``-L`` filter selects output after classification.
-* ``bind_references`` in ``src/expressions.f90`` can accept a checked
+* ``bind_references`` in ``src/expression_bindings.f90`` can accept a checked
   binding map. It annotates bare names with lists. The independent
   ``infer_types`` pass in ``src/expression_types.f90`` follows local and
   host declarations. Its ``declared`` routine correctly starts type
@@ -268,7 +268,7 @@ these objects through ``summarize``, ``collect_project`` and
   separately reads ``intent``. Regions need the actual bounds and
   initializer spans even when their values are unknown.
 * ``expression_types::declared`` reads the specification and counts
-  dimensions at lookup. ``expressions::bind_references`` independently
+  dimensions at lookup. ``expression_bindings::bind_references`` independently
   checks for array syntax to distinguish data from a call. Neither
   consults the separate ``dimension``. The project does notice it, in
   either order, but only rules out a type-only external declaration.

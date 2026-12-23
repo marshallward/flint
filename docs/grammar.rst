@@ -92,6 +92,35 @@ after a successful parse and the corresponding stage. A zero root means
 there is no tree to analyze. ``idx%expression`` runs the same sequence
 and requests data links automatically when access arrays are supplied.
 
+Stage ownership and lifetime
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The file owns the primary source and any composed include view. The
+index borrows the file and optional project lookup. Keep those owners
+alive and unchanged for the lifetime of the index. Rebuild the index
+after a reload. The stages share token numbers only within a view.
+
+* **Recognize** stores statement records in the index. The caller owns
+  the region list. Its spans refer to primary tokens and its entries
+  expire when the list is reused. Check expression coverage separately
+  from statement recognition.
+* **Parse** replaces the contents of the caller's tree, including prior
+  binding annotations. Its node tokens refer to the index's active view.
+  A successful parse consumes the region; it does not establish legality.
+* **Bind** reads the index's local declarations and name visibility
+  intervals. It changes only the preliminary binding fields in the tree.
+  With ``types=.false.``, building the index records associate names and
+  loop indices without inferring selector types or allocating alias facts.
+* **Infer** reads the bound tree and writes separate fact and binding
+  arrays. A typed build also prepares selector facts once per file.
+  For ``associate (x => a, y => x)``, both selectors see the enclosing
+  scope. A nested header can see the new ``x``. Unresolved facts remain
+  unknown; subsequent inference leaves the tree's binding fields intact.
+* **Effects** reads the tree, refined bindings and region role. Access
+  modes and selector flags belong to the caller. They describe direct
+  syntactic uses. Previous-write tracking belongs to a separate
+  ``dependency_cursor`` and requires a forward pass in one file.
+
 Statement forms and scope parts
 -------------------------------
 

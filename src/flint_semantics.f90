@@ -17,7 +17,8 @@ module flint_semantics
     use scope_syntax, only: scope_parts, construct_link, read_parts, statement_candidate
     use statement_forms, only: statement_form, syntax_part, read_form
     use expression_requirements, only: expression_requirement, read_requirement
-    use expressions, only: expression_tree, read_expression, bind_references, name_node, reference_node, literal_node, add, subtract
+    use expressions, only: expression_tree, read_expression, name_node, reference_node, literal_node, add, subtract
+    use expression_bindings, only: bind_references, collect_association_names
     use expressions, only: component_node, triplet_node, coindexed_node, image_node, stat_node, team_node, &
                            team_number_node, notify_node, multiple_node, multiple_triplet_node, node_label
     use symbols, only: local_names, declared_shape, declared_entity, data_binding
@@ -162,10 +163,11 @@ contains
         class(semantic_index), intent(inout) :: self
         if (self%typed) then
             call self%names%build(self%scopes,self%context%hash,self%context)
+            call collect_associations(self%context, self%scopes, self%names, self%aliases, self%lookup)
         else
             call self%names%build(self%scopes,self%context%hash)
+            call collect_association_names(self%context, self%scopes, self%aliases%names, self%aliases%count)
         end if
-        call collect_associations(self%context,self%scopes,self%names,self%aliases,self%lookup)
     end subroutine
 
     integer function count(self)

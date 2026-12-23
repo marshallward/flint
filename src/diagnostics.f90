@@ -5,7 +5,7 @@ module format_diagnostics
     use bulk_scanner, only: code_token
     use formatting, only: policy, indentation, addition
     use expansion, only: semantic_source
-    use expressions, only: association_at
+    use expression_bindings, only: association_at
     use expression_types, only: association_table, collect_associations, whole, floating, derived
     use syntax, only: statement, classify
     use declarations, only: spelling

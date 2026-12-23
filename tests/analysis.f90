@@ -133,7 +133,42 @@ program test_analysis
     call coarrays()
     call statement_grammar()
     call expression_stages()
+    call association_stages()
 contains
+    subroutine association_stages()
+        ! Cross the initial allocation boundary, then use the last alias
+        ! as the selector in a nested header.
+        character(*), parameter :: code = 'program p; real a(2); '// &
+            'associate(b=>a,c=>a,d=>a,e=>a,f=>a,g=>a,h=>a,j=>a,k=>a); '// &
+            'associate(v=>k); print *,v(1); end associate; print *,v(1); end associate; end'
+        type(expression_tree) :: tree
+        type(type_fact), allocatable :: facts(:)
+        type(reference_binding), allocatable :: bindings(:)
+        integer :: mode, s
+
+        snapshot = transfer(code, [' '])
+        call file%load('aliases.f90', ok, config, snapshot=snapshot)
+        if (.not. ok) error stop 'Association input'
+        do mode = 1, 2
+            call idx%build(file, types=mode == 2)
+            do s = 5, 7, 2
+                call idx%regions(s, regions)
+                if (regions%count /= 1) error stop 'Alias output region'
+                call idx%parse(s, regions%items(1), tree)
+                if (tree%root == 0) error stop 'Alias reference syntax'
+                call idx%bind(s, tree)
+                if (s == 7) then
+                    if (tree%nodes(tree%root)%binding == data_binding) error stop 'Alias escaped its scope'
+                    cycle
+                end if
+                if (tree%nodes(tree%root)%binding /= data_binding) error stop 'Missing nested alias'
+                if (mode == 1) cycle
+                call idx%infer(s, regions%items(1), tree, facts, bindings)
+                if (facts(tree%root)%rank /= 0) error stop 'Nested selector lost its shape'
+            end do
+        end do
+    end subroutine association_stages
+
     subroutine expression_stages()
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)

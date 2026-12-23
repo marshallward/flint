@@ -5,16 +5,13 @@ module expressions
                              character_rule, logical_rule, binary_rule, octal_rule, hex_rule
     use declarations, only: span, spelling
     use expansion, only: semantic_source
-    use syntax, only: statement
-    use symbols, only: local_names, entity_ref, same_name, binding_map, binding_result, unbound, data_binding, &
-                       procedure_binding, intrinsic_binding, indirect_binding, type_binding, declared_shape
+    use symbols, only: unbound
     implicit none
     private
-    public :: expression_tree, expression_node, read_expression, bind_references, node_label
+    public :: expression_tree, expression_node, read_expression, node_label
     integer, parameter, public :: conditional_node=34, absent_node=35
     integer, parameter, public :: coindexed_node=36, image_node=37, stat_node=38, team_node=39, &
         team_number_node=40, notify_node=41, multiple_node=42, multiple_triplet_node=43
-    public :: association_name, association_at
     public :: name_node, literal_node, group_node, reference_node, component_node, keyword_node, triplet_node
     public :: array_node, complex_node, implied_do_node, control_node, type_spec_node, defined_unary, defined_binary
     public :: positive, negative, power, multiply, divide, add, subtract, concat, eq, ne, lt, le, gt, ge
@@ -32,11 +29,6 @@ module expressions
         'coindexed','image_selector','stat','team','team_number','notify','multiple','multiple_triplet']
     integer, parameter, public :: max_depth=128
 
-    type association_name
-        integer :: token, opening, closing
-        logical :: concurrent_index=.false.
-        integer :: first=0,last=0
-    end type
     type expression_node
         integer :: kind, first, last, token
         integer :: parent=0, child=0, next=0
@@ -732,97 +724,4 @@ contains
         end function
     end subroutine
 
-    ! Associations are in opening order. Their selectors are outside the
-    ! body, so even earlier names in the same header are invisible there.
-    integer function association_at(v,t,scope,names,aliases) result(id)
-        type(semantic_source), intent(in) :: v
-        integer, intent(in) :: t,scope
-        type(local_names), intent(in) :: names
-        type(association_name), intent(in) :: aliases(:)
-        type(entity_ref) :: ref
-        integer :: k
-        id=0
-        do k=size(aliases),1,-1
-            associate(a=>aliases(k))
-                if (a%first>0) then
-                    if (t<a%first.or.t>a%last) cycle
-                else if (a%concurrent_index) then
-                    if (t<=v%stmt(a%opening).or.t>v%stmt(a%closing+1)) cycle
-                else
-                    if (t<=v%stmt(a%opening+1).or.t>v%stmt(a%closing)) cycle
-                end if
-                if (.not.same_name(v%text,v%lo,v%hi,v%hash,t,a%token)) cycle
-                ! A declaration in a nested BLOCK takes precedence. Bounds
-                ! also exclude synthetic main scopes beyond the last statement.
-                ref=names%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.true.)
-                if (ref%scope>a%opening.and.ref%scope<a%closing) return
-                id=k
-                return
-            end associate
-        end do
-    end function
-
-    ! Bind bare names with lists only. A component needs its base type;
-    ! a local declaration of the same spelling is not evidence for it.
-    subroutine bind_references(v,tree,st,scope,names,linked,aliases)
-        type(semantic_source), intent(in) :: v
-        type(expression_tree), intent(inout) :: tree
-        type(statement), intent(in) :: st(0:)
-        integer, intent(in) :: scope
-        type(local_names), intent(in) :: names
-        type(binding_map), optional, intent(in) :: linked
-        type(association_name), optional, intent(in) :: aliases(:)
-        type(entity_ref) :: ref
-        type(binding_result) :: answer
-        type(span) :: shape
-        integer :: i,base,t,parent
-        logical :: covered
-        if (tree%count==0) return
-        tree%nodes(:tree%count)%binding=unbound
-        if (present(linked)) then
-            if (.not.linked%valid_for(v)) return
-        end if
-        do i=1,tree%count
-            if (tree%nodes(i)%kind/=reference_node) cycle
-            parent=tree%nodes(i)%parent
-            if (parent/=0) then
-                if (tree%nodes(parent)%kind==coindexed_node) then
-                    tree%nodes(i)%binding=data_binding
-                    cycle
-                end if
-                if (tree%nodes(parent)%kind==component_node.and.tree%nodes(parent)%child/=i) cycle
-            end if
-            base=tree%nodes(i)%child
-            ! A literal or final image selector can only be followed by a substring range.
-            if (tree%nodes(base)%kind==literal_node.or.v%text(v%hi(tree%nodes(base)%last))==']') &
-                tree%nodes(i)%binding=data_binding
-            if (tree%nodes(base)%kind/=name_node) cycle
-            t=tree%nodes(base)%token
-            if (present(aliases)) then
-                if (association_at(v,t,scope,names,aliases)/=0) then
-                    tree%nodes(i)%binding=data_binding
-                    cycle
-                end if
-            end if
-            if (present(linked)) then
-                call linked%at(t,answer,covered)
-                if (covered) then
-                    select case(answer%kind)
-                    case (procedure_binding,intrinsic_binding,indirect_binding,data_binding,type_binding)
-                        tree%nodes(i)%binding=answer%kind
-                    end select
-                    cycle
-                end if
-            end if
-            ref=names%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.false.)
-            if (ref%statement==0) cycle
-            if (ref%callable) then
-                tree%nodes(i)%binding=procedure_binding
-                cycle
-            end if
-            ! A scalar type declaration alone can also type an external.
-            shape=declared_shape(v,st,ref)
-            if (shape%first/=0) tree%nodes(i)%binding=data_binding
-        end do
-    end subroutine
-end module
+end module expressions
