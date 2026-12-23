@@ -1248,6 +1248,82 @@ end module
             self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 2)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_statement_access(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'access.f90')
+            data = b'''program demo
+integer :: i,n,ios
+type cell
+real, allocatable :: value(:)
+end type
+type(cell) :: c(3)
+real, allocatable :: b(:)
+allocate(c(i)%value(0:n),b(max(n,1)),stat=ios)
+c(i)%value(i) = b(i) + b(i)
+if (i>0) call work(b(i), k=n)
+select case(i)
+case (:2, 4:5, 9:)
+read (*,*,iostat=ios) b(i)
+case default
+write (*,*) b(i)
+end select
+where (b>0) b=b+1
+if (ios==0) deallocate(c(i)%value,b)
+end
+'''
+            path.write_bytes(data)
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--access', '--json', path]
+            rows = {r['line']: r for r in map(json.loads, subprocess.check_output(cmd).splitlines())}
+            for line in range(8,19):
+                self.assertEqual(rows[line]['expression_coverage'], 'complete', line)
+            def nodes(line):
+                return [n for e in rows[line]['expressions'] for n in e['tree']['nodes'] if n['kind']=='name']
+            def accesses(line):
+                return [(data[slice(*n['span'])].decode(), n['access']) for n in nodes(line)]
+            self.assertEqual(accesses(8), [('c','base'), ('i','read'), ('value','allocate'), ('n','read'),
+                                            ('b','allocate'), ('max','call'), ('n','argument'), ('ios','write')])
+            self.assertEqual(accesses(9), [('c','base'), ('i','read'), ('value','write'), ('i','read'),
+                                            ('b','read'), ('i','read'), ('b','read'), ('i','read')])
+            self.assertEqual(len({n['token'] for n in nodes(9)}), 8)
+            self.assertEqual(len({n['declaration_token'] for n in nodes(9)}), 4)
+            self.assertEqual(accesses(10), [('i','read'), ('work','call'), ('b','argument'), ('i','read'), ('n','argument')])
+            self.assertEqual([e['role'] for e in rows[12]['expressions']],
+                             ['case_upper','case_lower','case_upper','case_lower'])
+            self.assertEqual(accesses(13), [('ios','write'), ('b','write'), ('i','read')])
+            self.assertEqual(accesses(15), [('b','read'), ('i','read')])
+            self.assertEqual(accesses(17), [('b','read'), ('b','write'), ('b','read')])
+            self.assertEqual(accesses(18)[-2:], [('value','deallocate'), ('b','deallocate')])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_project_access_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'a.f90').write_text('''module a
+integer :: count
+contains
+subroutine increment()
+count=count+1
+end subroutine
+end module
+''')
+            (root / 'b.f90').write_text('''program b
+use a, only: n=>count
+print *, n
+block
+integer :: n
+n=1
+end block
+end program
+''')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--access', '--json', root]
+            rows = list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+            uses = [n for r in rows for e in r['expressions'] for n in e['tree']['nodes'] if 'access' in n]
+            self.assertEqual([n['access'] for n in uses], ['write','read','read','write'])
+            self.assertEqual(len({tuple(n['project_object']) for n in uses[:3]}), 1)
+            self.assertNotEqual(uses[2]['project_object'], uses[3]['project_object'])
+            self.assertNotIn('declaration_token', uses[2])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_expression_regions(self):
         data = b"""subroutine example
 real(kind=wp), dimension(0:n, max(m,k)) :: a, b
@@ -1306,8 +1382,8 @@ end
                 ('complete', [('condition', 'i>1'), ('selector', 'i'), ('selector', '1'), ('rhs', '(/1,2/)')]),
                 ('complete', []), ('complete', [('condition', 'x < y')]), ('complete', []),
                 ('partial', [('output', 'x'), ('output', 'y')]),
-                ('partial', [('output', 'f(x,y)'), ('output', 'z')]),
-                ('unsupported', []), ('complete', []), ('complete', []),
+                ('complete', [('output', 'f(x,y)'), ('output', 'z')]),
+                ('complete', [('input', 'z')]), ('complete', []), ('complete', []),
             ])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')

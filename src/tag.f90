@@ -11,11 +11,13 @@ module tagging
     use symbols, only: local_names, data_binding, procedure_binding, intrinsic_binding
     use expression_types, only: type_fact, infer_types, type_label, derived, unknown, association_table, collect_associations
     use expression_types, only: reference_binding
+    use expression_access, only: classify_access, access_label
     use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node
     implicit none
     private
     public :: tag_source, tag_options, quoted
     type tag_options
+        logical :: access=.false.
         logical :: expressions=.false., trees=.false., compact=.false., ascii=.false., types=.false.
         integer :: first=0,last=huge(0)
     end type
@@ -60,6 +62,7 @@ contains
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
         type(reference_binding), allocatable :: bindings(:)
+        integer, allocatable :: access(:)
         type(association_table) :: aliases
         type(local_names) :: names
         character(6), parameter :: slots(3)=[character(6)::'lower','upper','stride']
@@ -126,7 +129,7 @@ contains
                     cycle
                 end if
             end if
-            if (options%expressions) call collect_regions(view,s,items(s),regions)
+            if (options%expressions) call collect_regions(view,s,items(s),regions,options%access)
             if (json) then
                 call record()
                 cycle
@@ -261,7 +264,8 @@ contains
                             call bind_references(context,tree,scopes,scopes(current)%scope,names)
                         end if
                         if (options%types) call infer_types(context,tree,scopes,scopes(current)%scope, &
-                                                          names,facts,aliases,lookup,bindings)
+                                                          names,facts,aliases,lookup,bindings,options%access)
+                        if (options%access.and.tree%root/=0) call classify_access(tree,bindings,role,access)
                     end if
                     if (json) then
                         if (k>1) write(output_unit,'(a)',advance='no') ','
@@ -319,11 +323,39 @@ contains
             end select
         end function
 
+        subroutine show_access(id)
+            integer, intent(in) :: id
+            integer :: part,p,t
+            character(:), allocatable :: label
+            label=trim(access_label(access(id)))
+            if (.not.json) then
+                write(output_unit,'(a)',advance='no') ' ['//label//']'
+                return
+            end if
+            write(output_unit,'(a)',advance='no') ',"access":"'//label//'","span":'
+            t=tree%nodes(id)%token-shift
+            call offsets(span(t,t))
+            part=id
+            p=tree%nodes(id)%parent
+            if (p/=0) then
+                if (tree%nodes(p)%kind==reference_node.and.tree%nodes(p)%child==id) part=p
+            end if
+            associate(b=>bindings(part))
+                t=b%declaration_token
+                if (t/=0.and.allocated(joined%stmt)) t=mapping%original_token(t)
+                if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"declaration_token":',t
+                if (b%object_owner/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') &
+                    ',"project_object":[',b%object_owner,',',b%object_slot,']'
+                if (b%project_function/=0) write(output_unit,'(a,i0)',advance='no') ',"project_function":',b%project_function
+            end associate
+        end subroutine
+
         subroutine show_type(id)
             integer, intent(in) :: id
             integer :: alias
             character(12) :: rank
             character(:), allocatable :: label
+            if (options%access.and.tree%nodes(id)%kind==name_node) call show_access(id)
             if (tree%nodes(id)%kind==triplet_node.or.tree%nodes(id)%kind==absent_node) return
             if (tree%nodes(id)%kind==name_node.and.tree%nodes(id)%parent/=0) then
                 if (tree%nodes(tree%nodes(id)%parent)%kind==type_spec_node) return

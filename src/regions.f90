@@ -21,14 +21,18 @@ module expression_regions
 contains
     ! Reuse the result buffer across statements. Coverage describes the
     ! boundaries found, not the validity or meaning of any expression.
-    subroutine collect_regions(view,s,item,result)
+    subroutine collect_regions(view,s,item,result,access)
         type(semantic_source), intent(in) :: view
         integer, intent(in) :: s
         type(statement), intent(in) :: item
         type(region_list), intent(inout) :: result
+        logical, optional, intent(in) :: access
+        logical :: targets
         integer :: first,last,p,q
         type(statement_head) :: action
 
+        targets=.false.
+        if (present(access)) targets=access
         first=view%stmt(s)+1
         last=view%stmt(s+1)
         p=item%code
@@ -50,6 +54,20 @@ contains
             end if
         case ('assignment')
             call assignment(p)
+        case ('select')
+            q=p+1
+            if (word(q)=='case') q=q+1
+            if (word(q)=='('.and.finish(q)==last.and.(word(p)=='selectcase'.or.word(p+1)=='case')) then
+                call add(q+1,last-1,'select_case')
+            else
+                call incomplete()
+            end if
+        case ('guard')
+            if (word(p)=='case'.and.word(p+1)=='(') then
+                call list(p+2,finish(p+1)-1,'case')
+            else if (word(p)/='case'.or.word(p+1)/='default') then
+                call incomplete()
+            end if
         case ('associate')
             if (word(p+1)=='('.and.finish(p+1)==last) then
                 call list(p+2,last-1,'association')
@@ -67,6 +85,7 @@ contains
             if (word(q)==',') q=q+1
             if (q>last) return
             if (word(q+1)=='=') then
+                if (targets) call add(q,q,'loop_variable')
                 call list(q+2,last,'loop')
             else if (word(q)=='while') then
                 call condition(q+1)
@@ -80,7 +99,11 @@ contains
               'public','private','interface','format','namelist')
             return
         case default
-            if (item%action>0) then
+            if (word(p)=='where'.and.finish(p+1)>0) then
+                call condition(p+1)
+                call assignment(finish(p+1)+1)
+                return
+            else if (item%action>0) then
                 call condition(p+1)
                 p=item%action
                 action=classify_head(view%text,view%lo,view%hi,view%hash,p,last)
@@ -92,6 +115,23 @@ contains
             select case(word(p))
             case ('call')
                 call actuals(p+1)
+            case ('allocate','deallocate')
+                if (word(p+1)=='('.and.finish(p+1)==last) then
+                    q=p+2
+                    if (word(p)=='allocate') then
+                        q=separator(q,last-1,'::')
+                        if (q==last) then
+                            q=p+2
+                        else if (q>0) then
+                            call incomplete() ! type-spec selectors
+                            q=q+1
+                        end if
+                    end if
+                    if (q>0) call list(q,last-1,trim(word(p)))
+                    if (q==0) call incomplete()
+                else
+                    call incomplete()
+                end if
             case ('print')
                 ! Only list-directed output has no format expression.
                 if (word(p+1)/='*') then
@@ -101,12 +141,16 @@ contains
                 else if (p+1/=last) then
                     call incomplete()
                 end if
-            case ('write')
-                ! Control items have their own grammar. Keep output items
-                ! available even when the controls have not been examined.
+            case ('write','read')
                 q=finish(p+1)
-                call incomplete()
-                if (q>0.and.q<last) call list(q+1,last,'output')
+                if (q>0) then
+                    call list(p+2,q-1,'io')
+                else if (word(p)=='read'.and.word(p+1)=='*'.and.word(p+2)==',') then
+                    q=p+2
+                else
+                    call incomplete()
+                end if
+                if (q>0.and.q<last) call list(q+1,last,merge('output','input ',word(p)=='write'))
             case ('continue','cycle','exit','else')
                 return
             case ('return','stop')
@@ -216,14 +260,21 @@ contains
             do while(t<=last)
                 select case(word(t))
                 case ('=','=>')
-                    call add(t+1,last,'rhs')
+                    if (targets) then
+                        call add(start,t-1,merge('pointer','lhs    ',word(t)=='=>'))
+                    end if
+                    if (targets.and.word(t)=='=>') then
+                        call add(t+1,last,'target')
+                    else
+                        call add(t+1,last,'rhs')
+                    end if
                     return
                 case ('(','[')
                     r=finish(t)
                     if (r==0) exit
                     if (word(t)=='[') then
                         call incomplete()
-                    else if (r>t+1) then
+                    else if (r>t+1.and..not.targets) then
                         call list(t+1,r-1,'selector')
                     end if
                     t=r+1
@@ -243,15 +294,19 @@ contains
             do while(t<=last)
                 if (view%hash(t)==0) exit
                 t=t+1
-                if (t>last) return
+                if (t>last) then
+                    if (targets) call add(start,t-1,'callee')
+                    return
+                end if
                 if (word(t)=='(') then
                     r=finish(t)
                     if (r==last) then
+                        if (targets) call add(start,t-1,'callee')
                         if (r>t+1) call list(t+1,r-1,'argument')
                         return
                     end if
                     if (r==0) exit
-                    call incomplete()
+                    if (.not.targets) call incomplete()
                     t=r+1
                 end if
                 if (word(t)/='%') exit
@@ -300,7 +355,47 @@ contains
             end do
         end subroutine
 
-        subroutine list(a,b,role)
+        ! Only the last group of an allocate-object supplies its shape.
+        ! Earlier groups select components, e.g. pool(i)%data(lo:n).
+        subroutine allocation(a,b,role)
+            integer, intent(in) :: a,b
+            character(*), intent(in) :: role
+            integer :: t,r
+            if (word(a+1)=='=') then
+                select case(word(a))
+                case ('stat','errmsg','source','mold')
+                    call add(a+2,b,trim(word(a)))
+                case default
+                    call incomplete()
+                end select
+                return
+            end if
+            t=a+1
+            do while(t<=b)
+                select case(word(t))
+                case ('%')
+                    t=t+2
+                case ('(')
+                    r=finish(t)
+                    if (r==0.or.r>b) exit
+                    if (r==b.and.role=='allocate') then
+                        call add(a,t-1,role)
+                        call list(t+1,b-1,'bound')
+                        return
+                    end if
+                    t=r+1
+                case default
+                    exit
+                end select
+            end do
+            if (t==b+1) then
+                call add(a,b,role)
+            else
+                call incomplete()
+            end if
+        end subroutine
+
+        recursive subroutine list(a,b,role)
             integer, intent(in) :: a,b
             character(*), intent(in) :: role
             integer :: left,right,colon,n,value
@@ -315,6 +410,38 @@ contains
                 end if
                 n=n+1
                 select case(role)
+                case ('allocate','deallocate')
+                    call allocation(left,right,role)
+                case ('case')
+                    colon=separator(left,right,':')
+                    if (colon>right) then
+                        call add(left,right,'case_value')
+                    else if (colon>0) then
+                        if (colon>left) call add(left,colon-1,'case_lower')
+                        if (colon<right) call add(colon+1,right,'case_upper')
+                    else
+                        call incomplete()
+                    end if
+                case ('io')
+                    value=left
+                    if (word(left+1)=='=') value=left+2
+                    if (value==left.and.n<=2) then
+                        if (word(value)/='*') call add(value,right,merge('unit  ','format',n==1))
+                    else if (value>left) then
+                        select case(word(left))
+                        case ('err','end','eor','nml')
+                            ! Statement labels and namelist group names.
+                        case ('unit','fmt')
+                            if (word(value)/='*') call add(value,right,trim(word(left)))
+                        case ('iostat','iomsg','size','id','rec','pos','advance','asynchronous','blank', &
+                              'decimal','delim','pad','round','sign')
+                            call add(value,right,trim(word(left)))
+                        case default
+                            call incomplete()
+                        end select
+                    else
+                        call incomplete()
+                    end if
                 case ('association')
                     if (right>=left+2.and.view%hash(left)/=0.and.word(left+1)=='=>') then
                         call add(left+2,right,role)
@@ -358,7 +485,7 @@ contains
                         return
                     end if
                     call add(left,right,limits(n))
-                case ('output')
+                case ('output','input')
                     ! An I/O implied DO is not an expression. A top-level
                     ! equals inside the outer group starts its loop control.
                     if (word(left)=='('.and.finish(left)==right.and. &

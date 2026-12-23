@@ -89,7 +89,7 @@ contains
         end do
     end subroutine
 
-    subroutine infer_types(v,tree,st,scope,names,facts,aliases,lookup,bindings)
+    subroutine infer_types(v,tree,st,scope,names,facts,aliases,lookup,bindings,access)
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
         type(statement), intent(in) :: st(0:)
@@ -101,9 +101,13 @@ contains
         ! Refine the caller's reference bindings for this tree only. Never
         ! propagate them with a result through a group, operator or alias.
         type(reference_binding), allocatable, optional, intent(inout) :: bindings(:)
+        logical, optional, intent(in) :: access
+        logical :: track
         integer :: i,p,nested,controls(max_depth)
 
         if (tree%root==0) return
+        track=.false.
+        if (present(access)) track=access.and.present(bindings)
         if (allocated(facts)) then
             if (size(facts)<tree%count) deallocate(facts)
         end if
@@ -276,11 +280,11 @@ contains
             type(type_fact) :: f
             type(entity_ref) :: ref
             type(linked_type) :: info
-            integer :: k,opening,owner
+            integer :: k,opening,owner,slot
             ref=names%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.)
             opening=0
             if (present(lookup).and.(ref%scope/=scope.or.ref%statement==0)) &
-                call lookup%imported_object(v,scope,t,opening,owner,info)
+                call lookup%imported_object(v,scope,t,opening,owner,info,slot)
             if (present(aliases)) then
                 if (aliases%count>0) then
                     k=association_at(v,t,scope,names,aliases%names(:aliases%count))
@@ -296,13 +300,31 @@ contains
             end if
             if (opening==0) then
                 f=declared(ref)
+                if (present(part).and.track) then
+                    call bind_local(part,ref)
+                    if (f%rank>0) bindings(part)%kind=data_binding
+                end if
                 return
             end if
             ! Even an unresolved explicit import hides a host declaration.
             if (owner==0) return
-            if (present(bindings).and.present(part)) bindings(part)%kind=data_binding
+            if (present(bindings).and.present(part)) then
+                bindings(part)%kind=data_binding
+                bindings(part)%object_owner=owner
+                bindings(part)%object_slot=slot
+            end if
             f=linked_fact(info,owner)
         end function
+
+        subroutine bind_local(part,ref)
+            integer, intent(in) :: part
+            type(entity_ref), intent(in) :: ref
+            if (.not.present(bindings).or.ref%statement==0) return
+            associate(b=>bindings(part))
+                b%declaration_token=ref%name
+                if (present(lookup)) call lookup%local_object(v,ref%scope,ref%statement,ref%name,b%object_owner,b%object_slot)
+            end associate
+        end subroutine
 
         function linked_fact(info,owner) result(f)
             type(linked_type), intent(in) :: info
@@ -325,8 +347,9 @@ contains
             integer, intent(in) :: id
             type(type_fact) :: f
             type(linked_type) :: info
+            type(entity_ref) :: ref
             logical :: found
-            integer :: parent,part,t,j
+            integer :: parent,part,t,j,slot
             t=tree%nodes(id)%token
             part=id
             parent=tree%nodes(part)%parent
@@ -340,11 +363,20 @@ contains
             if (parent/=0) then
                 if (tree%nodes(parent)%kind==component_node.and.tree%nodes(parent)%child/=part) then
                     if (facts(parent)%definition/=0) then
-                        f=declared(names%find(v%text,v%lo,v%hi,v%hash,t,facts(parent)%definition,.false.))
+                        ref=names%find(v%text,v%lo,v%hi,v%hash,t,facts(parent)%definition,.false.)
+                        f=declared(ref)
+                        if (track) then
+                            call bind_local(part,ref)
+                            if (.not.ref%callable.and.ref%statement/=0) bindings(part)%kind=data_binding
+                        end if
                     else if (facts(parent)%project_definition/=0.and.present(lookup)) then
-                        call lookup%component(v,scope,facts(parent)%project_definition,t,info,found)
+                        call lookup%component(v,scope,facts(parent)%project_definition,t,info,found,slot)
                         if (found) then
-                            if (present(bindings)) bindings(part)%kind=data_binding
+                            if (present(bindings)) then
+                                bindings(part)%kind=data_binding
+                                bindings(part)%object_owner=facts(parent)%project_definition
+                                bindings(part)%object_slot=slot
+                            end if
                             f=linked_fact(info,facts(parent)%project_definition)
                         end if
                     end if

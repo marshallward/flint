@@ -540,7 +540,7 @@ Each statement retains its usual JSON fields and adds ``expressions``
 and ``expression_coverage``. Coverage is ``complete`` when all top-level
 slots are accounted for, including known statements with no expressions.
 ``partial`` means some regions were found but others may be missing, as
-with WRITE controls or I/O implied DOs. ``unsupported`` means the statement
+with typed allocations or I/O implied DOs. ``unsupported`` means the statement
 could not be covered. Text output lists only the regions found. Coverage
 does not establish that the expressions are valid Fortran.
 
@@ -557,6 +557,44 @@ takes the semantic view, statement number and corresponding classified
 ``result%items(:result%count)`` is populated; the array may be unallocated
 when the count is zero. Collecting regions is optional and leaves the
 source index unchanged.
+
+Statement accesses
+~~~~~~~~~~~~~~~~~~
+
+``tag --access`` adds direct uses of names to the typed tree. For example::
+
+    flint tag --access --compact tests/fixtures/demo.f90
+    flint tag --access --json tests/imports
+
+In this mode an assignment has a complete ``lhs`` designator instead of
+separate selector regions. In ``a(i) = b(i) + c%value``, ``a`` is a
+``write``, both uses of ``i`` and the array ``b`` are ``read``, ``c`` is
+the ``base`` and ``value`` is the component read. A ``callee`` region
+records the target of CALL even when there are no arguments.
+
+``call`` marks a CALL target or a recognized function reference.
+``argument`` records passing an actual argument; the callee might read
+or define it. ``unknown`` includes ambiguous array/function references.
+Pointer assignment distinguishes ``pointer`` from ``target``. Allocation
+and deallocation have their own access labels; bounds are expressions,
+and STAT and ERRMSG are potential writes. SELECT CASE ranges have separate
+lower and upper regions. READ input variables are writes, WRITE output
+items are reads, and a unit may be an internal file.
+
+In JSON, each name node carries ``access`` and a byte ``span``. Identify
+an occurrence by its file and semantic ``token`` in this view. When
+known, ``declaration_token`` identifies a local declaration in the same
+file. ``project_object`` is a pair of integers (unit, object slot) for
+joining uses across a single project run, including USE renames.
+``project_function`` identifies a resolved function in that link.
+These numbers can change on the next run. An included declaration may
+have no primary-file token.
+
+Access labels describe expression occurrences. They do not establish
+execution order, aliasing, transitive effects or independence. Check
+statement coverage and each region's parse status before interpreting
+the absence of an access. Declaration names, I/O implied DO controls
+and indirect procedure effects are outside this first pass.
 
 Expression trees
 ----------------

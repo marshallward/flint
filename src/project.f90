@@ -145,6 +145,7 @@ module project
         procedure :: link => link_types
         procedure :: select_view
         procedure :: imported_object
+        procedure :: local_object
         procedure :: function_result
         procedure :: allows_intrinsic
         procedure :: declared_definition
@@ -228,14 +229,40 @@ contains
         definition=max(0,self%definitions(statement))
     end subroutine
 
+    ! Join a local declarator to the same slot a USE client would see.
+    ! Check the statement too: a spelling match alone is insufficient.
+    subroutine local_object(self,v,scope,s,t,owner,slot)
+        class(project_lookup), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,s,t
+        integer, intent(out) :: owner,slot
+        character(v%hi(t)-v%lo(t)) :: key
+        integer :: idx,j
+        owner=0
+        slot=0
+        if (.not.allocated(self%owner)) return
+        if (.not.self%snapshot%matches(v%snapshot)) return
+        idx=self%owner(scope)
+        if (idx==0) return
+        associate(d=>self%entries(idx)%unit)
+            key=lower(transfer(v%text(v%lo(t)+1:v%hi(t)),key))
+            j=d%objects%locate(key)
+            if (j==0) return
+            if (d%facts(j)%declaration/=s.or.d%facts(j)%indirect) return
+            owner=idx
+            slot=j
+        end associate
+    end subroutine
+
     ! Search only the receiver's declared type. A private component is
     ! accessible from its defining scope and descendants (including BLOCK).
-    subroutine component(self,v,scope,definition,t,info,found)
+    subroutine component(self,v,scope,definition,t,info,found,object_slot)
         class(project_lookup), intent(in) :: self
         type(semantic_source), intent(in) :: v
         integer, intent(in) :: scope,definition,t
         type(linked_type), intent(out) :: info
         logical, intent(out) :: found
+        integer, optional, intent(out) :: object_slot
         character(v%hi(t)-v%lo(t)) :: key
         integer :: slot,p
         found=.false.
@@ -256,15 +283,17 @@ contains
                 if (p<=1) return
             end if
             info=e%type_of(slot)
+            if (present(object_slot)) object_slot=slot
             found=.true.
         end associate
     end subroutine
 
-    subroutine imported_object(self,v,scope,t,opening,owner,info)
+    subroutine imported_object(self,v,scope,t,opening,owner,info,slot)
         class(project_lookup), intent(inout) :: self
         type(semantic_source), intent(in) :: v
         integer, intent(in) :: scope,t
         integer, intent(out) :: opening,owner
+        integer, intent(out) :: slot
         type(linked_type), intent(out) :: info
         type(binding_result) :: answer
         character(:), allocatable :: source,symbol
@@ -272,6 +301,7 @@ contains
         integer :: idx,via
         opening=0
         owner=0
+        slot=0
         if (.not.allocated(self%owner)) return
         if (.not.self%snapshot%matches(v%snapshot)) return
         idx=self%owner(scope)
@@ -282,6 +312,7 @@ contains
         opening=self%entries(via)%unit%opening
         if (answer%kind/=data_binding) return
         owner=answer%owner
+        slot=answer%entity
         info=self%entries(owner)%type_of(answer%entity)
     end subroutine
 
@@ -897,7 +928,7 @@ contains
             if (spec%default_kind) info%kind=default_kind
             if (spec%double_precision) info%kind=double_kind
             t=spec%selector%first
-            if (t>0) call d%types%selectors%add(selector(t,spec%selector%last),info%kind)
+            if (t>0) call store_selector(d%types%selectors,t,spec%selector%last,info%kind)
         end subroutine
 
         subroutine declare(d)
@@ -946,8 +977,13 @@ contains
 
         ! Preserve token boundaries even when expansion packed spellings
         ! together. This is a symbolic expression, never a target kind value.
-        function selector(first,finish) result(value)
+        ! Keep both bytes and length local. Passing an allocatable
+        ! character function directly to add can give concurrent calls
+        ! a shared hidden result length with GNU Fortran 16.
+        subroutine store_selector(pool,first,finish,slot)
+            type(names), intent(inout) :: pool
             integer, intent(in) :: first,finish
+            integer, intent(out) :: slot
             character(:), allocatable :: value
             integer :: i,pos,width
             allocate(character(sum(hi(first:finish)-lo(first:finish))+finish-first) :: value)
@@ -961,7 +997,8 @@ contains
                 value(pos:pos+width-1)=token(i)
                 pos=pos+width
             end do
-        end function
+            call pool%add(value,slot)
+        end subroutine
 
         subroutine collect_sites(left,right)
             integer, intent(in) :: left,right
