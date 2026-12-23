@@ -209,7 +209,8 @@ contains
             selectors(tree%root)=.false.
         end if
         select case(role)
-        case ('lhs','input','stat','notify','errmsg','iostat','iomsg','size','id','loop_variable','team_variable','acquired_lock')
+        case ('lhs','input','stat','notify','errmsg','iostat','iomsg','size','id','loop_variable','team_variable','acquired_lock', &
+              'data_object','newunit','iolength','inquiry_result','nullify','label_variable')
             mode=write_value
         case ('lock_variable','event_variable','notify_variable')
             mode=update
@@ -227,7 +228,7 @@ contains
             mode=actual
         case ('callee')
             mode=call_site
-        case ('unit','mold','type_source')
+        case ('unit','mold','type_source','select_source')
             mode=uncertain
         case default
             mode=read_value

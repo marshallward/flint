@@ -194,14 +194,15 @@ contains
     end subroutine
 
     ! Consumers may inspect the original fragment boundaries before assembly.
-    subroutine index_lexemes(text,lo,hi,stmt,hash,event,candidate,ends,kinds,counts,continued)
+    subroutine index_lexemes(text,lo,hi,stmt,hash,event,candidate,ends,kinds,counts,continued,unmarked)
         character(kind=c_char), intent(in) :: text(:)
         integer, intent(out) :: lo(:),hi(:),stmt(:),hash(:),event(:),candidate(:),counts(4)
         integer, intent(inout) :: ends(:)
         integer(c_int8_t), intent(inout) :: kinds(:)
         logical, optional, intent(out) :: continued
+        logical(c_bool), allocatable, optional, intent(out) :: unmarked(:)
         counts(4) = size(ends)
-        call assemble(text, ends, kinds, lo, hi, stmt, hash, counts(:2),continued)
+        call assemble(text, ends, kinds, lo, hi, stmt, hash, counts(:2),continued,unmarked)
         call outline(text, lo, hi, stmt(:counts(2)+1), event, candidate, counts(3))
     end subroutine
 
@@ -329,12 +330,13 @@ contains
         end function
     end subroutine
 
-    subroutine assemble(text, raw, kinds, lo, hi, stmt, hash, counts,continued)
+    subroutine assemble(text, raw, kinds, lo, hi, stmt, hash, counts,continued,unmarked)
         character(kind=c_char), intent(in) :: text(:)
         integer, intent(inout) :: raw(:)
         integer(c_int8_t), intent(inout) :: kinds(:)
         integer, intent(out) :: lo(:), hi(:), stmt(:), hash(:), counts(2)
         logical, optional, intent(out) :: continued
+        logical(c_bool), allocatable, optional, intent(out) :: unmarked(:)
         integer :: i, j, a, b, nt, ns, code, h
         logical :: continuation, leading, new_statement, fragment
 
@@ -388,6 +390,14 @@ contains
                 cycle
             case (code_token)
                 ! Only active tokens enter the semantic index.
+                ! GNU Fortran also accepts a missing leading ampersand
+                ! inside a continued literal. Only the scanner knows
+                ! which apparent words are actually string fragments.
+                if (fragment.and.continuation.and.present(unmarked)) then
+                    if (.not.allocated(unmarked)) allocate(unmarked(size(text)),source=.false._c_bool)
+                    unmarked(a)=.true.
+                    if (present(continued)) continued=.true.
+                end if
             case default
                 cycle
             end select

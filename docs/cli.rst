@@ -862,7 +862,21 @@ Supported roles include:
   in STOP and ERROR STOP, ``goto_index`` in computed GO TO, and
   ``return_code`` in RETURN with an alternate return selector.
 * ``argument`` in CALL statements, excluding keyword labels, and
-  ``output`` for list-directed PRINT and supported WRITE output items.
+  ``input`` and ``output`` in I/O lists. Implied DOs expose their
+  objects, ``loop_variable``, limits and optional step. ``implied_index``
+  identifies the loop variable token. DATA regions also carry a
+  ``data_set`` number; ``data_object``, ``data_repeat`` and ``data_value``
+  distinguish the two sides of the slash delimiters.
+* ``bind_name`` in BIND(C), ``type_parameter`` in parameterized derived
+  types, ``rank`` in RANK guards and ``select_source`` or ``association``
+  in SELECT TYPE and SELECT RANK.
+
+Plain ``tag --json`` includes ``header`` on supported program and
+procedure headers and ``format`` on FORMAT statements. Check each
+record's ``complete`` flag. See `FORMAT descriptors <grammar.rst#format-descriptors>`_
+for the character-to-token mapping and
+`program and procedure headers <grammar.rst#program-and-procedure-headers>`_
+for ambiguous statement functions.
 
 For coverage and locations, combine the options::
 
@@ -872,7 +886,7 @@ Each statement retains its usual JSON fields and adds ``expressions``
 and ``expression_coverage``. Coverage is ``complete`` when all top-level
 slots are accounted for, including known statements with no expressions.
 ``partial`` means some regions were found but others may be missing, as
-with typed allocations or I/O implied DOs. ``unsupported`` means the statement
+with an unrecognized I/O keyword. ``unsupported`` means the statement
 could not be covered. Text output lists only the regions found. Coverage
 does not establish that the expressions are valid Fortran.
 
@@ -947,8 +961,10 @@ for the native inquiries and limitations.
 Access labels describe expression occurrences. They do not establish
 execution order, aliasing, transitive effects or independence. Check
 statement coverage and each region's parse status before interpreting
-the absence of an access. Declaration names, I/O implied DO controls
-and indirect procedure effects are outside this first pass.
+the absence of an access. READ destinations, DATA objects, NEWUNIT,
+IOLENGTH and INQUIRE result variables are writes. WAIT reads its ID;
+asynchronous READ and WRITE produce it. Declaration names and indirect
+procedure effects are outside this first pass.
 
 Direct dependencies and unresolved accesses
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

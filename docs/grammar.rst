@@ -28,9 +28,96 @@ list, use ``pdftotext -layout`` on the linked PDF, match lines beginning
 with a line number followed by ``R`` and a rule number, the rule name
 and ``is``, and deduplicate by rule number. Clause 5 repeats some rules.
 Constraints (``C`` numbers), prose restrictions, deleted syntax and
-extensions require separate tests. Important gaps include DATA and
-I/O implied DOs, FORMAT items and statement
-functions.
+extensions require separate tests. The initial list of known gaps has
+had a first pass. Review is still needed for head-only and unreviewed
+productions, and for alternatives within partially covered rules.
+
+DATA and I/O
+------------
+
+``call idx%regions(s,regions)`` exposes the sets of a DATA statement
+(R840–R848). For example, ``data (a(i),i=1,n)/n*0/, b/1/`` has two
+sets. Every region has a one-based ``data_set`` or zero outside DATA.
+``data_repeat`` is the operand before the star, separate from
+``data_value``. Counts are never expanded.
+
+``regions%loops(:regions%nloops)`` lists DATA and I/O implied DOs
+in opening order. Each ``implied_do_spec`` has ``tokens``, ``objects``
+and optional ``integer_spec`` spans, a ``variable`` token and the
+enclosing loop's variable token in ``parent`` (zero at top level).
+The ``implied_index`` on each contained region identifies its innermost
+loop by that same variable token. Nesting is bounded at 64.
+
+DATA indices are local to the implied DO (19.4); I/O implied DOs
+(R1218–R1220) use ordinary variables. The former can have an explicit
+integer type starting in Fortran 2018 (J3/18-007r1 R840,
+``typed-data-index``). The reader does not check DATA initialization
+counts, constant-expression restrictions or I/O specifier compatibility.
+
+FORMAT descriptors
+------------------
+
+For a FORMAT statement (R1301–R1322), the semantic index offers a
+direct inquiry even when expression trees are disabled::
+
+    use flint_semantics, only: format_spec
+    type(format_spec) :: f
+    integer :: j
+    ! Given a built index idx and primary statement number s:
+    call idx%format(s,f)
+    if (f%complete) then
+        do j=1,f%count
+            associate(d=>f%items(j))
+                print *, d%parent, d%rule, f%text(d%chars%first:d%chars%last)
+            end associate
+        end do
+    end if
+
+Items are stored in opening order. ``parent`` is an item index, zero
+for an outer item. ``code`` is lower case. Groups include their repeat
+and parentheses. In ``(2(I3,1X),1PE12.4E3)``, the scale and exponential
+edits are separate items even when the ordinary lexer returns ``PE12``
+as one token. ``repeat``, ``width``, ``digits``, ``exponent``,
+``parameter`` (scale or position), ``string`` and ``values`` (DT
+integer list) preserve written operands. A zero first index means absent.
+
+All these spans are inclusive, one-based byte positions in ``f%text``,
+the concatenated semantic spellings following FORMAT. Token
+``f%first_token+j-1`` occupies bytes ``f%starts(j)`` through
+``f%starts(j+1)-1``. Map back through the primary view for physical
+coverage. An incomplete parse reports a cursor in ``error``; only
+consume items when ``complete`` is true. The reader limits nesting to
+64 groups and does not validate field sizes against values, interpret
+runtime format strings or simulate I/O.
+
+The feature catalog tracks the deleted H descriptor (N1191 B.1.5,
+``format-h``), unlimited groups (J3/10-007r1 R1005, ``unlimited-format``),
+EX (J3/18-007r1 R1307, ``format-ex``), and AT and leading-zero controls
+(J3/24-007 R1307 and R1319, ``format-at`` and ``format-leading-zero``).
+H has no current rule number; its rule is zero. Use fixed form for
+legacy Hollerith payloads that depend on blanks or punctuation.
+
+Program and procedure headers
+-----------------------------
+
+``call idx%header(s,h)`` fills a ``header_spec`` from ``flint_semantics``.
+``rule`` identifies the production, or zero for no match. Check
+``complete`` before using the fields. ``name``, ``result_name``,
+``ancestor`` and ``parent`` are primary token numbers. ``prefix``,
+``arguments``, ``generic``, ``binding`` and ``body`` are primary
+token spans. For procedures, the argument span includes parentheses.
+On a PROCEDURE statement it covers the specific procedure list or the
+type-bound declarations; ``prefix`` then covers binding attributes.
+The reader checks list boundaries and suffix forms. It does not check
+all prefix combinations, generic resolution or interface agreement.
+
+``f(x)=x+1`` can define a statement function (R1547) or assign an
+array element. The header inquiry screens out visible local array
+declarators and checks preceding statements for evidence of execution.
+It reports surviving shapes as ``candidate`` with a ``body`` span.
+These remain assignments for ordinary expression and access queries.
+Imports, implicit typing and separate declarations can require more
+context; candidates alone do not trigger language-profile failures.
 
 Names, operators and literals
 -----------------------------

@@ -1624,7 +1624,8 @@ end program
             analyzed = list(map(json.loads, subprocess.check_output([*cmd, '--access']).splitlines()))
             self.assertEqual(analyzed[3]['expressions'][1]['first'], plain[3]['action_token'] + 2)
             self.assertEqual(analyzed[4]['expressions'][1]['first'], plain[4]['action_token'])
-            self.assertEqual(analyzed[8]['expression_coverage'], 'unsupported')
+            self.assertEqual(analyzed[8]['expression_coverage'], 'complete')
+            self.assertEqual([x['role'] for x in analyzed[8]['expressions']], ['newunit','file'])
             for a, b in zip(plain, analyzed):
                 for key in ('kind', 'tag', 'action', 'action_token', 'scope', 'closing', 'span'):
                     self.assertEqual(a.get(key), b.get(key))
@@ -1763,7 +1764,8 @@ end
                 ('complete', [('loop_start', '1'), ('loop_end', 'size(a,1)'), ('loop_step', '2')]),
                 ('complete', [('condition', 'i>1'), ('selector', 'i'), ('selector', '1'), ('rhs', '(/1,2/)')]),
                 ('complete', []), ('complete', [('condition', 'x < y')]), ('complete', []),
-                ('partial', [('output', 'x'), ('output', 'y')]),
+                ('complete', [('output', 'x'), ('output', 'a(i,1)'), ('loop_variable','i'),
+                              ('loop_start','1'), ('loop_end','n'), ('output', 'y')]),
                 ('complete', [('output', 'f(x,y)'), ('output', 'z')]),
                 ('complete', [('input', 'z')]), ('complete', []), ('complete', []),
             ])
@@ -2615,7 +2617,8 @@ print *, (i,i=1,n)
             path.write_text(source)
             cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', path]
             rows = [json.loads(line) for line in subprocess.check_output([*cmd, '--json']).splitlines()]
-            self.assertEqual(rows[-1]['expressions'], [])
+            self.assertEqual([r['role'] for r in rows[-1]['expressions']],
+                             ['output','loop_variable','loop_start','loop_end'])
             def indices(row):
                 tree = row['expressions'][0]['tree']
                 nodes = tree['nodes']
@@ -2794,6 +2797,135 @@ end
                              [915,915,916,916,None,None,None])
             self.assertEqual([(a['name'],a['access']) for a in rows('--dependencies')[8]['accesses']],
                              [('z','write'), ('z','read')])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_format_grammar(self):
+        valid = ['()', '(/,2(I4.2,1x),-1PE12.4E3,*(g0,:,","))',
+                 "(DT'it''s'(1,-2,+3),A,AT,LZS,LZP,LZ,EX12.3E2)",
+                 '(BN,BZ,DC,DP,RU,RD,RZ,RN,RC,RP,SS,SP,S,T3,TL2,TR1,3/)',
+                 '(B8,O6,Z4,F8.2,EN9.2,ES10.2,G12.3,L1,A4,D9.1)', '(2hxh,i2)']
+        invalid = ['(i)', '(f8)', '(i2,)', '(0i3)', '(i2a3)', '(*(1x))', '(*(i1),i2)',
+                   '(2(*(i1)))', '(2x,dt(1,))', '(+2i3)', '(tl0)', '(i3.2e1)', '(' * 70 + 'i2' + ')' * 70]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'formats.f90')
+            path.write_text(''.join(f'{n} format{spec}\n' for n,spec in enumerate(valid+invalid,1)))
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--json', path]
+            rows = list(map(json.loads,subprocess.check_output(cmd).splitlines()))
+            self.assertEqual([x['format']['complete'] for x in rows], [True]*len(valid)+[False]*len(invalid))
+            fmt = rows[1]['format']
+            self.assertEqual([x['code'] for x in fmt['items']], ['/','group','i','x','p','e','unlimited','g',':','string'])
+            def field(spec,i,key):
+                a,b = spec['items'][i][key]
+                return spec['text'][a-1:b]
+            self.assertEqual(field(fmt,4,'parameter'), '-1')
+            self.assertEqual(field(fmt,5,'exponent'), '3')
+            self.assertEqual(field(rows[2]['format'],0,'values'), '1,-2,+3')
+            self.assertEqual(field(rows[2]['format'],0,'string'), "'it''s'")
+            self.assertEqual([x['feature'] for x in map(json.loads,subprocess.check_output(
+                [*cmd,'--std=f2003']).splitlines())], ['unlimited-format','format-at','format-leading-zero',
+                'format-leading-zero','format-leading-zero','format-ex','format-h'])
+            path.write_text("  100 FORMAT(3I5,1X,\n     1 4HX = ,F8.2)\n")
+            fmt=json.loads(subprocess.check_output([*cmd,'--fixed-form']))['format']
+            self.assertTrue(fmt['complete'])
+            self.assertEqual(field(fmt,2,'string'), 'X = ')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_statement_grammar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'grammar.f90')
+            path.write_text('''program p
+integer :: i,j,a(2,3),n,u
+dimension b(0:max(2,n))
+character*8 :: s*(n+1)
+type(box(k=4,l=n)) :: z
+data ((a(i,j),integer(8)::i=1,2),j=1,3)/6*0/,n/1/
+f(x)=x+1
+a(i,j)=0
+b(i)=f(i)
+read(u,*,iostat=n) ((a(i,j),i=1,2),j=1,3)
+inquire(unit=u,opened=flag,size=n)
+inquire(iolength=n) (b(i),i=1,2)
+wait(unit=u,id=j,iostat=n)
+if(n>0) rewind u
+select rank(t=>b)
+rank(1)
+end select
+select type(q=>z)
+type is (real(kind=8))
+end select
+print '(a)', 'first &
+    second'
+end program
+''')
+            cmd=[os.environ['FLINT_NATIVE'],'tag','--json',path]
+            def rows(*args):
+                return {r['line']:r for r in map(json.loads,subprocess.check_output([*cmd,*args]).splitlines())}
+            result=rows('--access')
+            def roles(line):
+                return [e['role'] for e in result[line]['expressions']]
+            self.assertEqual(roles(3), ['lower_bound','upper_bound'])
+            self.assertEqual(roles(4), ['length','length'])
+            self.assertEqual(roles(5), ['type_parameter','type_parameter'])
+            self.assertEqual(roles(6), ['data_object','kind','loop_variable','loop_start','loop_end',
+                                        'loop_variable','loop_start','loop_end','data_repeat','data_value',
+                                        'data_object','data_value'])
+            self.assertEqual(result[6]['expressions'][-1]['data_set'],2)
+            self.assertTrue(result[7]['header']['candidate'])
+            self.assertEqual(result[7]['header']['rule'],1547)
+            for line in (8,9):
+                self.assertNotIn('header',result[line])
+            self.assertEqual(roles(12), ['iolength','output','loop_variable','loop_start','loop_end'])
+            self.assertEqual(roles(14), ['condition','unit'])
+            self.assertEqual(roles(15), ['association'])
+            self.assertEqual(roles(16), ['rank'])
+            self.assertEqual(roles(19), ['kind'])
+            self.assertEqual(result[21]['expressions'][1]['tokens'], ["'first second'"])
+            deps=rows('--dependencies')
+            self.assertEqual([a['access'] for a in deps[11]['accesses']][1:], ['write','write'])
+            self.assertEqual([a['access'] for a in deps[13]['accesses']][1:], ['read','write'])
+            self.assertEqual(deps[10]['accesses'][2]['access'],'write')
+            self.assertIn('index_token',deps[6]['accesses'][1])
+            self.assertNotIn('index_token',deps[10]['accesses'][3])
+            path.write_text('''submodule (parent:child) grand
+interface operator(+)
+module procedure add_a,add_b
+end interface
+contains
+module function add_a(a,b) result(c)
+end function
+end submodule
+''')
+            result=rows()
+            self.assertEqual([r['header']['rule'] for r in result.values() if 'header' in r], [1417,1503,1506,1533])
+            self.assertIn('parent_token',result[1]['header'])
+            self.assertIn('result_token',result[6]['header'])
+            path.write_text('''implicit integer(kind=4) (i-n), real(a-h,o-z)
+common /first/ a(0:n), b /second/ c(4)
+equivalence (a(2),c(1)),(b,a(3))
+assign 10 to i
+go to i,(10,20)
+10 if(i) 10,20,30
+20 pause 123
+30 call handlers(i)%work(x,*10)
+end
+''')
+            result=rows('--tree')
+            self.assertTrue(all(x['expression_coverage']=='complete' for x in result.values()))
+            self.assertEqual(roles(1), ['kind'])
+            self.assertEqual(roles(2), ['lower_bound','upper_bound','upper_bound'])
+            self.assertEqual(roles(3), ['selector']*3)
+            self.assertEqual([roles(i) for i in range(4,9)], [['label_variable'],['assigned_label'],
+                ['condition'],['pause_code'],['selector','argument']])
+            path.write_text('''data (x(i),i=1)/1/
+data x / 1
+read(*,*) (a(i),i=1,2,3,4)
+write(*,*) (a(i),integer :: i=1,2)
+print *, (f(x=1))
+''')
+            result=rows('--tree')
+            for line in range(1,5):
+                self.assertNotEqual(result[line]['expression_coverage'],'complete')
+            self.assertEqual(roles(5),['output'])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_coarray_controls(self):

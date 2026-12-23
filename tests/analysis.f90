@@ -44,7 +44,7 @@ program test_analysis
     use flint_analysis, only: analysis_file, options, document, doc_issue, policy
     use flint_semantics, only: semantic_index, region_list, statement_access, dependency_cursor, concurrent_header
     use flint_semantics, only: expression_tree, type_fact, reference_binding, coindexed_node, image_node
-    use flint_semantics, only: span, coshape_spec
+    use flint_semantics, only: span, coshape_spec, format_spec, header_spec
     use flint_standards, only: language_profile, feature_list, collect_features, catalog
     use flint_project, only: project_index, string
     use flint_macros, only: macro_index
@@ -128,7 +128,36 @@ program test_analysis
     call grammar()
     call designators()
     call coarrays()
+    call statement_grammar()
 contains
+    subroutine statement_grammar()
+        type(format_spec) :: fmt
+        type(header_spec) :: h
+        character, parameter :: nl=new_line(' ')
+        character(*), parameter :: text='real(kind=wp) function foo(x) result(y) bind(c,name="foo")'//nl// &
+            'data ((a(i,j), integer(kind=8) :: i=1,n),j=1,m) / 6*0 /'//nl// &
+            '10 format(2(I4,1x),-1PE12.3E2,*(g0,:,","))'//nl//'end function'
+        snapshot=transfer(text,[' '])
+        call file%load('grammar.f90',ok,config,snapshot=snapshot)
+        if (.not.ok) error stop 'Grammar input'
+        call idx%build(file,trees=.false.)
+        call idx%header(1,h)
+        if (.not.h%complete.or.h%rule/=1533.or.h%binding%first==0) error stop 'Function header'
+        if (idx%spelling(h%result_name)/='y') error stop 'Function result'
+        call idx%regions(2,regions)
+        if (regions%nloops/=2.or.regions%coverage/='complete') error stop 'Nested DATA loops'
+        if (regions%loops(2)%parent/=regions%loops(1)%variable) error stop 'Nested loop parent'
+        if (regions%loops(2)%integer_spec%first==0) error stop 'Missing index spec'
+        call idx%format(3,fmt)
+        if (.not.fmt%complete.or.fmt%count/=9) error stop 'FORMAT tree'
+        if (fmt%items(2)%parent/=1.or.fmt%items(7)%parent/=6) error stop 'FORMAT parent'
+        associate(r=>fmt%items(5)%width)
+            if (fmt%text(r%first:r%last)/='12') error stop 'Split FORMAT descriptor'
+        end associate
+        call idx%format(4,fmt)
+        if (fmt%complete.or.allocated(fmt%items)) error stop 'Stale FORMAT'
+    end subroutine
+
     subroutine coarrays()
         type(coshape_spec) :: c
         type(span) :: shape

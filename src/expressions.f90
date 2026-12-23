@@ -35,6 +35,7 @@ module expressions
     type association_name
         integer :: token, opening, closing
         logical :: concurrent_index=.false.
+        integer :: first=0,last=0
     end type
     type expression_node
         integer :: kind, first, last, token
@@ -743,7 +744,9 @@ contains
         id=0
         do k=size(aliases),1,-1
             associate(a=>aliases(k))
-                if (a%concurrent_index) then
+                if (a%first>0) then
+                    if (t<a%first.or.t>a%last) cycle
+                else if (a%concurrent_index) then
                     if (t<=v%stmt(a%opening).or.t>v%stmt(a%closing+1)) cycle
                 else
                     if (t<=v%stmt(a%opening+1).or.t>v%stmt(a%closing)) cycle

@@ -14,11 +14,18 @@ module expression_regions
         type(span) :: tokens
         character(16) :: role
         integer :: associate_name=0
+        integer :: implied_index=0, data_set=0
+    end type
+    type, public :: implied_do_spec
+        type(span) :: tokens,integer_spec,objects
+        integer :: variable=0,parent=0
     end type
     type region_list
         type(expression_region), allocatable :: items(:)
         type(coshape_spec), allocatable :: coshapes(:)
         integer :: ncoshapes=0
+        type(implied_do_spec), allocatable :: loops(:)
+        integer :: nloops=0
         integer :: image_control=0, all_images=0
         integer :: count=0
         character(11) :: coverage
@@ -33,17 +40,21 @@ contains
         type(region_list), intent(inout) :: result
         logical, optional, intent(in) :: access
         logical :: targets
-        integer :: first,last,p,q
+        integer :: first,last,p,q,index_token,depth,set_number
         character(16) :: kind
         type(statement_head) :: action
 
         targets=.false.
+        index_token=0
+        depth=0
+        set_number=0
         if (present(access)) targets=access
         first=view%stmt(s)+1
         last=view%stmt(s+1)
         p=item%code
         result%count=0
         result%ncoshapes=0
+        result%nloops=0
         result%image_control=0
         result%all_images=0
         result%coverage='complete'
@@ -55,6 +66,25 @@ contains
         select case(item%kind)
         case ('declaration')
             call declaration_regions()
+        case ('data')
+            call data_sets()
+        case ('common')
+            call common_blocks()
+        case ('equivalence')
+            call list(p+1,last,'equivalence')
+        case ('implicit')
+            if (word(p+1)/='none') call list(p+1,last,'implicit')
+        case ('dimension','allocatable','target','pointer')
+            q=p+1
+            if (word(q)=='::') q=q+1
+            call list(q,last,'attribute')
+        case ('enumerator','type-parameter')
+            q=separator(p+1,last,'::')
+            if (item%kind=='type-parameter'.and.word(p+1)=='(') call prefix(p,finish(p+1))
+            if (q==0.or.q>last) q=p
+            call list(q+1,last,'definition')
+        case ('bind')
+            call binding(p)
         case ('codimension')
             q=p+1
             if (word(q)=='::') q=q+1
@@ -69,16 +99,28 @@ contains
             call assignment(p)
         case ('select')
             q=p+1
-            if (word(q)=='case') q=q+1
+            if (word(p)=='select') q=q+1
             if (word(q)=='('.and.finish(q)==last.and.(word(p)=='selectcase'.or.word(p+1)=='case')) then
                 call add(q+1,last-1,'select_case')
+            else if (word(q)=='('.and.finish(q)==last) then
+                if (word(q+2)=='=>') then
+                    call list(q+1,last-1,'association')
+                else
+                    call add(q+1,last-1,'select_source')
+                end if
             else
                 call incomplete()
             end if
         case ('guard')
             if (word(p)=='case'.and.word(p+1)=='(') then
                 call list(p+2,finish(p+1)-1,'case')
-            else if (word(p)/='case'.or.word(p+1)/='default') then
+            else if (word(p)=='rank'.and.word(p+1)=='(') then
+                if (word(p+2)/='*') call add(p+2,finish(p+1)-1,'rank')
+            else if ((word(p)=='type'.or.word(p)=='class').and.word(p+1)=='is') then
+                q=finish(p+2)
+                if (q==0) call incomplete()
+                if (q>p+3) call prefix(p+3,q-1)
+            else if (word(p+1)/='default') then
                 call incomplete()
             end if
         case ('associate')
@@ -91,7 +133,7 @@ contains
             call condition(p+1)
         case ('arithmetic-if')
             call condition(p+1)
-            call incomplete() ! Three branch targets are not expressions.
+            call labels(finish(p+1)+1,last,3)
         case ('forall','forall-stmt')
             call concurrent_regions()
         case ('branch')
@@ -117,16 +159,22 @@ contains
             else
                 call incomplete()
             end if
-        case ('subroutine')
-            ! A BIND clause can include a name expression.
-            if (separator(item%name+1,last,'bind')<=last) call incomplete()
+        case ('subroutine','function','entry')
+            q=item%name
+            if (q==0) q=p+1
+            if (item%kind=='function') call prefix(p,q-1)
+            q=separator(q+1,last,'bind')
+            if (q>0.and.q<=last) call binding(q)
+            if (q==0) call incomplete()
         case ('change','critical')
             call control(item%kind)
         case ('end-construct')
             if (word(p)=='endteam'.or.(word(p)=='end'.and.word(p+1)=='team')) call control('end-team')
             if (word(p)=='endcritical'.or.(word(p)=='end'.and.word(p+1)=='critical')) result%image_control=p
         case ('use','import','contains','empty','end','block','program','module', &
-              'public','private','interface','format','namelist')
+              'public','private','interface','format','namelist','external','optional','intent','save', &
+              'intrinsic','contiguous','asynchronous','protected','volatile','value','sequence','final', &
+              'generic','submodule','block-data','end-block-data','type','procedure','enum','enumeration')
             return
         case default
             kind=item%kind
@@ -162,7 +210,7 @@ contains
                         if (q==last) then
                             q=p+2
                         else if (q>0) then
-                            call incomplete() ! type-spec selectors
+                            call prefix(p+2,q-1)
                             q=q+1
                         end if
                     end if
@@ -172,26 +220,54 @@ contains
                     call incomplete()
                 end if
             case ('print')
-                ! Only list-directed output has no format expression.
-                if (word(p+1)/='*') then
-                    call incomplete()
-                else if (word(p+2)==',') then
-                    call list(p+3,last,'output')
-                else if (p+1/=last) then
-                    call incomplete()
-                end if
+                call formatted('output')
             case ('write','read')
                 q=finish(p+1)
                 if (q>0) then
                     call list(p+2,q-1,'io')
-                else if (word(p)=='read'.and.word(p+1)=='*'.and.word(p+2)==',') then
-                    q=p+2
+                else if (word(p)=='read') then
+                    call formatted('input')
                 else
                     call incomplete()
                 end if
                 if (q>0.and.q<last) call list(q+1,last,merge('output','input ',word(p)=='write'))
+            case ('open','close','inquire','flush','wait','rewind','backspace','endfile','end')
+                if (word(p)=='end'.and.kind/='endfile') then
+                    call incomplete()
+                    return
+                end if
+                q=p+1
+                if (word(p)=='end'.and.word(q)=='file') q=q+1
+                if (word(q)=='(') then
+                    q=finish(q)
+                    if (q==0) then
+                        call incomplete()
+                    else
+                        call list(p+2+merge(1,0,word(p)=='end'),q-1,'io')
+                        if (q<last) then
+                            if (kind/='inquire'.or.word(p+2)/='iolength') call incomplete()
+                            call list(q+1,last,'output')
+                        end if
+                    end if
+                else if (kind=='open'.or.kind=='close'.or.kind=='inquire'.or.kind=='wait') then
+                    call incomplete()
+                else
+                    call add(q,last,'unit')
+                end if
+            case ('nullify')
+                if (finish(p+1)/=last) call incomplete()
+                if (finish(p+1)==last) call list(p+2,last-1,'nullify')
             case ('continue','cycle','exit','else')
                 return
+            case ('pause')
+                if (p<last) call add(p+1,last,'pause_code')
+            case ('assign')
+                if (last/=p+3.or.word(p+2)/='to') then
+                    call incomplete()
+                else
+                    call labels(p+1,p+1,1)
+                    call add(last,last,'label_variable')
+                end if
             case ('return')
                 if (p<last) call add(p+1,last,'return_code')
             case ('stop','errorstop','error')
@@ -208,6 +284,7 @@ contains
                 q=p+1
                 if (word(p)=='go'.and.word(q)=='to') q=q+1
                 if (word(q)=='(') then
+                    call labels(q+1,finish(q)-1,0)
                     q=finish(q)
                     if (q==0) then
                         call incomplete()
@@ -216,13 +293,19 @@ contains
                         if (word(q)==',') q=q+1
                         call add(q,last,'goto_index')
                     end if
-                else if (q/=last) then
+                else if (q>last) then
                     call incomplete()
                 else if (view%hash(q)/=0) then
                     call add(q,q,'assigned_label')
+                    if (q<last) then
+                        q=q+1
+                        if (word(q)==',') q=q+1
+                        if (finish(q)/=last) call incomplete()
+                        call labels(q+1,last-1,0)
+                    end if
+                else
+                    call labels(q,last,1)
                 end if
-            case ('implicit')
-                if (word(p+1)/='none') call incomplete()
             case default
                 call incomplete()
             end select
@@ -249,6 +332,22 @@ contains
             result%coverage='partial'
         end subroutine
 
+        subroutine labels(a,b,expected)
+            integer, intent(in) :: a,b,expected
+            integer :: i
+            if (a<first.or.b>last.or.b<a.or.mod(b-a,2)/=0) then
+                call incomplete()
+                return
+            end if
+            if (expected>0.and.b-a/=2*(expected-1)) call incomplete()
+            do i=a,b,2
+                if (i>a.and.word(i-1)/=',') call incomplete()
+                associate(d=>view%text(view%lo(i)+1:view%hi(i)))
+                    if (size(d)>5.or.any(d<'0'.or.d>'9').or.all(d=='0')) call incomplete()
+                end associate
+            end do
+        end subroutine
+
         subroutine add(a,b,role)
             integer, intent(in) :: a,b
             character(*), intent(in) :: role
@@ -264,7 +363,57 @@ contains
                 call move_alloc(more,result%items)
             end if
             result%count=result%count+1
-            result%items(result%count)=expression_region(span(a,b),role)
+            result%items(result%count)=expression_region(span(a,b),role,implied_index=index_token,data_set=set_number)
+        end subroutine
+
+        subroutine binding(a)
+            integer, intent(in) :: a
+            integer :: b
+            b=finish(a+1)
+            if (b==0.or.word(a+2)/='c') then
+                call incomplete()
+            else if (b>a+3) then
+                if (word(a+3)/=','.or.word(a+4)/='name'.or.word(a+5)/='=') call incomplete()
+                call add(a+6,b-1,'bind_name')
+            end if
+        end subroutine
+
+        subroutine prefix(a,b)
+            integer, intent(in) :: a,b
+            integer :: i,r
+            i=a
+            do while(i<b)
+                if (word(i+1)=='(') then
+                    r=finish(i+1)
+                    if (r==0.or.r>b) then
+                        call incomplete()
+                        return
+                    end if
+                    select case(word(i))
+                    case ('character')
+                        call list(i+2,r-1,'character')
+                    case ('type','class','procedure')
+                        if (word(i+3)=='('.and.finish(i+3)==r-1) call list(i+4,r-2,'type_parameter')
+                    case ('classof','typeof')
+                        call add(i+2,r-1,'type_source')
+                    case ('integer','real','complex','logical')
+                        call list(i+2,r-1,'kind')
+                    case default
+                        call list(i+2,r-1,'type_parameter')
+                    end select
+                    i=r
+                end if
+                i=i+1
+            end do
+        end subroutine
+
+        subroutine length_spec(a,b)
+            integer, intent(in) :: a,b
+            if (word(a)=='('.and.finish(a)==b) then
+                if (word(a+1)/='*') call add(a+1,b-1,'length')
+            else
+                call add(a,b,'length')
+            end if
         end subroutine
 
         subroutine declaration_regions()
@@ -275,14 +424,14 @@ contains
                     case ('typeof','classof')
                         call add(d%spec%first+2,d%spec%last-1,'type_source')
                     case ('type','class','procedure')
-                        if (d%spec%last>d%spec%first+3) call incomplete()
+                        if (d%spec%last>d%spec%first+3) call prefix(d%spec%first,d%spec%last)
                     case ('double')
                         if (d%spec%last>d%spec%first+1) call incomplete()
                     case ('character')
                         if (word(d%spec%first+1)=='(') then
                             call list(d%spec%first+2,d%spec%last-1,'character')
                         else
-                            call incomplete()
+                            call length_spec(d%spec%first+2,d%spec%last)
                         end if
                     case default
                         if (word(d%spec%first+1)=='(') call list(d%spec%first+2,d%spec%last-1,'kind')
@@ -295,8 +444,10 @@ contains
                         call list(a+2,d%attributes(i)%last-1,'bound')
                     case ('codimension')
                         call cobounds(a+1,d%attributes(i)%last)
-                    case ('rank','bind')
-                        call incomplete()
+                    case ('rank')
+                        call add(a+2,d%attributes(i)%last-1,'rank')
+                    case ('bind')
+                        call binding(a)
                     end select
                 end do
                 do i=1,size(d%entities)
@@ -314,7 +465,10 @@ contains
                             call cobounds(a,r)
                             a=r+1
                         end if
-                        if (a<=b) call incomplete()
+                        if (a<=b) then
+                            if (word(a)/='*') call incomplete()
+                            if (word(a)=='*') call length_spec(a+1,b)
+                        end if
                         if (e%initialization%first>0) then
                             call add(e%initialization%first+1,e%initialization%last,'initializer')
                         end if
@@ -553,7 +707,13 @@ contains
                         return
                     end if
                     if (r==0) exit
-                    if (.not.targets) call incomplete()
+                    if (.not.targets) call list(t+1,r-1,'selector')
+                    t=r+1
+                end if
+                if (word(t)=='[') then
+                    r=finish(t)
+                    if (r==0) exit
+                    if (.not.targets) call list(t+1,r-1,'cosubscript')
                     t=r+1
                 end if
                 if (word(t)/='%') exit
@@ -650,6 +810,124 @@ contains
             end if
         end subroutine
 
+        subroutine formatted(role)
+            character(*), intent(in) :: role
+            integer :: comma
+            comma=separator(p+1,last,',')
+            if (word(p+1)/='*') call add(p+1,comma-1,'format')
+            if (comma>0.and.comma<=last) call list(comma+1,last,role)
+        end subroutine
+
+        subroutine common_blocks()
+            integer :: t,r
+            t=p+1
+            do
+                if (word(t)=='//') then
+                    t=t+1
+                else if (word(t)=='/') then
+                    t=t+1
+                    if (word(t)/='/') t=t+1
+                    if (word(t)/='/') then
+                        call incomplete()
+                        return
+                    end if
+                    t=t+1
+                end if
+                if (t>last) exit
+                if (view%hash(t)==0) exit
+                t=t+1
+                if (word(t)=='(') then
+                    r=finish(t)
+                    if (r==0) exit
+                    call list(t+1,r-1,'bound')
+                    t=r+1
+                end if
+                if (t>last) return
+                if (word(t)/=','.and.word(t)/='/'.and.word(t)/='//') exit
+                if (word(t)==',') t=t+1
+            end do
+            call incomplete()
+        end subroutine
+
+        subroutine data_sets()
+            integer :: a,opening,closing
+            a=p+1
+            do
+                opening=separator(a,last,'/')
+                if (opening<=a.or.opening>=last) then
+                    call incomplete()
+                    return
+                end if
+                closing=separator(opening+1,last,'/')
+                if (closing<=opening+1.or.closing>last) then
+                    call incomplete()
+                    return
+                end if
+                set_number=set_number+1
+                call list(a,opening-1,'data_object')
+                call list(opening+1,closing-1,'data_value')
+                if (closing==last) return
+                a=closing+1
+                if (word(a)==',') a=a+1
+            end do
+        end subroutine
+
+        ! The control follows the objects. Find its equals at this level
+        ! only: a keyword actual or a nested implied DO has its own group.
+        recursive subroutine object(a,b,role)
+            integer, intent(in) :: a,b
+            character(*), intent(in) :: role
+            integer :: eq,comma,next,outer,id
+            type(implied_do_spec), allocatable :: more(:)
+            if (word(a)=='('.and.finish(a)==b) then
+                eq=separator(a+1,b-1,'=')
+                if (eq<b) then
+                    if (depth>=64.or.eq<a+4.or.eq>=b-1) then
+                        call incomplete()
+                        return
+                    end if
+                    comma=a
+                    do
+                        next=separator(comma+1,eq-1,',')
+                        if (next==0.or.next>=eq) exit
+                        comma=next
+                    end do
+                    if (comma<=a+1.or.view%hash(eq-1)==0) then
+                        call incomplete()
+                        return
+                    end if
+                    if (comma/=eq-2) then
+                        if (role/='data_object'.or.word(comma+1)/='integer'.or.word(eq-2)/='::') then
+                            call incomplete()
+                            return
+                        end if
+                        if (comma+4/=eq.and.finish(comma+2)/=eq-3) call incomplete()
+                    end if
+                    if (.not.allocated(result%loops)) allocate(result%loops(4))
+                    if (result%nloops==size(result%loops)) then
+                        allocate(more(2*result%nloops))
+                        more(:result%nloops)=result%loops
+                        call move_alloc(more,result%loops)
+                    end if
+                    id=result%nloops+1
+                    result%nloops=id
+                    result%loops(id)=implied_do_spec(tokens=span(a,b),objects=span(a+1,comma-1),variable=eq-1,parent=index_token)
+                    if (comma/=eq-2) result%loops(id)%integer_spec=span(comma+1,eq-3)
+                    outer=index_token
+                    index_token=eq-1
+                    depth=depth+1
+                    call list(a+1,comma-1,role)
+                    if (comma/=eq-2) call prefix(comma+1,eq-3)
+                    call add(eq-1,eq-1,'loop_variable')
+                    call list(eq+1,b-1,'loop')
+                    depth=depth-1
+                    index_token=outer
+                    return
+                end if
+            end if
+            call add(a,b,role)
+        end subroutine
+
         recursive subroutine list(a,b,role)
             integer, intent(in) :: a,b
             character(*), intent(in) :: role
@@ -665,6 +943,72 @@ contains
                 end if
                 n=n+1
                 select case(role)
+                case ('implicit')
+                    ! The last group contains letters, even in INTEGER
+                    ! (kind=4) (i-n). Only the earlier group is a selector.
+                    value=left+1
+                    if (word(left)=='double') value=value+1
+                    colon=finish(value)
+                    if (colon>0.and.colon<right) then
+                        call prefix(left,colon)
+                        value=colon+1
+                    end if
+                    if (word(value)/='('.or.finish(value)/=right) call incomplete()
+                case ('equivalence')
+                    if (word(left)=='('.and.finish(left)==right) then
+                        call list(left+1,right-1,'storage_object')
+                    else
+                        call incomplete()
+                    end if
+                case ('storage_object')
+                    if (view%hash(left)==0) call incomplete()
+                    value=left+1
+                    do while(value<=right)
+                        colon=finish(value)
+                        if (word(value)/='('.or.colon<=value.or.colon>right) then
+                            call incomplete()
+                            exit
+                        end if
+                        call list(value+1,colon-1,'selector')
+                        value=colon+1
+                    end do
+                case ('attribute')
+                    if (view%hash(left)==0) call incomplete()
+                    value=left+1
+                    if (word(value)=='(') then
+                        colon=finish(value)
+                        if (colon==0.or.colon>right) then
+                            call incomplete()
+                            return
+                        end if
+                        call list(value+1,colon-1,'bound')
+                        value=colon+1
+                    else if (item%kind=='dimension') then
+                        call incomplete()
+                    end if
+                    if (value<=right) then
+                        if (word(value)=='[') then
+                            call cobounds(value,right)
+                        else
+                            call incomplete()
+                        end if
+                    end if
+                case ('definition')
+                    if (word(left+1)=='=') then
+                        call add(left+2,right,'initializer')
+                    else if (left/=right) then
+                        call incomplete()
+                    end if
+                case ('data_value')
+                    value=separator(left,right,'*')
+                    if (value>0.and.value<=right) then
+                        call add(left,value-1,'data_repeat')
+                        call add(value+1,right,role)
+                    else
+                        call add(left,right,role)
+                    end if
+                case ('nullify')
+                    call add(left,right,role)
                 case ('allocate','deallocate')
                     call allocation(left,right,role)
                 case ('codimension')
@@ -694,9 +1038,23 @@ contains
                             ! Statement labels and namelist group names.
                         case ('unit','fmt')
                             if (word(value)/='*') call add(value,right,trim(word(left)))
-                        case ('iostat','iomsg','size','id','rec','pos','advance','asynchronous','blank', &
-                              'decimal','delim','pad','round','sign')
+                        case ('id')
+                            if (kind=='wait'.or.kind=='inquire') then
+                                call add(value,right,'wait_id')
+                            else
+                                call add(value,right,'id')
+                            end if
+                        case ('iostat','iomsg','newunit','iolength','file')
                             call add(value,right,trim(word(left)))
+                        case ('size','rec','pos','advance','asynchronous','blank','decimal','delim','pad','round', &
+                              'sign','access','action','encoding','form','position','recl','status','convert', &
+                              'direct','exist','formatted','name','named','nextrec','number','opened','pending', &
+                              'read','readwrite','sequential','stream','unformatted','write','leading_zero')
+                            if (kind=='inquire') then
+                                call add(value,right,'inquiry_result')
+                            else
+                                call add(value,right,trim(word(left)))
+                            end if
                         case default
                             call incomplete()
                         end select
@@ -724,10 +1082,17 @@ contains
                     else
                         call add(left,right,role)
                     end if
-                case ('kind','character')
+                case ('kind','character','type_parameter')
                     value=left
                     if (left<right.and.word(left+1)=='=') value=left+2
-                    if (role=='kind'.or.word(left)=='kind'.and.value>left) then
+                    if (role=='type_parameter') then
+                        if (word(value)=='character'.and.word(value+1)=='('.and.word(right-1)==':') then
+                            ! Nonstandard container type arguments in LFortran.
+                            call incomplete()
+                        else if (word(value)/='*'.and.word(value)/=':') then
+                            call add(value,right,role)
+                        end if
+                    else if (role=='kind'.or.word(left)=='kind'.and.value>left) then
                         call add(value,right,'kind')
                     else if (word(value)/='*'.and.word(value)/=':') then
                         call add(value,right,'length')
@@ -747,7 +1112,9 @@ contains
                 case ('parameter','argument')
                     if (left<right.and.word(left+1)=='=') then
                         call add(left+2,right,role)
-                    else if (role=='parameter'.or.word(left)=='*') then
+                    else if (role=='argument'.and.word(left)=='*') then
+                        call labels(left+1,right,1)
+                    else if (role=='parameter') then
                         call incomplete()
                     else
                         call add(left,right,role)
@@ -758,15 +1125,8 @@ contains
                         return
                     end if
                     call add(left,right,limits(n))
-                case ('output','input')
-                    ! An I/O implied DO is not an expression. A top-level
-                    ! equals inside the outer group starts its loop control.
-                    if (word(left)=='('.and.finish(left)==right.and. &
-                        separator(left+1,right-1,'=')<right) then
-                        call incomplete()
-                    else
-                        call add(left,right,role)
-                    end if
+                case ('output','input','data_object')
+                    call object(left,right,role)
                 end select
                 if (right==b) exit
                 left=right+2

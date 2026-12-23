@@ -1,6 +1,7 @@
 ! Per-file analysis. The caller selects the views it needs, independently
 ! of how the results will be displayed or edited.
 module frontend
+    use iso_c_binding, only: c_bool
     use iso_fortran_env, only: int8, error_unit
     use bulk_scanner, only: scan_file, index_lexemes, outline, fixed_form
     use fixed_source, only: scan_fixed
@@ -165,6 +166,7 @@ contains
         integer, allocatable :: events(:)
         integer :: m,k,counts(4),i,width
         logical :: continued
+        logical(c_bool), allocatable :: unmarked(:)
         type(token_view) :: tokens
 
         ok=.false.
@@ -201,13 +203,13 @@ contains
             end if
             allocate(idx%lo(k),idx%hi(k),idx%stmt(k+1),idx%hash(k),events(k),idx%candidate(k))
             call index_lexemes(text,idx%lo,idx%hi,idx%stmt,idx%hash,events,idx%candidate, &
-                               idx%ends(:k),idx%kinds(:k),counts,continued)
+                               idx%ends(:k),idx%kinds(:k),counts,continued,unmarked)
         end if
         idx%tokens=counts(1)
         idx%statements=counts(2)
         idx%lexemes=counts(4)
         if (continued) then
-            call reconstruct(text,idx%lo,idx%hi,idx%hash,idx%stmt(:idx%statements+1),idx%joined,ok)
+            call reconstruct(text,idx%lo,idx%hi,idx%hash,idx%stmt(:idx%statements+1),idx%joined,ok,unmarked)
             if (.not.ok) then
                 write(error_unit,'(a)') path//': cannot reconstruct continued statement'
                 return

@@ -2,7 +2,7 @@
 ! Years denote editions (including the informal names F90 and F95).
 module flint_standards
     use flint_lexical, only: lexical_form, describe_atom, name_rule
-    use flint_semantics, only: semantic_index, concurrent_header, region_list
+    use flint_semantics, only: semantic_index, concurrent_header, region_list, format_spec
     use expressions, only: expression_tree, read_expression, conditional_node
     use expressions, only: image_node, stat_node, team_node, team_number_node, notify_node, multiple_node, multiple_triplet_node
     use syntax, only: action_kind, classify_head
@@ -39,7 +39,9 @@ module flint_standards
         feature('long-name',2003),feature('boz-literal',1990),feature('literal-kind',1990), &
         feature('image-selector',2008),feature('image-stat',2018),feature('image-team',2018), &
         feature('image-team-number',2018),feature('image-notify',2023),feature('multiple-subscript',2023), &
-        feature('coarray-spec',2008),feature('allocate-coarray',2008)]
+        feature('coarray-spec',2008),feature('allocate-coarray',2008), &
+        feature('format-h',1966,1990,1995),feature('unlimited-format',2008),feature('format-ex',2018), &
+        feature('format-at',2023),feature('format-leading-zero',2023),feature('typed-data-index',2018)]
 
     type language_profile
         private
@@ -118,11 +120,12 @@ contains
         integer, intent(in) :: s
         type(feature_list), intent(inout) :: list
         type(concurrent_header) :: h
+        type(format_spec) :: fmt
         type(region_list) :: regions
         type(expression_tree) :: tree
         type(lexical_form) :: atom
         character(16) :: kind
-        integer :: p,q,last,i,terminal
+        integer :: p,q,last,i,terminal,t
         list%count=0
         associate(v=>idx%file%source%index%view,item=>idx%items(s))
             p=item%code
@@ -158,6 +161,29 @@ contains
                 kind=action_kind(classify_head(v%text,v%lo,v%hi,v%hash,p,last))
             end if
             select case(kind)
+            case ('format')
+                call idx%format(s,fmt)
+                if (.not.fmt%complete) return
+                q=1
+                do i=1,fmt%count
+                    do while(fmt%starts(q+1)<=fmt%items(i)%chars%first)
+                        q=q+1
+                    end do
+                    t=fmt%first_token+q-1
+                    select case(fmt%items(i)%code)
+                    case ('h')
+                        call add('format-h',t)
+                    case ('unlimited')
+                        call add('unlimited-format',t)
+                    case ('ex')
+                        call add('format-ex',t)
+                    case ('at')
+                        call add('format-at',t)
+                    case ('lz','lzs','lzp')
+                        call add('format-leading-zero',t)
+                    end select
+                end do
+                return
             case ('do','forall','forall-stmt')
                 if (kind=='do') then
                     q=p+1
@@ -233,7 +259,7 @@ contains
                 if (v%hi(i)-v%lo(i)/=1) cycle
                 if (index('?[@',v%text(v%hi(i)))/=0) exit
             end do
-            if (i>last.and.kind/='stop'.and.kind/='error-stop') return
+            if (i>last.and.kind/='stop'.and.kind/='error-stop'.and.kind/='data') return
             call idx%regions(s,regions,access=.true.)
             do i=1,regions%ncoshapes
                 if (.not.regions%coshapes(i)%complete) cycle
@@ -246,6 +272,9 @@ contains
             do i=1,regions%count
                 associate(r=>regions%items(i))
                     if (r%role=='quiet') call add('quiet',r%tokens%first-2)
+                    if (kind=='data'.and.r%role=='loop_variable') then
+                        if (word(r%tokens%first-1)=='::') call add('typed-data-index',r%tokens%first)
+                    end if
                     call read_expression(v,r%tokens,tree,argument=r%role=='argument')
                     if (tree%root==0) cycle
                     do q=1,tree%count

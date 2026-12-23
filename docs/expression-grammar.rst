@@ -173,7 +173,8 @@ looked up in the component's type even inside an implied DO over ``i``.
 
 An I/O implied DO (R1218–R1220) uses an ordinary DO variable. A DATA
 implied DO introduces a statement entity but its objects and values
-obey DATA syntax. Neither belongs in the array-constructor reader.
+obey DATA syntax. The `statement region inquiry <grammar.rst#data-and-i-o>`_
+handles both forms separately from array constructors.
 
 Where extensions belong
 ~~~~~~~~~~~~~~~~~~~~~~~

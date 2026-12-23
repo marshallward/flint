@@ -47,11 +47,15 @@ contains
         integer :: s,k,n,needed,t,alias,closing
         do s=1,size(v%stmt)-1
             closing=st(s)%closing
-            if (st(s)%kind=='forall-stmt') closing=s
+            if (st(s)%kind=='forall-stmt'.or.st(s)%kind=='data') closing=s
             if (closing<s) cycle
             n=table%count
             alias=0
             select case(st(s)%kind)
+            case ('data')
+                call collect_regions(v,s,st(s),regions)
+                if (regions%nloops==0.or.regions%coverage/='complete') cycle
+                needed=n+regions%nloops
             case ('do','forall','forall-stmt')
                 call read_concurrent(v,s,st(s),header)
                 if (.not.header%complete) cycle
@@ -85,13 +89,21 @@ contains
                 call move_alloc(more%names,table%names)
                 call move_alloc(more%values,table%values)
             end if
-            if (st(s)%kind=='do'.or.st(s)%kind=='forall'.or.st(s)%kind=='forall-stmt') then
+            if (st(s)%kind=='do'.or.st(s)%kind=='forall'.or.st(s)%kind=='forall-stmt'.or.st(s)%kind=='data') then
                 ! 19.4: inherit only integer kind from the enclosing
                 ! environment. Expose all controls together, even for
                 ! a FORALL whose assignment is on the same statement.
-                do k=1,size(header%controls)
-                    t=header%controls(k)%name
-                    table%names(n+k)=association_name(t,s,closing,.true.)
+                do k=1,needed-n
+                    if (st(s)%kind=='data') then
+                        associate(loop=>regions%loops(k))
+                            t=loop%variable
+                            header%integer_spec=loop%integer_spec
+                            table%names(n+k)=association_name(t,s,s,.true.,loop%tokens%first,loop%tokens%last)
+                        end associate
+                    else
+                        t=header%controls(k)%name
+                        table%names(n+k)=association_name(t,s,closing,.true.)
+                    end if
                     associate(f=>table%values(n+k),spec=>header%integer_spec)
                         if (spec%first/=0) then
                             f=specification(v,names,read_specification(v,spec%first,spec%last),st(s)%scope)

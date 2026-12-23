@@ -7,15 +7,16 @@ module flint_semantics
     use flint_source, only: line_map
     use syntax, only: statement, classify
     use expansion, only: semantic_source
-    use declarations, only: span
+    use declarations, only: span, token_word=>spelling, group_end
     use project, only: project_lookup
-    use expression_regions, only: expression_region, region_list, collect_regions
+    use expression_regions, only: expression_region, region_list, collect_regions, implied_do_spec
     use concurrent_syntax, only: concurrent_header, concurrent_control, locality_spec, read_concurrent
     use coarray_syntax, only: cobound, coshape_spec, declaration_coshape, read_coshape
+    use format_syntax, only: format_spec, format_item, read_format
     use expressions, only: expression_tree, read_expression, bind_references, name_node, reference_node, literal_node, add, subtract
     use expressions, only: component_node, triplet_node, coindexed_node, image_node, stat_node, team_node, &
                            team_number_node, notify_node, multiple_node, multiple_triplet_node, node_label
-    use symbols, only: local_names, declared_shape, declared_entity, data_binding
+    use symbols, only: local_names, declared_shape, declared_entity, data_binding, same_name
     use symbols, only: complex_part_binding, type_parameter_binding
     use expression_types, only: type_fact, reference_binding, association_table, collect_associations, infer_types
     use expression_access, only: classify_access, statement_access, writer_table, access_label, reason_label, dependency_kind
@@ -31,6 +32,13 @@ module flint_semantics
               team_number_node, notify_node, multiple_node, multiple_triplet_node, node_label
     public :: concurrent_header, concurrent_control, locality_spec
     public :: cobound, coshape_spec
+    public :: format_spec, format_item
+    public :: implied_do_spec
+    type, public :: header_spec
+        integer :: rule=0,name=0,result_name=0,ancestor=0,parent=0
+        type(span) :: prefix,arguments,binding,generic,body
+        logical :: complete=.false.,candidate=.false.
+    end type
     public :: lexical_form
 
     type semantic_index
@@ -56,6 +64,8 @@ module flint_semantics
         procedure :: declarator
         procedure :: declaration
         procedure :: regions
+        procedure :: format
+        procedure :: header
         procedure :: concurrent
         procedure :: may_subscript
         procedure :: translate
@@ -300,6 +310,223 @@ contains
         integer, intent(in) :: s
         type(concurrent_header), intent(out) :: header
         call read_concurrent(self%file%source%index%view,s,self%items(s),header)
+    end subroutine
+
+    ! Primary token spans for unit and procedure headers. R1547 shares
+    ! its syntax with assignment: retain that ambiguity for callers.
+    subroutine header(self,s,h)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        type(header_spec), intent(out) :: h
+        integer :: a,b,j,k,t,r
+        type(span) :: shape
+        character(16) :: kind
+        associate(v=>self%file%source%index%view,item=>self%items(s))
+            a=item%code
+            b=v%stmt(s+1)
+            if (a>b) return
+            kind=item%kind
+            h%name=item%name
+            select case(kind)
+            case ('program','module','submodule')
+                h%rule=1402
+                if (kind=='module') h%rule=1405
+                if (kind=='submodule') then
+                    h%rule=1417
+                    if (b/=a+4.and.b/=a+6) return
+                    if (word(a+1)/='('.or.word(b-1)/=')'.or.v%hash(a+2)==0) return
+                    h%ancestor=a+2
+                    if (b==a+6) then
+                        if (word(a+3)/=':'.or.v%hash(a+4)==0) return
+                        h%parent=a+4
+                    end if
+                else if (b/=a+1) then
+                    return
+                end if
+                h%complete=h%name==b.and.v%hash(b)/=0
+                return
+            case ('interface')
+                h%rule=1503
+                h%name=0
+                if (word(a)=='abstract') then
+                    h%complete=b==a+1
+                else if (a==b) then
+                    h%complete=.true.
+                else
+                    h%generic=span(a+1,b)
+                    if (b==a+1) h%name=b
+                    h%complete=v%hash(a+1)/=0.and.(b==a+1.or.ending(a+2)==b)
+                end if
+                return
+            case ('procedure')
+                if (self%items(item%scope)%kind=='type') then
+                    h%rule=749
+                    t=a+1
+                    if (word(t)=='(') then
+                        r=ending(t)
+                        if (r/=t+2) return
+                        h%generic=span(t+1,t+1)
+                        t=r+1
+                    end if
+                    if (word(t)==',') then
+                        j=t
+                        do while(t<=b)
+                            if (word(t)=='::') exit
+                            t=t+1
+                        end do
+                        if (t<=j+1.or.t>b) return
+                        h%prefix=span(j+1,t-1)
+                    end if
+                    if (word(t)=='::') t=t+1
+                    if (t>b) return
+                    h%arguments=span(t,b)
+                    do
+                        if (t>b) return
+                        if (v%hash(t)==0) return
+                        t=t+1
+                        if (word(t)=='=>') then
+                            if (t>=b.or.word(h%arguments%first-1)/='::') return
+                            if (v%hash(t+1)==0) return
+                            t=t+2
+                        end if
+                        if (t>b) exit
+                        if (word(t)/=',') return
+                        t=t+1
+                    end do
+                    h%complete=.true.
+                    return
+                end if
+                if (item%name>0.and.item%closing>0) then
+                    h%rule=1542
+                    h%complete=h%name==b
+                    return
+                end if
+                if (word(a)=='module') a=a+1
+                if (word(a)/='procedure') return
+                t=a+1
+                if (word(t)=='::') t=t+1
+                if (t>b) return
+                h%rule=1506
+                h%arguments=span(t,b)
+                h%complete=names(t,b,.false.)
+                return
+            case ('function','subroutine','entry')
+                h%rule=merge(1533,1538,kind=='function')
+                if (kind=='entry') then
+                    h%rule=1544
+                    h%name=a+1
+                end if
+                if (h%name<=a.or.h%name>b) return
+                if (v%hash(h%name)==0) return
+                if (h%name>a+1) h%prefix=span(a,h%name-2)
+            case ('assignment')
+                if (item%parent/=item%scope.or.word(a+1)/='(') return
+                r=ending(a+1)
+                if (r==0.or.r+1>=b.or.word(r+1)/='=') return
+                if (.not.names(a+2,r-1,.false.)) return
+                ! Exclude known arrays and an earlier executable part.
+                do j=s-1,1,-1
+                    if (j==item%scope) exit
+                    if (self%items(j)%scope/=item%scope) cycle
+                    select case(self%items(j)%kind)
+                    case ('declaration')
+                        do k=1,size(self%items(j)%decl%entities)
+                            t=self%items(j)%decl%entities(k)%tokens%first
+                            if (.not.same_name(v%text,v%lo,v%hi,v%hash,t,a)) cycle
+                            shape=declared_shape(v,self%items,declared_entity(self%items,j,k))
+                            if (shape%first/=0) return
+                        end do
+                    case ('dimension','target','allocatable','pointer')
+                        do t=self%items(j)%code+1,v%stmt(j+1)-1
+                            if (same_name(v%text,v%lo,v%hi,v%hash,t,a).and.word(t+1)=='(') return
+                        end do
+                    case ('assignment')
+                        t=self%items(j)%code
+                        if (word(t+1)/='(') return
+                        if (.not.names(t+2,ending(t+1)-1,.false.)) return
+                    case default
+                        if (index('EeC',self%items(j)%tag)>0.and.self%items(j)%kind/='format') return
+                    end select
+                end do
+                h%rule=1547
+                h%candidate=.true.
+                h%name=a
+                h%arguments=span(a+1,r)
+                h%body=span(r+2,b)
+                h%complete=.true.
+                return
+            case default
+                return
+            end select
+            t=h%name+1
+            if (word(t)=='(') then
+                r=ending(t)
+                if (r==0) return
+                if (.not.names(t+1,r-1,kind/='function')) return
+                h%arguments=span(t,r)
+                t=r+1
+            else if (kind=='function') then
+                return
+            end if
+            do while(t<=b)
+                r=ending(t+1)
+                if (r==0) return
+                select case(word(t))
+                case ('result')
+                    if (kind=='subroutine'.or.h%result_name/=0.or.r/=t+3) return
+                    if (v%hash(t+2)==0) return
+                    h%result_name=t+2
+                case ('bind')
+                    if (h%binding%first/=0.or.word(t+2)/='c') return
+                    if (r/=t+3) then
+                        if (r<t+7.or.word(t+3)/=','.or.word(t+4)/='name'.or.word(t+5)/='=') return
+                    end if
+                    h%binding=span(t,r)
+                case default
+                    return
+                end select
+                t=r+1
+            end do
+            h%complete=.true.
+        end associate
+    contains
+        function word(i) result(w)
+            integer, intent(in) :: i
+            character(16) :: w
+            w=''
+            associate(v=>self%file%source%index%view)
+                if (i>0.and.i<=b) w=token_word(v%text,v%lo,v%hi,i)
+            end associate
+        end function
+        integer function ending(i)
+            integer, intent(in) :: i
+            ending=0
+            associate(v=>self%file%source%index%view)
+                if (word(i)=='(') ending=group_end(v%text,v%lo,v%hi,i,b)
+            end associate
+        end function
+        logical function names(first,last,star)
+            integer, intent(in) :: first,last
+            logical, intent(in) :: star
+            integer :: i
+            names=first==last+1
+            if (first>last.or.mod(last-first,2)/=0) return
+            do i=first,last,2
+                if (self%file%source%index%view%hash(i)==0.and..not.(star.and.word(i)=='*')) return
+                if (i>first.and.word(i-1)/=',') return
+            end do
+            names=.true.
+        end function
+    end subroutine
+
+    subroutine format(self,s,spec)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        type(format_spec), intent(out) :: spec
+        if (self%items(s)%kind/='format') return
+        associate(v=>self%file%source%index%view)
+            call read_format(v,self%items(s)%code+1,v%stmt(s+1),spec)
+        end associate
     end subroutine
 
     subroutine regions(self,s,list,access)

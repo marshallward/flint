@@ -2,6 +2,7 @@
 ! Rescan only affected statements: joining two fragments is insufficient
 ! for e.g. 1.0& followed by &e-3, whose second line has three lexemes.
 module continuations
+    use iso_c_binding, only: c_bool
     use iso_fortran_env, only: int8
     use bulk_scanner, only: scan_file, assemble
     implicit none
@@ -17,11 +18,12 @@ module continuations
 contains
     ! Reuse the assembly workspace for the logical stream. The immutable
     ! physical stream (lexeme ends and kinds) never enters this procedure.
-    subroutine reconstruct(text,lo,hi,hash,stmt,joined,ok)
+    subroutine reconstruct(text,lo,hi,hash,stmt,joined,ok,unmarked)
         character, intent(in) :: text(:)
         integer, intent(inout) :: lo(:),hi(:),hash(:),stmt(:)
         type(joined_tokens), intent(out) :: joined
         logical, intent(out) :: ok
+        logical(c_bool), optional, intent(in) :: unmarked(:)
         integer :: s,t,n,first,last,copied
         ok=.true.
         copied=0
@@ -44,6 +46,7 @@ contains
             integer, intent(in) :: i
             tight=lo(i)-hi(i-1)>=3
             if (tight) tight=text(hi(i-1)+1)=='&'.and.text(lo(i))=='&'
+            if (present(unmarked)) tight=tight.or.unmarked(lo(i)+1)
         end function
 
         subroutine copy_through(stop)

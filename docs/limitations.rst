@@ -24,6 +24,15 @@ Unknown or ambiguous targets are diagnosed rather than linked to guessed
 definitions. Call graphs therefore describe the calls Flint can resolve, not
 necessarily every runtime call.
 
+Continued character literals
+============================
+
+The native free-form reader also accepts a missing leading ``&`` when
+the scanner identifies a continued character literal. This follows GNU
+Fortran's extension: indentation before the fragment is skipped. The
+physical source retains the original bytes. Flint does not currently
+diagnose the missing marker in a language-profile report.
+
 Preprocessing
 =============
 

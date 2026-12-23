@@ -2,7 +2,7 @@ module tagging
     use iso_fortran_env, only: output_unit
     use syntax, only: statement, statement_head, classify_head, action_kind, classify
     use flint_semantics, only: semantic_index, analysis_file, dependency_cursor
-    use flint_semantics, only: coshape_spec
+    use flint_semantics, only: coshape_spec, format_spec, header_spec
     use flint_lexical, only: lexical_form, spelling_part
     use flint_standards, only: language_profile, feature_list, collect_features, catalog, feature
     use frontend, only: token_view
@@ -453,6 +453,10 @@ contains
                         write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"role":"'//trim(role)// &
                             '","first":',r%first,',"last":',r%last,',"span":'
                         call offsets(r)
+                        if (regions%items(k)%data_set/=0) write(output_unit,'(a,i0)',advance='no') &
+                            ',"data_set":',regions%items(k)%data_set
+                        if (regions%items(k)%implied_index/=0) write(output_unit,'(a,i0)',advance='no') &
+                            ',"implied_index":',regions%items(k)%implied_index
                         if (a/=0) write(output_unit,'(a,i0,a)',advance='no') ',"associate_token":',a, &
                             ',"associate_name":'//quoted(token(a))
                         write(output_unit,'(a)',advance='no') ',"tokens":['
@@ -829,6 +833,64 @@ contains
             if (owner/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') ',"project_object":[',owner,',',slot,']'
         end subroutine
 
+        subroutine show_header()
+            type(header_spec) :: h
+            call idx%header(s,h)
+            if (h%rule==0) return
+            write(output_unit,'(a,i0,a)',advance='no') ',"header":{"rule":',h%rule, &
+                ',"complete":'//trim(merge('true ','false',h%complete))
+            if (h%candidate) write(output_unit,'(a)',advance='no') ',"candidate":true'
+            if (h%name/=0) write(output_unit,'(a,i0)',advance='no') ',"name_token":',h%name
+            if (h%result_name/=0) write(output_unit,'(a,i0)',advance='no') ',"result_token":',h%result_name
+            if (h%ancestor/=0) write(output_unit,'(a,i0)',advance='no') ',"ancestor_token":',h%ancestor
+            if (h%parent/=0) write(output_unit,'(a,i0)',advance='no') ',"parent_token":',h%parent
+            call field('prefix',h%prefix)
+            call field('arguments',h%arguments)
+            call field('binding',h%binding)
+            call field('generic',h%generic)
+            call field('body',h%body)
+            write(output_unit,'(a)',advance='no') '}'
+        end subroutine
+
+        subroutine show_format()
+            type(format_spec) :: f
+            integer :: k
+            call idx%format(s,f)
+            write(output_unit,'(a)',advance='no') ',"format":{"complete":'//trim(merge('true ','false',f%complete))
+            if (.not.f%complete) then
+                write(output_unit,'(a,i0,a)',advance='no') ',"error":',f%error,'}'
+                return
+            end if
+            write(output_unit,'(a,i0,a)',advance='no') ',"text":'//quoted(f%text)//',"first_token":',f%first_token,',"starts":['
+            do k=1,size(f%starts)
+                if (k>1) write(output_unit,'(a)',advance='no') ','
+                write(output_unit,'(i0)',advance='no') f%starts(k)
+            end do
+            write(output_unit,'(a)',advance='no') '],"items":['
+            do k=1,f%count
+                if (k>1) write(output_unit,'(a)',advance='no') ','
+                associate(d=>f%items(k))
+                    write(output_unit,'(a,i0,a,i0,a,i0,a,i0,a)',advance='no') '{"code":"'//trim(d%code)// &
+                        '","rule":',d%rule,',"parent":',d%parent,',"chars":[',d%chars%first,',',d%chars%last,']'
+                    call field('repeat',d%repeat)
+                    call field('width',d%width)
+                    call field('digits',d%digits)
+                    call field('exponent',d%exponent)
+                    call field('parameter',d%parameter)
+                    call field('string',d%string)
+                    call field('values',d%values)
+                    write(output_unit,'(a)',advance='no') '}'
+                end associate
+            end do
+            write(output_unit,'(a)',advance='no') ']}'
+        end subroutine
+
+        subroutine field(key,r)
+            character(*), intent(in) :: key
+            type(span), intent(in) :: r
+            if (r%first/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') ',"'//key//'":[',r%first,',',r%last,']'
+        end subroutine
+
         subroutine record()
             integer :: t,k,start
             type(statement_head) :: action
@@ -842,6 +904,11 @@ contains
                     ',"tag":"'//item%tag//'","kind":"'//trim(item%kind)//'","span":'
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') '[',lo(first),',',hi(last),']'
                 if (item%parent/=item%scope) write(output_unit,'(a,i0)',advance='no') ',"construct":',item%parent
+                if (item%kind=='format') call show_format()
+                select case(item%kind)
+                case ('program','module','submodule','interface','procedure','function','subroutine','entry','assignment')
+                    call show_header()
+                end select
                 if (item%action>0) then
                     action=classify_head(view%text,view%lo,view%hi,view%hash,item%action,view%stmt(s+1))
                     write(output_unit,'(a,i0)',advance='no') ',"action":"'//trim(action_kind(action))// &
