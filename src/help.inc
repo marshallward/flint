@@ -158,6 +158,7 @@ subroutine usage(unit)
             '  --disable-feature NAME  Disallow a feature regardless of edition.', &
             '  --strict       Exit 1 if the feature report finds a disallowed use.', &
             '  --expanded     Show semantic tokens with origins, including all resolved includes.', &
+            '  --grammar      JSON with grammar parts, scope boundaries and array specifications.', &
             '  --expressions  List top-level expression roles and semantic tokens.', &
             '                 With --json add regions and coverage to each statement.', &
             '  --tree         Show source statements and expression trees (experimental).', &

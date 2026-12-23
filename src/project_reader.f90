@@ -1,0 +1,371 @@
+! Map one selected semantic view into the linked project. Snapshot checks
+! prevent a token from another view being interpreted as a local reference.
+module project_reader
+    use bulk_scanner, only: lower
+    use preprocessing, only: snapshot_id
+    use expansion, only: semantic_source
+    use symbols, only: binding_map, binding_result, unbound, data_binding, procedure_binding, &
+                       intrinsic_binding, ambiguous_binding, type_binding, opaque_binding
+    use project_model, only: project_file, project_unit, unit_model, linked_type, visible
+    use project_link, only: collect_project, lookup_cache, resolve
+    implicit none
+    private
+    public :: project_lookup, file_bindings
+
+    ! One serial reader borrows the summaries and reuses the linker's
+    ! export cache. Only the active view needs a statement-to-unit map.
+    type project_lookup
+        private
+        type(project_unit), allocatable :: entries(:)
+        type(lookup_cache), allocatable :: cache
+        integer, allocatable :: base(:),owner(:),definitions(:)
+        type(snapshot_id) :: snapshot
+    contains
+        procedure, private :: scope_owner
+        procedure :: link => link_types
+        procedure :: select_view
+        procedure :: imported_object
+        procedure :: local_object
+        procedure :: object_origin
+        procedure :: function_result
+        procedure :: specific_procedure
+        procedure :: allows_intrinsic
+        procedure :: declared_definition
+        procedure :: component
+        procedure :: type_name
+    end type
+contains
+    subroutine link_types(self,files,external,ok)
+        class(project_lookup), intent(out) :: self
+        class(project_file), target, intent(in) :: files(:)
+        type(unit_model), target, intent(out) :: external
+        logical, intent(out) :: ok
+        integer :: i,n
+        call collect_project(files, external, self%entries, ok, bindings_only=.true., saved_cache=self%cache)
+        if (.not. ok) return
+        allocate(self%base(size(files)+1))
+        n = 1
+        do i=1,size(files)
+            self%base(i) = n
+            if (files(i)%complete) n = n + ubound(files(i)%units, 1)
+        end do
+        self%base(size(files)+1) = n
+    end subroutine
+
+    subroutine select_view(self,file,view,ok)
+        class(project_lookup), intent(inout) :: self
+        integer, intent(in) :: file
+        type(semantic_source), intent(in) :: view
+        logical, intent(out) :: ok
+        integer :: i,first,last,j,s,site
+        ok = .false.
+        if (allocated(self%owner)) deallocate(self%owner, self%definitions)
+        if (.not. allocated(self%base)) return
+        if (file < 1 .or. file >= size(self%base)) return
+        if (.not. self%entries(1)%unit%snapshots(file)%matches(view%snapshot)) return
+        first = self%base(file) + 1
+        last = self%base(file+1)
+        allocate(self%owner(0:size(view%stmt)+last-first+1), source=0)
+        ! A declaration has one type site even when its declarators have
+        ! different ranks. Index only this view's declarations, once.
+        allocate(self%definitions(size(view%stmt)-1), source=0)
+        do i=first,last
+            self%owner(self%entries(i)%unit%opening) = i
+            if (.not. allocated(self%entries(i)%bindings)) cycle
+            associate(d => self%entries(i)%unit)
+                if (.not. allocated(d%types)) cycle
+                do j=1,d%objects%n
+                    site = d%types%objects(j)%site
+                    s = d%facts(j)%declaration
+                    if (site == 0 .or. s == 0) cycle
+                    associate(answer => self%entries(i)%bindings(site))
+                        select case(answer%kind)
+                        case (type_binding)
+                            self%definitions(s) = answer%owner
+                        case (ambiguous_binding,opaque_binding)
+                            self%definitions(s) = -1
+                        end select
+                    end associate
+                end do
+            end associate
+        end do
+        self%snapshot = view%snapshot
+        ok = .true.
+    end subroutine
+
+    ! Translate a view-local scope into a linked unit. Zero means the
+    ! reader has no matching view or the scope has no project entry.
+    integer function scope_owner(self, view, scope) result(owner)
+        class(project_lookup), intent(in) :: self
+        type(semantic_source), intent(in) :: view
+        integer, intent(in) :: scope
+
+        owner = 0
+        if (.not. allocated(self%owner)) return
+        if (.not. self%snapshot%matches(view%snapshot)) return
+        if (scope < 0 .or. scope > ubound(self%owner, 1)) return
+        owner = self%owner(scope)
+    end function scope_owner
+
+    ! Keep the local definition (and its original component spellings)
+    ! only if it agrees with the linked declaration. An opaque or ambiguous
+    ! import must not fall through to a like-named host type.
+    subroutine declared_definition(self,v,statement,local,definition)
+        class(project_lookup), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: statement
+        integer, intent(inout) :: local
+        integer, intent(out) :: definition
+        definition = 0
+        if (.not. allocated(self%definitions)) return
+        if (.not. self%snapshot%matches(v%snapshot)) return
+        if (statement < 1 .or. statement > size(self%definitions)) return
+        if (self%definitions(statement) == 0) return
+        if (self%owner(local) /= self%definitions(statement)) local = 0
+        definition = max(0, self%definitions(statement))
+    end subroutine
+
+    ! Join a local declarator to the same slot a USE client would see.
+    ! Check the statement too: a spelling match alone is insufficient.
+    subroutine local_object(self,v,scope,s,t,owner,slot)
+        class(project_lookup), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,s,t
+        integer, intent(out) :: owner,slot
+        character(v%hi(t)-v%lo(t)) :: key
+        integer :: idx,j
+        owner = 0
+        slot = 0
+        idx = self%scope_owner(v, scope)
+        if (idx == 0) return
+        associate(d => self%entries(idx)%unit)
+            key = lower(transfer(v%text(v%lo(t)+1:v%hi(t)), key))
+            j = d%objects%locate(key)
+            if (j == 0) return
+            if (d%facts(j)%declaration /= s .or. d%facts(j)%indirect) return
+            owner = idx
+            slot = j
+        end associate
+    end subroutine
+
+    ! Semantic token in the defining file's selected view, including
+    ! declarators sharing a statement. Never use a client's alias spelling.
+    subroutine object_origin(self,owner,slot,file,token)
+        class(project_lookup), intent(in) :: self
+        integer, intent(in) :: owner,slot
+        integer, intent(out) :: file,token
+        file = 0
+        token = 0
+        if (.not. allocated(self%entries)) return
+        if (owner <= 1 .or. owner > size(self%entries)) return
+        associate(e => self%entries(owner))
+            if (slot < 1 .or. slot > e%unit%objects%n) return
+            if (.not. allocated(e%unit%types)) return
+            if (.not. allocated(e%unit%types%objects)) return
+            token = e%unit%types%objects(slot)%name_token
+            if (token > 0) file = e%file
+        end associate
+    end subroutine
+
+    ! Search only the receiver's declared type. A private component is
+    ! accessible from its defining scope and descendants (including BLOCK).
+    subroutine component(self,v,scope,definition,t,info,found,object_slot)
+        class(project_lookup), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,definition,t
+        type(linked_type), intent(out) :: info
+        logical, intent(out) :: found
+        integer, optional, intent(out) :: object_slot
+        character(v%hi(t)-v%lo(t)) :: key
+        integer :: slot,p
+        found = .false.
+        if (.not. allocated(self%owner)) return
+        if (.not. self%snapshot%matches(v%snapshot)) return
+        if (definition <= 1 .or. definition > size(self%entries)) return
+        associate(e => self%entries(definition))
+            if (e%unit%kind /= 'type') return
+            key = lower(transfer(v%text(v%lo(t)+1:v%hi(t)), key))
+            slot = e%unit%objects%locate(key)
+            if (slot == 0) return
+            if (e%unit%facts(slot)%indirect) return
+            if (.not. visible(e%unit, key)) then
+                p = self%owner(scope)
+                do while(p > 1 .and. p /= e%parent)
+                    p = self%entries(p)%parent
+                end do
+                if (p <= 1) return
+            end if
+            info = e%type_of(slot)
+            if (present(object_slot)) object_slot = slot
+            found = .true.
+        end associate
+    end subroutine
+
+    subroutine imported_object(self,v,scope,t,opening,owner,info,slot)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,t
+        integer, intent(out) :: opening,owner
+        integer, intent(out) :: slot
+        type(linked_type), intent(out) :: info
+        type(binding_result) :: answer
+        character(:), allocatable :: source,symbol
+        character(v%hi(t)-v%lo(t)) :: name
+        integer :: idx,via
+        opening = 0
+        owner = 0
+        slot = 0
+        idx = self%scope_owner(v, scope)
+        if (idx == 0) return
+        name = transfer(v%text(v%lo(t)+1:v%hi(t)), name)
+        answer = resolve(self%entries, self%cache, idx, lower(name), source, symbol, import_scope=via)
+        if (via == 0) return
+        opening = self%entries(via)%unit%opening
+        if (answer%kind /= data_binding) return
+        owner = answer%owner
+        slot = answer%entity
+        info = self%entries(owner)%type_of(answer%entity)
+    end subroutine
+
+    ! Resolve only a visible specific. An explicit result object belongs
+    ! to the provider, and its slot never identifies the procedure itself.
+    integer function specific_procedure(self,v,scope,t,kind) result(target)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,t
+        character(*), intent(in) :: kind
+        type(binding_result) :: answer
+        character(:), allocatable :: source,symbol
+        character(v%hi(t)-v%lo(t)) :: name
+        integer :: idx
+        logical :: incomplete
+        target = 0
+        idx = self%scope_owner(v, scope)
+        if (idx == 0) return
+        name = transfer(v%text(v%lo(t)+1:v%hi(t)), name)
+        ! Omit CALLED: a global spelling alone is not a binding.
+        answer = resolve(self%entries, self%cache, idx, lower(name), source, symbol, incomplete=incomplete)
+        if (incomplete .or. answer%kind /= procedure_binding .or. answer%owner <= 1) return
+        associate(e => self%entries(answer%owner))
+            if (e%unit%kind /= kind .or. e%unit%abstract .or. e%parent == 1) return
+            target = answer%owner
+        end associate
+    end function
+
+    subroutine function_result(self,v,scope,t,target,elemental,info)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,t
+        integer, intent(out) :: target
+        logical, intent(out) :: elemental
+        type(linked_type), intent(out) :: info
+        integer :: slot
+        elemental = .false.
+        target = self%specific_procedure(v,scope,t,'function')
+        if (target == 0) return
+        associate(e => self%entries(target))
+            if (.not. allocated(e%unit%types)) return
+            elemental = e%unit%types%elemental
+            slot = e%unit%types%result_slot
+            if (slot == 0) return
+            if (e%unit%facts(slot)%indirect) return
+            info = e%type_of(slot)
+        end associate
+    end subroutine
+
+    ! The caller has already matched a supported intrinsic spelling. Use
+    ! the normal designator lookup to check for a shadowing project entity.
+    logical function allows_intrinsic(self,v,scope,name) result(ok)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope
+        character(*), intent(in) :: name
+        type(binding_result) :: answer
+        character(:), allocatable :: source,symbol
+        integer :: idx
+        logical :: incomplete
+        ok = .false.
+        idx = self%scope_owner(v, scope)
+        if (idx == 0) return
+        answer = resolve(self%entries, self%cache, idx, name, source, symbol, .false., incomplete=incomplete)
+        if (incomplete) return
+        ! At a project root resolve stops before implicit intrinsic lookup.
+        ok = answer%kind == intrinsic_binding .or. answer%kind == unbound
+    end function
+
+    function type_name(self,definition) result(name)
+        class(project_lookup), intent(in) :: self
+        integer, intent(in) :: definition
+        character(:), allocatable :: name
+        name = self%entries(definition)%unit%name
+    end function
+
+    ! Materialize only the current file's semantic-token lookup table.
+    ! Site order within a unit is stable even for duplicate macro arguments.
+    subroutine file_bindings(entries,file,view,map,ok)
+        type(project_unit), intent(in) :: entries(:)
+        integer, intent(in) :: file
+        type(semantic_source), intent(in) :: view
+        type(binding_map), intent(out) :: map
+        logical, intent(out) :: ok
+        integer :: i,j,t,left,right,n
+        ok = .false.
+        if (.not. allocated(view%stmt)) return
+        if (size(entries) == 0 .or. file < 1) return
+        if (.not. associated(entries(1)%unit)) return
+        associate(group => entries(1)%unit)
+            if (.not. allocated(group%snapshots)) return
+            if (file > size(group%snapshots)) return
+            if (.not. group%snapshots(file)%matches(view%snapshot)) return
+        end associate
+        ! collect_project stores each file's units contiguously.
+        left = 2
+        right = size(entries) + 1
+        do while(left < right)
+            i = left + (right - left) / 2
+            if (entries(i)%file < file) then
+                left = i + 1
+            else
+                right = i
+            end if
+        end do
+        n = 0
+        right = left
+        do while(right <= size(entries))
+            if (entries(right)%file /= file) exit
+            if (allocated(entries(right)%bindings)) n = n + size(entries(right)%bindings)
+            right = right + 1
+        end do
+        ok = .true.
+        map%snapshot = view%snapshot
+        map%linked = .true.
+        if (n == 0) return
+        allocate(map%slot(size(view%lo)), source=0)
+        allocate(map%answers(n))
+        n = 0
+        units: do i=left,right-1
+            if (.not. allocated(entries(i)%bindings)) cycle
+            do j=1,size(entries(i)%bindings)
+                associate(site => entries(i)%unit%sites(j))
+                    t = site%token
+                    if (t < 1 .or. t > size(view%lo)) exit units
+                    if (view%source_lo(t) /= site%offset) exit units
+                    associate(label => entries(i)%unit%spellings(site%first:site%last))
+                        if (view%hi(t) - view%lo(t) /= len(label)) exit units
+                        if (transfer(view%text(view%lo(t)+1:view%hi(t)), label) /= label) exit units
+                    end associate
+                    n = n + 1
+                    map%slot(t) = n
+                    map%answers(n) = entries(i)%bindings(j)
+                    associate(answer => map%answers(n))
+                        if (answer%owner > 0) then
+                            if (entries(answer%owner)%file /= file) answer%declaration = 0
+                        end if
+                    end associate
+                end associate
+            end do
+        end do units
+        ok = n == size(map%answers)
+        if (.not. ok) map = binding_map(answers=null())
+    end subroutine
+end module project_reader

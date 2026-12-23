@@ -3,6 +3,7 @@ module tagging
     use syntax, only: statement, statement_head, classify_head, action_kind, classify
     use flint_semantics, only: semantic_index, analysis_file, dependency_cursor
     use flint_semantics, only: coshape_spec, format_spec, header_spec
+    use flint_semantics, only: statement_form, scope_parts, array_spec, expression_requirement
     use flint_lexical, only: lexical_form, spelling_part
     use flint_standards, only: language_profile, feature_list, collect_features, catalog, feature
     use frontend, only: token_view
@@ -33,7 +34,7 @@ module tagging
         type(language_profile) :: profile
         logical :: features=.false.,inventory=.false.,list_features=.false.
         logical :: access=.false.
-        logical :: expanded=.false.
+        logical :: expanded=.false.,grammar=.false.
         logical :: dependencies=.false.,unresolved=.false.
         logical :: expressions=.false., trees=.false., compact=.false., ascii=.false., types=.false.
         integer :: first=0,last=huge(0)
@@ -453,6 +454,7 @@ contains
                         write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"role":"'//trim(role)// &
                             '","first":',r%first,',"last":',r%last,',"span":'
                         call offsets(r)
+                        if (options%grammar) call show_requirement(k)
                         if (regions%items(k)%data_set/=0) write(output_unit,'(a,i0)',advance='no') &
                             ',"data_set":',regions%items(k)%data_set
                         if (regions%items(k)%implied_index/=0) write(output_unit,'(a,i0)',advance='no') &
@@ -833,6 +835,117 @@ contains
             if (owner/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') ',"project_object":[',owner,',',slot,']'
         end subroutine
 
+        subroutine number(key,n)
+            character(*), intent(in) :: key
+            integer, intent(in) :: n
+            if (n/=0) write(output_unit,'(a,i0)',advance='no') ',"'//key//'":',n
+        end subroutine
+
+        subroutine show_requirement(k)
+            integer, intent(in) :: k
+            type(expression_requirement) :: e
+            call idx%requirement(s,regions%items(k),e)
+            if (e%rule==0) return
+            write(output_unit,'(a,i0)',advance='no') ',"requires":{"rule":',e%rule
+            if (e%category/='') write(output_unit,'(a)',advance='no') ',"category":"'//trim(e%category)//'"'
+            if (e%rank/='') write(output_unit,'(a)',advance='no') ',"rank":"'//trim(e%rank)//'"'
+            if (e%variable) write(output_unit,'(a)',advance='no') ',"variable":true'
+            if (e%constant) write(output_unit,'(a)',advance='no') ',"constant":true'
+            if (e%default_kind) write(output_unit,'(a)',advance='no') ',"default_kind":true'
+            if (options%types.and.tree%root>0) write(output_unit,'(a)',advance='no') &
+                ',"type_check":"'//trim(e%compare(facts(tree%root)))//'"'
+            write(output_unit,'(a)',advance='no') '}'
+        end subroutine
+
+        subroutine show_grammar()
+            type(statement_form) :: f
+            integer :: k
+            call idx%form(s,f)
+            if (f%rule/=0.or.f%link%opening/=0) then
+                write(output_unit,'(a)',advance='no') ',"grammar":{"parts":['
+                do k=1,f%count
+                    if (k>1) write(output_unit,'(a)',advance='no') ','
+                    associate(part=>f%parts(k))
+                        write(output_unit,'(a)',advance='no') '{"role":"'//trim(part%role)//'"'
+                        call number('rule',part%rule)
+                        call field('tokens',part%tokens)
+                        call field('value',part%value)
+                        write(output_unit,'(a)',advance='no') '}'
+                    end associate
+                end do
+                write(output_unit,'(a)',advance='no') ']'
+                if (f%rule/=0) write(output_unit,'(a)',advance='no') ',"complete":'//trim(merge('true ','false',f%complete))
+                call number('rule',f%rule)
+                call number('opening',original_scope(f%link%opening))
+                call number('closing',f%link%closing)
+                call number('name_token',f%link%name)
+                call number('end_name_token',f%link%end_name)
+                call number('target',f%link%target)
+                if (.not.f%link%matches) write(output_unit,'(a)',advance='no') ',"matches":false'
+                write(output_unit,'(a)',advance='no') '}'
+            end if
+            if (main==s.and.items(s)%opens) then
+                call show_parts(items(s)%scope,'implicit_program_parts')
+            else if (main==s) then
+                call show_parts(items(s)%scope,'scope_parts')
+            end if
+            call show_parts(s,'scope_parts')
+        end subroutine
+
+        subroutine show_parts(opening,key)
+            integer, intent(in) :: opening
+            character(*), intent(in) :: key
+            type(scope_parts) :: layout
+            if (items(opening)%closing==0) return
+            call idx%parts(opening,layout)
+            if (layout%opening==0) return
+            write(output_unit,'(a)',advance='no') ',"'//key//'":{"complete":'//trim(merge('true ','false',layout%complete))
+            if (layout%ambiguous) write(output_unit,'(a)',advance='no') ',"ambiguous":true'
+            call field('specification',layout%specification)
+            call field('implicit_part',layout%implicit_part)
+            call field('execution',layout%execution)
+            call field('subprograms',layout%subprograms)
+            call field('components',layout%components)
+            call field('bindings',layout%bindings)
+            call field('interfaces',layout%interfaces)
+            call number('contains_token',layout%contains_token)
+            call number('subprogram_rule',layout%subprogram_rule)
+            write(output_unit,'(a)',advance='no') '}'
+        end subroutine
+
+        integer function original_scope(n)
+            integer, intent(in) :: n
+            original_scope=n
+            if (n>=size(stmt)) original_scope=-main
+        end function
+
+        subroutine show_shape(k)
+            integer, intent(in) :: k
+            type(array_spec) :: spec
+            integer :: j
+            call idx%shape(s,k,spec)
+            if (spec%tokens%first==0) return
+            write(output_unit,'(a)',advance='no') ',"shape":{"complete":'//trim(merge('true ','false',spec%complete))
+            call field('tokens',spec%tokens)
+            call number('rule',spec%rule)
+            call number('vector_rule',spec%vector_rule)
+            write(output_unit,'(a)',advance='no') ',"dimensions":['
+            if (spec%complete) then
+                do j=1,size(spec%dims)
+                    if (j>1) write(output_unit,'(a)',advance='no') ','
+                    associate(d=>spec%dims(j))
+                        write(output_unit,'(a,i0)',advance='no') '{"rule":',d%rule
+                        call field('lower',d%lower)
+                        call field('upper',d%upper)
+                        call number('colon',d%colon)
+                        call number('star',d%star)
+                        write(output_unit,'(a)',advance='no') '}'
+                    end associate
+                end do
+            end if
+            write(output_unit,'(a)',advance='no') ']}'
+        end subroutine
+
         subroutine show_header()
             type(header_spec) :: h
             call idx%header(s,h)
@@ -905,6 +1018,7 @@ contains
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') '[',lo(first),',',hi(last),']'
                 if (item%parent/=item%scope) write(output_unit,'(a,i0)',advance='no') ',"construct":',item%parent
                 if (item%kind=='format') call show_format()
+                if (options%grammar) call show_grammar()
                 select case(item%kind)
                 case ('program','module','submodule','interface','procedure','function','subroutine','entry','assignment')
                     call show_header()
@@ -955,6 +1069,7 @@ contains
                         write(output_unit,'(a)',advance='no') '{"name":'//quoted(token(t))//',"span":'
                         call offsets(d%entities(k)%tokens)
                         if (options%access) call entity_identity(k)
+                        if (options%grammar) call show_shape(k)
                         if (d%entities(k)%initialization%first > 0) then
                             write(output_unit,'(a)',advance='no') ',"initialization":'
                             call offsets(d%entities(k)%initialization)

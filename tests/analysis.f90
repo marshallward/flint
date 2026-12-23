@@ -45,6 +45,7 @@ program test_analysis
     use flint_semantics, only: semantic_index, region_list, statement_access, dependency_cursor, concurrent_header
     use flint_semantics, only: expression_tree, type_fact, reference_binding, coindexed_node, image_node
     use flint_semantics, only: span, coshape_spec, format_spec, header_spec
+    use flint_semantics, only: statement_form, scope_parts, expression_requirement, array_spec
     use flint_standards, only: language_profile, feature_list, collect_features, catalog
     use flint_project, only: project_index, string
     use flint_macros, only: macro_index
@@ -133,6 +134,10 @@ contains
     subroutine statement_grammar()
         type(format_spec) :: fmt
         type(header_spec) :: h
+        type(statement_form) :: form
+        type(scope_parts) :: layout
+        type(expression_requirement) :: expected
+        type(array_spec) :: dims
         character, parameter :: nl=new_line(' ')
         character(*), parameter :: text='real(kind=wp) function foo(x) result(y) bind(c,name="foo")'//nl// &
             'data ((a(i,j), integer(kind=8) :: i=1,n),j=1,m) / 6*0 /'//nl// &
@@ -156,6 +161,21 @@ contains
         end associate
         call idx%format(4,fmt)
         if (fmt%complete.or.allocated(fmt%items)) error stop 'Stale FORMAT'
+        call idx%form(1,form)
+        if (form%parts(1)%rule/=1529.or.form%link%closing/=4) error stop 'Function prefix'
+        call idx%parts(1,layout)
+        if (.not.layout%complete.or.layout%specification%last/=3) error stop 'Specification part'
+        call idx%requirement(2,regions%items(1),expected)
+        if (.not.expected%variable) error stop 'DATA object requirement'
+        snapshot=transfer('integer, allocatable :: a(:,:)'//nl//'end',[' '])
+        call file%load('grammar.f90',ok,config,snapshot=snapshot)
+        if (.not.ok) error stop 'Array grammar input'
+        call idx%build(file,trees=.false.)
+        call idx%shape(1,1,dims)
+        if (.not.dims%complete.or.dims%rule/=822) error stop 'Deferred shape'
+        if (size(dims%dims)/=2.or.any(dims%dims%colon==0)) error stop 'Dimension tokens'
+        call idx%shape(2,1,dims)
+        if (dims%complete.or.allocated(dims%dims)) error stop 'Stale dimensions'
     end subroutine
 
     subroutine coarrays()

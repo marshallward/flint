@@ -295,6 +295,10 @@ subroutine run_cli()
                 write(error_unit,'(a)') 'flint tag: unknown value for '//arg//': '//value
                 call exit_status(2)
             end if
+        case ('--grammar')
+            if (.not.show_tags) call usage()
+            tags%grammar=.true.
+            json=.true.
         case ('--expanded')
             if (.not.show_tags) call usage()
             config%enabled=.true.
@@ -398,6 +402,7 @@ subroutine run_cli()
     if (json .and. context > 0) call usage()
     if (tags%features.and.tags%expressions) call usage()
     if (tags%expanded.and.(tags%features.or.tags%expressions)) call usage()
+    if (tags%grammar.and.(tags%features.or.tags%expanded.or.tags%dependencies)) call usage()
     if (show_tags.and.strict.and.(.not.tags%features.or.tags%list_features)) call usage()
     if (tags%list_features) then
         if (paths_given.or.first<=n.or.tags%first/=0.or.tags%inventory) call usage()

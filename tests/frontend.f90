@@ -198,6 +198,7 @@ contains
         if (.not.ok) error stop 'Cannot link imports'
         call imports%select_view(1,file%index%view,ok)
         if (.not.ok) error stop 'Rejected current import view'
+        if (imports%allows_intrinsic(file%index%view,huge(0),'abs')) error stop 'Accepted unknown project scope'
         call collect_project(files,external,units,ok,bindings_only=.true.)
         if (.not.ok) error stop 'Cannot link snapshot'
         ! Same token count, spelling and offset at the use, different binding.

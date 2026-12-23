@@ -114,7 +114,7 @@ subroutine candidates()
             options=options//' --extended --json'
         case ('tag')
             options=options//' --features --list-features --std --enable-feature --disable-feature --strict'
-            options=options//' --json --expanded --expressions --tree --types --access --dependencies --unresolved'// &
+            options=options//' --json --grammar --expanded --expressions --tree --types --access --dependencies --unresolved'// &
                 ' --compact --ascii -L --lines'
         case ('check-docs')
             options=options//' --arguments --strict --defer-include'

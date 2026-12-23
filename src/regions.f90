@@ -948,6 +948,7 @@ contains
                     ! (kind=4) (i-n). Only the earlier group is a selector.
                     value=left+1
                     if (word(left)=='double') value=value+1
+                    if (word(value)=='*') value=value+2
                     colon=finish(value)
                     if (colon>0.and.colon<right) then
                         call prefix(left,colon)

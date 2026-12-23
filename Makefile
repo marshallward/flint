@@ -68,8 +68,9 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 
 FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 flint_lexical.f90 syntax.f90 expansion.f90 \
                    symbols.f90 continuations.f90 fixed.f90 frontend.f90 concurrent.f90 coarrays.f90 formats.f90 regions.f90 expressions.f90 type_facts.f90 \
-                   intrinsic_types.f90 expression_types.f90 access.f90 \
-                   project.f90 inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
+                   intrinsic_types.f90 expression_types.f90 access.f90 array_specs.f90 scope_syntax.f90 statement_forms.f90 requirements.f90 \
+                   project_names.f90 project_model.f90 project_summary.f90 project_link.f90 project_reader.f90 project.f90 \
+                   inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
                    termination.f90 format.f90 diagnostics.f90 line_checks.f90 documentation.f90 \
                    flint_analysis.f90 flint_semantics.f90 flint_standards.f90 graphs.f90 flint_project.f90 flint_macros.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
@@ -126,6 +127,11 @@ $(OUT)/flint_lexical.o: $(OUT)/bulk.o $(OUT)/declarations.o
 $(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/statistics.o $(OUT)/expansion.o $(OUT)/conditions.o $(OUT)/flint_lexical.o
 $(OUT)/flint_analysis.o: $(OUT)/inclusion.o $(OUT)/diagnostics.o $(OUT)/line_checks.o $(OUT)/documentation.o
 $(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/regions.o $(OUT)/access.o $(OUT)/expression_types.o $(OUT)/formats.o
+$(OUT)/flint_semantics.o: $(OUT)/array_specs.o $(OUT)/statement_forms.o $(OUT)/requirements.o
+$(OUT)/requirements.o: $(OUT)/regions.o $(OUT)/type_facts.o
+$(OUT)/array_specs.o: $(OUT)/expansion.o $(OUT)/declarations.o
+$(OUT)/scope_syntax.o: $(OUT)/symbols.o
+$(OUT)/statement_forms.o: $(OUT)/scope_syntax.o $(OUT)/array_specs.o
 $(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/graphs.o
 $(OUT)/flint_macros.o: $(OUT)/project.o
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o
@@ -148,7 +154,12 @@ $(OUT)/tag.o: $(OUT)/flint_semantics.o $(OUT)/flint_standards.o
 $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
                         $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o $(OUT)/frontend.o $(OUT)/project.o
 $(OUT)/doc_checks.o: $(OUT)/paths.o $(OUT)/documentation.o
-$(OUT)/project.o: $(OUT)/frontend.o $(OUT)/symbols.o $(OUT)/syntax.o $(OUT)/bulk.o $(OUT)/declarations.o
+$(OUT)/project_names.o: $(OUT)/bulk.o $(OUT)/preprocess.o
+$(OUT)/project_model.o: $(OUT)/project_names.o $(OUT)/symbols.o
+$(OUT)/project_summary.o: $(OUT)/project_model.o $(OUT)/frontend.o
+$(OUT)/project_link.o: $(OUT)/project_model.o
+$(OUT)/project_reader.o: $(OUT)/project_link.o
+$(OUT)/project.o: $(OUT)/project_summary.o $(OUT)/project_reader.o
 $(OUT)/inclusion.o: $(OUT)/project.o $(OUT)/frontend.o $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/preprocess.o
 $(OUT)/navigation.o: $(OUT)/flint_project.o $(OUT)/tag.o $(OUT)/paths.o
 $(OUT)/macros.o: $(OUT)/flint_macros.o $(OUT)/tag.o
@@ -238,6 +249,10 @@ mom6-docs: $(CLI)
 	$(PYTHON) tools/verify_docs.py $(CLI) $(MOM6)
 
 benchmark: mom6
+.PHONY: benchmark-corpus
+benchmark-corpus: $(CLI)
+	$(PYTHON) tools/corpus.py --cli $(CLI) $(CORPUS_FLAGS)
+
 mom6: $(CLI)
 	test -f $(MOM6)/config_src/memory/dynamic_symmetric/MOM_memory.h
 	$(PYTHON) tools/bulk.py $(MOM6)/src --check

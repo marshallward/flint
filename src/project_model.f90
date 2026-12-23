@@ -1,0 +1,125 @@
+! Storage shared by the summary, linker and reader. A project_file owns
+! its units and their spellings. A project_unit borrows a unit_model and
+! stores the bindings specific to one link.
+module project_model
+    use preprocessing, only: snapshot_id
+    use symbols, only: binding_result, type_binding, unknown
+    use project_names, only: names, name_index
+    implicit none
+    private
+    public :: project_file, unit_model, project_unit, call_ref, linked_type, visible
+    public :: call_site, object_info, object_type, default_kind, double_kind
+
+    type call_site
+        integer :: scope,offset,token,first,last
+        character :: form   ! C: CALL, F: designator, V: operand; navigation: I import, E extends, T type, D dispatch
+    end type
+
+    type use_edge
+        character(:), allocatable :: module_name
+        type(names) :: excluded
+        logical :: standard = .false.
+    end type
+
+    type object_info
+        integer :: numeric = 0,declaration = 0
+        logical :: scalar_type_only = .false.,indirect = .false.
+    end type
+
+    ! Optional, indexed by the same object slots as facts. Positive kind
+    ! indices refer to spellings owned by the declaring unit. A type site
+    ! is local to this summary; its binding belongs to one project link.
+    integer, parameter :: default_kind = -1, double_kind = -2
+    type object_type
+        integer :: category = unknown, rank = -1, kind = 0, site = 0
+        integer :: name_token = 0
+    end type
+
+    type type_table
+        type(object_type), allocatable :: objects(:)
+        type(names) :: selectors
+        integer :: result_slot = 0
+        logical :: elemental = .false.
+    end type
+
+    type linked_type
+        integer :: category = unknown, rank = -1, definition = 0
+        character(:), allocatable :: selector
+        logical :: default_kind = .false., double_precision = .false.
+    end type
+
+    type unit_model
+        character(:), allocatable :: name, host
+        ! The synthetic external group owns one identity per input, even
+        ! for empty files and incomplete scopes with no linked units.
+        type(snapshot_id), allocatable :: snapshots(:)
+        integer :: result_numeric = 0,offset = 0
+        character(16) :: kind
+        integer :: parent = 0,opening = 0
+        logical :: abstract = .false., default_public = .true., body = .false.
+        type(names) :: args, exports, hidden, specifics, imports
+        type(use_edge), allocatable :: uses(:)
+        type(call_site), allocatable :: sites(:)
+        character(:), allocatable :: spellings
+        integer :: count = 0
+        type(names) :: objects, externals, intrinsics
+        type(object_info), allocatable :: facts(:)
+        type(type_table), allocatable :: types
+    end type
+
+    type project_file
+        type(snapshot_id) :: snapshot
+        type(unit_model), allocatable :: units(:)
+        logical :: complete = .false.
+    end type
+
+    type call_ref
+        character(:), allocatable :: label, origin, remote
+        integer :: target = 0
+        logical :: ambiguous = .false.
+    end type
+
+    type project_unit
+        type(unit_model), pointer :: unit => null()
+        type(call_ref), allocatable :: calls(:)
+        type(binding_result), allocatable :: bindings(:)
+        integer, allocatable :: specifics(:)
+        integer :: file = 0, local = 0
+        character(:), allocatable :: key
+        ! Root is the containing module, submodule or external group.
+        ! Parent follows host association, including across module roots.
+        integer :: parent = 0,root = 0
+        integer :: first_child = 0, next_sibling = 0
+        type(name_index), allocatable :: children
+    contains
+        procedure :: type_of
+    end type
+contains
+    logical function visible(unit,key)
+        type(unit_model), intent(in) :: unit
+        character(*), intent(in) :: key
+        visible = unit%exports%has(key) .or. (unit%default_public .and. .not. unit%hidden%has(key))
+    end function
+
+    ! Query the declaring unit, including for a renamed import. Never
+    ! interpret a declaration statement number in the caller's view.
+    function type_of(self,slot) result(info)
+        class(project_unit), intent(in) :: self
+        integer, intent(in) :: slot
+        type(linked_type) :: info
+        if (.not. associated(self%unit)) return
+        if (.not. allocated(self%unit%types)) return
+        if (slot < 1 .or. slot > self%unit%objects%n) return
+        associate(t => self%unit%types%objects(slot))
+            info%category = t%category
+            info%rank = t%rank
+            info%default_kind = t%kind == default_kind
+            info%double_precision = t%kind == double_kind
+            if (t%kind > 0) info%selector = self%unit%types%selectors%list(t%kind)%value
+            if (t%site == 0 .or. .not. allocated(self%bindings)) return
+            associate(answer => self%bindings(t%site))
+                if (answer%kind == type_binding) info%definition = answer%owner
+            end associate
+        end associate
+    end function
+end module project_model

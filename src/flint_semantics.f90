@@ -13,10 +13,14 @@ module flint_semantics
     use concurrent_syntax, only: concurrent_header, concurrent_control, locality_spec, read_concurrent
     use coarray_syntax, only: cobound, coshape_spec, declaration_coshape, read_coshape
     use format_syntax, only: format_spec, format_item, read_format
+    use array_specs, only: array_spec, dimension_spec, read_array_spec
+    use scope_syntax, only: scope_parts, construct_link, read_parts, statement_candidate
+    use statement_forms, only: statement_form, syntax_part, read_form
+    use expression_requirements, only: expression_requirement, read_requirement
     use expressions, only: expression_tree, read_expression, bind_references, name_node, reference_node, literal_node, add, subtract
     use expressions, only: component_node, triplet_node, coindexed_node, image_node, stat_node, team_node, &
                            team_number_node, notify_node, multiple_node, multiple_triplet_node, node_label
-    use symbols, only: local_names, declared_shape, declared_entity, data_binding, same_name
+    use symbols, only: local_names, declared_shape, declared_entity, data_binding
     use symbols, only: complex_part_binding, type_parameter_binding
     use expression_types, only: type_fact, reference_binding, association_table, collect_associations, infer_types
     use expression_access, only: classify_access, statement_access, writer_table, access_label, reason_label, dependency_kind
@@ -34,6 +38,8 @@ module flint_semantics
     public :: cobound, coshape_spec
     public :: format_spec, format_item
     public :: implied_do_spec
+    public :: scope_parts, construct_link, statement_form, syntax_part, array_spec, dimension_spec
+    public :: expression_requirement, expression_region
     type, public :: header_spec
         integer :: rule=0,name=0,result_name=0,ancestor=0,parent=0
         type(span) :: prefix,arguments,binding,generic,body
@@ -66,6 +72,10 @@ module flint_semantics
         procedure :: regions
         procedure :: format
         procedure :: header
+        procedure :: form
+        procedure :: parts
+        procedure :: shape
+        procedure :: requirement
         procedure :: concurrent
         procedure :: may_subscript
         procedure :: translate
@@ -318,8 +328,7 @@ contains
         class(semantic_index), intent(in) :: self
         integer, intent(in) :: s
         type(header_spec), intent(out) :: h
-        integer :: a,b,j,k,t,r
-        type(span) :: shape
+        integer :: a,b,j,t,r
         character(16) :: kind
         associate(v=>self%file%source%index%view,item=>self%items(s))
             a=item%code
@@ -420,34 +429,8 @@ contains
                 if (v%hash(h%name)==0) return
                 if (h%name>a+1) h%prefix=span(a,h%name-2)
             case ('assignment')
-                if (item%parent/=item%scope.or.word(a+1)/='(') return
+                if (.not.statement_candidate(v,self%items,s)) return
                 r=ending(a+1)
-                if (r==0.or.r+1>=b.or.word(r+1)/='=') return
-                if (.not.names(a+2,r-1,.false.)) return
-                ! Exclude known arrays and an earlier executable part.
-                do j=s-1,1,-1
-                    if (j==item%scope) exit
-                    if (self%items(j)%scope/=item%scope) cycle
-                    select case(self%items(j)%kind)
-                    case ('declaration')
-                        do k=1,size(self%items(j)%decl%entities)
-                            t=self%items(j)%decl%entities(k)%tokens%first
-                            if (.not.same_name(v%text,v%lo,v%hi,v%hash,t,a)) cycle
-                            shape=declared_shape(v,self%items,declared_entity(self%items,j,k))
-                            if (shape%first/=0) return
-                        end do
-                    case ('dimension','target','allocatable','pointer')
-                        do t=self%items(j)%code+1,v%stmt(j+1)-1
-                            if (same_name(v%text,v%lo,v%hi,v%hash,t,a).and.word(t+1)=='(') return
-                        end do
-                    case ('assignment')
-                        t=self%items(j)%code
-                        if (word(t+1)/='(') return
-                        if (.not.names(t+2,ending(t+1)-1,.false.)) return
-                    case default
-                        if (index('EeC',self%items(j)%tag)>0.and.self%items(j)%kind/='format') return
-                    end select
-                end do
                 h%rule=1547
                 h%candidate=.true.
                 h%name=a
@@ -517,6 +500,59 @@ contains
             end do
             names=.true.
         end function
+    end subroutine
+
+    subroutine requirement(self,s,region,expected)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        type(expression_region), intent(in) :: region
+        type(expression_requirement), intent(out) :: expected
+        call read_requirement(self%file%source%index%view,self%items(s),region,expected)
+    end subroutine
+
+    subroutine form(self,s,detail)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        type(statement_form), intent(out) :: detail
+        type(header_spec) :: h
+        call read_form(self%file%source%index%view,self%items,s,detail)
+        select case(self%items(s)%kind)
+        case ('program','module','submodule','function','subroutine','entry')
+            call self%header(s,h)
+            detail%rule=h%rule
+            detail%complete=h%complete
+            if (h%prefix%first/=0) then
+                allocate(detail%parts(1))
+                detail%count=1
+                detail%parts(1)=syntax_part('prefix',1529,h%prefix,span())
+            end if
+        end select
+    end subroutine
+
+    subroutine parts(self,s,layout)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s
+        type(scope_parts), intent(out) :: layout
+        call read_parts(self%file%source%index%view,self%items,s,layout)
+    end subroutine
+
+    subroutine shape(self,s,k,spec)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s,k
+        type(array_spec), intent(out) :: spec
+        type(span) :: tokens
+        integer :: i,t
+        logical :: deferred
+        if (k<1.or.k>self%entity_count(s)) return
+        call self%declarator(s,k,t,tokens,primary=.true.)
+        if (tokens%first==0) return
+        associate(d=>self%items(s)%decl,v=>self%file%source%index%view)
+            deferred=d%is_pointer
+            do i=1,size(d%attributes)
+                if (token_word(v%text,v%lo,v%hi,d%attributes(i)%first)=='allocatable') deferred=.true.
+            end do
+            call read_array_spec(v,tokens,spec,deferred)
+        end associate
     end subroutine
 
     subroutine format(self,s,spec)

@@ -298,7 +298,20 @@ statement and name token. A zero statement indicates no match. The
 or component. References are local to their view; token numbers cannot
 be transferred between logical and macro-expanded views.
 
-``project.f90`` builds a project without the CLI or documentation modules.
+``project.f90`` exposes the project API without the CLI or documentation
+modules. For a first read, follow one file through these modules:
+
+* ``project_summary`` collects declarations and reference sites in ``summarize``.
+* ``project_link`` connects scopes in ``collect_project`` and follows host
+  and USE association in ``resolve``.
+* ``project_reader`` checks the selected source snapshot before projecting
+  the linked results onto that file's tokens.
+
+``project_model`` defines the records shared by those stages.
+``project_names`` maintains the ordered name sets used for object slots.
+To trace a particular step with Flint, try
+``build/flint calls project_link::collect_project src``.
+
 ``summarize`` copies per-file semantic facts from a semantic view into a
 ``project_file``. Supply the captured macro history to include header
 declarations. The optional ``project_map`` retains statement and scope
@@ -320,7 +333,8 @@ to one semantic view, retaining statement indices only for declarations in
 that file. A token indexes a slot in the per-file map; only candidate
 occurrences need full binding results. ``calls`` collapses repeated edges
 after lookup. Module export
-lookups are cached only during linking. Large sibling lists are indexed
+lookups are cached during linking. Typed readers retain the cache for
+later queries. Large sibling lists are indexed
 by folded spelling. Edges are deduplicated by identity before a stable
 sort on the displayed label.
 
@@ -820,6 +834,24 @@ override individual permissions. Add ``--strict`` to exit 1 for
 disallowed uses. See `language profiles <grammar.rst>`_
 for coverage, sources and the native API. This report is separate from
 the expression and dependency modes.
+
+Grammar inquiries
+-----------------
+
+``tag --grammar`` emits JSON lines with additional source structure.
+For example::
+
+    build/flint tag --grammar tests/fixtures/demo.f90
+    build/flint tag --grammar --types -L 4 tests/fixtures/demo.f90
+
+``grammar.parts`` uses inclusive semantic token indices. ``scope_parts``
+uses inclusive statement numbers. If a headerless main starts with another
+scope, ``implicit_program_parts`` describes the main. Declaration entities
+may include ``shape``. Combine with ``--expressions`` to see ``requires``
+on supported operands, or ``--types`` for a comparison with inferred
+facts. The report is observational; a conflict does not change exit status.
+See `grammar inquiries <grammar.rst#statement-forms-and-scope-parts>`_
+for the meaning of completeness, ambiguity and rule numbers.
 
 Expression regions
 ------------------
@@ -1626,6 +1658,28 @@ The first Project builds a temporary shared library. The benchmark times
 fresh indexing, including file reads, after compilation and warmup. Each
 index owns a snapshot; rebuild it after changes. The scanner benchmark
 alone uses preloaded buffers.
+
+Native corpus comparison
+------------------------
+
+Run ``make benchmark-corpus`` with local checkouts at ``samples/mom6``,
+``samples/lapack``, ``samples/integration_tests`` (LFortran) and
+``samples/stdlib``. To select corpora or reuse generated sources::
+
+    make benchmark-corpus CORPUS_FLAGS="--corpus mom6 --corpus lapack --runs 5"
+    make benchmark-corpus CORPUS_FLAGS="--corpus stdlib --stdlib /path/to/generated/stdlib"
+
+By default the script copies stdlib inputs to a temporary directory
+and runs its rank-4 generator with the selected Python interpreter.
+This requires the generator's Python dependencies including Fypp and
+joblib. ``--stdlib`` expects an existing tree with generated ``temp``
+directories under ``src``. Generation is outside the timed runs.
+
+The first pass counts compact expression records and unsupported or
+depth-limited trees. Missing regions and unrecognized statements are
+outside this count. The remaining runs measure median elapsed time for
+``tag --tree --compact`` with output discarded, and median peak resident
+memory where ``wait4`` is available. Use ``--runs 0`` for counts alone.
 
 The native pass records source byte spans, statement boundaries, name
 hashes, candidate declarations and explicit program unit boundaries.

@@ -42,7 +42,7 @@ The relevant decisions in the native frontend are:
   host declarations. Its ``declared`` routine correctly starts type
   lookup in the declaring scope, but ``definition`` is a local statement
   number. There is no way to follow it into another file.
-* ``summarize_source`` in ``src/project.f90`` records a site of form
+* ``summarize_source`` in ``src/project_summary.f90`` records a site of form
   ``T`` for a declared type name when navigation is requested. The
   linker can follow a USE rename at that site. The ordinary formatter
   summary omits those sites. Its operand selection is tailored to sums
@@ -274,7 +274,7 @@ these objects through ``summarize``, ``collect_project`` and
   either order, but only rules out a type-only external declaration.
   ``scalar_type_only`` is a call-resolution hint: even an unrelated
   attribute can clear it. It cannot encode rank.
-* ``project::declare`` gives ``a`` and ``b`` different object slots
+* ``project_summary::summarize_source::declare`` gives ``a`` and ``b`` different object slots
   with identical ``object_info``: real, same declaration statement,
   neither indirect nor type-only. No kind, shape or declarator ordinal
   survives there. ``numeric_type`` only distinguishes integer and real;
@@ -319,7 +319,7 @@ the host because it has no entry for the rename.
 
 Even with both ``operands`` and ``navigation`` enabled, a probe of
 ``print *, x, b, c, g%weight, make()`` found a site for ``make()`` but
-none for the bare objects or component. ``project::candidates`` requests
+none for the bare objects or component. ``project_summary::summarize_source::candidates`` requests
 ordinary operands only for potential addition chains. A separate
 ``type(grid) :: g`` did have a type site resolving ``grid => box``.
 Use that definition to look up ``weight`` in ``box``. Looking up

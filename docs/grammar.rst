@@ -11,26 +11,96 @@ locality specifiers and the 2023 REDUCE specifier.
 The ``review`` column records the evidence examined so far:
 
 * ``notation``: a convention for reading other rules.
-* ``unreviewed``: no assessment yet. The implementation may handle it.
-* ``head``: statement or construct recognition identified in ``syntax``,
-  possibly through a shared category such as ``guard``. Operand coverage
-  remains to be checked.
 * ``partial``: some structure represented by the frontend, for example
   expression trees, argument spans, declarations or construct pairing.
   Alternatives and context restrictions still need review.
 * ``structure``: a dedicated structural inquiry with independent tests.
   The expression reader reports the parse of each operand separately.
-* ``gap``: a known missing structural description. The original tokens
-  are still available.
+* ``context``: the syntax is shared with another production. Deciding
+  which applies needs additional facts, some of which remain unavailable.
+* ``runtime``: R1323 describes hexadecimal digits in an I/O field.
+  The source contains a Z edit descriptor; the field is produced at run time.
 
 These are review notes, not a conformance score. To reproduce the rule
 list, use ``pdftotext -layout`` on the linked PDF, match lines beginning
 with a line number followed by ``R`` and a rule number, the rule name
 and ``is``, and deduplicate by rule number. Clause 5 repeats some rules.
 Constraints (``C`` numbers), prose restrictions, deleted syntax and
-extensions require separate tests. The initial list of known gaps has
-had a first pass. Review is still needed for head-only and unreviewed
-productions, and for alternatives within partially covered rules.
+extensions require separate tests. All entries have had a first review.
+The many partial entries include both untested alternatives and syntax
+represented only by a larger enclosing record.
+
+Statement forms and scope parts
+-------------------------------
+
+For a built ``semantic_index`` named ``idx`` and primary statement
+number ``s``, the following inquiries work with trees disabled::
+
+    use flint_semantics, only: statement_form, scope_parts, array_spec, &
+        expression_requirement, region_list
+    type(statement_form) :: f
+    type(scope_parts) :: layout
+    type(array_spec) :: shape
+    type(region_list) :: regions
+    type(expression_requirement) :: expected
+
+    call idx%form(s,f)
+    call idx%parts(s,layout)
+    call idx%shape(s,1,shape)
+    call idx%regions(s,regions)
+    if (regions%count > 0) call idx%requirement(s,regions%items(1),expected)
+
+``f%parts(:f%count)`` describes attributes, entities, bindings, generic
+specifications, initializers and other operands. Each part carries a role,
+a rule number where applicable, and inclusive primary semantic token
+spans ``tokens`` and ``value``. For example, ``extends(base)`` retains
+the whole attribute and the parent name separately. Zero means absent.
+``f%rule == 0`` means there is no dedicated statement form here. A
+construct link may still be present. ``complete`` indicates that the
+reader found the boundaries it expects. It does not check every grammar
+alternative, attribute combination or ordering constraint.
+
+``f%link`` gives opening and closing statement numbers, name tokens
+and the enclosing target of EXIT or CYCLE where known. Check ``matches``
+separately for a missing target or inconsistent name. This uses the
+existing construct pairing. It cannot repair unmatched terminators or
+prove that a transfer of control is permitted.
+
+On a scope opener, ``layout`` contains inclusive **statement** ranges.
+The specification includes its implicit part, and subprograms or bindings
+include CONTAINS. Nested constructs stay inside their parent's range.
+R504–R514, R1109, R1407 and R1502 describe groupings of statements;
+the ranges do not enforce the order of every statement in a group.
+Statement-function candidates and unresolved includes can make a
+boundary ambiguous. Inspect ``layout%ambiguous`` and ``layout%complete``.
+
+``shape`` describes the requested declaration entity, including an
+inherited DIMENSION attribute. ``dims`` records written dimensions in
+order, with lower and upper spans and colon or star tokens. Assumed rank
+has rule 827 and zero written dimensions. A single star retains the
+R825 ambiguity. A single pair of bounds may describe several dimensions:
+``vector_rule`` gives the alternative R818 or R821 when applicable.
+Allocation bounds also admit vector expressions (R937 and R939).
+No vector length or processor kind is evaluated.
+
+Context and expression requirements
+-----------------------------------
+
+``expected`` records selected requirements on an expression region,
+including category, rank, variable, constant and default-kind requirements.
+Rule zero means no requirement was recorded. With inferred facts,
+``expected%compare(facts(tree%root))`` returns ``agrees``, ``conflict``
+or ``unknown`` for the available type and rank evidence. Check for a
+parsed root first. Agreement cannot establish definability, constancy,
+or the restrictions on a specification expression (R1029–R1032).
+
+In particular, constructors (R756–R758, R764–R765, R770–R771) share
+reference and keyword syntax with calls. A designator alone cannot
+establish a constant subobject (R849–R850), a valid initial target,
+or the distinction between procedure and data pointer association.
+Likewise, internal files (R1203) and defined I/O dummy arguments (R1221)
+need declarations and procedure context. Flint retains the written
+operands when these distinctions remain unresolved.
 
 DATA and I/O
 ------------

@@ -2830,6 +2830,112 @@ end
             self.assertEqual(field(fmt,2,'string'), 'X = ')
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_grammar_inquiries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'forms.f90')
+            def read(text):
+                path.write_text(text)
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--grammar', '--types', path]
+                return {r['line']: r for r in map(json.loads, subprocess.check_output(cmd).splitlines())}
+            rows = read('''module m
+use ops, only: operator(.plus.) => operator(.sum.)
+implicit none(type,external)
+type, abstract, extends(base) :: box(k)
+integer, kind :: k
+real(k),allocatable :: x(:,:)
+procedure(iface),pointer,nopass :: f=>null()
+contains
+private
+procedure(iface),deferred,pass(self) :: get
+generic,public :: read(formatted)=>readit
+final :: bye
+end type BOX
+interface operator(+)
+module procedure add
+end interface operator(+)
+contains
+subroutine act(a)
+integer,intent(in) :: a(0:3,*)
+integer, pointer :: b(:,:)
+outer: do i=1,n
+if (i>1) cycle outer
+exit outer
+end do outer
+if (1) print *, 1
+b(0:n,1:2)=>pool
+allocate(b(0:n,1:2),stat=i)
+end subroutine act
+end module m
+''')
+            def grammar(i):
+                return rows[i]['grammar']
+            def rules(i):
+                return [p.get('rule') for p in grammar(i)['parts']]
+            self.assertEqual(rows[1]['scope_parts']['specification'], [2,16])
+            self.assertEqual(rows[1]['scope_parts']['subprograms'], [17,28])
+            self.assertEqual(rows[4]['scope_parts']['components'], [6,7])
+            self.assertEqual(rows[4]['scope_parts']['bindings'], [8,12])
+            self.assertEqual(rows[14]['scope_parts']['interfaces'], [15,15])
+            self.assertEqual(rows[18]['scope_parts']['execution'], [21,27])
+            self.assertEqual(rules(2)[-2:], [1414,1415])
+            self.assertEqual(rules(3)[-2:], [869,869])
+            self.assertEqual(rules(5), [734,733])
+            self.assertEqual(rules(7)[-2:], [1517,806])
+            self.assertEqual(rules(10), [1516,752,752,None])
+            self.assertIn(1509, rules(11))
+            self.assertEqual([grammar(i)['rule'] for i in (4,9,12,13,16)], [727,747,753,730,1504])
+            self.assertEqual(rows[19]['entities'][0]['shape']['rule'], 824)
+            self.assertEqual([grammar(i)['target'] for i in (22,23)], [21,21])
+            self.assertEqual(grammar(24)['opening'], 21)
+            self.assertEqual(rows[25]['expressions'][0]['requires']['type_check'], 'conflict')
+            self.assertEqual(rules(26)[1:-1], [1037,938,1037,938])
+            self.assertEqual(rules(27), [933,936,938,936,938,930])
+            rows = read('''subroutine test(x)
+implicit real*8 (a-h,o-z)
+integer :: x(..),a(0:),b([1,2]:n),c(*),d(*,*),e(:,3)
+namelist /one/ a,b, /two/ c
+allocate(a([1,2]:n))
+outer: do
+exit missing
+end do wrong
+p(0:,1:n)=>x
+if (.true.) print *,1
+if (unknown()) print *,2
+end subroutine
+''')
+            self.assertEqual(rules(2), [867,868,868])
+            shapes = [e['shape'] for e in rows[3]['entities']]
+            self.assertEqual([s.get('rule') for s in shapes], [827,820,815,825,826,None])
+            self.assertEqual([s['vector_rule'] for s in shapes[1:3]], [821,818])
+            self.assertEqual(rules(4), [None,872,872,None,872])
+            self.assertEqual(rules(5), [933,937,939])
+            self.assertFalse(grammar(7)['matches'])
+            self.assertFalse(grammar(8)['matches'])
+            self.assertFalse(grammar(9)['complete'])
+            self.assertEqual([rows[i]['expressions'][0]['requires']['type_check'] for i in (10,11)],
+                             ['agrees','unknown'])
+            rows = read('''type :: t
+private
+integer :: i
+contains
+procedure, nopass :: f=>work
+procedure, bogus :: nope
+end type t
+enum, bind(c) :: color
+enumerator :: red=1,blue
+end enum
+enumeration type :: shape
+enumerator :: circle,square
+end enumeration type shape
+end
+''')
+            self.assertEqual(rows[1]['implicit_program_parts']['specification'], [1,13])
+            self.assertEqual(rows[1]['scope_parts']['components'], [3,3])
+            self.assertEqual(grammar(2)['rule'], 745)
+            self.assertEqual(rules(5), [752,750])
+            self.assertFalse(grammar(6)['complete'])
+            self.assertEqual([grammar(i)['rule'] for i in range(8,14)], [760,761,763,767,768,769])
+
     def test_statement_grammar(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'grammar.f90')
