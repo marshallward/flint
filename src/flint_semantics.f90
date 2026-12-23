@@ -32,6 +32,7 @@ module flint_semantics
     contains
         procedure :: build
         procedure :: capture_declarations
+        procedure :: resolve_declarations
         procedure :: count
         procedure :: spelling
         procedure :: read_token
@@ -98,12 +99,30 @@ contains
             end associate
             self%scopes=>self%combined
         end if
+        call prepare_names(self)
+    end subroutine
+
+    ! Continue from capture_declarations after project linking, while the
+    ! same primary source and classification are still alive.
+    subroutine resolve_declarations(self,lookup)
+        class(semantic_index), intent(inout) :: self
+        type(project_lookup), target, intent(inout) :: lookup
+        if (.not.associated(self%file)) error stop 'flint_semantics: no declaration index'
+        if (self%trees.or.allocated(self%file%joined%stmt)) error stop 'flint_semantics: expected primary declarations'
+        self%lookup=>lookup
+        self%trees=.true.
+        self%typed=.true.
+        call prepare_names(self)
+    end subroutine
+
+    subroutine prepare_names(self)
+        class(semantic_index), intent(inout) :: self
         if (self%typed) then
             call self%names%build(self%scopes,self%context%hash,self%context)
         else
             call self%names%build(self%scopes,self%context%hash)
         end if
-        call collect_associations(self%context,self%scopes,self%names,self%aliases,lookup)
+        call collect_associations(self%context,self%scopes,self%names,self%aliases,self%lookup)
     end subroutine
 
     integer function count(self)

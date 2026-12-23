@@ -198,11 +198,26 @@ and index spellings supplied by macro replacements are skipped. The tool
 never edits files. Exit status is 0 for no findings, 1 for findings and
 2 for a usage or analysis error. Counts go to standard error.
 
-The checker uses up to six OpenMP workers and prints findings in input
-order. Set ``OMP_NUM_THREADS=1`` to reduce peak memory. Each worker
+The checker defaults to at most six OpenMP workers and prints findings
+in input order. Set ``OMP_NUM_THREADS`` to override the default, up to
+the number of files and available processors. Each worker
 copies the linked ``project%imports`` into a private ``project_lookup``
 and selects a snapshot with ``call file%select_view(reader,i,ok)``.
 The project owns the shared declarations and must outlive all readers.
+
+By default the checker reloads candidate files after linking and checks
+their snapshots. Pass ``--retain`` to keep their expanded tokens, source
+bytes and classified statements in memory instead. This saves a second
+preprocessing pass, but memory consumption grows with the total size of
+the candidate files. Both modes collect declarations from all files.
+
+For retained files, ``call file%release_tokens()`` drops the physical
+and logical token tables before declaration capture. It invalidates
+borrowed logical tokens; reload the file before requesting those tokens,
+documentation or formatting. Keep both the file and its declaration
+index alive as ``target`` objects. After linking and selecting the
+file, ``call idx%resolve_declarations(reader)`` prepares the same index
+for expression queries without classifying the statements again.
 
 ``idx%capture_declarations`` reuses the statement classification from
 project summary collection for an uncomposed primary file. In the second

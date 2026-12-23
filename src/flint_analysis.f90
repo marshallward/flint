@@ -1,5 +1,5 @@
-! One immutable source snapshot per worker. A linked analysis retains
-! summaries and source bytes between passes, never all the token tables.
+! A linked project owns summaries. Clients can reload each source or
+! retain individual semantic views across the link step.
 module flint_analysis
     use frontend, only: source_file, analysis_request, analyze_file, analyze_buffer, logical_tokens, token_view
     use preprocessing, only: options, header_cache
@@ -32,6 +32,7 @@ module flint_analysis
         procedure :: check_format
         procedure :: spacing_edits
         procedure :: take_snapshot
+        procedure :: release_tokens
     end type
 
     type format_plan
@@ -80,6 +81,7 @@ contains
     subroutine tokens(self,v)
         class(analysis_file), target, intent(in) :: self
         type(token_view), intent(out) :: v
+        if (.not.allocated(self%source%index%ends)) error stop 'flint_analysis: token tables required'
         call logical_tokens(self%source%text,self%source%index,v)
     end subroutine
 
@@ -87,6 +89,26 @@ contains
         class(analysis_file), intent(inout) :: self
         character, allocatable, intent(out) :: bytes(:)
         call move_alloc(self%source%text,bytes)
+    end subroutine
+
+    ! Drop the scanner and logical-token storage before retaining a file
+    ! for semantic inquiries. Raw bytes and the expanded view stay intact.
+    ! Invalidates token views; reload before formatting or extracting docs.
+    subroutine release_tokens(self)
+        class(analysis_file), intent(inout) :: self
+        associate(idx=>self%source%index)
+            if (.not.allocated(idx%view%stmt)) error stop 'flint_analysis: semantic view required'
+            if (.not.allocated(idx%ends)) return
+            deallocate(idx%ends,idx%kinds,idx%lo,idx%hi,idx%hash,idx%stmt,idx%candidate)
+            if (allocated(idx%units)) deallocate(idx%units)
+            if (allocated(idx%joined%text)) deallocate(idx%joined%text)
+            if (allocated(idx%joined%source_lo)) deallocate(idx%joined%source_lo)
+            if (allocated(idx%joined%source_hi)) deallocate(idx%joined%source_hi)
+            idx%tokens=0
+            idx%statements=0
+            idx%lexemes=0
+            idx%unit_headers=0
+        end associate
     end subroutine
 
     subroutine read_document(path,doc,ok,config)
@@ -105,6 +127,7 @@ contains
         logical, intent(out) :: ok
         ok=.false.
         if (.not.allocated(self%source%index%view%stmt)) return
+        if (.not.allocated(self%source%index%ends)) return
         associate(idx=>self%source%index)
             call extract(idx%view,self%source%history,idx%ends(:idx%lexemes),idx%kinds(:idx%lexemes),doc,ok)
         end associate
@@ -200,6 +223,10 @@ contains
             plan%failure='no source snapshot'
             return
         end if
+        if (.not.allocated(self%source%index%ends)) then
+            plan%failure='formatting requires token tables'
+            return
+        end if
         if (self%source%index%fixed) then
             plan%failure='fixed-form formatting is unsupported'
             return
@@ -265,6 +292,7 @@ contains
         character(*), intent(in) :: path
         logical, intent(in) :: color
         logical, intent(inout) :: issues
+        if (.not.allocated(self%source%index%ends)) error stop 'flint_analysis: formatting requires token tables'
         associate(idx=>self%source%index,raw=>self%source%text,changes=>plan%changes)
             call plan%report%emit(style%diagnostic_unit(),path,raw,issues)
             call check_lines(style,path,raw,idx%ends(:idx%lexemes),idx%kinds(:idx%lexemes),color,issues,changes%items,changes%count)

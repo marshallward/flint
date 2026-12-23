@@ -36,7 +36,7 @@ end module
   x(I,j,k) = h(i,J,K) + a%var(k+1)
 end subroutine
 """)
-            for paths in ((client, provider), (provider, client)):
+            for paths in ((client, provider), (provider, client), ('--retain', client, provider)):
                 result = subprocess.run([checker, *paths], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn('5 mismatches in 7 checked subscripts', result.stderr)
@@ -77,7 +77,7 @@ end subroutine
             self.assertEqual(clean.stdout, '')
             self.assertIn('0 mismatches in 9 checked subscripts', clean.stderr)
             client.write_bytes(text.replace('slice(I,k)', 'slice(I, &\n      &K)').replace('\n', '\r\n').encode())
-            bad = subprocess.run([checker, f'-I{root}', client], capture_output=True, text=True)
+            bad = subprocess.run([checker, '--retain', f'-I{root}', client], capture_output=True, text=True)
             self.assertEqual(bad.returncode, 1, bad.stderr)
             self.assertEqual(bad.stdout, f'{client}:9:8: slice dimension 2: saw K, expected k (Ik bounds at {client}:5)\n')
 
@@ -95,8 +95,8 @@ end subroutine
                                 + f'  print *, {name}(1,k+1)\n' * 20 + 'end subroutine\n')
                 expected.extend(f'{path}:{line}:{15 + len(name)}: {name} dimension 2: '
                                 f'saw k, expected K (?K bounds at {path}:3)' for line in range(4, 24))
-            for workers in (1, 6):
-                result = subprocess.run([checker, *paths], capture_output=True, text=True,
+            for workers, flags in ((1, []), (6, []), (1, ['--retain']), (8, ['--retain'])):
+                result = subprocess.run([checker, *flags, *paths], capture_output=True, text=True,
                                         env=dict(os.environ, OMP_NUM_THREADS=str(workers)))
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn('160 mismatches in 160 checked subscripts', result.stderr)

@@ -12,7 +12,13 @@ program index_case
         integer :: token,line
         character(15) :: grid
     end type
+    type snapshot
+        type(analysis_file) :: file
+        type(semantic_index) :: idx
+    end type
     type input
+        type(snapshot), allocatable :: saved
+        logical :: candidate=.false.
         character(:), allocatable :: path
         type(field), allocatable :: fields(:)
         integer :: count=0
@@ -26,26 +32,29 @@ program index_case
         type(finding), allocatable :: items(:)
         integer :: count=0,checked(3)=0,problems(3)=0
     end type
-    type(input), allocatable :: files(:)
+    type(input), allocatable, target :: files(:)
     type(report), allocatable :: reports(:)
     type(analysis_set), target :: project
     type(options) :: config
     type(header_cache), target :: cache
     type(analysis_request), parameter :: request=analysis_request(semantic=.true.)
     character(:), allocatable :: arg
-    integer :: i,n,checked(3),problems(3),workers
-    logical :: ok
+    integer :: i,n,checked(3),problems(3),workers,length
+    logical :: ok,retain
 
     n=command_argument_count()
     allocate(files(n),config%dirs(n))
     config%enabled=.true.
     config%cache=>cache
     cache%pinned=.true.
+    retain=.false.
     n=0
     i=1
     do while(i<=command_argument_count())
         arg=argument(i)
-        if (index(arg,'-I')==1) then
+        if (arg=='--retain') then
+            retain=.true.
+        else if (index(arg,'-I')==1) then
             if (len(arg)==2) then
                 i=i+1
                 if (i>command_argument_count()) call usage()
@@ -65,7 +74,9 @@ program index_case
     problems=0
     ! Collect declarations before checking any clients, in either file order.
     call project%reserve(n)
-    workers=min(n,omp_get_max_threads(),omp_get_num_procs(),6)
+    call get_environment_variable('OMP_NUM_THREADS',length=length)
+    workers=min(n,omp_get_max_threads(),omp_get_num_procs())
+    if (length==0) workers=min(workers,6)
     !$omp parallel do schedule(dynamic) num_threads(workers)
     do i=1,n
         call collect(i)
@@ -88,7 +99,7 @@ program index_case
     if (any(problems>0)) stop 1
 contains
     subroutine usage()
-        write(error_unit,'(a)') 'Usage: index_case [-I DIR] FILE...'
+        write(error_unit,'(a)') 'Usage: index_case [--retain] [-I DIR] FILE...'
         stop 2
     end subroutine
 
@@ -103,14 +114,22 @@ contains
 
     subroutine collect(f)
         integer, intent(in) :: f
-        type(analysis_file), target :: file
-        type(semantic_index), target :: idx
+        allocate(files(f)%saved)
+        call inspect(f,files(f)%saved%file,files(f)%saved%idx)
+        if (.not.retain.or..not.files(f)%candidate) deallocate(files(f)%saved)
+    end subroutine
+
+    subroutine inspect(f,file,idx)
+        integer, intent(in) :: f
+        type(analysis_file), target, intent(out) :: file
+        type(semantic_index), target, intent(out) :: idx
         type(span) :: shape
         integer :: s,k,t,line,col,total
         character(15) :: grid
         logical :: ok
         call file%load(files(f)%path,ok,config,request)
         if (.not.ok) stop 2
+        if (retain) call file%release_tokens()
         call idx%capture_declarations(file,project,f,ok)
         if (.not.ok) then
             write(error_unit,'(a)') files(f)%path//': incomplete scope'
@@ -119,6 +138,7 @@ contains
         total=0
         do s=1,idx%count()
             total=total+idx%entity_count(s)
+            if (.not.files(f)%candidate) files(f)%candidate=idx%may_subscript(s,'ijk')
         end do
         allocate(files(f)%fields(total))
         do s=1,idx%count()
@@ -220,16 +240,19 @@ contains
         reader=project%imports
         !$omp do schedule(dynamic)
         do f=1,n
-            call check_file(f,reader,reports(f))
+            if (.not.files(f)%candidate) cycle
+            if (.not.retain) allocate(files(f)%saved)
+            call check_file(f,reader,reports(f),files(f)%saved%file,files(f)%saved%idx)
+            deallocate(files(f)%saved)
         end do
         !$omp end do
     end subroutine
 
-    subroutine check_file(f,reader,results)
+    subroutine check_file(f,reader,results,file,idx)
         integer, intent(in) :: f
         type(project_lookup), target, intent(inout) :: reader
-        type(analysis_file), target :: file
-        type(semantic_index), target :: idx
+        type(analysis_file), target, intent(inout) :: file
+        type(semantic_index), target, intent(inout) :: idx
         type(region_list) :: list
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
@@ -237,14 +260,20 @@ contains
         type(report), intent(out) :: results
         logical :: ok
         integer :: s,k,r,base,sub,d,owner,t,h
-        call file%load(files(f)%path,ok,config,request)
-        if (.not.ok) stop 2
+        if (.not.retain) then
+            call file%load(files(f)%path,ok,config,request)
+            if (.not.ok) stop 2
+        end if
         call file%select_view(reader,f,ok)
         if (.not.ok) then
             write(error_unit,'(a)') files(f)%path//': project changed during analysis'
             stop 2
         end if
-        call idx%build(file,lookup=reader)
+        if (retain) then
+            call idx%resolve_declarations(reader)
+        else
+            call idx%build(file,lookup=reader)
+        end if
         do s=1,idx%count()
             if (.not.idx%may_subscript(s,'ijk')) cycle
             call idx%regions(s,list,access=.true.)
