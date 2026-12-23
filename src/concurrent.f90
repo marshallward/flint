@@ -4,6 +4,7 @@
 module concurrent_syntax
     use declarations, only: span, spelling, keyword_length, group_end
     use expansion, only: semantic_source
+    use type_selectors, only: type_selector, read_selector
     use syntax, only: statement
     use flint_statements, only: stmt_do, stmt_forall, stmt_forall_stmt
     implicit none
@@ -30,6 +31,7 @@ contains
         integer, intent(in) :: s
         type(statement), intent(in) :: item
         type(concurrent_header), intent(out) :: h
+        type(type_selector) :: params
         integer :: p,last,r,a,b,n,i,t,limit,clauses
         p=item%code+1
         last=v%stmt(s+1)
@@ -59,10 +61,9 @@ contains
             if (word(p)=='(') then
                 b=group_end(v%text,v%lo,v%hi,p,r-1)
                 if (b==0) return
-                p=p+1
-                if (word(p)=='kind'.and.word(p+1)=='=') p=p+2
-                if (p>=b.or.delimiter(p,b-1)/=b) return
-                h%kind_expr=span(p,b-1)
+                params = read_selector(v, a, b)
+                if (.not. params%complete) return
+                h%kind_expr = params%kind
                 p=b+1
             end if
             if (word(p)/='::') return

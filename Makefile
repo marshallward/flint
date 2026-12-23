@@ -68,7 +68,8 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 
 FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 flint_lexical.f90 flint_statements.f90 \
                    syntax.f90 expansion.f90 \
-                   expressions.f90 array_specs.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 concurrent.f90 coarrays.f90 \
+                   expressions.f90 array_specs.f90 type_selectors.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
+                   concurrent.f90 coarrays.f90 \
                    formats.f90 flint_roles.f90 regions.f90 type_facts.f90 expression_bindings.f90 \
                    intrinsic_types.f90 expression_types.f90 access.f90 scope_syntax.f90 statement_forms.f90 requirements.f90 \
                    project_names.f90 project_model.f90 project_summary.f90 project_link.f90 project_reader.f90 project.f90 \
@@ -132,6 +133,8 @@ $(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/r
 $(OUT)/flint_semantics.o: $(OUT)/array_specs.o $(OUT)/statement_forms.o $(OUT)/requirements.o
 $(OUT)/requirements.o: $(OUT)/regions.o $(OUT)/type_facts.o
 $(OUT)/array_specs.o: $(OUT)/expansion.o $(OUT)/declarations.o $(OUT)/expressions.o
+$(OUT)/type_selectors.o: $(OUT)/expansion.o $(OUT)/declarations.o
+$(OUT)/symbols.o $(OUT)/regions.o $(OUT)/concurrent.o: $(OUT)/type_selectors.o
 $(OUT)/scope_syntax.o: $(OUT)/symbols.o
 $(OUT)/statement_forms.o: $(OUT)/scope_syntax.o $(OUT)/array_specs.o
 $(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/graphs.o

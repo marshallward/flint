@@ -1,6 +1,7 @@
 ! Entity roles depend on the declaring scope as well as the declaration.
 module symbols
     use array_specs, only: array_spec_rank
+    use type_selectors, only: type_selector, read_selector
     use bulk_scanner, only: folded_code, fold_span
     use declarations, only: span, spelling, group_end, declared_names, attr_intrinsic
     use syntax, only: statement
@@ -190,7 +191,7 @@ contains
         integer, intent(in) :: a,b
         type(type_specification) :: spec
         character(16) :: word
-        integer :: k,j
+        type(type_selector) :: params
         word=spelling(v%text,v%lo,v%hi,a)
         if (word=='type'.or.word=='class') then
             if (b<a+3) return
@@ -205,43 +206,14 @@ contains
             spec%double_precision=.true.
         else if (a==b) then
             spec%default_kind=.true.
-        else if (spec%category==string_type) then
-            ! The first positional character selector is LEN. KIND may
-            ! precede LEN by keyword or follow a positional length.
-            spec%default_kind=.true.
-            if (spelling(v%text,v%lo,v%hi,a+1)/='(') return
-            k=a+2
-            do while(k<b)
-                j=k
-                do while(j<b)
-                    select case(spelling(v%text,v%lo,v%hi,j))
-                    case (',')
-                        exit
-                    case ('(','[','(/')
-                        j=group_end(v%text,v%lo,v%hi,j,b-1)
-                        if (j==0) return
-                    end select
-                    j=j+1
-                end do
-                if (k+2<j.and.spelling(v%text,v%lo,v%hi,k+1)=='=') then
-                    if (spelling(v%text,v%lo,v%hi,k)=='kind') then
-                        spec%selector=span(k+2,j-1)
-                        spec%default_kind=.false.
-                        return
-                    end if
-                else if (k>a+2) then
-                    spec%selector=span(k,j-1)
-                    spec%default_kind=.false.
-                    return
-                end if
-                k=j+1
-            end do
         else if (spelling(v%text,v%lo,v%hi,a+1)=='(') then
-            k=a+2
-            if (k+2<b) then
-                if (spelling(v%text,v%lo,v%hi,k)=='kind'.and.spelling(v%text,v%lo,v%hi,k+1)=='=') k=k+2
-            end if
-            if (k<b) spec%selector=span(k,b-1)
+            params = read_selector(v, a, b)
+            if (.not. params%complete) return
+            spec%selector = params%kind
+            spec%default_kind = params%kind%first == 0
+        else if (spec%category == string_type) then
+            ! CHARACTER*len supplies only a length.
+            spec%default_kind = .true.
         end if
     end function
 

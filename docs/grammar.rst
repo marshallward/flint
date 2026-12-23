@@ -187,6 +187,13 @@ the first entity has no inline shape and inherits ``(n)``; the second
 has ``(2)``. For ``character :: x*(n+1)``, ``d%entities(1)%length_spec()``
 returns the span of ``(n+1)``. An absent span has a zero first token.
 
+Parenthesized intrinsic selectors (R706, R721–R722) supply the same
+token spans to expression collection and kind inference. In
+``character(min(9,8),ck)``, ``min(9,8)`` is the length and ``ck`` is
+the kind. With ``character(kind=ck,len=n)``, the kind expression comes
+first in the region list. Assumed and deferred lengths (``*`` and ``:``)
+remain in the source without producing expression regions.
+
 ``shape`` describes the requested declaration entity, including an
 inherited DIMENSION attribute. ``dims`` records written dimensions in
 order, with lower and upper spans and colon or star tokens. Assumed rank

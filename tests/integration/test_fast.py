@@ -1711,6 +1711,10 @@ end program
         data = b"""subroutine example
 real(kind=wp), dimension(0:n, max(m,k)) :: a, b
 character(len=n+1,kind=c) :: label
+character(min(9,8),ck) :: other
+character(kind=ck,len=max(n,1)) :: reversed
+character(*,ck) :: assumed
+character(len=:,kind=ck), allocatable :: deferred
 real, parameter :: x=f(1,2), y=x+3
 parameter (u=(x+y), v=merge(1,2,q))
 real :: h(:), j(2:*), r(..)
@@ -1753,6 +1757,10 @@ end
                 ('complete', [('kind', 'wp'), ('lower_bound', '0'), ('upper_bound', 'n'),
                               ('upper_bound', 'max(m,k)')]),
                 ('complete', [('length', 'n+1'), ('kind', 'c')]),
+                ('complete', [('length', 'min(9,8)'), ('kind', 'ck')]),
+                ('complete', [('kind', 'ck'), ('length', 'max(n,1)')]),
+                ('complete', [('kind', 'ck')]),
+                ('complete', [('kind', 'ck')]),
                 ('complete', [('initializer', 'f(1,2)'), ('initializer', 'x+3')]),
                 ('complete', [('parameter', '(x+y)'), ('parameter', 'merge(1,2,q)')]),
                 ('complete', [('lower_bound', '2')]),

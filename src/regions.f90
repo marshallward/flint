@@ -8,6 +8,7 @@ module expression_regions
     use concurrent_syntax, only: concurrent_header, read_concurrent
     use coarray_syntax, only: coshape_spec, read_coshape
     use array_specs, only: array_spec, read_array_spec
+    use type_selectors, only: type_selector, read_selector
     use flint_roles, only: role_access, role_acquired_lock, role_action, role_advance, role_allocate, role_argument, &
         role_assigned_label, role_association, role_asynchronous, role_bind_name, role_blank, role_callee, &
         role_case_lower, role_case_upper, role_case_value, role_condition, role_convert, role_cosubscript, &
@@ -47,7 +48,7 @@ module expression_regions
     ! list selectors are expression roles passed through to individual items.
     integer, parameter :: list_implicit = -1, list_equivalence = -2, list_storage_object = -3
     integer, parameter :: list_attribute = -4, list_definition = -5, list_codimension = -6
-    integer, parameter :: list_case = -7, list_io = -8, list_character = -9, list_loop = -10
+    integer, parameter :: list_case = -7, list_io = -8, list_loop = -9
 
     type expression_region
         type(span) :: tokens
@@ -420,14 +421,12 @@ contains
                         return
                     end if
                     select case(word(i))
-                    case ('character')
-                        call list(i+2,r-1,list_character)
+                    case ('character', 'integer', 'real', 'complex', 'logical')
+                        call intrinsic_selector(i, r)
                     case ('type','class','procedure')
                         if (word(i+3)=='('.and.finish(i+3)==r-1) call list(i+4,r-2,role_type_parameter)
                     case ('classof','typeof')
                         call add(i+2,r-1,role_type_source)
-                    case ('integer','real','complex','logical')
-                        call list(i+2,r-1,role_kind)
                     case default
                         call list(i+2,r-1,role_type_parameter)
                     end select
@@ -436,6 +435,25 @@ contains
                 i=i+1
             end do
         end subroutine
+
+        subroutine intrinsic_selector(first, last)
+            integer, intent(in) :: first, last
+            type(type_selector) :: params
+
+            params = read_selector(view, first, last)
+            if (.not. params%complete) then
+                call incomplete()
+                return
+            end if
+            ! KIND can precede LEN. Emit expressions in source order.
+            associate (k => params%kind, l => params%length)
+                if (k%first > 0 .and. k%first < l%first) call add(k%first, k%last, role_kind)
+                if (l%first > 0) then
+                    if (word(l%first) /= '*' .and. word(l%first) /= ':') call add(l%first, l%last, role_length)
+                end if
+                if (k%first > l%first) call add(k%first, k%last, role_kind)
+            end associate
+        end subroutine intrinsic_selector
 
         subroutine length_spec(a,b)
             integer, intent(in) :: a,b
@@ -458,14 +476,12 @@ contains
                         if (d%spec%last>d%spec%first+3) call prefix(d%spec%first,d%spec%last)
                     case ('double')
                         if (d%spec%last>d%spec%first+1) call incomplete()
-                    case ('character')
-                        if (word(d%spec%first+1)=='(') then
-                            call list(d%spec%first+2,d%spec%last-1,list_character)
-                        else
-                            call length_spec(d%spec%first+2,d%spec%last)
-                        end if
                     case default
-                        if (word(d%spec%first+1)=='(') call list(d%spec%first+2,d%spec%last-1,role_kind)
+                        if (word(d%spec%first+1) == '(') then
+                            call intrinsic_selector(d%spec%first, d%spec%last)
+                        else if (word(d%spec%first) == 'character') then
+                            call length_spec(d%spec%first+2, d%spec%last)
+                        end if
                     end select
                 end if
                 do i=1,size(d%attributes)
@@ -1154,20 +1170,14 @@ contains
                     else
                         call add(left,right,role)
                     end if
-                case (role_kind, list_character, role_type_parameter)
+                case (role_type_parameter)
                     value=left
                     if (left<right.and.word(left+1)=='=') value=left+2
-                    if (role == role_type_parameter) then
-                        if (word(value)=='character'.and.word(value+1)=='('.and.word(right-1)==':') then
-                            ! Nonstandard container type arguments in LFortran.
-                            call incomplete()
-                        else if (word(value)/='*'.and.word(value)/=':') then
-                            call add(value,right,role)
-                        end if
-                    else if (role == role_kind.or.word(left)=='kind'.and.value>left) then
-                        call add(value,right,role_kind)
+                    if (word(value)=='character'.and.word(value+1)=='('.and.word(right-1)==':') then
+                        ! Nonstandard container type arguments in LFortran.
+                        call incomplete()
                     else if (word(value)/='*'.and.word(value)/=':') then
-                        call add(value,right,role_length)
+                        call add(value,right,role)
                     end if
                 case (role_parameter, role_argument)
                     if (left<right.and.word(left+1)=='=') then
