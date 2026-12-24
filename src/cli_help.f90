@@ -1,6 +1,6 @@
 ! Read command words and present help and shell completions.
 module cli_help
-    use iso_fortran_env, only: output_unit, error_unit
+    use iso_fortran_env, only: error_unit
     use termination, only: exit_status
     use formatting, only: rules
     use flint_standards, only: catalog

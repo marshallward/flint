@@ -5,7 +5,6 @@
 """
 from flint.calls import get_callable_symbols
 from flint.declarations import declared_entities
-from flint.statement import Statement
 from flint.variable import Variable
 
 

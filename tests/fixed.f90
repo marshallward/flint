@@ -6,7 +6,7 @@ program test_fixed
     use syntax, only: statement,classify
     use flint_statements, only: stmt_assignment, stmt_declaration, stmt_do, stmt_function, stmt_module
     implicit none
-    character(*), parameter :: nl=achar(10),crlf=achar(13)//nl,tab=achar(9),six='      '
+    character(*), parameter :: nl=achar(10),crlf=achar(13)//nl,tab=achar(9)
     type(source_file), target :: source
     type(options) :: config
     type(token_view) :: logical_view

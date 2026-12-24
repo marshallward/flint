@@ -3,8 +3,6 @@
 :copyright: Copyright 2021 Marshall Ward, see AUTHORS for details.
 :license: Apache License, Version 2.0, see LICENSE for details.
 """
-import itertools
-
 from flint.calls import get_callable_symbols
 from flint.bindings import parse_bindings
 from flint.construct import Construct
@@ -12,7 +10,6 @@ from flint.declarations import parse_declaration
 from flint.document import is_docstring, is_docgroup, docstrip, groupstrip, Document
 from flint.interface import Interface
 from flint.intrinsics import intrinsic_fns
-from flint.statement import Statement
 from flint.variable import Variable
 from flint.token import semantic_tokens
 
