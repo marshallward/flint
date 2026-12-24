@@ -6,7 +6,9 @@ module intrinsic_types
         logical_reduction, trim_string, array_size, bound_result, integer_inquiry, image_number, extremum, contextual, &
         array_shape, count_reduction, numeric_reduction, ordered_reduction
     use intrinsic_arguments, only: argument_map, matched
-    use expression_results, only: include_rank
+    use intrinsic_catalog, only: arithmetic_pair, real_pair, double_pair, angle_result
+    use expression_results, only: include_rank, elemental_rank
+    use type_facts, only: kind_double
     use type_facts, only: type_fact, same_kind, selector
     use type_facts, only: kind_default, kind_unknown
     use expressions, only: expression_tree, name_node, literal_node
@@ -65,6 +67,30 @@ contains
                     if (rule==real_result.or.rule==imaginary_part) f%category=floating
                     if (rule==complex_result) f%category=cmplx_type
                     if (rule==absolute_value.and.arg%category==cmplx_type) f%category=floating
+                end associate
+            case (arithmetic_pair,real_pair,double_pair,angle_result)
+                associate(arg=>facts(actual(1)))
+                    f%rank=elemental_rank(tree,facts,base)
+                    select case(rule)
+                    case(double_pair)
+                        f%category=floating
+                        call f%set_kind(kind_double)
+                    case(arithmetic_pair)
+                        if (arg%category==whole.or.arg%category==floating) then
+                            f%category=arg%category
+                            call f%copy_kind(arg)
+                        end if
+                    case default
+                        f%category=floating
+                        if (rule==angle_result.and.actual(2)==0) then
+                            if (arg%category/=floating.and.arg%category/=cmplx_type) then
+                                f=type_fact()
+                                return
+                            end if
+                            f%category=arg%category
+                        end if
+                        call f%copy_kind(arg)
+                    end select
                 end associate
             case (to_real,to_integer)
                 associate(arg=>facts(actual(1)))

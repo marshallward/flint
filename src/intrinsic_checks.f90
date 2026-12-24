@@ -1,6 +1,10 @@
 ! Check associated actuals independently of the result rule. Use dummy
 ! requirements for individual operands and check relations after matching.
 module intrinsic_checks
+    use intrinsic_catalog, only: dim_check, sign_check, remainder_check, hypot_check, atan_check, angle_check, &
+                                 nearest_check, scale_check, dprod_check
+    use expression_requirements, only: require_integer_real
+    use type_facts, only: kind_double
     use intrinsic_catalog, only: abs_check, real_complex_check, real_check, complex_check, sqrt_check, log_check, &
                                  unit_check, real_unit_check, positive_check, gamma_check
     use expression_requirements, only: require_real, require_complex, require_real_complex
@@ -29,7 +33,9 @@ module intrinsic_checks
         dim_optional=26, logical_array=27, numeric_array=28, ordered_array=29, mask_logical=30, mask_unknown=31, &
         mask_shape=32, mask_shape_unknown=33, dim_or_mask=34, reduction_shape=35, numeric_required=36, &
         real_required=37, complex_required=38, real_complex_required=39, value_domain=40
-    character(24), parameter :: argument_reason_label(0:40)=[character(24) :: '', 'association', &
+    integer, parameter :: arithmetic_required=41, integer_required=42, type_mismatch=43, kind_mismatch=44, &
+                          shape_mismatch=45, shape_unknown=46, default_real=47
+    character(24), parameter :: argument_reason_label(0:47)=[character(24) :: '', 'association', &
         'array_required','array_unknown','array_availability','assumed_size_dim','dim_integer_scalar', &
         'dim_range','dim_unknown','kind_integer_scalar','kind_constant','kind_unknown', &
         'optional_dummy','allocatable_required','allocated_rank','pointer_required','target_required', &
@@ -37,7 +43,15 @@ module intrinsic_checks
         'source_assumed_size','source_unknown','source_availability','dim_optional','logical_array', &
         'numeric_array','ordered_array','mask_logical','mask_unknown','mask_shape','mask_shape_unknown', &
         'dim_or_mask','reduction_shape','numeric_required','real_required','complex_required', &
-        'real_or_complex_required','value_domain']
+        'real_or_complex_required','value_domain','integer_or_real_required','integer_required', &
+        'type_mismatch','kind_mismatch','shape_mismatch','shape_unknown','default_real']
+    type(dummy_requirement), parameter :: arithmetic_arg=dummy_requirement( &
+        expression_requirement(category=require_integer_real),arithmetic_required,source_unknown, &
+        availability=source_availability), &
+        integer_arg=dummy_requirement(expression_requirement(category=require_integer),integer_required,source_unknown, &
+        availability=source_availability), &
+        default_arg=dummy_requirement(expression_requirement(category=require_real,default_kind=.true.), &
+        default_real,default_real,availability=source_availability)
     type(dummy_requirement), parameter :: numeric_arg=dummy_requirement(expression_requirement(category=require_numeric), &
         numeric_required,source_unknown,availability=source_availability), &
         real_arg=dummy_requirement(expression_requirement(category=require_real),real_required,source_unknown, &
@@ -100,6 +114,8 @@ contains
         end if
         assumed_size=tree%nodes(a)%kind==name_node.and.iand(bindings(a)%attributes,is_assumed_size)/=0
         select case(check)
+        case(dim_check,sign_check,remainder_check,hypot_check,atan_check,angle_check,nearest_check,scale_check,dprod_check)
+            call check_pair()
         case(abs_check,real_complex_check,real_check,complex_check,sqrt_check,log_check,unit_check, &
              real_unit_check,positive_check,gamma_check)
             select case(check)
@@ -173,6 +189,55 @@ contains
             error stop 'Missing intrinsic argument checker'
         end select
     contains
+        subroutine check_pair()
+            integer :: b
+            type(literal_number) :: x,y
+            if (restricted_array(a)) then
+                call answer%reject(data_object)
+                return
+            end if
+            if (args%value(2)==0) then
+                if (check==atan_check) then
+                    answer=check_arguments([real_complex_arg],args%value,tree,facts,bindings)
+                else
+                    answer=check_arguments([real_arg],args%value,tree,facts,bindings)
+                end if
+                return
+            end if
+            b=operand(tree,args%value(2))
+            select case(check)
+            case(dim_check,sign_check,remainder_check)
+                answer=check_arguments([arithmetic_arg,arithmetic_arg],args%value,tree,facts,bindings)
+                if (facts(a)%category/=unknown.and.facts(b)%category/=unknown.and. &
+                    facts(a)%category/=facts(b)%category) call answer%reject(type_mismatch)
+            case(dprod_check)
+                answer=check_arguments([default_arg,default_arg],args%value,tree,facts,bindings)
+                if (facts(a)%kind_form==kind_double.or.facts(b)%kind_form==kind_double) call answer%reject(default_real)
+            case(scale_check)
+                answer=check_arguments([real_arg,integer_arg],args%value,tree,facts,bindings)
+            case default
+                answer=check_arguments([real_arg,real_arg],args%value,tree,facts,bindings)
+            end select
+            if (restricted_array(b).or.(tree%nodes(b)%kind==literal_node.and.facts(b)%category==unknown)) &
+                call answer%reject(data_object)
+            call answer%conformable(v,tree,facts,bindings,a,b,shape_mismatch,shape_unknown)
+            select case(check)
+            case(dim_check,remainder_check,atan_check,angle_check,hypot_check)
+                call answer%matching_kind(facts(a),facts(b),kind_mismatch)
+            end select
+            select case(check)
+            case(remainder_check,nearest_check)
+                y=number_evidence(v,tree,b)
+                if (.not.y%known) call answer%uncertain(value_domain)
+                if (y%zero) call answer%reject(value_domain)
+            case(atan_check,angle_check)
+                x=number_evidence(v,tree,a)
+                y=number_evidence(v,tree,b)
+                if (x%zero.and.y%zero) call answer%reject(value_domain)
+                if ((x%zero.or..not.x%known).and.(y%zero.or..not.y%known)) call answer%uncertain(value_domain)
+            end select
+        end subroutine
+
         ! A whole assumed-size array lacks a shape. Assumed-rank and
         ! assumed-type names are restricted to specific inquiries (C715, C840).
         logical function restricted_array(j)

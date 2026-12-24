@@ -32,6 +32,10 @@ UNARY_REAL = ('acos acosd acosh acospi asin asind asinh asinpi atanh bessel_j0 b
               'sin sind sinh sinpi spacing tan tand tanh tanpi')
 ACTUALS.update(dict.fromkeys(UNARY_REAL.split(), '0.25'))
 ACTUALS.update(aimag='(1.,2.)', acosh='2.')
+PAIR_REAL = 'atan2 atan2d atan2pi dim dprod hypot nearest sign'
+ACTUALS.update(dict.fromkeys(PAIR_REAL.split(), '1.,2.'))
+ACTUALS.update(dict.fromkeys(['atan', 'atand', 'atanpi'], '1.'))
+ACTUALS.update(mod='3,2', modulo='3,2', scale='1.,2', set_exponent='1.,2')
 
 SPECIFIC_VALUES = {'default integer': '2', 'default real': '0.5', 'default complex': '(1.,2.)',
                    'default character': "'a'", 'double precision real': '0.5d0'}
@@ -40,9 +44,9 @@ SPECIFIC_VALUES = {'default integer': '2', 'default real': '0.5', 'default compl
 # known result must not conceal a regression in the typed control.
 EXPECTED_CATEGORY = {
     'integer': 'abs count image_index int kind lbound lcobound max maxval min minval num_images product '
-               'rank shape size sum this_image ubound ucobound',
+               'rank shape size sum this_image ubound ucobound mod modulo',
     'logical': 'all allocated any associated present',
-    'real': 'real sqrt aimag ' + UNARY_REAL,
+    'real': 'real sqrt aimag atan atand atanpi scale set_exponent ' + UNARY_REAL + ' ' + PAIR_REAL,
     'complex': 'conjg',
     'character': 'trim',
 }
@@ -50,6 +54,7 @@ EXPECTED_CATEGORY = {
 VALID_ARGUMENTS = {'size', 'rank', 'kind', 'shape', 'allocated', 'present', 'lbound', 'ubound',
                    'all', 'any', 'count', 'sum', 'product', 'maxval', 'minval'}
 VALID_ARGUMENTS.update(UNARY_REAL.split(), ['abs', 'sqrt', 'aimag', 'conjg'])
+VALID_ARGUMENTS.update(PAIR_REAL.split(), 'atan atand atanpi mod modulo scale set_exponent'.split())
 
 
 def specific_args(row):
@@ -243,7 +248,7 @@ def review(cli, details=False):
                             raise ValueError(f'{key}: unexpected argument status: {root}')
                         if name == 'associated' and root.get('argument_status') != 'unknown':
                             raise ValueError(f'{key}: unexpected argument status: {root}')
-                        expected = {'category': categories[name], 'kind': 'default',
+                        expected = {'category': categories[name], 'kind': 'double' if name == 'dprod' else 'default',
                                     'rank': int(name in ('lbound', 'ubound', 'lcobound', 'ucobound', 'shape'))}
                         if root.get('binding') != 'intrinsic' or fact != expected:
                             raise ValueError(f'{key}: unexpected control result: {root}')

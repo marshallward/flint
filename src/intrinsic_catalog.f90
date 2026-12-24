@@ -11,7 +11,7 @@ module intrinsic_catalog
         to_real=4, to_integer=5, logical_reduction=6, trim_string=7, array_size=8, bound_result=9, &
         integer_inquiry=10, image_number=11, extremum=12, contextual=13, array_shape=14, &
         count_reduction=15, numeric_reduction=16, ordered_reduction=17, real_result=18, &
-        imaginary_part=19, complex_result=20
+        imaginary_part=19, complex_result=20, arithmetic_pair=21, real_pair=22, double_pair=23, angle_result=24
 
     ! Fixed signatures use bounded stack storage. Variadic arguments stay
     ! in tree order and never index a buffer by a user-supplied suffix.
@@ -23,11 +23,13 @@ module intrinsic_catalog
         integer :: alternate_slot=0
         character(16) :: alternate=''
         logical :: variadic=.false., dim_or_mask=.false.
+        integer :: unary_form=0
     end type
     ! Store each form once, including when two result rules share it.
     integer, parameter :: a_form=1, x_form=2, conversion_form=3, mask_form=4, allocated_form=5, &
         pointer_form=6, string_form=7, size_form=8, cobound_form=9, index_form=10, team_form=11, &
-        image_form=12, mold_form=13, extrema_form=14, shape_form=15, count_form=16, reduction_form=17, z_form=18
+        image_form=12, mold_form=13, extrema_form=14, shape_form=15, count_form=16, reduction_form=17, z_form=18, &
+        xy_form=19, yx_form=20, angle_form=21, ab_form=22, ap_form=23, xs_form=24, xi_form=25
     type(argument_form), parameter :: forms(*)=[ &
         argument_form(1,[character(16)::'a',empty(2:)]), &
         argument_form(1,[character(16)::'x',empty(2:)]), &
@@ -46,13 +48,22 @@ module intrinsic_catalog
         argument_form(1,[character(16)::'source','kind',empty(3:)]), &
         argument_form(1,[character(16)::'mask','dim','kind',empty(4:)]), &
         argument_form(1,[character(16)::'array','dim','mask',empty(4:)],dim_or_mask=.true.), &
-        argument_form(1,[character(16)::'z',empty(2:)])]
+        argument_form(1,[character(16)::'z',empty(2:)]), &
+        argument_form(2,[character(16)::'x','y',empty(3:)]), &
+        argument_form(2,[character(16)::'y','x',empty(3:)]), &
+        argument_form(2,[character(16)::'y','x',empty(3:)],unary_form=x_form), &
+        argument_form(2,[character(16)::'a','b',empty(3:)]), &
+        argument_form(2,[character(16)::'a','p',empty(3:)]), &
+        argument_form(2,[character(16)::'x','s',empty(3:)]), &
+        argument_form(2,[character(16)::'x','i',empty(3:)])]
 
     integer, parameter, public :: no_check=0, size_check=1, present_check=2, allocated_check=3, &
         associated_check=4, kind_check=5, rank_check=6, shape_check=7, lbound_check=8, ubound_check=9, &
         logical_check=10, count_check=11, numeric_check=12, ordered_check=13, abs_check=14, &
         real_complex_check=15, real_check=16, complex_check=17, sqrt_check=18, log_check=19, &
-        unit_check=20, real_unit_check=21, positive_check=22, gamma_check=23
+        unit_check=20, real_unit_check=21, positive_check=22, gamma_check=23, dim_check=24, sign_check=25, &
+        remainder_check=26, hypot_check=27, atan_check=28, angle_check=29, nearest_check=30, scale_check=31, &
+        dprod_check=32
     type intrinsic_entry
         character(32) :: name
         integer :: family

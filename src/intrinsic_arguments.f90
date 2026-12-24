@@ -2,7 +2,7 @@
 ! only when more than one signature fits the written arguments.
 ! A failed match leaves the procedure identity intact.
 module intrinsic_arguments
-    use intrinsic_catalog, only: argument_form, max_dummies
+    use intrinsic_catalog, only: argument_form, max_dummies, forms
     use type_facts, only: type_fact
     use declared_types, only: unknown, boolean
     use expressions, only: expression_tree, keyword_node, triplet_node
@@ -25,6 +25,25 @@ module intrinsic_arguments
     end type
 contains
     subroutine match_arguments(form,v,tree,base,args,facts)
+        type(argument_form), intent(in) :: form
+        type(semantic_source), intent(in) :: v
+        type(expression_tree), intent(in) :: tree
+        integer, intent(in) :: base
+        type(argument_map), intent(out) :: args
+        type(type_fact), optional, intent(in) :: facts(:)
+        integer :: first
+        ! ATAN(X) and ATAN(Y,X) have different required keyword sets.
+        first=tree%nodes(base)%next
+        if (form%unary_form/=0.and.first/=0) then
+            if (tree%nodes(first)%next==0) then
+                call associate_form(forms(form%unary_form),v,tree,base,args,facts)
+                return
+            end if
+        end if
+        call associate_form(form,v,tree,base,args,facts)
+    end subroutine
+
+    subroutine associate_form(form,v,tree,base,args,facts)
         type(argument_form), intent(in) :: form
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree

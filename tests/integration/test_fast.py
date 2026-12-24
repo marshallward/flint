@@ -2206,6 +2206,31 @@ character(len=8,kind=ck) :: s
             ('exp(sin(x))', 'valid', 'real', 'wp', 1),
         ])
 
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_binary_math(self):
+        self.check_elementals([
+            ('atan(x=z)', 'valid', 'complex', 'wp', 1),
+            ('atan(y=x)', 'invalid', 'unknown', None, None),
+            ('atan(x=0.,y=0.)', 'invalid', 'real', 'default', 0),
+            ('atan(x,1._wp)', 'valid', 'real', 'wp', 1),
+            ('atanpi(x)', 'valid', 'real', 'wp', 1),
+            ('atan2d(x,x)', 'unknown', 'real', 'wp', 1),
+            ('atan2(0.,x=1.)', 'valid', 'real', 'default', 0),
+            ('atan2(1.)', 'invalid', 'unknown', None, None),
+            ('mod(3,0)', 'invalid', 'integer', 'default', 0),
+            ('modulo(a=3,p=i)', 'unknown', 'integer', 'default', 0),
+            ('mod([1,2],2)', 'valid', 'integer', 'default', 1),
+            ('dim(1,2.)', 'invalid', 'integer', 'default', 0),
+            ('sign(1_4,2_8)', 'valid', 'integer', '4', 0),
+            ('hypot(x,y)', 'invalid', 'real', 'wp', 1),
+            ('hypot(1._4,2._8)', 'invalid', 'real', '4', 0),
+            ('hypot(1._wp,2._ik)', 'unknown', 'real', 'wp', 0),
+            ('dprod(1.d0,2.)', 'invalid', 'real', 'double', 0),
+            ('nearest(x,-0.)', 'invalid', 'real', 'wp', 1),
+            ('scale(1._wp,[1,2])', 'valid', 'real', 'wp', 1),
+            ('set_exponent(x,2.)', 'invalid', 'real', 'wp', 1),
+        ])
+
     def check_elementals(self, cases):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'math.f90')

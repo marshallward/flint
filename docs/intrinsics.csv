@@ -18,13 +18,13 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.18,intrinsic,asinh,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
 16.9.19,intrinsic,asinpi,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
 16.9.20,intrinsic,associated,inquiry function,"(pointer [, target])",default logical,listed,partial,partial,partial,test_inquiry_arguments
-16.9.21,intrinsic,atan,elemental function,"(x) | (y, x)",same as first,listed,open,open,open,
-16.9.22,intrinsic,atan2,elemental function,"(y, x)",same as first,listed,open,open,open,
-16.9.23,intrinsic,atan2d,elemental function,"(y, x)",same as first,listed,open,open,open,
-16.9.24,intrinsic,atan2pi,elemental function,"(y, x)",same as first,absent,open,open,open,
-16.9.25,intrinsic,atand,elemental function,"(x) | (y, x)",same as first,listed,open,open,open,
+16.9.21,intrinsic,atan,elemental function,"(x) | (y, x)",same as first,listed,partial,partial,partial,test_binary_math
+16.9.22,intrinsic,atan2,elemental function,"(y, x)",same as first,listed,partial,partial,partial,test_binary_math
+16.9.23,intrinsic,atan2d,elemental function,"(y, x)",same as first,listed,partial,partial,partial,test_binary_math
+16.9.24,intrinsic,atan2pi,elemental function,"(y, x)",same as first,listed,partial,partial,partial,test_binary_math
+16.9.25,intrinsic,atand,elemental function,"(x) | (y, x)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.26,intrinsic,atanh,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
-16.9.27,intrinsic,atanpi,elemental function,"(x) | (y, x)",same as first,absent,open,open,open,
+16.9.27,intrinsic,atanpi,elemental function,"(x) | (y, x)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.28,intrinsic,atomic_add,atomic subroutine,"(atom, value [, stat])",-,listed,open,n/a,open,
 16.9.29,intrinsic,atomic_and,atomic subroutine,"(atom, value [, stat])",-,listed,open,n/a,open,
 16.9.30,intrinsic,atomic_cas,atomic subroutine,"(atom, old, compare, new [, stat])",-,listed,open,n/a,open,
@@ -69,9 +69,9 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.69,intrinsic,date_and_time,subroutine,"([date, time, zone, values])",-,listed,open,n/a,open,
 16.9.70,intrinsic,dble,elemental function,(a),double precision,listed,open,open,open,
 16.9.71,intrinsic,digits,inquiry function,(x),default integer,listed,open,open,open,
-16.9.72,intrinsic,dim,elemental function,"(x, y)",same as first,listed,open,open,open,
+16.9.72,intrinsic,dim,elemental function,"(x, y)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.73,intrinsic,dot_product,transformational function,"(vector_a, vector_b)",numeric product or logical; scalar,listed,open,open,open,
-16.9.74,intrinsic,dprod,elemental function,"(x, y)",double precision,listed,open,open,open,
+16.9.74,intrinsic,dprod,elemental function,"(x, y)",double precision,listed,partial,partial,partial,test_binary_math
 16.9.75,intrinsic,dshiftl,elemental function,"(i, j, shift)",same integer kind as non-BOZ input,listed,open,open,open,
 16.9.76,intrinsic,dshiftr,elemental function,"(i, j, shift)",same integer kind as non-BOZ input,listed,open,open,open,
 16.9.77,intrinsic,eoshift,transformational function,"(array, shift [, boundary, dim])",same as array,listed,open,open,open,
@@ -94,7 +94,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.94,intrinsic,get_environment_variable,subroutine,"(name [, value, length, status, trim_name, errmsg])",-,listed,open,n/a,open,
 16.9.95,intrinsic,get_team,transformational function,([level]),team_type,absent,open,open,open,
 16.9.96,intrinsic,huge,inquiry function,(x),scalar of input type and kind,listed,open,open,open,
-16.9.97,intrinsic,hypot,elemental function,"(x, y)",same as first,listed,open,open,open,
+16.9.97,intrinsic,hypot,elemental function,"(x, y)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.98,intrinsic,iachar,elemental function,"(c [, kind])",integer(kind?),listed,open,open,open,
 16.9.99,intrinsic,iall,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,open,open,open,
 16.9.100,intrinsic,iand,elemental function,"(i, j)",same integer kind as non-BOZ input,listed,open,open,open,
@@ -142,11 +142,11 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.142,intrinsic,minexponent,inquiry function,(x),default integer,listed,open,open,open,
 16.9.143,intrinsic,minloc,transformational function,"(array, dim [, mask, kind, back]) | (array [, mask, kind, back])",integer(kind?) vector or rank-1 with dim,listed,open,open,open,
 16.9.144,intrinsic,minval,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,partial,partial,partial,test_array_intrinsics
-16.9.145,intrinsic,mod,elemental function,"(a, p)",same as first,listed,open,open,open,
-16.9.146,intrinsic,modulo,elemental function,"(a, p)",same as first,listed,open,open,open,
+16.9.145,intrinsic,mod,elemental function,"(a, p)",same as first,listed,partial,partial,partial,test_binary_math
+16.9.146,intrinsic,modulo,elemental function,"(a, p)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.147,intrinsic,move_alloc,conditionally simple subroutine,"(from, to [, stat, errmsg])",-,listed,open,n/a,open,
 16.9.148,intrinsic,mvbits,simple elemental subroutine,"(from, frompos, len, to, topos)",-,listed,open,n/a,open,
-16.9.149,intrinsic,nearest,elemental function,"(x, s)",same as first,listed,open,open,open,
+16.9.149,intrinsic,nearest,elemental function,"(x, s)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.150,intrinsic,new_line,inquiry function,(a),character of input kind len=1,listed,open,open,open,
 16.9.151,intrinsic,next,elemental function,"(a [, stat])",same as first,absent,open,open,open,
 16.9.152,intrinsic,nint,elemental function,"(a [, kind])",integer(kind?),listed,open,open,open,
@@ -175,18 +175,18 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.175,intrinsic,reshape,transformational function,"(source, shape [, pad, order])",source element; rank=size(shape),listed,open,open,open,
 16.9.176,intrinsic,rrspacing,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
 16.9.177,intrinsic,same_type_as,inquiry function,"(a, b)",default logical,listed,open,open,open,
-16.9.178,intrinsic,scale,elemental function,"(x, i)",same as first,listed,open,open,open,
+16.9.178,intrinsic,scale,elemental function,"(x, i)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.179,intrinsic,scan,elemental function,"(string, set [, back, kind])",integer(kind?),listed,open,open,open,
 16.9.180,intrinsic,selected_char_kind,transformational function,(name),default integer,listed,open,open,open,
 16.9.181,intrinsic,selected_int_kind,transformational function,(r),default integer,listed,open,open,open,
 16.9.182,intrinsic,selected_logical_kind,transformational function,(bits),default integer,absent,open,open,open,
 16.9.183,intrinsic,selected_real_kind,transformational function,"([p, r, radix])",default integer,listed,open,open,open,
-16.9.184,intrinsic,set_exponent,elemental function,"(x, i)",same as first,listed,open,open,open,
+16.9.184,intrinsic,set_exponent,elemental function,"(x, i)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.185,intrinsic,shape,inquiry function,"(source [, kind])",integer(kind?) vector,listed,partial,partial,partial,test_inquiry_arguments
 16.9.186,intrinsic,shifta,elemental function,"(i, shift)",same as first,listed,open,open,open,
 16.9.187,intrinsic,shiftl,elemental function,"(i, shift)",same as first,listed,open,open,open,
 16.9.188,intrinsic,shiftr,elemental function,"(i, shift)",same as first,listed,open,open,open,
-16.9.189,intrinsic,sign,elemental function,"(a, b)",same as first,listed,open,open,open,
+16.9.189,intrinsic,sign,elemental function,"(a, b)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.190,intrinsic,sin,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
 16.9.191,intrinsic,sind,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
 16.9.192,intrinsic,sinh,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math

@@ -868,6 +868,12 @@ functions. For example, ``sqrt(-1.0)`` reports ``value_domain`` while
 ``sqrt(x)`` with a real variable has unknown argument status. Both retain
 their real result. ``aimag(z)`` preserves the component kind and rank
 of complex ``z``; ``conjg(z)`` also preserves the complex category.
+
+``atan(x=z)`` accepts a complex argument. ``atan(y,x)`` requires two
+conformable real arguments of the same kind, with at least one nonzero
+value in each pair. ``mod(a,p)`` and ``modulo(a,p)`` check for a zero
+divisor. A variable divisor generally leaves the status unknown.
+
 For ``real a(3)`` and ``integer i``, ``size(a,1)`` is
 ``valid``, ``size(a,2)`` is ``invalid`` with ``argument_reason``
 ``dim_range``, and ``size(a,i)`` is ``unknown`` with reason
