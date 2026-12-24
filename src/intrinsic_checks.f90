@@ -1,6 +1,12 @@
 ! Check associated actuals independently of the result rule. Use dummy
 ! requirements for individual operands and check relations after matching.
 module intrinsic_checks
+    use intrinsic_catalog, only: abs_check, real_complex_check, real_check, complex_check, sqrt_check, log_check, &
+                                 unit_check, real_unit_check, positive_check, gamma_check
+    use expression_requirements, only: require_real, require_complex, require_real_complex
+    use declared_types, only: cmplx_type
+    use argument_checks, only: signed_literal
+    use flint_lexical, only: lexical_form, integer_rule, real_rule
     use intrinsic_catalog, only: size_check, present_check, allocated_check, associated_check, kind_check, rank_check, shape_check
     use intrinsic_catalog, only: lbound_check, ubound_check, logical_check, count_check, numeric_check, ordered_check
     use intrinsic_arguments, only: argument_map, matched
@@ -22,15 +28,25 @@ module intrinsic_checks
         pointer_required=15, target_required=16, target_rank=17, target_type=18, target_kind=19, pointer_status=20, &
         intrinsic_type=21, data_object=22, source_assumed_size=23, source_unknown=24, source_availability=25, &
         dim_optional=26, logical_array=27, numeric_array=28, ordered_array=29, mask_logical=30, mask_unknown=31, &
-        mask_shape=32, mask_shape_unknown=33, dim_or_mask=34, reduction_shape=35
-    character(24), parameter :: argument_reason_label(0:35)=[character(24) :: '', 'association', &
+        mask_shape=32, mask_shape_unknown=33, dim_or_mask=34, reduction_shape=35, numeric_required=36, &
+        real_required=37, complex_required=38, real_complex_required=39, value_domain=40
+    character(24), parameter :: argument_reason_label(0:40)=[character(24) :: '', 'association', &
         'array_required','array_unknown','array_availability','assumed_size_dim','dim_integer_scalar', &
         'dim_range','dim_unknown','kind_integer_scalar','kind_constant','kind_unknown', &
         'optional_dummy','allocatable_required','allocated_rank','pointer_required','target_required', &
         'target_rank','target_type','target_kind','pointer_status','intrinsic_type','data_object', &
         'source_assumed_size','source_unknown','source_availability','dim_optional','logical_array', &
         'numeric_array','ordered_array','mask_logical','mask_unknown','mask_shape','mask_shape_unknown', &
-        'dim_or_mask','reduction_shape']
+        'dim_or_mask','reduction_shape','numeric_required','real_required','complex_required', &
+        'real_or_complex_required','value_domain']
+    type(dummy_requirement), parameter :: numeric_arg=dummy_requirement(expression_requirement(category=require_numeric), &
+        numeric_required,source_unknown,availability=source_availability), &
+        real_arg=dummy_requirement(expression_requirement(category=require_real),real_required,source_unknown, &
+        availability=source_availability), &
+        complex_arg=dummy_requirement(expression_requirement(category=require_complex),complex_required,source_unknown, &
+        availability=source_availability), &
+        real_complex_arg=dummy_requirement(expression_requirement(category=require_real_complex), &
+        real_complex_required,source_unknown,availability=source_availability)
     type(expression_requirement), parameter :: scalar_integer=expression_requirement( &
         category=require_integer,rank=require_scalar)
     type(expression_requirement), parameter :: any_type=expression_requirement()
@@ -85,6 +101,25 @@ contains
         end if
         assumed_size=tree%nodes(a)%kind==name_node.and.iand(bindings(a)%attributes,is_assumed_size)/=0
         select case(check)
+        case(abs_check,real_complex_check,real_check,complex_check,sqrt_check,log_check,unit_check, &
+             real_unit_check,positive_check,gamma_check)
+            select case(check)
+            case(abs_check)
+                answer=check_arguments([numeric_arg],args%value,tree,facts,bindings)
+            case(complex_check)
+                answer=check_arguments([complex_arg],args%value,tree,facts,bindings)
+            case(real_check,real_unit_check,positive_check,gamma_check)
+                answer=check_arguments([real_arg],args%value,tree,facts,bindings)
+            case default
+                answer=check_arguments([real_complex_arg],args%value,tree,facts,bindings)
+            end select
+            if (restricted_array(a)) call answer%reject(data_object)
+            select case(check)
+            case(sqrt_check,unit_check)
+                if (facts(a)%category/=cmplx_type) call check_domain(answer,check,v,tree,a)
+            case(log_check,real_unit_check,positive_check,gamma_check)
+                call check_domain(answer,check,v,tree,a)
+            end select
         case(present_check)
             answer=check_arguments(present_args,args%value,tree,facts,bindings)
         case(allocated_check)
@@ -169,6 +204,62 @@ contains
             end if
         end subroutine
     end function
+
+    ! Inspect digits without converting the literal to a host real.
+    ! The exponent and kind suffix are separate lexical parts.
+    subroutine check_domain(answer,check,v,tree,a)
+        type(argument_check), intent(inout) :: answer
+        integer, intent(in) :: check,a
+        type(semantic_source), intent(in) :: v
+        type(expression_tree), intent(in) :: tree
+        type(lexical_form) :: form
+        integer :: sign,t,offset,units
+        logical :: point,fraction,zero
+        if (.not.signed_literal(v,tree,a,form,sign)) then
+            call answer%uncertain(value_domain)
+            return
+        end if
+        if (form%rule/=real_rule.and.form%rule/=integer_rule) then
+            call answer%uncertain(value_domain)
+            return
+        end if
+        point=.false.
+        fraction=.false.
+        units=0
+        offset=v%lo(form%body%token)
+        do t=offset+form%body%first,offset+form%body%last
+            if (v%text(t)=='.') then
+                point=.true.
+            else if (point) then
+                if (v%text(t)/='0') fraction=.true.
+            else
+                units=min(2,10*units+iachar(v%text(t))-iachar('0'))
+            end if
+        end do
+        zero=units==0.and..not.fraction
+        select case(check)
+        case(sqrt_check)
+            if (sign<0.and..not.zero) call answer%reject(value_domain)
+        case(log_check,positive_check)
+            if (sign<0.or.zero) call answer%reject(value_domain)
+        case(unit_check,real_unit_check)
+            if (form%exponent%token/=0.and..not.zero) then
+                call answer%uncertain(value_domain)
+            else if (units>1.or.(units==1.and.fraction)) then
+                call answer%reject(value_domain)
+            end if
+        case(gamma_check)
+            if (zero) then
+                call answer%reject(value_domain)
+            else if (sign<0) then
+                if (form%exponent%token/=0.or.fraction) then
+                    call answer%uncertain(value_domain)
+                else
+                    call answer%reject(value_domain)
+                end if
+            end if
+        end select
+    end subroutine
 
     ! 16.9.20: reject provable data pointer incompatibilities. Procedure
     ! interfaces and pointer-valued functions can need more evidence.

@@ -863,7 +863,11 @@ when macros contribute to declarations.
 ``tag --types --json`` adds ``argument_status`` to references to
 ``PRESENT``, ``ALLOCATED``, ``ASSOCIATED``, ``KIND``, ``RANK``, ``SHAPE``,
 ``SIZE``, ``LBOUND``, ``UBOUND``, ``ALL``, ``ANY``, ``COUNT``, ``SUM``,
-``PRODUCT``, ``MAXVAL`` and ``MINVAL``.
+``PRODUCT``, ``MAXVAL`` and ``MINVAL``, and modeled elemental mathematics
+functions. For example, ``sqrt(-1.0)`` reports ``value_domain`` while
+``sqrt(x)`` with a real variable has unknown argument status. Both retain
+their real result. ``aimag(z)`` preserves the component kind and rank
+of complex ``z``; ``conjg(z)`` also preserves the complex category.
 For ``real a(3)`` and ``integer i``, ``size(a,1)`` is
 ``valid``, ``size(a,2)`` is ``invalid`` with ``argument_reason``
 ``dim_range``, and ``size(a,i)`` is ``unknown`` with reason

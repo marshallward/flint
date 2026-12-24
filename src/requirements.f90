@@ -27,10 +27,11 @@ module expression_requirements
     ! Requirements are sets of admissible types and ranks, distinct from
     ! inferred categories and exact ranks. Zero imposes no restriction.
     integer, parameter, public :: require_any=0, require_integer=1, require_logical=2, &
-        require_character=3, require_numeric=4, require_ordered=5
+        require_character=3, require_numeric=4, require_ordered=5, require_real=6, require_complex=7, &
+        require_real_complex=8
     integer, parameter, public :: require_scalar=1, require_array=2, require_scalar_or_vector=3
-    character(9), parameter, public :: requirement_category(0:5) = [character(9) :: &
-        '', 'integer', 'logical', 'character', 'numeric', 'ordered']
+    character(12), parameter, public :: requirement_category(0:8) = [character(12) :: &
+        '', 'integer', 'logical', 'character', 'numeric', 'ordered', 'real', 'complex', 'real_complex']
     character(11), parameter, public :: requirement_rank(0:3) = [character(11) :: &
         '', 'scalar', 'array', 'scalar_or_1']
     type expression_requirement
@@ -68,6 +69,12 @@ contains
                 if (.not.any(fact%category==[whole,floating,cmplx_type])) return
             case (require_ordered)
                 if (.not.any(fact%category==[whole,floating,string_type])) return
+            case (require_real)
+                if (fact%category/=floating) return
+            case (require_complex)
+                if (fact%category/=cmplx_type) return
+            case (require_real_complex)
+                if (.not.any(fact%category==[floating,cmplx_type])) return
             end select
         end if
         select case(self%rank)

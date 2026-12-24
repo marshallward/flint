@@ -373,7 +373,8 @@ After ``idx%infer`` or ``idx%expression``, inspect the reference node's
 on nodes without a checker. The current checkers cover ``PRESENT``,
 ``ALLOCATED``, ``ASSOCIATED``, ``KIND``, ``RANK``, ``SHAPE``, ``SIZE``,
 ``LBOUND``, ``UBOUND``, ``ALL``, ``ANY``, ``COUNT``, ``SUM``, ``PRODUCT``,
-``MAXVAL`` and ``MINVAL``.
+``MAXVAL`` and ``MINVAL``, plus the elemental mathematics families in
+`the intrinsic inventory <intrinsics.csv>`_.
 Use ``argument_status_label(status)`` and
 ``argument_reason_label(bindings(i)%argument_reason)`` for display.
 Reason zero gives an empty label. A known contradiction takes precedence

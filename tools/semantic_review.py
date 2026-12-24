@@ -27,6 +27,12 @@ ACTUALS = {
     'dble': '1', 'ieee_is_nan': '1.0', 'c_associated': 'c_null_ptr', 'c_sizeof': 'ci',
 }
 
+UNARY_REAL = ('acos acosd acosh acospi asin asind asinh asinpi atanh bessel_j0 bessel_j1 bessel_y0 bessel_y1 '
+              'cos cosd cosh cospi erf erfc erfc_scaled exp fraction gamma log log_gamma log10 rrspacing '
+              'sin sind sinh sinpi spacing tan tand tanh tanpi')
+ACTUALS.update(dict.fromkeys(UNARY_REAL.split(), '0.25'))
+ACTUALS.update(aimag='(1.,2.)', acosh='2.')
+
 SPECIFIC_VALUES = {'default integer': '2', 'default real': '0.5', 'default complex': '(1.,2.)',
                    'default character': "'a'", 'double precision real': '0.5d0'}
 
@@ -36,12 +42,14 @@ EXPECTED_CATEGORY = {
     'integer': 'abs count image_index int kind lbound lcobound max maxval min minval num_images product '
                'rank shape size sum this_image ubound ucobound',
     'logical': 'all allocated any associated present',
-    'real': 'real sqrt',
+    'real': 'real sqrt aimag ' + UNARY_REAL,
+    'complex': 'conjg',
     'character': 'trim',
 }
 
 VALID_ARGUMENTS = {'size', 'rank', 'kind', 'shape', 'allocated', 'present', 'lbound', 'ubound',
                    'all', 'any', 'count', 'sum', 'product', 'maxval', 'minval'}
+VALID_ARGUMENTS.update(UNARY_REAL.split(), ['abs', 'sqrt', 'aimag', 'conjg'])
 
 
 def specific_args(row):

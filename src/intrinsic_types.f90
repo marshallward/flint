@@ -1,7 +1,8 @@
 ! Infer characteristics from a resolved procedure and associated arguments.
 ! An unknown result does not undo the binding or alter the expression tree.
 module intrinsic_types
-    use intrinsic_catalog, only: logical_inquiry, absolute_value, square_root, to_real, to_integer, &
+    use intrinsic_catalog, only: logical_inquiry, absolute_value, real_complex_result, to_real, to_integer, &
+        real_result, imaginary_part, complex_result, &
         logical_reduction, trim_string, array_size, bound_result, integer_inquiry, image_number, extremum, contextual, &
         array_shape, count_reduction, numeric_reduction, ordered_reduction
     use intrinsic_arguments, only: argument_map, matched
@@ -53,12 +54,16 @@ contains
                     f=type_fact(string_type,0)
                     call f%copy_kind(arg)
                 end associate
-            case (absolute_value,square_root)
+            case (absolute_value,real_complex_result,real_result,imaginary_part,complex_result)
                 associate(arg=>facts(actual(1)))
                     if (arg%category>cmplx_type) return
-                    if (rule==square_root.and.arg%category==whole) return
+                    if (rule/=absolute_value.and.arg%category==whole) return
+                    if (rule==real_result.and.arg%category==cmplx_type) return
+                    if ((rule==imaginary_part.or.rule==complex_result).and.arg%category==floating) return
                     f=type_fact(arg%category,arg%rank)
                     call f%copy_kind(arg)
+                    if (rule==real_result.or.rule==imaginary_part) f%category=floating
+                    if (rule==complex_result) f%category=cmplx_type
                     if (rule==absolute_value.and.arg%category==cmplx_type) f%category=floating
                 end associate
             case (to_real,to_integer)

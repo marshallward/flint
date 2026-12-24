@@ -10,8 +10,8 @@ language requirements; several rows share a spelling.
 
 The biggest gap is between identifying a possible intrinsic and knowing
 which procedure a reference denotes. Of 186 standard generic functions,
-168 appear in Flint's callable list. Only 29 received an intrinsic
-binding in the expression probes, and 28 supplied a result category.
+173 appear in Flint's callable list. Only 67 received an intrinsic
+binding in the expression probes, and 66 supplied a result category.
 For example, ``len('abc')`` parses and ``len`` is listed, yet the
 reference remains unresolved. ``null(mold=p)`` binds but its result
 stays unknown even with ``integer, pointer :: p``.
@@ -50,7 +50,7 @@ The sweep checks extraction and parsing. Most unimplemented signatures
 use placeholder names for required arguments. The probes do not enumerate
 all optional combinations, validate a whole program or prove that a
 processor supplies an optional facility. The tool also checks specific
-positive results: category, kind and rank for 28 generic controls, and
+positive results: category, kind and rank for 66 generic controls, and
 identity and available type facts for 73 constants. It checks the sets
 of bound and typed functions against the inventory, so new answers prompt
 review. ``--details`` adds each source site and the argument controls.
@@ -100,13 +100,13 @@ Clause 16: procedures and intrinsic modules
 separate decisions in today's code:
 
 1. The formatter and project linker consult ``intrinsic_catalog``.
-   Of 217 generics, 197 are listed: 168 functions and 29 subroutines.
+   Of 217 generics, 202 are listed: 173 functions and 29 subroutines.
    The omissions include ``reduce``, ``get_team``, ``split`` and
    ``tokenize``. The original audit missed ``rank`` because of a
    trailing blank that Fortran already ignored in comparisons.
 2. ``expression_bindings.f90`` considers local declarations, array
    shapes and linked bindings. The typed expression pass separately
-   looks up the full identifier in the 29 modeled entries of the same
+   looks up the full identifier in the 67 modeled entries of the same
    catalog, then checks visibility. A catalog match alone cannot rule
    out a local declaration hiding an intrinsic.
 3. ``intrinsic_arguments`` maps actuals to up to eight fixed slots or
@@ -144,7 +144,7 @@ The current generic rules have different limits:
    ASSOCIATED, "Pointer and target attributes, rank, intrinsic category and decimal kind conflicts", "Defined association status, procedure interfaces, polymorphism and vector subscripts"
    "KIND, RANK", "Default integer scalar, intrinsic type or data object evidence", "Unresolved types and expressions"
    SHAPE, "Integer vector, assumed-size exclusion and simple KIND checks", "Dynamic availability, general constant expressions"
-   "ABS, SQRT", "Numeric category and elemental rank", "Permitted kinds and operand constraints"
+   "Unary mathematics, AIMAG, CONJG", "Element category, component kind, rank and simple literal domain checks", "General value ranges, complex zero and processor rounding"
    "INT, REAL", "Symbolic KIND and complex component kind", "BOZ and enumeration forms, valid kind expressions"
    "ALL, ANY, COUNT", "Logical mask, literal DIM bounds, result kind and rank reduction", "Symbolic DIM and general KIND expressions"
    "SUM, PRODUCT, MAXVAL, MINVAL", "Element category and kind, DIM or MASK association, rank and simple extent checks", "General mask conformance, symbolic DIM, character length"

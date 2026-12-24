@@ -2185,6 +2185,51 @@ character(len=8,kind=ck) :: s
                         self.assertEqual(root['binding'], 'intrinsic', expr)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_unary_math(self):
+        self.check_elementals([
+            ('abs(z)', 'valid', 'real', 'wp', 1),
+            ('abs(m)', 'invalid', 'unknown', None, None),
+            ('aimag(z=z)', 'valid', 'real', 'wp', 1),
+            ('conjg(z)', 'valid', 'complex', 'wp', 1),
+            ('conjg(x)', 'invalid', 'unknown', None, None),
+            ('sin(x=z)', 'valid', 'complex', 'wp', 1),
+            ('asind(z)', 'invalid', 'unknown', None, None),
+            ('sqrt(-1.0)', 'invalid', 'real', 'default', 0),
+            ('sqrt(-0.0_wp)', 'valid', 'real', 'wp', 0),
+            ('sqrt(x)', 'unknown', 'real', 'wp', 1),
+            ('log(z)', 'unknown', 'complex', 'wp', 1),
+            ('log10(0.0e10)', 'invalid', 'real', 'default', 0),
+            ('acospi(-1.)', 'valid', 'real', 'default', 0),
+            ('asin(1.25)', 'invalid', 'real', 'default', 0),
+            ('gamma(-2.)', 'invalid', 'real', 'default', 0),
+            ('cos(a=x)', 'invalid', 'unknown', None, None),
+            ('exp(sin(x))', 'valid', 'real', 'wp', 1),
+        ])
+
+    def check_elementals(self, cases):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'math.f90')
+            path.write_text('''program math
+integer, parameter :: wp=8, ik=4
+real(wp) :: x(3), y(2)
+complex(wp) :: z(3)
+logical :: m
+integer :: i
+''' + ''.join(f'print *, {call}\n' for call, *_ in cases) + 'end\n')
+            for source in (path, path.parent):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', source]
+                trees = [e['tree'] for row in map(json.loads, subprocess.check_output(cmd).splitlines())
+                         if row['kind'] == 'print' for e in row['expressions']]
+                self.assertEqual(len(trees), len(cases))
+                for (call, status, category, kind, rank), tree in zip(cases, trees):
+                    node = tree['nodes'][tree['root']-1]
+                    self.assertEqual(node.get('binding'), 'intrinsic', call)
+                    self.assertEqual(node.get('argument_status'), status, (call, node))
+                    result = node['type']
+                    self.assertEqual((result['category'], result.get('kind'), result.get('rank')),
+                                     (category, kind, rank), call)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_array_intrinsics(self):
         # Argument validity, category, kind and result rank are independent.
         cases = [
