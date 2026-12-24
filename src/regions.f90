@@ -17,7 +17,7 @@ module expression_regions
                                     equivalence_object, next_equivalence, next_storage_object
     use procedure_headers, only: header_spec, read_procedure_header
     use region_model, only: region_list, expression_region
-    use declaration_regions, only: declaration_regions_for, prefix, binding, declaration_type
+    use declaration_regions, only: declaration_regions_for, prefix, binding, declaration_type, intrinsic_selector
     use flint_roles, only: role_argument, role_assigned_label, role_association, role_bind_name, role_callee, &
         role_case_lower, role_case_upper, role_case_value, role_condition, role_cosubscript, role_data_object, &
         role_data_repeat, role_data_value, role_goto_index, role_initializer, role_input, role_kind, &
@@ -70,12 +70,7 @@ contains
         first=view%stmt(s)+1
         last=view%stmt(s+1)
         p=item%code
-        result%count=0
-        result%ncoshapes=0
-        result%nloops=0
-        result%image_control=0
-        result%all_images=0
-        result%coverage='complete'
+        call result%reset()
         if (first>last) return
         if (p<first.or.p>last) then
             result%coverage='unsupported'
@@ -183,8 +178,6 @@ contains
             case (stmt_sync_all, stmt_sync_memory, stmt_sync_images, stmt_sync_team, stmt_form_team, stmt_lock, &
                   stmt_unlock, stmt_event_post, stmt_event_wait, stmt_notify_wait)
                 call control(kind)
-                if (result%count==0.and.result%coverage=='partial') result%coverage='unsupported'
-                return
             case (stmt_fail_image)
                 return
             case (stmt_call)
@@ -229,7 +222,7 @@ contains
                 call result%incomplete()
             end select
         end select
-        if (result%count==0.and.result%coverage=='partial') result%coverage='unsupported'
+        call result%finish()
     contains
         function word(t) result(value)
             integer, intent(in) :: t
@@ -485,7 +478,6 @@ contains
             integer, intent(in) :: a,b,role
             logical :: complete
             type(implied_do_spec) :: loop
-            type(implied_do_spec), allocatable :: more(:)
             call read_implied_do(view,span(a,b),role == role_data_object,loop,complete)
             if (.not. complete) then
                 call result%incomplete()
@@ -499,29 +491,17 @@ contains
                 call result%incomplete()
                 return
             end if
-            if (.not. allocated(result%loops)) allocate(result%loops(4))
-            if (result%nloops == size(result%loops)) then
-                allocate(more(2*result%nloops))
-                more(:result%nloops) = result%loops
-                call move_alloc(more,result%loops)
-            end if
             loop%parent = index_token
-            result%nloops = result%nloops+1
-            result%loops(result%nloops) = loop
+            call result%append_loop(loop)
             index_token = loop%variable
             depth = depth+1
             call list(loop%objects%first,loop%objects%last,role)
-            if (loop%integer_spec%first /= 0) then
-                block
-                    integer :: start
-                    start = result%count+1
-                    call prefix(view,result,loop%integer_spec%first,loop%integer_spec%last)
-                    if (start <= result%count) then
-                        result%items(start:result%count)%implied_index = index_token
-                        result%items(start:result%count)%data_set = set_number
-                    end if
-                end block
-            end if
+            ! A bare INTEGER has no selector. A written kind belongs to
+            ! this DATA set and the innermost implied DO, just like its bounds.
+            associate(spec => loop%integer_spec)
+                if (spec%last > spec%first) &
+                    call intrinsic_selector(view,result,spec%first,spec%last,index_token,set_number)
+            end associate
             call add(loop%variable,loop%variable,role_loop_variable)
             call list(loop%variable+2,b-1,list_loop)
             depth = depth-1

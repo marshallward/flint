@@ -6,16 +6,16 @@ module flint_semantics
     use bulk_scanner, only: folded_code, lower
     use flint_source, only: line_map
     use syntax, only: statement, classify
-    use procedure_headers, only: header_spec, read_procedure_header, name_list
+    use header_syntax, only: header_spec, read_header
     use semantic_views, only: semantic_source
-    use declarations, only: span, token_word=>spelling, group_end, attr_allocatable
+    use declarations, only: span, attr_allocatable
     use project, only: project_lookup
     use expression_regions, only: expression_region, region_list, collect_regions, implied_do_spec
     use concurrent_syntax, only: concurrent_header, concurrent_control, locality_spec, read_concurrent
     use coarray_syntax, only: cobound, coshape_spec, read_coshape
     use format_syntax, only: format_spec, format_item, read_format
     use array_specs, only: array_spec, dimension_spec, read_array_spec
-    use scope_syntax, only: scope_parts, construct_link, read_parts, statement_candidate
+    use scope_syntax, only: scope_parts, construct_link, read_parts
     use statement_forms, only: statement_form, syntax_part, read_form
     use expression_requirements, only: expression_requirement, read_requirement
     use expressions, only: expression_tree, read_expression, name_node, reference_node, literal_node, add, subtract
@@ -28,8 +28,7 @@ module flint_semantics
     use expression_access, only: classify_access, statement_access, writer_table, access_label, reason_label, dependency_kind
     use expression_access, only: image_token
     use flint_roles, only: role_argument, role_callee
-    use flint_statements, only: stmt_assignment, stmt_entry, stmt_format, stmt_function, stmt_interface, stmt_module, &
-        stmt_procedure, stmt_program, stmt_submodule, stmt_subroutine, stmt_type
+    use flint_statements, only: stmt_assignment, stmt_format
     implicit none
     private
     public :: semantic_index, analysis_file, region_list, expression_tree, type_fact, reference_binding, statement_access
@@ -333,129 +332,7 @@ contains
         class(semantic_index), intent(in) :: self
         integer, intent(in) :: s
         type(header_spec), intent(out) :: h
-        integer :: a,b,j,t,r
-        integer :: kind
-        associate(v=>self%file%source%index%view,item=>self%items(s))
-            a=item%code
-            b=v%stmt(s+1)
-            if (a>b) return
-            kind=item%kind
-            h%name=item%name
-            select case(kind)
-            case (stmt_program, stmt_module, stmt_submodule)
-                h%rule=1402
-                if (kind == stmt_module) h%rule = 1405
-                if (kind == stmt_submodule) then
-                    h%rule=1417
-                    if (b/=a+4.and.b/=a+6) return
-                    if (word(a+1)/='('.or.word(b-1)/=')'.or.v%hash(a+2)==0) return
-                    h%ancestor=a+2
-                    if (b==a+6) then
-                        if (word(a+3)/=':'.or.v%hash(a+4)==0) return
-                        h%parent=a+4
-                    end if
-                else if (b/=a+1) then
-                    return
-                end if
-                h%complete=h%name==b.and.v%hash(b)/=0
-                return
-            case (stmt_interface)
-                h%rule=1503
-                h%name=0
-                if (word(a)=='abstract') then
-                    h%complete=b==a+1
-                else if (a==b) then
-                    h%complete=.true.
-                else
-                    h%generic=span(a+1,b)
-                    if (b==a+1) h%name=b
-                    h%complete=v%hash(a+1)/=0.and.(b==a+1.or.ending(a+2)==b)
-                end if
-                return
-            case (stmt_procedure)
-                if (self%items(item%scope)%kind == stmt_type) then
-                    h%rule=749
-                    t=a+1
-                    if (word(t)=='(') then
-                        r=ending(t)
-                        if (r/=t+2) return
-                        h%generic=span(t+1,t+1)
-                        t=r+1
-                    end if
-                    if (word(t)==',') then
-                        j=t
-                        do while(t<=b)
-                            if (word(t)=='::') exit
-                            t=t+1
-                        end do
-                        if (t<=j+1.or.t>b) return
-                        h%prefix=span(j+1,t-1)
-                    end if
-                    if (word(t)=='::') t=t+1
-                    if (t>b) return
-                    h%arguments=span(t,b)
-                    do
-                        if (t>b) return
-                        if (v%hash(t)==0) return
-                        t=t+1
-                        if (word(t)=='=>') then
-                            if (t>=b.or.word(h%arguments%first-1)/='::') return
-                            if (v%hash(t+1)==0) return
-                            t=t+2
-                        end if
-                        if (t>b) exit
-                        if (word(t)/=',') return
-                        t=t+1
-                    end do
-                    h%complete=.true.
-                    return
-                end if
-                if (item%name>0.and.item%closing>0) then
-                    h%rule=1542
-                    h%complete=h%name==b
-                    return
-                end if
-                if (word(a)=='module') a=a+1
-                if (word(a)/='procedure') return
-                t=a+1
-                if (word(t)=='::') t=t+1
-                if (t>b) return
-                h%rule=1506
-                h%arguments=span(t,b)
-                h%complete = name_list(v, t, b, .false.)
-                return
-            case (stmt_function, stmt_subroutine, stmt_entry)
-                call read_procedure_header(v, item, s, h)
-            case (stmt_assignment)
-                if (.not.statement_candidate(v,self%items,s)) return
-                r=ending(a+1)
-                h%rule=1547
-                h%candidate=.true.
-                h%name=a
-                h%arguments=span(a+1,r)
-                h%body=span(r+2,b)
-                h%complete=.true.
-                return
-            case default
-                return
-            end select
-        end associate
-    contains
-        function word(i) result(w)
-            integer, intent(in) :: i
-            character(16) :: w
-            w=''
-            associate(v=>self%file%source%index%view)
-                if (i>0.and.i<=b) w=token_word(v%text,v%lo,v%hi,i)
-            end associate
-        end function
-        integer function ending(i)
-            integer, intent(in) :: i
-            ending=0
-            associate(v=>self%file%source%index%view)
-                if (word(i)=='(') ending=group_end(v%text,v%lo,v%hi,i,b)
-            end associate
-        end function
+        call read_header(self%file%source%index%view,self%items,s,h)
     end subroutine
 
     subroutine requirement(self,s,region,expected)
@@ -470,19 +347,7 @@ contains
         class(semantic_index), intent(in) :: self
         integer, intent(in) :: s
         type(statement_form), intent(out) :: detail
-        type(header_spec) :: h
         call read_form(self%file%source%index%view,self%items,s,detail)
-        select case(self%items(s)%kind)
-        case (stmt_program, stmt_module, stmt_submodule, stmt_function, stmt_subroutine, stmt_entry)
-            call self%header(s,h)
-            detail%rule=h%rule
-            detail%complete=h%complete
-            if (h%prefix%first/=0) then
-                allocate(detail%parts(1))
-                detail%count=1
-                detail%parts(1)=syntax_part('prefix',1529,h%prefix,span())
-            end if
-        end select
     end subroutine
 
     subroutine parts(self,s,layout)
@@ -687,7 +552,7 @@ contains
         call self%translate(s,current,shift)
         if (current/=cursor%previous+1) cursor%writers%barrier=s-1
         call cursor%writers%connect(uses, s, size(self%context%hash), self%items(s)%kind == stmt_assignment .and. &
-            list%coverage=='complete'.and.self%items(s)%code==self%file%source%index%view%stmt(s)+1)
+            list%complete().and.self%items(s)%code==self%file%source%index%view%stmt(s)+1)
         cursor%previous=current
     end subroutine
 end module

@@ -71,7 +71,40 @@ program test_frontend
     call check_edges()
     call check_site_forms()
     call check_paste()
+    call check_header_readers()
 contains
+    subroutine check_header_readers()
+        use header_syntax, only: header_spec, read_header
+        use statement_forms, only: statement_form, read_form
+        character(*), parameter :: code = 'pure real function f(n); integer :: n; 10 format(i3); '// &
+            'g(x)=x+1; f=g(n); h(x)=x-1; end function'
+        type(source_file) :: file
+        type(statement), allocatable :: st(:)
+        type(statement_form) :: form
+        type(header_spec) :: header
+
+        file%text = transfer(code,[' '])
+        call analyze_buffer('memory',options(),analysis_request(semantic=.true.),file,ok)
+        if (.not.ok) error stop 'Header input failed'
+        associate(v => file%index%view)
+            call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,st)
+            call read_header(v,st,1,header)
+            call read_form(v,st,1,form)
+            if (.not.header%complete.or.header%rule/=1533) error stop 'Direct function header'
+            if (.not.form%complete.or.form%rule/=header%rule.or.form%count/=1) error stop 'Direct function form'
+            if (form%parts(1)%tokens%first/=header%prefix%first.or. &
+                form%parts(1)%tokens%last/=header%prefix%last) error stop 'Prefix disagreement'
+            if (any(st(1:3)%may_execute).or..not.st(5)%may_execute) error stop 'Execution boundary'
+            ! Presentation markers cannot determine whether an assignment is a statement function.
+            st(:)%tag = ' '
+            call read_header(v,st,4,header)
+            if (.not.header%candidate.or.header%arguments%last/=st(4)%code+3.or. &
+                header%body%first/=st(4)%code+5) error stop 'Statement function spans'
+            call read_header(v,st,6,header)
+            if (header%candidate.or.header%rule/=0) error stop 'Statement function after executable assignment'
+        end associate
+    end subroutine
+
     subroutine check_action_parts()
         use statement_forms, only: statement_form, read_form
         use flint_roles, only: role_argument, role_callee, role_allocate, role_stat

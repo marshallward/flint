@@ -75,7 +75,7 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
                    declared_types.f90 binding_maps.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
                    concurrent.f90 coarrays.f90 \
                    formats.f90 region_model.f90 declaration_regions.f90 regions.f90 type_facts.f90 expression_bindings.f90 \
-                   intrinsic_types.f90 expression_types.f90 access.f90 scope_syntax.f90 form_model.f90 \
+                   intrinsic_types.f90 expression_types.f90 access.f90 scope_syntax.f90 header_syntax.f90 form_model.f90 \
                    execution_forms.f90 statement_forms.f90 requirements.f90 \
                    project_names.f90 project_model.f90 project_summary.f90 project_link.f90 project_reader.f90 project.f90 \
                    inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
@@ -84,7 +84,7 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
 CLI_SOURCES = paths.f90 json_output.f90 grammar_output.f90 source_output.f90 cli_help.f90 \
               tag_reports.f90 tag.f90 doc_checks.f90 index_output.f90 rst.f90 format_output.f90 \
-              config.f90 navigation.f90 macros.f90 cli.f90 main.f90
+              config.f90 navigation.f90 macros.f90 cli_options.f90 cli.f90 main.f90
 CLI_OBJECTS = $(addprefix $(OUT)/,$(CLI_SOURCES:.f90=.o))
 # paths.c and paths.f90 both contribute to the executable.
 C_OBJECTS = $(OUT)/paths_c.o $(OUT)/replace_c.o
@@ -153,7 +153,8 @@ $(OUT)/control_syntax.o: $(OUT)/token_syntax.o $(OUT)/flint_statements.o
 $(OUT)/scope_syntax.o $(OUT)/concurrent.o $(OUT)/flint_standards.o $(OUT)/regions.o: $(OUT)/control_syntax.o
 $(OUT)/form_model.o: $(OUT)/scope_syntax.o $(OUT)/control_syntax.o
 $(OUT)/execution_forms.o: $(OUT)/form_model.o $(OUT)/concurrent.o $(OUT)/array_specs.o $(OUT)/coarrays.o
-$(OUT)/statement_forms.o: $(OUT)/execution_forms.o
+$(OUT)/header_syntax.o: $(OUT)/scope_syntax.o $(OUT)/procedure_headers.o $(OUT)/token_syntax.o
+$(OUT)/statement_forms.o: $(OUT)/execution_forms.o $(OUT)/header_syntax.o
 $(OUT)/regions.o $(OUT)/statement_forms.o: $(OUT)/specification_syntax.o
 $(OUT)/io_syntax.o $(OUT)/image_syntax.o: $(OUT)/token_syntax.o $(OUT)/flint_roles.o $(OUT)/flint_statements.o
 $(OUT)/regions.o $(OUT)/execution_forms.o: $(OUT)/io_syntax.o $(OUT)/image_syntax.o
@@ -162,7 +163,7 @@ $(OUT)/regions.o $(OUT)/execution_forms.o $(OUT)/project_summary.o: $(OUT)/actio
 $(OUT)/symbols.o $(OUT)/scope_syntax.o $(OUT)/regions.o $(OUT)/statement_forms.o $(OUT)/project_summary.o: $(OUT)/attribute_objects.o
 $(OUT)/statement_forms.o: $(OUT)/coarrays.o
 $(OUT)/symbols.o $(OUT)/statement_forms.o $(OUT)/project_summary.o: $(OUT)/association_syntax.o
-$(OUT)/declaration_regions.o $(OUT)/flint_semantics.o $(OUT)/statement_forms.o: $(OUT)/procedure_headers.o
+$(OUT)/declaration_regions.o $(OUT)/regions.o $(OUT)/statement_forms.o: $(OUT)/procedure_headers.o
 $(OUT)/declaration_regions.o $(OUT)/concurrent.o: $(OUT)/type_selectors.o
 $(OUT)/scope_syntax.o: $(OUT)/declared_types.o
 $(OUT)/statement_forms.o: $(OUT)/scope_syntax.o $(OUT)/array_specs.o
@@ -219,7 +220,8 @@ $(OUT)/config.o: src/toml.inc $(OUT)/explanations.inc $(OUT)/cli_help.o $(OUT)/p
 $(OUT)/diagnostics.o: $(OUT)/format.o $(OUT)/semantic_views.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o \
                       $(OUT)/expression_types.o
 $(OUT)/cli_help.o: src/completion.inc src/help.inc $(OUT)/format.o $(OUT)/flint_standards.o $(OUT)/termination.o
-$(OUT)/cli.o: $(OUT)/version.inc \
+$(OUT)/cli_options.o: $(OUT)/version.inc $(OUT)/cli_help.o $(OUT)/config.o $(OUT)/tag_reports.o $(OUT)/rst.o
+$(OUT)/cli.o: \
               $(filter-out $(OUT)/main.o $(OUT)/cli.o,$(CLI_OBJECTS)) $(OUT)/frontend.o $(OUT)/flint_source.o
 $(OUT)/main.o: $(OUT)/cli.o
 

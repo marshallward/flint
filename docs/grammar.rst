@@ -146,13 +146,25 @@ modules identify where to change a reader or trace a result:
   ``semantic_views``, so readers can work without an expansion workspace.
 * ``program_units`` pairs scanner events. ``statement_heads`` recognizes
   labels, construct names and actions. ``syntax`` combines those results
-  with declarations to classify statements and track scopes.
+  with declarations to classify statements and track scopes. Its
+  ``may_execute`` flag marks candidates for executable reference scans.
+  It is conservative for unknown statements; the one-character ``tag``
+  is for display.
+* ``header_syntax`` supplies the headers returned by ``idx%header`` and
+  the unit and procedure prefixes in ``idx%form``. It delegates function,
+  subroutine and ENTRY syntax to ``procedure_headers``. A possible
+  statement function needs the surrounding statements too:
+  ``scope_syntax`` checks preceding declarations and execution boundaries
+  and returns the closing token of the dummy argument list.
 * ``statement_forms`` and ``execution_forms`` use ``form_model`` to record
   ordered grammar parts. ``declaration_regions`` and ``expression_regions``
   collect expression spans in ``region_model``. Both paths use the same
   construct readers. For example, ``control_syntax`` finds an implied DO
   variable once per inquiry; the form reports its token and each enclosed
   expression records that token as its ``implied_index``.
+  Use ``regions%complete()`` to check whether collection found all
+  expected boundaries. The ``coverage`` field distinguishes partial
+  results from unsupported statements.
 * ``declared_types`` reads declaration facts, ``symbols`` indexes visible
   names and ``binding_maps`` projects occurrence bindings onto physical
   source ranges.

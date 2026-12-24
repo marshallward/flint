@@ -370,7 +370,7 @@ contains
             integer :: k,t,d,n,a
             character(:), allocatable :: label,reason
             logical :: gap
-            gap=regions%coverage/='complete'.or..not.uses%parsed
+            gap=.not.regions%complete().or..not.uses%parsed
             if (options%unresolved.and.uses%unresolved==0.and..not.gap) return
             d=uses%destination
             if (json) then
@@ -382,7 +382,7 @@ contains
             else
                 if (uses%count==0.and..not.gap) return
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') path//':',line,': #',s,':'
-                if (regions%coverage/='complete') write(output_unit,'(a)',advance='no') ' ['//trim(regions%coverage)//']'
+                if (.not.regions%complete()) write(output_unit,'(a)',advance='no') ' ['//trim(regions%coverage)//']'
                 if (.not.uses%parsed) write(output_unit,'(a)',advance='no') ' [parse_incomplete]'
                 if (d>0.and..not.options%unresolved) &
                     write(output_unit,'(a)',advance='no') ' '//token(uses%items(d)%token-shift)//' <-'

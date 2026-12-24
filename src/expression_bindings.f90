@@ -42,7 +42,7 @@ contains
             select case (st(s)%kind)
             case (stmt_data)
                 call collect_regions(v, s, st(s), regions)
-                if (regions%coverage /= 'complete') cycle
+                if (.not.regions%complete()) cycle
                 do k = 1, regions%nloops
                     associate (loop => regions%loops(k))
                         call append(association_name(loop%variable, s, s, .true., loop%tokens%first, loop%tokens%last), &

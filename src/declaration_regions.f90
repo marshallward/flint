@@ -11,7 +11,7 @@ module declaration_regions
         role_type_parameter, role_type_source
     implicit none
     private
-    public :: declaration_regions_for, prefix, binding, declaration_type
+    public :: declaration_regions_for, prefix, binding, declaration_type, intrinsic_selector
 contains
     subroutine binding(view,result,a,last)
         type(semantic_source), intent(in) :: view
@@ -56,10 +56,11 @@ contains
         end do
     end subroutine
 
-    subroutine intrinsic_selector(view,result,first,last)
+    subroutine intrinsic_selector(view,result,first,last,index_token,set_number)
         type(semantic_source), intent(in) :: view
         type(region_list), intent(inout) :: result
         integer, intent(in) :: first, last
+        integer, optional, intent(in) :: index_token, set_number
         type(type_selector) :: params
 
         params = read_selector(view, first, last)
@@ -69,15 +70,15 @@ contains
         end if
         ! KIND can precede LEN. Emit expressions in source order.
         associate (k => params%kind, l => params%length)
-            if (k%first > 0 .and. k%first < l%first) call result%add(k%first, k%last, role_kind)
+            if (k%first > 0 .and. k%first < l%first) call result%add(k%first,k%last,role_kind,index_token,set_number)
             if (l%first > 0) then
                 select case (token_word(view,l%first,last))
                 case ('*',':')
                 case default
-                    call result%add(l%first, l%last, role_length)
+                    call result%add(l%first,l%last,role_length,index_token,set_number)
                 end select
             end if
-            if (k%first > l%first) call result%add(k%first, k%last, role_kind)
+            if (k%first > l%first) call result%add(k%first,k%last,role_kind,index_token,set_number)
         end associate
     end subroutine intrinsic_selector
 

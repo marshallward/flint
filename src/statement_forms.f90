@@ -5,6 +5,7 @@ module statement_forms
     use semantic_views, only: semantic_source
     use declarations, only: span, spelling
     use procedure_headers, only: language_binding
+    use header_syntax, only: header_spec, read_header
     use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_generic, &
                                  use_rename, use_operator_rename, import_spec, read_import
     use declarations, only: attribute_kind, attr_abstract, attr_extends, attr_public, attr_private, attr_bind, &
@@ -18,6 +19,7 @@ module statement_forms
                                     equivalence_object, next_equivalence, next_storage_object
     use form_model, only: statement_form, syntax_part, append_part, implied_parts
     use execution_forms, only: execution_form
+    use flint_statements, only: stmt_program, stmt_module, stmt_submodule, stmt_function, stmt_subroutine, stmt_entry
     use flint_statements, only: stmt_allocatable, stmt_asynchronous, stmt_bind, stmt_block_data, stmt_codimension, &
         stmt_common, stmt_contains, stmt_contiguous, stmt_continue, stmt_data, stmt_declaration, stmt_dimension, &
         stmt_end, stmt_enum, stmt_enumeration, stmt_enumerator, stmt_equivalence, stmt_external, stmt_fail_image, &
@@ -49,6 +51,14 @@ contains
         ok=.true.
         i=a+1
         select case(kind)
+        case (stmt_program, stmt_module, stmt_submodule, stmt_function, stmt_subroutine, stmt_entry)
+            block
+                type(header_spec) :: h
+                call read_header(v,st,s,h)
+                f%rule = h%rule
+                ok = h%complete
+                if (h%prefix%first /= 0) call append_part(f,a,b,ok,'prefix',1529,h%prefix%first,h%prefix%last)
+            end block
         case (stmt_type, stmt_enum, stmt_enumeration)
             select case(kind)
             case (stmt_type)

@@ -19,7 +19,7 @@ module project_summary
     use project_model, only: project_file, unit_model, call_site, object_info, object_type, default_kind, double_kind
     use project_model, only: site_call, site_designator, site_operand, site_import, site_extends, site_type, site_dispatch
     use flint_statements, only: stmt_block, stmt_call, stmt_contains, stmt_declaration, stmt_dimension, stmt_external, &
-        stmt_final, stmt_format, stmt_generic, stmt_interface, stmt_intrinsic, stmt_label, stmt_private, &
+        stmt_final, stmt_generic, stmt_interface, stmt_intrinsic, stmt_label, stmt_private, &
         stmt_procedure, stmt_public, stmt_use, stmt_import, stmt_allocatable, stmt_pointer, stmt_target, stmt_common
     implicit none
     private
@@ -250,21 +250,17 @@ contains
                     end if
                 case (stmt_procedure, stmt_generic, stmt_final)
                     if (d%kind == 'interface') call record_specifics(d, a, last)
+                case (stmt_external, stmt_intrinsic)
+                    do j=a+1,last
+                        if (hash(j) == 0) cycle
+                        if (st(s)%kind == stmt_external) then
+                            call d%externals%add(lower(token(j)))
+                        else
+                            call d%intrinsics%add(lower(token(j)))
+                        end if
+                    end do
                 case default
-                    if (st(s)%tag == 'X') then
-                        select case(st(s)%kind)
-                        case (stmt_external, stmt_intrinsic)
-                            do j=a+1,last
-                                if (hash(j) == 0) cycle
-                                if (st(s)%kind == stmt_external) then
-                                    call d%externals%add(lower(token(j)))
-                                else
-                                    call d%intrinsics%add(lower(token(j)))
-                                end if
-                            end do
-                        end select
-                    end if
-                    if (.not. executable .or. index('EeC', st(s)%tag) == 0 .or. st(s)%kind == stmt_format) cycle
+                    if (.not.executable .or. .not.st(s)%may_execute) cycle
                     call collect_sites(a+1, last)
                 end select
             end associate

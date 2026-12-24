@@ -154,8 +154,11 @@ contains
             p=owner(st(s)%scope)
             if (allocated(st(s)%decl)) then
                 capacity(p)=capacity(p)+size(st(s)%decl%entities)
-            else if (st(s)%tag=='d') then
-                capacity(p)=capacity(p)+stmt(s+1)-stmt(s)
+            else if (doc%units(p)%kind == 'type') then
+                select case (st(s)%kind)
+                case (stmt_procedure, stmt_generic, stmt_final)
+                    capacity(p)=capacity(p)+stmt(s+1)-stmt(s)
+                end select
             end if
         end do
         do i=0,n

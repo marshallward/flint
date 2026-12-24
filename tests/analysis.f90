@@ -257,6 +257,9 @@ contains
             error stop 'Binding name expression'
         call idx%regions(2,regions)
         if (regions%nloops/=2.or.regions%coverage/='complete') error stop 'Nested DATA loops'
+        if (.not.regions%complete()) error stop 'Region coverage inquiry'
+        if (regions%items(2)%data_set/=1.or.regions%items(2)%implied_index/=regions%loops(2)%variable) &
+            error stop 'Nested DATA kind selector'
         if (regions%loops(2)%parent/=regions%loops(1)%variable) error stop 'Nested loop parent'
         if (regions%loops(2)%integer_spec%first==0) error stop 'Missing index spec'
         call idx%format(3,fmt)

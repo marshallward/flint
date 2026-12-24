@@ -25,14 +25,53 @@ module region_model
         integer :: nloops=0
         integer :: image_control=0, all_images=0
         integer :: count=0
-        character(11) :: coverage
+        character(11) :: coverage='complete'
     contains
+        procedure :: reset
+        procedure :: complete
+        procedure :: finish
+        procedure :: append_loop
         procedure :: add
         procedure :: incomplete
         procedure :: bounds
         procedure :: cobounds
     end type
 contains
+    subroutine reset(result)
+        class(region_list), intent(inout) :: result
+        ! Keep capacity, including the nested buffers in prior coshape records.
+        result%count = 0
+        result%ncoshapes = 0
+        result%nloops = 0
+        result%image_control = 0
+        result%all_images = 0
+        result%coverage = 'complete'
+    end subroutine
+
+    pure logical function complete(result)
+        class(region_list), intent(in) :: result
+        complete = result%coverage == 'complete'
+    end function
+
+    subroutine finish(result)
+        class(region_list), intent(inout) :: result
+        if (result%count == 0 .and. .not.result%complete()) result%coverage = 'unsupported'
+    end subroutine
+
+    subroutine append_loop(result,loop)
+        class(region_list), intent(inout) :: result
+        type(implied_do_spec), intent(in) :: loop
+        type(implied_do_spec), allocatable :: more(:)
+        if (.not.allocated(result%loops)) allocate(result%loops(4))
+        if (result%nloops == size(result%loops)) then
+            allocate(more(2*result%nloops))
+            more(:result%nloops) = result%loops
+            call move_alloc(more,result%loops)
+        end if
+        result%nloops = result%nloops+1
+        result%loops(result%nloops) = loop
+    end subroutine
+
     subroutine incomplete(result)
         class(region_list), intent(inout) :: result
         result%coverage = 'partial'

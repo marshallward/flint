@@ -30,16 +30,19 @@ module scope_syntax
         logical :: matches=.true.
     end type
 contains
-    logical function statement_candidate(v,st,s) result(found)
+    logical function statement_candidate(v,st,s,arguments_end) result(found)
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: st(0:)
         integer, intent(in) :: s
-        integer :: a,j,k,t
+        integer, optional, intent(out) :: arguments_end
+        integer :: a,j,k,t,closing
         type(span) :: shape
         type(object_list) :: objects
         type(attribute_object) :: object
         found=.false.
-        if (st(s)%parent/=st(s)%scope.or..not.bare(s)) return
+        if (present(arguments_end)) arguments_end = 0
+        if (st(s)%parent/=st(s)%scope) return
+        if (.not.bare(s)) return
         a=st(s)%code
         do j=s-1,1,-1
             if (j==st(s)%scope) exit
@@ -61,10 +64,11 @@ contains
             case (stmt_assignment)
                 if (.not.bare(j)) return
             case default
-                if (index('EeC', st(j)%tag) > 0 .and. st(j)%kind /= stmt_format) return
+                if (st(j)%may_execute) return
             end select
         end do
         found=.true.
+        if (present(arguments_end)) arguments_end = closing
     contains
         logical function bare(n)
             integer, intent(in) :: n
@@ -85,6 +89,7 @@ contains
                 end do
             end if
             bare=word(i)==')'.and.word(i+1)=='='
+            if (n == s) closing = i
         end function
         function word(i) result(w)
             integer, intent(in) :: i

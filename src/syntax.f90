@@ -6,7 +6,7 @@ module syntax
     use statement_heads, only: statement_head, classify_head, action_kind, keyword_kind, single_statement
     use flint_statements, only: stmt_arithmetic_if, stmt_assignment, stmt_block, stmt_block_data, stmt_branch, &
         stmt_contains, stmt_declaration, stmt_do, stmt_empty, stmt_end, stmt_end_block_data, stmt_end_construct, &
-        stmt_guard, stmt_if, stmt_implicit, stmt_import, stmt_interface, stmt_label, stmt_namelist, stmt_other, &
+        stmt_format, stmt_guard, stmt_if, stmt_implicit, stmt_import, stmt_interface, stmt_label, stmt_namelist, stmt_other, &
         stmt_parameter, stmt_procedure, stmt_program, stmt_select, stmt_type, stmt_type_parameter, stmt_use, &
         stmt_where
     implicit none
@@ -21,6 +21,9 @@ module syntax
         integer :: parent=0, action=0
         logical :: opens=.false.
         logical(c_bool) :: shared_terminal=.false.
+        ! Conservative scan boundary, including unrecognized actions. A
+        ! statement-function candidate still needs its surrounding scope.
+        logical(c_bool) :: may_execute=.false.
         character :: tag='E'
         ! action is the token index of an embedded statement, zero if absent.
         integer :: kind = stmt_other, action_kind = stmt_other
@@ -86,6 +89,7 @@ contains
             p=head%code
             label=head%label
             items(s)%code = p
+            items(s)%may_execute = .true.
             if (container /= scope .or. items(scope)%kind == stmt_block) items(s)%tag = 'e'
             if (p > last) cycle
             word = head%keyword
@@ -156,6 +160,7 @@ contains
                 items(s)%kind = stmt_end
                 if (items(scope)%kind == stmt_block) items(s)%kind = stmt_end_construct
                 items(s)%tag = items(scope)%tag
+                items(s)%may_execute = items(scope)%may_execute
                 items(s)%parent=scope
                 if (scope > 0) then
                     items(scope)%closing = s
@@ -186,13 +191,13 @@ contains
                 allocate(items(s)%decl)
                 call parse_declaration(text,lo,hi,hash,p,last,items(s)%decl)
                 if (allocated(items(s)%decl%entities)) then
-                    items(s)%tag = 'D'
+                    call specification('D')
                     items(s)%kind = stmt_declaration
                     cycle
                 end if
                 deallocate(items(s)%decl)
                 if (word /= 'procedure' .and. next /= 'is' .and. next /= 'default') then
-                    items(s)%tag = 'X'
+                    call specification('X')
                     if (word == 'integer' .and. items(scope)%kind == stmt_type) then
                         t=max(p,head%first_group_end)+1
                         if (t<last) then
@@ -204,38 +209,40 @@ contains
             end select
             select case(word)
             case ('use')
-                items(s)%tag = 'U'
+                call specification('U')
                 items(s)%kind = stmt_use
             case ('implicit')
-                items(s)%tag = 'I'
+                call specification('I')
                 items(s)%kind = stmt_implicit
             case ('import')
-                items(s)%tag = 'i'
+                call specification('i')
                 items(s)%kind = stmt_import
             case ('contains')
                 items(s)%tag = merge('d', items(scope)%tag, items(scope)%kind == stmt_type)
+                items(s)%may_execute = items(scope)%may_execute
                 items(s)%kind = stmt_contains
             case ('public','private','data','generic','final')
-                items(s)%tag = 'd'
+                call specification('d')
                 items(s)%kind = keyword_kind(word)
             case ('module','procedure')
-                items(s)%tag = 'X'
+                call specification('X')
                 if (items(scope)%kind == stmt_interface) items(s)%tag = 'P'
                 if (items(scope)%kind == stmt_type) items(s)%tag = 'd'
                 items(s)%kind = stmt_procedure
             case ('parameter')
-                items(s)%tag = 'p'
+                call specification('p')
                 items(s)%kind = stmt_parameter
             case ('namelist')
-                items(s)%tag = 'N'
+                call specification('N')
                 items(s)%kind = stmt_namelist
             case ('optional','external','dimension','save','intrinsic','allocatable','asynchronous', &
                   'bind','codimension','common','contiguous','equivalence','intent','pointer', &
                   'protected','target','value','volatile','enumerator','sequence')
-                items(s)%tag = 'X'
+                call specification('X')
                 items(s)%kind = keyword_kind(word)
             case ('format','entry','include')
                 items(s)%kind = keyword_kind(word)
+                items(s)%may_execute = items(s)%kind /= stmt_format
             case ('if','do','where','forall','select','associate','critical','change','enum','enumeration','enumerationtype')
                 if (word=='enumeration'.and.next/='type') cycle
                 if (word=='enumerationtype') word='enumeration'
@@ -300,10 +307,17 @@ contains
             key=key(max(1,verify(key,'0')):)
         end function
 
+        subroutine specification(marker)
+            character, intent(in) :: marker
+            items(s)%tag = marker
+            items(s)%may_execute = .false.
+        end subroutine
+
         subroutine begin_scope(kind,name)
             character(*), intent(in) :: kind
             integer, intent(in) :: name
             items(s)%kind = keyword_kind(kind)
+            items(s)%may_execute = items(s)%kind == stmt_block
             items(s)%tag = achar(iachar(kind(:1))-32)
             items(s)%opens=.true.
             if (name > 0 .and. name <= last) items(s)%name = name
