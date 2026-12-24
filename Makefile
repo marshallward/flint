@@ -173,7 +173,7 @@ $(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/graphs.o
 $(OUT)/flint_macros.o: $(OUT)/project.o
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
-$(OUT)/program_units.o: $(OUT)/declarations.o
+$(OUT)/program_units.o: $(OUT)/statement_heads.o
 $(OUT)/statement_heads.o: $(OUT)/declarations.o $(OUT)/flint_statements.o
 $(OUT)/intrinsic_catalog.o: src/intrinsics.inc
 $(OUT)/syntax.o: $(OUT)/intrinsic_catalog.o $(OUT)/program_units.o $(OUT)/statement_heads.o
@@ -226,7 +226,7 @@ $(OUT)/config.o: src/toml.inc $(OUT)/explanations.inc $(OUT)/cli_help.o $(OUT)/p
 $(OUT)/diagnostics.o: $(OUT)/format.o $(OUT)/semantic_views.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o \
                       $(OUT)/expression_types.o
 $(OUT)/cli_help.o: src/completion.inc src/help.inc $(OUT)/format.o $(OUT)/flint_standards.o $(OUT)/termination.o
-$(OUT)/cli_options.o: $(OUT)/version.inc $(OUT)/cli_help.o $(OUT)/config.o $(OUT)/tag_reports.o $(OUT)/rst.o
+$(OUT)/cli_options.o: $(OUT)/version.inc $(OUT)/cli_help.o $(OUT)/config.o $(OUT)/tag_reports.o $(OUT)/rst.o $(OUT)/flint_project.o
 $(OUT)/cli.o: \
               $(filter-out $(OUT)/main.o $(OUT)/cli.o,$(CLI_OBJECTS)) $(OUT)/frontend.o $(OUT)/flint_source.o
 $(OUT)/main.o: $(OUT)/cli.o

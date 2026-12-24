@@ -6,6 +6,7 @@ module intrinsic_types
     use intrinsic_arguments, only: argument_map, matched
     use expression_results, only: include_rank
     use type_facts, only: type_fact, same_kind, selector
+    use type_facts, only: kind_default, kind_unknown
     use expressions, only: expression_tree, name_node, literal_node
     use symbols, only: local_names, unknown, whole, floating, cmplx_type, boolean, string_type, derived
     use semantic_views, only: semantic_source
@@ -28,9 +29,11 @@ contains
             case (contextual)
                 return
             case (logical_inquiry)
-                f=type_fact(boolean,0,kind='default')
+                f=type_fact(boolean,0)
+                call f%set_kind(kind_default)
             case (integer_inquiry)
-                f=type_fact(whole,0,kind='default')
+                f=type_fact(whole,0)
+                call f%set_kind(kind_default)
             case (image_number)
                 f=image_result(args,facts)
             case (extremum)
@@ -43,13 +46,15 @@ contains
                 associate(arg=>facts(actual(1)))
                     if (arg%category/=unknown.and.arg%category/=string_type) return
                     if (arg%rank>0) return
-                    f=type_fact(string_type,0,kind=arg%kind,kind_owner=arg%kind_owner)
+                    f=type_fact(string_type,0)
+                    call f%copy_kind(arg)
                 end associate
             case (absolute_value,square_root)
                 associate(arg=>facts(actual(1)))
                     if (arg%category>cmplx_type) return
                     if (rule==square_root.and.arg%category==whole) return
-                    f=type_fact(arg%category,arg%rank,kind=arg%kind,kind_owner=arg%kind_owner)
+                    f=type_fact(arg%category,arg%rank)
+                    call f%copy_kind(arg)
                     if (rule==absolute_value.and.arg%category==cmplx_type) f%category=floating
                 end associate
             case (to_real,to_integer)
@@ -62,8 +67,7 @@ contains
                     if (rule==to_real.and.actual(2)==0) then
                         if (arg%category==cmplx_type.or.(arg%category==unknown.and. &
                             tree%nodes(actual(1))%kind/=literal_node)) then
-                            f%kind=arg%kind
-                            f%kind_owner=arg%kind_owner
+                            call f%copy_kind(arg)
                         end if
                     end if
                 end associate
@@ -71,7 +75,8 @@ contains
                 associate(arg=>facts(actual(1)))
                     if (arg%category/=unknown.and.arg%category/=boolean) return
                     if (arg%rank==0) return
-                    f=type_fact(boolean,0,kind=arg%kind,kind_owner=arg%kind_owner)
+                    f=type_fact(boolean,0)
+                    call f%copy_kind(arg)
                     if (actual(2)/=0) f%rank=max(-1,arg%rank-1)
                 end associate
             end select
@@ -81,14 +86,17 @@ contains
         ! simple selectors symbolic, including the scope of a named kind.
         subroutine result_kind(j)
             integer, intent(in) :: j
-            f%kind='default'
-            if (j==0) return
-            f%kind=''
+            character(63) :: key
+            if (j==0) then
+                call f%set_kind(kind_default)
+                return
+            end if
+            key=''
             associate(n=>tree%nodes(j))
                 if (n%kind==name_node.or.(n%kind==literal_node.and.facts(j)%category==whole)) &
-                    f%kind=selector(v,v%lo(n%token),v%hi(n%token))
+                    key=selector(v,v%lo(n%token),v%hi(n%token))
             end associate
-            f%kind_owner=names%kind_origin(v,scope,f%kind)
+            call f%set_selector(key,names%kind_origin(v,scope,key))
         end subroutine
     end function
 
@@ -101,7 +109,8 @@ contains
         ! A single scalar derived argument may itself be TEAM.
         associate(actual=>args%value)
             if (actual(1)==0.and.actual(2)/=0) return
-            f=type_fact(whole,0,kind='default')
+            f=type_fact(whole,0)
+            call f%set_kind(kind_default)
             if (actual(1)==0) return
             if (actual(2)/=0) then
                 if (args%by_name(2).or.actual(3)/=0) return
@@ -143,8 +152,7 @@ contains
                 else
                     if (common%category/=arg%category) return
                     if (.not.same_kind(common,arg)) then
-                        common%kind=''
-                        common%kind_owner=0
+                        call common%set_kind(kind_unknown)
                     end if
                 end if
                 call include_rank(rank, arg%rank, conflict)
@@ -152,6 +160,7 @@ contains
             end associate
             j=tree%nodes(j)%next
         end do
-        f=type_fact(common%category,rank,kind=common%kind,kind_owner=common%kind_owner)
+        f=type_fact(common%category,rank)
+        call f%copy_kind(common)
     end function
 end module intrinsic_types

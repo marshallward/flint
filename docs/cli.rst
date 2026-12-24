@@ -146,7 +146,14 @@ The following interfaces are available from the archive:
   project-owned includes. By default only primary files are owned.
   Reuse the linked index with
   ``project%visit(command,name,depth,visitor,status)`` for ``calls``,
-  ``callers``, ``uses`` and ``extends``. The visitor receives names,
+  ``callers``, ``uses`` and ``extends``. The first argument also accepts
+  ``query_calls``, ``query_callers``, ``query_uses`` and ``query_extends``
+  from ``flint_project``. ``query_label`` maps codes to command names.
+  To handle integer roles, extend ``project_event_visitor`` and implement
+  ``receive`` with the same arguments as ``accept`` except for an integer
+  ``role``. Compare it with constants such as ``event_definition`` or
+  ``event_call`` and use ``event_label(role)`` for display.
+  The original ``project_visitor`` continues to receive names,
   roles, parents, paths, line numbers, depths and last-child flags.
   Status zero means success, one means no match, and two indicates
   ambiguity or an invalid command.
@@ -746,6 +753,10 @@ the token index (zero if absent), and ``item%action_kind == stmt_call``
 identifies an embedded CALL. ``stmt_label(item%kind)`` gives the JSON
 spelling. Persist labels across releases; the numbers are internal.
 Unit names, outline labels and the one-letter statement tags are unchanged.
+The sparse ``unit%kind`` and linked ``unit_model%kind`` use the same
+codes as their opening statements. For example, compare a module's kind
+with ``stmt_module``. The synthetic external group uses ``stmt_external``.
+The outline inquiry ``node%kind()`` still returns a character label.
 
 ``other`` means no specific statement kind was assigned. Recognition
 does not validate operands or guarantee expression coverage. For example,

@@ -27,6 +27,8 @@ module expressions
         'eq','ne','lt','le','gt','ge','not','and','or','eqv','neqv','control','type_spec','conditional','absent', &
         'coindexed','image_selector','stat','team','team_number','notify','multiple','multiple_triplet']
     integer, parameter, public :: max_depth=128
+    integer, parameter, public :: parse_unsupported=1, parse_complete=2, parse_depth_limit=3
+    character(11), parameter, public :: parse_label(*) = [character(11) :: 'unsupported','complete','depth_limit']
 
     type expression_node
         integer :: kind, first, last, token
@@ -39,7 +41,7 @@ module expressions
         type(expression_node), allocatable :: nodes(:)
         integer :: root=0, count=0
         logical :: has_images=.false.
-        character(12) :: status='unsupported'
+        integer :: status=parse_unsupported
     end type
 contains
     ! Only productions identified by the node itself. In particular,
@@ -74,7 +76,7 @@ contains
         tree%count=0
         tree%has_images=.false.
         tree%root=0
-        tree%status='unsupported'
+        tree%status=parse_unsupported
         pos=region%first
         last=region%last
         if (pos<1.or.last<pos.or.last>size(v%lo)) return
@@ -94,7 +96,7 @@ contains
             return
         end if
         tree%root=root
-        tree%status='complete'
+        tree%status=parse_complete
     contains
         ! R1526: only an entire actual argument can have an absent arm.
         ! Parent links become available once the enclosing expression is read.
@@ -214,7 +216,7 @@ contains
             root=0
             if (pos>last) return
             if (depth>max_depth) then
-                tree%status='depth_limit'
+                tree%status=parse_depth_limit
                 return
             end if
             start=pos
@@ -620,7 +622,7 @@ contains
             integer :: control,i,tail,part,j,k,link
             root=0
             if (depth>max_depth) then
-                tree%status='depth_limit'
+                tree%status=parse_depth_limit
                 return
             end if
             control=control_start()

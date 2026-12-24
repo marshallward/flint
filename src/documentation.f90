@@ -1,6 +1,7 @@
 ! Source-independent documentation records. Indices into units are local to
 ! one source file; slot zero represents the external program-unit group.
 module documentation
+    use flint_statements, only: stmt_interface, stmt_label, stmt_module, stmt_type
     use iso_fortran_env, only: int8
     use bulk_scanner, only: comment, newline, inactive_bit
     use preprocessing, only: macro_history
@@ -16,10 +17,14 @@ module documentation
     private
     public :: document, unit_doc, extract, doc_issue
     character(*), parameter :: lf=achar(10)
+    integer, parameter :: doc_local=1, doc_argument=2, doc_component=3, doc_variable=4, &
+        doc_procedure=5, doc_binding=6, doc_generic_binding=7, doc_final_binding=8
+    character(16), parameter :: category_label(*) = [character(16) :: 'local', 'argument', &
+        'component', 'variable', 'procedure', 'binding', 'generic-binding', 'final-binding']
 
     type variable
         character(:), allocatable :: name, description, intent, origin
-        character(16) :: category
+        integer :: category=doc_local
         integer :: line
         integer :: role=0
         logical :: documented, is_pointer=.false.
@@ -154,7 +159,7 @@ contains
             p=owner(st(s)%scope)
             if (allocated(st(s)%decl)) then
                 capacity(p)=capacity(p)+size(st(s)%decl%entities)
-            else if (doc%units(p)%kind == 'type') then
+            else if (doc%units(p)%kind == stmt_type) then
                 select case (st(s)%kind)
                 case (stmt_procedure, stmt_generic, stmt_final)
                     capacity(p)=capacity(p)+stmt(s+1)-stmt(s)
@@ -214,7 +219,7 @@ contains
                         if (index(notes(j)%raw,'!>')==1.or.notes(j)%line>notes(j)%after_line+1) exit
                         if (marked(j)) d%documented=.true.
                     end do
-                    if (model%kind=='interface') then
+                    if (model%kind==stmt_interface) then
                         call strip(before(last)+1,before(last+1),word)
                         d%documented=len_trim(d%summary//word)>0
                     end if
@@ -226,7 +231,7 @@ contains
                 case (stmt_declaration)
                     call variables(d)
                 case (stmt_procedure, stmt_generic, stmt_final)
-                    if (doc%units(p)%kind/='type') cycle
+                    if (doc%units(p)%kind/=stmt_type) cycle
                     j=a+1
                     do k=j,last
                         if (token(k)=='::'.or.spelling(text,lo,hi,k)=='procedure') j=k+1
@@ -239,9 +244,9 @@ contains
                         d%count=d%count+1
                         associate(v=>d%vars(d%count))
                             v%name=token(k)
-                            v%category='binding'
-                            if (st(s)%kind == stmt_generic) v%category = 'generic-binding'
-                            if (st(s)%kind == stmt_final) v%category = 'final-binding'
+                            v%category=doc_binding
+                            if (st(s)%kind == stmt_generic) v%category = doc_generic_binding
+                            if (st(s)%kind == stmt_final) v%category = doc_final_binding
                             v%line=lines(k)
                             v%description=''
                             v%intent=''
@@ -378,18 +383,18 @@ contains
 
     subroutine categorize(v,owner)
         type(variable), intent(inout) :: v
-        character(*), intent(in) :: owner
-        v%category='local'
+        integer, intent(in) :: owner
+        v%category=doc_local
         select case(v%role)
         case (dummy_role)
-            v%category='argument'
+            v%category=doc_argument
         case (component_role)
-            v%category='component'
+            v%category=doc_component
         case default
-            if (owner/='module') return
+            if (owner/=stmt_module) return
             ! Module procedure pointers are documented as data.
-            v%category='variable'
-            if (v%role==procedure_role.and..not.v%is_pointer) v%category='procedure'
+            v%category=doc_variable
+            if (v%role==procedure_role.and..not.v%is_pointer) v%category=doc_procedure
         end select
     end subroutine
 
@@ -408,7 +413,7 @@ contains
         do k=parent%count+1,size(merged)
             associate(v=>merged(k))
                 v%origin=path
-                if (model%kind=='type') v%role=component_role
+                if (model%kind==stmt_type) v%role=component_role
                 if (model%args%has(lower(v%name))) v%role=dummy_role
                 call categorize(v,model%kind)
             end associate
@@ -433,18 +438,18 @@ contains
         do i=1,ubound(doc%units,1)
             associate(d=>doc%notes(i),model=>doc%units(i))
                 if (.not.d%documented.and.len(model%name)>0) then
-                    if (strict.or.model%kind=='interface'.or.(model%kind=='type'.and..not.model%abstract)) &
-                        call missing(d%line,trim(model%kind),d%qualified)
+                    if (strict.or.model%kind==stmt_interface.or.(model%kind==stmt_type.and..not.model%abstract)) &
+                        call missing(d%line,trim(stmt_label(model%kind)),d%qualified)
                 end if
                 do j=1,d%count
                     associate(v=>d%vars(j))
-                        if (v%documented.or.v%category=='local') cycle
-                        if (v%category=='argument'.and..not.arguments) cycle
+                        if (v%documented.or.v%category==doc_local) cycle
+                        if (v%category==doc_argument.and..not.arguments) cycle
                         if (.not.strict) then
-                            if (v%category=='procedure'.or.v%category=='binding'.or.v%category=='final-binding') cycle
-                            if (v%role==parameter_role.and.model%kind=='module'.and..not.visible(model,lower(v%name))) cycle
+                            if (v%category==doc_procedure.or.v%category==doc_binding.or.v%category==doc_final_binding) cycle
+                            if (v%role==parameter_role.and.model%kind==stmt_module.and..not.visible(model,lower(v%name))) cycle
                         end if
-                        call missing(v%line,trim(v%category),d%qualified//'::'//v%name,v%origin)
+                        call missing(v%line,trim(category_label(v%category)),d%qualified//'::'//v%name,v%origin)
                     end associate
                 end do
                 if (.not.arguments) cycle

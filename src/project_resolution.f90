@@ -1,6 +1,7 @@
 ! Resolve names against a linked set of scopes. A cache belongs to one
 ! link and can be retained by its serial reader for subsequent inquiries.
 module project_resolution
+    use flint_statements, only: stmt_function, stmt_interface, stmt_subroutine, stmt_type
     use bulk_scanner, only: bucket
     use intrinsic_catalog, only: intrinsic_id, procedures, generic_subroutine
     use intrinsic_modules, only: parameter_id, intrinsic_module, nonintrinsic_module
@@ -116,12 +117,12 @@ contains
             next = entries(h)%next_sibling
             if (entries(h)%key /= name) cycle
             select case(entries(h)%unit%kind)
-            case ('type')
+            case (stmt_type)
                 if (present(include_types)) then
                     if (include_types .and. idx == 0) idx = h
                 end if
                 cycle
-            case ('interface')
+            case (stmt_interface)
                 if (specific) cycle
                 idx = h
                 return
@@ -272,7 +273,7 @@ contains
                     if (facts%scalar_type_only .and. function_reference) then
                         candidate = child(entries, 1, name, .true.)
                         if (candidate > 0) then
-                            if (entries(candidate)%unit%kind == 'function') &
+                            if (entries(candidate)%unit%kind == stmt_function) &
                                 answer = binding_result(procedure_binding, candidate, numeric=facts%numeric)
                         end if
                     end if
@@ -282,11 +283,11 @@ contains
             candidate = child(entries, scope, name, .false., include_types=.true.)
             if (candidate /= 0) then
                 answer = binding_result(procedure_binding, candidate, numeric=entries(candidate)%unit%result_numeric)
-                if (entries(candidate)%unit%kind == 'type') answer%kind = type_binding
+                if (entries(candidate)%unit%kind == stmt_type) answer%kind = type_binding
                 return
             end if
             if (entries(scope)%key == name .and. entries(scope)%root /= scope .and. &
-                d%kind /= 'type' .and. d%kind /= 'interface') then
+                d%kind /= stmt_type .and. d%kind /= stmt_interface) then
                 answer = binding_result(procedure_binding, scope, numeric=d%result_numeric)
                 return
             end if
@@ -426,7 +427,7 @@ contains
             if (.not. called .or. procedures(id)%family == generic_subroutine) return
             candidate = child(entries, 1, name, .true.)
             if (candidate == 0) return
-            if (entries(candidate)%unit%kind /= 'subroutine') return
+            if (entries(candidate)%unit%kind /= stmt_subroutine) return
             answer = binding_result(procedure_binding, candidate)
         else
             candidate = child(entries, 1, name, .false.)

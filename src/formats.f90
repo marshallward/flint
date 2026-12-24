@@ -7,9 +7,21 @@ module format_syntax
     implicit none
     private
     public :: format_spec, format_item, read_format
+    ! The first five entries have their own grammar. The rest are
+    ! literal descriptor prefixes grouped by length for longest match.
+    integer, parameter, public :: fmt_group=1, fmt_unlimited=2, fmt_string=3, fmt_h=4, fmt_p=5, &
+        fmt_i=6, fmt_b=7, fmt_o=8, fmt_z=9, fmt_l=10, fmt_f=11, fmt_e=12, fmt_g=13, fmt_d=14, &
+        fmt_a=15, fmt_slash=16, fmt_colon=17, fmt_x=18, fmt_t=19, fmt_s=20, &
+        fmt_en=21, fmt_es=22, fmt_ex=23, fmt_dt=24, fmt_at=25, fmt_tl=26, fmt_tr=27, fmt_bn=28, &
+        fmt_bz=29, fmt_dc=30, fmt_dp=31, fmt_lz=32, fmt_ru=33, fmt_rd=34, fmt_rz=35, fmt_rn=36, &
+        fmt_rc=37, fmt_rp=38, fmt_ss=39, fmt_sp=40, fmt_lzs=41, fmt_lzp=42
+    character(9), parameter, public :: format_label(*) = [character(9) :: &
+        'group','unlimited','string','h','p', &
+        'i','b','o','z','l','f','e','g','d','a','/',':','x','t','s', &
+        'en','es','ex','dt','at','tl','tr','bn','bz','dc','dp','lz','ru','rd','rz','rn','rc','rp','ss','sp', &
+        'lzs','lzp']
     type format_item
-        character(10) :: code=''
-        integer :: rule=0,parent=0
+        integer :: code=0,rule=0,parent=0
         type(span) :: chars,repeat,width,digits,exponent,parameter,string,values
     end type
     type format_spec
@@ -20,6 +32,20 @@ module format_syntax
         type(format_item), allocatable :: items(:)
     end type
 contains
+    pure integer function descriptor_code(prefix) result(code)
+        character(3), intent(in) :: prefix
+        integer, parameter :: first(*)=[fmt_i,fmt_en,fmt_lzs], last(*)=[fmt_s,fmt_sp,fmt_lzp]
+        integer :: width, slot
+
+        code=0
+        do width=3,1,-1
+            slot=findloc(format_label(first(width):last(width)),prefix(:width),dim=1)
+            if (slot==0) cycle
+            code=first(width)+slot-1
+            return
+        end do
+    end function
+
     subroutine read_format(v,a,b,f)
         type(semantic_source), intent(in) :: v
         integer, intent(in) :: a,b
@@ -95,7 +121,7 @@ contains
             integer, intent(in) :: parent,depth
             type(format_item), allocatable :: more(:)
             type(format_item) :: item
-            character(10) :: previous
+            integer :: previous
             integer :: id,before
             logical :: comma
             if (depth>64) then
@@ -103,7 +129,7 @@ contains
                 return
             end if
             p=p+1
-            previous=''
+            previous=0
             comma=.true.
             if (parent==0.and.text(p:p)==')') then
                 p=p+1
@@ -114,11 +140,11 @@ contains
                 item%chars%first=p
                 call descriptor(item)
                 if (.not.ok) return
-                if (.not.comma.and.previous/='/'.and.previous/=':'.and.item%code/=':') then
-                    if (item%code/='/'.or.item%repeat%first/=0) then
-                        if (previous/='p') ok=.false.
+                if (.not.comma.and.previous/=fmt_slash.and.previous/=fmt_colon.and.item%code/=fmt_colon) then
+                    if (item%code/=fmt_slash.or.item%repeat%first/=0) then
+                        if (previous/=fmt_p) ok=.false.
                         select case(item%code)
-                        case ('f','e','en','es','ex','d','g')
+                        case (fmt_f,fmt_e,fmt_en,fmt_es,fmt_ex,fmt_d,fmt_g)
                         case default
                             ok=.false.
                         end select
@@ -132,10 +158,10 @@ contains
                 end if
                 id=f%count+1
                 f%count=id
-                if (item%code=='group'.or.item%code=='unlimited') then
+                if (item%code==fmt_group.or.item%code==fmt_unlimited) then
                     before=data_count
                     call group(id,depth+1)
-                    if (item%code=='unlimited') then
+                    if (item%code==fmt_unlimited) then
                         if (parent/=0.or.text(p:p)/=')'.or.before==data_count) ok=.false.
                     end if
                     if (.not.ok) return
@@ -163,7 +189,7 @@ contains
                 if (.not.ok) return
                 if (text(p:p)=='p') then
                     d%parameter=arg
-                    d%code='p'
+                    d%code=fmt_p
                     d%rule=1313
                     p=p+1
                     return
@@ -184,7 +210,7 @@ contains
                         ok=.false.
                         return
                     end if
-                    d%code='h'
+                    d%code=fmt_h
                     d%parameter=arg
                     d%string=span(p+1,p+length)
                     p=p+length+1
@@ -194,42 +220,42 @@ contains
             end if
             select case(text(p:p))
             case ('(')
-                d%code='group'
+                d%code=fmt_group
                 d%rule=1304
                 return
             case ('*')
-                d%code='unlimited'
+                d%code=fmt_unlimited
                 d%rule=1305
                 p=p+1
                 ok=d%repeat%first==0.and.text(p:p)=='('
                 return
             case ("'",'"')
-                d%code='string'
+                d%code=fmt_string
                 d%rule=1322
                 call literal(d%string)
                 if (d%repeat%first/=0) ok=.false.
                 return
             end select
-            d%code=text(p:p)
-            select case(text(p:p+1))
-            case ('en','es','ex','dt','at','tl','tr','bn','bz','dc','dp','lz','ru','rd','rz','rn','rc','rp','ss','sp')
-                d%code=text(p:p+1)
-                if (d%code=='lz'.and.index('sp',text(p+2:p+2))/=0) d%code=text(p:p+2)
-            end select
             if (p>n) then
                 ok=.false.
                 return
             end if
-            p=p+len_trim(d%code)
+            d%code=descriptor_code(text(p:p+2))
+            if (d%code==0) then
+                p=p+1
+                ok=.false.
+                return
+            end if
+            p=p+len_trim(format_label(d%code))
             select case(d%code)
-            case ('i','b','o','z','l','f','e','en','es','ex','g','d','a','at','dt')
+            case (fmt_i,fmt_b,fmt_o,fmt_z,fmt_l,fmt_f,fmt_e,fmt_en,fmt_es,fmt_ex,fmt_g,fmt_d,fmt_a,fmt_at,fmt_dt)
                 d%rule=1307
                 data_count=data_count+1
                 select case(d%code)
-                case ('at')
-                case ('a')
+                case (fmt_at)
+                case (fmt_a)
                     if (digit()) call number(d%width,.false.,.false.)
-                case ('dt')
+                case (fmt_dt)
                     if (index('''"',text(p:p))/=0) call literal(d%string)
                     if (text(p:p)/='(') return
                     start=p+1
@@ -244,39 +270,39 @@ contains
                     if (ok) p=p+1
                 case default
                     call number(d%width,.false.,.false.)
-                    if (.not.ok.or.d%code=='l') return
+                    if (.not.ok.or.d%code==fmt_l) return
                     if (text(p:p)/='.') then
-                        if (index('ibozg',trim(d%code))==0) ok=.false.
+                        if (.not.any(d%code==[fmt_i,fmt_b,fmt_o,fmt_z,fmt_g])) ok=.false.
                         return
                     end if
                     p=p+1
                     call number(d%digits,.false.,.false.)
-                    if (text(p:p)=='e'.and.(d%code(1:1)=='e'.or.d%code=='g')) then
+                    if (text(p:p)=='e'.and.any(d%code==[fmt_e,fmt_en,fmt_es,fmt_ex,fmt_g])) then
                         p=p+1
                         call number(d%exponent,.false.,.false.)
                     end if
                 end select
                 return
-            case ('/',':')
+            case (fmt_slash,fmt_colon)
                 d%rule=1313
-                if (d%code=='/') return
-            case ('x')
+                if (d%code==fmt_slash) return
+            case (fmt_x)
                 d%rule=1315
                 d%parameter=d%repeat
                 d%repeat=span()
                 ok=d%parameter%first/=0
-            case ('t','tl','tr')
+            case (fmt_t,fmt_tl,fmt_tr)
                 d%rule=1315
                 call number(d%parameter,.false.,.true.)
-            case ('bn','bz')
+            case (fmt_bn,fmt_bz)
                 d%rule=1317
-            case ('dc','dp')
+            case (fmt_dc,fmt_dp)
                 d%rule=1318
-            case ('lz','lzs','lzp')
+            case (fmt_lz,fmt_lzs,fmt_lzp)
                 d%rule=1319
-            case ('ru','rd','rz','rn','rc','rp')
+            case (fmt_ru,fmt_rd,fmt_rz,fmt_rn,fmt_rc,fmt_rp)
                 d%rule=1320
-            case ('ss','sp','s')
+            case (fmt_ss,fmt_sp,fmt_s)
                 d%rule=1321
             case default
                 ok=.false.

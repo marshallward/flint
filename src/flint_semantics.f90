@@ -11,13 +11,21 @@ module flint_semantics
     use declarations, only: span, attr_allocatable
     use project, only: project_lookup
     use expression_regions, only: expression_region, region_list, collect_regions, implied_do_spec
+    use region_model, only: coverage_complete, coverage_partial, coverage_unsupported, coverage_label
+    use expressions, only: parse_complete, parse_unsupported, parse_depth_limit, parse_label
     use concurrent_syntax, only: concurrent_header, concurrent_control, locality_spec, read_concurrent
     use coarray_syntax, only: cobound, coshape_spec, read_coshape
-    use format_syntax, only: format_spec, format_item, read_format
+    use format_syntax, only: format_spec, format_item, read_format, format_label, &
+        fmt_group, fmt_unlimited, fmt_string, fmt_h, fmt_p, fmt_i, fmt_b, fmt_o, fmt_z, fmt_l, fmt_f, fmt_e, &
+        fmt_g, fmt_d, fmt_a, fmt_slash, fmt_colon, fmt_x, fmt_t, fmt_s, fmt_en, fmt_es, fmt_ex, fmt_dt, fmt_at, &
+        fmt_tl, fmt_tr, fmt_bn, fmt_bz, fmt_dc, fmt_dp, fmt_lz, fmt_ru, fmt_rd, fmt_rz, fmt_rn, fmt_rc, fmt_rp, &
+        fmt_ss, fmt_sp, fmt_lzs, fmt_lzp
     use array_specs, only: array_spec, dimension_spec, read_array_spec
     use scope_syntax, only: scope_parts, construct_link, read_parts
     use statement_forms, only: statement_form, syntax_part, read_form
     use expression_requirements, only: expression_requirement, read_requirement
+    use expression_requirements, only: require_any, require_integer, require_logical, require_character, &
+        require_numeric, require_scalar, require_array, require_scalar_or_vector, requirement_category, requirement_rank
     use expressions, only: expression_tree, read_expression, name_node, reference_node, literal_node, add, subtract
     use expression_bindings, only: bind_references, collect_association_names
     use expressions, only: component_node, triplet_node, coindexed_node, image_node, stat_node, team_node, &
@@ -25,6 +33,7 @@ module flint_semantics
     use symbols, only: local_names, data_binding
     use symbols, only: complex_part_binding, type_parameter_binding
     use expression_types, only: type_fact, reference_binding, association_table, collect_associations, infer_types
+    use type_facts, only: kind_unknown, kind_default, kind_double, kind_explicit
     use expression_access, only: classify_access, statement_access, writer_table, access_label, reason_label, dependency_kind
     use expression_access, only: image_token
     use flint_roles, only: role_argument, role_callee
@@ -40,10 +49,19 @@ module flint_semantics
               team_number_node, notify_node, multiple_node, multiple_triplet_node, node_label
     public :: concurrent_header, concurrent_control, locality_spec
     public :: cobound, coshape_spec
-    public :: format_spec, format_item
+    public :: format_spec, format_item, format_label, &
+        fmt_group, fmt_unlimited, fmt_string, fmt_h, fmt_p, fmt_i, fmt_b, fmt_o, fmt_z, fmt_l, fmt_f, fmt_e, &
+        fmt_g, fmt_d, fmt_a, fmt_slash, fmt_colon, fmt_x, fmt_t, fmt_s, fmt_en, fmt_es, fmt_ex, fmt_dt, fmt_at, &
+        fmt_tl, fmt_tr, fmt_bn, fmt_bz, fmt_dc, fmt_dp, fmt_lz, fmt_ru, fmt_rd, fmt_rz, fmt_rn, fmt_rc, fmt_rp, &
+        fmt_ss, fmt_sp, fmt_lzs, fmt_lzp
     public :: implied_do_spec
     public :: scope_parts, construct_link, statement_form, syntax_part, array_spec, dimension_spec
     public :: expression_requirement, expression_region
+    public :: kind_unknown, kind_default, kind_double, kind_explicit
+    public :: require_any, require_integer, require_logical, require_character, require_numeric
+    public :: require_scalar, require_array, require_scalar_or_vector, requirement_category, requirement_rank
+    public :: coverage_complete, coverage_partial, coverage_unsupported, coverage_label
+    public :: parse_complete, parse_unsupported, parse_depth_limit, parse_label
     public :: header_spec
     public :: lexical_form
 
@@ -504,7 +522,7 @@ contains
         if (region%role /= role_callee .or. .not. associated(self%lookup)) return
         associate (root => tree%nodes(tree%root))
             if (root%kind == name_node) bindings(tree%root)%project_subroutine = &
-                self%lookup%specific_procedure(self%context, scope, root%token, 'subroutine')
+                self%lookup%specific_procedure(self%context, scope, root%token, stmt_subroutine)
         end associate
     end subroutine infer
 

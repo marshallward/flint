@@ -2,7 +2,7 @@
 ! is useful evidence; agreement does not establish constant expression
 ! status, definability, pointer association or generic resolution.
 module expression_requirements
-    use type_facts, only: type_fact
+    use type_facts, only: type_fact, kind_default
     use declared_types, only: unknown,whole,boolean,string_type,floating,cmplx_type
     use syntax, only: statement
     use declarations, only: spelling
@@ -23,9 +23,18 @@ module expression_requirements
     implicit none
     private
     public :: expression_requirement, read_requirement
+    ! Requirements are sets of admissible types and ranks, distinct from
+    ! inferred categories and exact ranks. Zero imposes no restriction.
+    integer, parameter, public :: require_any=0, require_integer=1, require_logical=2, &
+        require_character=3, require_numeric=4
+    integer, parameter, public :: require_scalar=1, require_array=2, require_scalar_or_vector=3
+    character(9), parameter, public :: requirement_category(0:4) = [character(9) :: &
+        '', 'integer', 'logical', 'character', 'numeric']
+    character(11), parameter, public :: requirement_rank(0:3) = [character(11) :: &
+        '', 'scalar', 'array', 'scalar_or_1']
     type expression_requirement
         integer :: rule=0
-        character(12) :: category='',rank=''
+        integer :: category=require_any, rank=require_any
         logical :: variable=.false.,constant=.false.,default_kind=.false.
     contains
         procedure :: compare
@@ -40,29 +49,29 @@ contains
         known=fact%category/=unknown
         if (known) then
             select case(self%category)
-            case ('integer')
+            case (require_integer)
                 if (fact%category/=whole) return
-            case ('logical')
+            case (require_logical)
                 if (fact%category/=boolean) return
-            case ('character')
+            case (require_character)
                 if (fact%category/=string_type) return
-            case ('numeric')
+            case (require_numeric)
                 if (.not.any(fact%category==[whole,floating,cmplx_type])) return
             end select
         end if
         select case(self%rank)
-        case ('scalar')
+        case (require_scalar)
             if (fact%rank>0) return
-        case ('array')
+        case (require_array)
             if (fact%rank==0) return
-        case ('scalar_or_1')
+        case (require_scalar_or_vector)
             if (fact%rank>1) return
         end select
         verdict='unknown'
-        if (self%rank/=''.and.fact%rank<0) return
-        if (self%category/=''.and..not.known) return
-        if (self%default_kind.and.fact%kind/='default') return
-        if (self%category/=''.or.self%rank/='') verdict='agrees'
+        if (self%rank/=require_any.and.fact%rank<0) return
+        if (self%category/=require_any.and..not.known) return
+        if (self%default_kind.and.fact%kind_form/=kind_default) return
+        if (self%category/=require_any.or.self%rank/=require_any) verdict='agrees'
     end function
 
     subroutine read_requirement(v,item,r,e)
@@ -75,10 +84,10 @@ contains
         if (item%action/=0.and.r%role /= role_condition) kind = item%action_kind
         select case(r%role)
         case (role_condition, role_mask, role_quiet)
-            e=expression_requirement(1025,'logical','scalar')
-            if (kind == stmt_arithmetic_if) e = expression_requirement(1028,'numeric','scalar')
-            if (kind == stmt_where .or. kind == stmt_where_stmt) e%rank = 'array'
-            if (kind == stmt_branch) e%rank = ''
+            e=expression_requirement(1025,require_logical,require_scalar)
+            if (kind == stmt_arithmetic_if) e = expression_requirement(1028,require_numeric,require_scalar)
+            if (kind == stmt_where .or. kind == stmt_where_stmt) e%rank = require_array
+            if (kind == stmt_branch) e%rank = require_any
         case (role_lhs, role_input)
             e=expression_requirement(902,variable=.true.)
         case (role_nullify)
@@ -89,30 +98,30 @@ contains
             e%rule=1034
             e%variable=r%role == role_pointer
         case (role_stat)
-            e=expression_requirement(946,'integer','scalar',variable=.true.)
+            e=expression_requirement(946,require_integer,require_scalar,variable=.true.)
         case (role_errmsg)
-            e=expression_requirement(931,'character','scalar',variable=.true.,default_kind=.true.)
+            e=expression_requirement(931,require_character,require_scalar,variable=.true.,default_kind=.true.)
         case (role_iomsg)
-            e=expression_requirement(1207,'character','scalar',variable=.true.,default_kind=.true.)
+            e=expression_requirement(1207,require_character,require_scalar,variable=.true.,default_kind=.true.)
         case (role_newunit, role_iolength, role_iostat, role_size, role_id, role_label_variable)
-            e=expression_requirement(907,'integer','scalar',variable=.true.)
+            e=expression_requirement(907,require_integer,require_scalar,variable=.true.)
             if (r%role == role_id) e%rule=1214
         case (role_acquired_lock)
-            e=expression_requirement(904,'logical','scalar',variable=.true.)
+            e=expression_requirement(904,require_logical,require_scalar,variable=.true.)
         case (role_source, role_mold)
             e%rule=932
         case (role_unit)
             e%rule=1201
-            if (kind /= stmt_read .and. kind /= stmt_write) e = expression_requirement(1202,'integer','scalar')
+            if (kind /= stmt_read .and. kind /= stmt_write) e = expression_requirement(1202,require_integer,require_scalar)
         case (role_file)
-            e=expression_requirement(1206,'character','scalar',default_kind=.true.)
+            e=expression_requirement(1206,require_character,require_scalar,default_kind=.true.)
         case (role_advance, role_asynchronous, role_blank, role_decimal, role_delim, role_pad, role_round, role_sign, &
               role_access, role_action, role_encoding, role_form, role_position, role_status, role_leading_zero)
-            e=expression_requirement(1026,'character','scalar',default_kind=.true.)
+            e=expression_requirement(1026,require_character,require_scalar,default_kind=.true.)
         case (role_bind_name)
-            e=expression_requirement(1031,'character','scalar',constant=.true.,default_kind=.true.)
+            e=expression_requirement(1031,require_character,require_scalar,constant=.true.,default_kind=.true.)
         case (role_kind, role_rank, role_data_repeat)
-            e=expression_requirement(1032,'integer','scalar',constant=.true.)
+            e=expression_requirement(1032,require_integer,require_scalar,constant=.true.)
             if (r%role == role_data_repeat) e%rule=847
         case (role_parameter, role_data_value)
             e=expression_requirement(1030,constant=.true.)
@@ -124,28 +133,28 @@ contains
             if (allocated(item%decl)) then
                 if (spelling(v%text,v%lo,v%hi,r%tokens%first-1)=='=') e=expression_requirement(1030,constant=.true.)
             else if (kind == stmt_enumerator .or. kind == stmt_type_parameter) then
-                e=expression_requirement(1032,'integer','scalar',constant=.true.)
+                e=expression_requirement(1032,require_integer,require_scalar,constant=.true.)
             end if
         case (role_length, role_lower_bound, role_upper_bound, role_lower_cobound, role_upper_cobound)
-            e=expression_requirement(1029,'integer','scalar')
+            e=expression_requirement(1029,require_integer,require_scalar)
             if (kind == stmt_allocate .or. kind == stmt_change) e%rule = 1027
             if (r%role == role_lower_bound.or.r%role == role_upper_bound) then
-                e%rank='scalar_or_1'
+                e%rank=require_scalar_or_vector
                 e%rule=1027
             end if
         case (role_loop_variable)
-            e=expression_requirement(1124,'integer','scalar',variable=.true.)
-            if (r%data_set/=0) e=expression_requirement(845,'integer','scalar',variable=.true.)
+            e=expression_requirement(1124,require_integer,require_scalar,variable=.true.)
+            if (r%data_set/=0) e=expression_requirement(845,require_integer,require_scalar,variable=.true.)
         case (role_loop_start, role_loop_end, role_loop_step)
-            e=expression_requirement(1027,'integer','scalar')
+            e=expression_requirement(1027,require_integer,require_scalar)
             if (r%data_set/=0) e%constant=.true.
         case (role_image_set)
-            e=expression_requirement(1171,'integer','scalar_or_1')
+            e=expression_requirement(1171,require_integer,require_scalar_or_vector)
         case (role_cosubscript, role_team_number, role_new_index, role_until_count, role_rec, role_pos, role_recl, &
               role_goto_index, role_return_code, role_wait_id)
-            e=expression_requirement(1027,'integer','scalar')
+            e=expression_requirement(1027,require_integer,require_scalar)
         case (role_case_lower, role_case_upper, role_case_value)
-            e=expression_requirement(1149,rank='scalar',constant=.true.)
+            e=expression_requirement(1149,rank=require_scalar,constant=.true.)
         end select
     end subroutine
 end module

@@ -1,16 +1,19 @@
 ! reStructuredText backend. Project links use unit indices; page identities,
 ! labels, URLs and rendered cross-references are local to this pass.
 module rst
+    use flint_statements, only: stmt_interface, stmt_program, stmt_submodule, stmt_type
     use termination, only: exit_status
     use iso_c_binding, only: c_int,c_char,c_null_char
     use iso_fortran_env, only: error_unit
-    use documentation
+    use documentation, only: document, unit_doc
     use project, only: project_unit, unit_model, collect_project, published, names, sort_names
-    use graphs, only: graph_options, graph_node, connect, export_graphs
+    use graphs, only: graph_options, graph_node, connect, export_graphs, graph_none
     use paths, only: lower, open_output
     implicit none
     private
     public :: generate, doc_options
+    integer, parameter, public :: markup_plain=1, markup_rst=2, markup_doxygen=3
+    character(7), parameter, public :: markup_label(*) = [character(7) :: 'plain', 'rst', 'doxygen']
     type doc_options
         character(:), allocatable :: title,index_file,reports
     end type
@@ -126,7 +129,8 @@ contains
         type(graph_options), intent(in) :: graph
         type(graph_node), allocatable :: nodes(:)
         type(document), target, intent(in) :: docs(:)
-        character(*), intent(in) :: dir,markup
+        character(*), intent(in) :: dir
+        integer, intent(in) :: markup
         logical, intent(out) :: ok
         type(entry), allocatable :: entries(:)
         type(unit_model), target :: external
@@ -163,12 +167,12 @@ contains
                     cycle
                 end if
                 e%section=merge(3,4,d%body)
-                if (d%kind=='type') e%section=1
-                if (d%kind=='interface') e%section=2
+                if (d%kind==stmt_type) e%section=1
+                if (d%kind==stmt_interface) e%section=2
                 e%qualified=entries(units(i)%parent)%qualified//'::'
                 if (e%section==2) e%qualified=e%qualified//'interface::'
                 e%qualified=e%qualified//d%name
-                if (d%kind=='program'.and.d%name=='(unnamed)') then
+                if (d%kind==stmt_program.and.d%name=='(unnamed)') then
                     unnamed=unnamed+1
                     if (unnamed>1) then
                         write(suffix,'(a,i0,a,i0)') '@',units(i)%file,':',units(i)%local
@@ -191,7 +195,7 @@ contains
             call open_output(options%reports,'unresolved.txt',unresolved)
             call open_output(options%reports,'external.txt',external_log)
         end if
-        if (graph%format/=''.and.graph%depth>0) then
+        if (graph%format/=graph_none.and.graph%depth>0) then
             allocate(nodes(n))
             do i=2,n
                 if (entries(i)%section<2) cycle
@@ -208,7 +212,7 @@ contains
                     end if
                     if (e%section==2) v%label=v%label//' (interface)'
                     if (.not.published(units,i)) v%label=v%label//' [private/internal]'
-                    v%root=units(i)%unit%kind/='program'.and.(published(units,i).or.graph%include_private)
+                    v%root=units(i)%unit%kind/=stmt_program.and.(published(units,i).or.graph%include_private)
                 end associate
             end do
         end if
@@ -271,7 +275,7 @@ contains
             end if
             associate(d=>entries(page)%notes,model=>units(page)%unit)
                 title=model%name//' module reference'
-                if (model%kind=='submodule') title=model%name//' submodule reference'
+                if (model%kind==stmt_submodule) title=model%name//' submodule reference'
                 call emit(repeat('=',len(title))//lf//title//lf//repeat('=',len(title))//lf//prose(d%summary,'')//lf)
                 do section=1,4
                     found=.false.
@@ -344,12 +348,12 @@ contains
             logical, optional, intent(in) :: overview
             character(:), allocatable :: value
             integer :: split
-            if (markup=='plain') then
+            if (markup==markup_plain) then
                 value=plain(text,pad,present(overview))
                 if (.not.present(overview).and.len(value)>0) value=pad//value
                 return
             end if
-            if (markup=='rst') then
+            if (markup==markup_rst) then
                 value=dedent(text)
             else
                 value=doxygen(text,file)
@@ -396,7 +400,7 @@ contains
             integer :: h,m,b,c
             logical :: container,params
             associate(e=>entries(idx),d=>entries(idx)%notes)
-                container=e%section/=1.and.units(idx)%unit%kind/='program'
+                container=e%section/=1.and.units(idx)%unit%kind/=stmt_program
                 pad=indent
                 if (container) then
                     call emit(indent//'.. container:: api-procedure'//lf)
@@ -413,7 +417,7 @@ contains
                         if (.not.params) body=body//pad//'  Parameters'//lf
                         params=.true.
                         line=pad//'    - **'//v%name//'**'
-                        if (markup=='plain') then
+                        if (markup==markup_plain) then
                             line=line//' :: '
                             if (len(v%intent)>0) line=line//'['//v%intent//'] '
                             body=body//line//plain(v%description,pad//'      ',.true.)//lf//lf

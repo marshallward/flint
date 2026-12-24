@@ -6,7 +6,7 @@ program test_frontend
     use expression_regions, only: region_list, collect_regions
     use flint_roles, only: role_count, role_label, role_lhs, role_rhs, role_input, role_output
     use expression_access, only: root_access, access_label, write_value
-    use expressions, only: expression_tree, read_expression, multiply, literal_node
+    use expressions, only: expression_tree, read_expression, multiply, literal_node, parse_complete
     use expression_types, only: association_table, collect_associations, type_fact, infer_types, floating, whole
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names, file_bindings
     use project, only: linked_type, project_lookup
@@ -19,7 +19,7 @@ program test_frontend
     use symbols, only: entity_ref, local_names, data_binding, procedure_binding, intrinsic_binding, indirect_binding, &
                         ambiguous_binding, type_binding, real_type, binding_map, binding_result, &
                         projected, uncovered, unresolved, conflicting, nonprojectable, unbound
-    use flint_statements, only: stmt_declaration
+    use flint_statements, only: stmt_declaration, stmt_program
     implicit none
     type(source_file) :: source
     type(options) :: config
@@ -162,7 +162,12 @@ contains
 
     subroutine check_expression_results()
         use expression_results, only: include_rank, complex_result, binary_result
+        use flint_semantics, only: kind_default, kind_explicit, kind_unknown, expression_requirement, &
+            require_character, require_scalar, require_scalar_or_vector
+        use type_facts, only: same_kind
+        use symbols, only: string_type
         type(type_fact) :: a, b, f
+        type(expression_requirement) :: expected
         integer :: rank
         logical :: conflict
 
@@ -175,14 +180,29 @@ contains
         if (rank /= 2 .or. conflict) error stop 'Scalar expansion'
         call include_rank(rank, 1, conflict)
         if (.not.conflict) error stop 'Expected rank conflict'
-        a = type_fact(floating, 0, kind='wp', kind_owner=3)
-        b = type_fact(floating, 0, kind='wp', kind_owner=4)
+        a = type_fact(floating, 0)
+        b = type_fact(floating, 0)
+        call a%set_selector('wp',3)
+        call b%set_selector('wp',4)
         f = complex_result(a,b)
-        if (f%kind /= '') error stop 'Same spelling overrode different kind origins'
-        b = type_fact(whole, 2, kind='default')
+        if (f%kind_form /= kind_unknown) error stop 'Same spelling overrode different kind origins'
+        b = type_fact(whole, 2)
+        call b%set_kind(kind_default)
         f = binary_result(multiply,a,b)
         if (f%category /= floating .or. f%rank /= 2 .or. f%kind /= 'wp' .or. f%kind_owner /= 3) &
             error stop 'Mixed numeric result lost symbolic kind or rank'
+        if (f%kind_form /= kind_explicit) error stop 'Lost kind form'
+
+        expected = expression_requirement(1206,require_character,require_scalar,default_kind=.true.)
+        a = type_fact(string_type, 0)
+        call a%set_kind(kind_default)
+        b = a
+        call b%set_selector('default',0)
+        if (same_kind(a,b)) error stop 'Identifier DEFAULT treated as default kind'
+        if (expected%compare(a)/='agrees'.or.expected%compare(b)/='unknown') error stop 'Kind requirement'
+        expected%rank = require_scalar_or_vector
+        a%rank = 2
+        if (expected%compare(a)/='conflict') error stop 'Rank requirement'
     end subroutine
 
     subroutine check_intrinsic_catalog()
@@ -467,12 +487,12 @@ contains
             call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,st)
             s=v%expansions(1)%statement
             call collect_regions(v,s,st(s),regions)
-            if (regions%count/=1.or.regions%coverage/='complete') error stop 'Missing assignment region'
+            if (regions%count/=1.or..not.regions%complete()) error stop 'Missing assignment region'
             associate(r=>regions%items(1))
                 if (r%role /= role_rhs .or. r%tokens%first /= v%expansions(1)%first .or. r%tokens%last /= v%stmt(s+1)) &
                     error stop 'Wrong semantic region'
                 call read_expression(v,r%tokens,tree)
-                if (tree%count/=5.or.tree%status/='complete') error stop 'Missing product tree'
+                if (tree%count/=5.or.tree%status/=parse_complete) error stop 'Missing product tree'
                 i=tree%root
                 if (tree%nodes(i)%kind/=multiply.or.tree%nodes(i)%last/=r%tokens%last) error stop 'Outer product'
                 i=tree%nodes(i)%child
@@ -481,7 +501,7 @@ contains
                 if (tree%nodes(i)%kind/=literal_node.or.tree%nodes(i)%token/=r%tokens%first) error stop 'Macro literal'
             end associate
             call collect_regions(v,1,st(1),regions)
-            if (regions%count/=0.or.regions%coverage/='complete') error stop 'Unexpected module expression'
+            if (regions%count/=0.or..not.regions%complete()) error stop 'Unexpected module expression'
         end associate
     end subroutine
 
@@ -817,7 +837,7 @@ contains
             'subroutine explicit; integer, external :: max; print *, max(1,2); end',files(2))
         call collect_project(files,external,units,ok)
         if (.not.ok) error stop 'Scope linking failed'
-        if (units(6)%unit%kind/='program') error stop 'Lost unnamed program'
+        if (units(6)%unit%kind/=stmt_program) error stop 'Lost unnamed program'
         do i=6,7
             if (size(units(i)%calls)/=2) error stop 'Lost scoped call or linked intrinsic'
             if (.not.any(units(i)%calls%target==3)) error stop 'Missing module work'

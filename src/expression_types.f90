@@ -8,6 +8,7 @@ module expression_types
         type_spec_node, conditional_node, coindexed_node, positive, negative, logical_not, power, multiply, divide, &
         add, subtract, concat, eq, ne, lt, le, gt, ge, logical_and, logical_or, equivalent, inequivalent
     use type_facts, only: type_fact, reference_binding, selector
+    use type_facts, only: kind_default, kind_double, kind_unknown
     use expression_results, only: sequence_result, conditional_result, elemental_rank, section_result, &
                                  binary_result, complex_result
     use intrinsic_catalog, only: intrinsic_id, procedures, forms
@@ -90,8 +91,7 @@ contains
                 ! 19.4: inherit only integer kind from the enclosing name.
                 outer = selector_fact(span(token, token))
                 if (outer%category == whole) then
-                    f%kind = outer%kind
-                    f%kind_owner = outer%kind_owner
+                    call f%copy_kind(outer)
                 end if
             end if
             f%category = whole
@@ -107,16 +107,17 @@ contains
         integer, intent(in) :: owner
         type(type_fact) :: f
         integer :: k
+        character(63) :: key
         f%category=spec%category
         f%type_name=spec%type_name
         k=spec%selector%first
         if (spec%double_precision) then
-            f%kind='double'
+            call f%set_kind(kind_double)
         else if (spec%default_kind) then
-            f%kind='default'
+            call f%set_kind(kind_default)
         else if (k/=0.and.k==spec%selector%last) then
-            f%kind=selector(v,v%lo(k),v%hi(k))
-            f%kind_owner=names%kind_origin(v,owner,f%kind)
+            key=selector(v,v%lo(k),v%hi(k))
+            call f%set_selector(key,names%kind_origin(v,owner,key))
         end if
     end function
 
@@ -188,33 +189,38 @@ contains
             integer, intent(in) :: t,last
             type(type_fact) :: f
             type(lexical_form) :: form
+            character(63) :: key
             call describe_atom(v%text,v%lo,v%hi,t,last,form)
             if (form%constraint/=0) return
             select case(form%rule)
             case (logical_rule)
-                f=type_fact(boolean,0,kind='default')
+                f=type_fact(boolean,0)
+                call f%set_kind(kind_default)
             case (binary_rule,octal_rule,hex_rule)
                 ! BOZ literals have no intrinsic category, but conversions
                 ! of these bit strings are scalar.
                 f%rank=0
                 return
             case (character_rule)
-                f=type_fact(string_type,0,kind='default')
+                f=type_fact(string_type,0)
+                call f%set_kind(kind_default)
             case (integer_rule)
-                f=type_fact(whole,0,kind='default')
+                f=type_fact(whole,0)
+                call f%set_kind(kind_default)
             case (real_rule)
-                f=type_fact(floating,0,kind='default')
-                if (form%extension) f%kind=''
+                f=type_fact(floating,0)
+                call f%set_kind(kind_default)
+                if (form%extension) call f%set_kind(kind_unknown)
                 if (form%exponent_letter%token/=0) then
-                    if (index('Dd',v%text(v%lo(t)+form%exponent_letter%first))/=0) f%kind='double'
+                    if (index('Dd',v%text(v%lo(t)+form%exponent_letter%first))/=0) call f%set_kind(kind_double)
                 end if
             case default
                 return
             end select
             associate(k=>form%kind_param)
                 if (k%token==0) return
-                f%kind=selector(v,v%lo(k%token)+k%first-1,v%lo(k%token)+k%last)
-                f%kind_owner=names%kind_origin(v,scope,f%kind)
+                key=selector(v,v%lo(k%token)+k%first-1,v%lo(k%token)+k%last)
+                call f%set_selector(key,names%kind_origin(v,scope,key))
             end associate
         end function
 
@@ -273,8 +279,7 @@ contains
                 outer=visible_name(t)
                 facts(j)%category=whole
                 if (outer%category==whole) then
-                    facts(j)%kind=outer%kind
-                    facts(j)%kind_owner=outer%kind_owner
+                    call facts(j)%copy_kind(outer)
                 end if
             end if
             facts(j)%rank=0
@@ -350,12 +355,11 @@ contains
             f%category=info%category
             f%rank=info%rank
             f%project_definition=info%definition
-            if (info%default_kind) f%kind='default'
-            if (info%double_precision) f%kind='double'
+            if (info%default_kind) call f%set_kind(kind_default)
+            if (info%double_precision) call f%set_kind(kind_double)
             if (allocated(info%selector)) then
-                if (len(info%selector)<=len(f%kind).and.index(info%selector,' ')==0) then
-                    f%kind=lower(info%selector)
-                    if (index('0123456789',f%kind(:1))==0) f%kind_owner=owner
+                if (len(info%selector)>0.and.len(info%selector)<=len(f%kind).and.index(info%selector,' ')==0) then
+                    call f%set_selector(lower(info%selector),merge(owner,0,index('0123456789',info%selector(:1))==0))
                 end if
             end if
         end function

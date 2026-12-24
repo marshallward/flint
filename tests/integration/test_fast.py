@@ -3026,6 +3026,24 @@ end
                 self.assertNotEqual(rows[line]['expression_coverage'], 'complete', text)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_default_is_a_legal_selector_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'selector.f90')
+            path.write_text('''subroutine run
+integer, parameter :: default = 4
+character(kind=default,len=10) :: path
+character(len=10) :: ordinary
+open(unit=1,file=path)
+open(unit=1,file=ordinary)
+end
+''')
+            for source in (path, tmp):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--grammar', '--types', source]
+                rows = map(json.loads, subprocess.check_output(cmd).splitlines())
+                files = [e for r in rows for e in r['expressions'] if e['role'] == 'file']
+                self.assertEqual([e['requires']['type_check'] for e in files], ['unknown', 'agrees'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_grammar_inquiries(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'forms.f90')

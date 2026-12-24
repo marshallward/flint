@@ -47,9 +47,10 @@ program test_analysis
     use flint_semantics, only: semantic_index, region_list, statement_access, dependency_cursor, concurrent_header
     use flint_semantics, only: expression_tree, type_fact, reference_binding, coindexed_node, image_node
     use flint_semantics, only: span, coshape_spec, format_spec, header_spec
+    use flint_semantics, only: fmt_group, fmt_i, fmt_x, fmt_p, fmt_e, fmt_unlimited, fmt_g, fmt_colon, fmt_string
     use flint_semantics, only: statement_form, scope_parts, expression_requirement, array_spec
     use flint_standards, only: language_profile, feature_list, collect_features, catalog
-    use flint_project, only: project_index, string
+    use flint_project, only: project_index, string, query_calls
     use flint_macros, only: macro_index
     use source_edits, only: edit_batch, apply_edits
     use formatting, only: assignment
@@ -108,6 +109,11 @@ program test_analysis
     if (.not.ok) error stop 'Project build'
     call project%visit('calls','DEMO',1,hits,status)
     if (status/=0.or.hits%count/=2.or.hits%name/='geometry::area'.or.hits%line/=5) error stop 'Calls'
+    hits%count=0
+    call project%visit(query_calls,'DEMO',1,hits,status)
+    if (status/=0.or.hits%count/=2.or.hits%name/='geometry::area') error stop 'Numeric query'
+    call project%visit(0,'DEMO',1,hits,status)
+    if (status/=2.or.hits%count/=2) error stop 'Invalid query code'
     hits%count=0
     call project%visit('uses','area',1,hits,status)
     if (status/=0.or.hits%count/=2.or.hits%role/='call'.or.hits%parent/='geometry::area') error stop 'Uses'
@@ -256,7 +262,7 @@ contains
         if (h%bind_name%first /= h%binding%first+6 .or. h%bind_name%last /= h%binding%last-1) &
             error stop 'Binding name expression'
         call idx%regions(2,regions)
-        if (regions%nloops/=2.or.regions%coverage/='complete') error stop 'Nested DATA loops'
+        if (regions%nloops/=2.or..not.regions%complete()) error stop 'Nested DATA loops'
         if (.not.regions%complete()) error stop 'Region coverage inquiry'
         if (regions%items(2)%data_set/=1.or.regions%items(2)%implied_index/=regions%loops(2)%variable) &
             error stop 'Nested DATA kind selector'
@@ -264,6 +270,8 @@ contains
         if (regions%loops(2)%integer_spec%first==0) error stop 'Missing index spec'
         call idx%format(3,fmt)
         if (.not.fmt%complete.or.fmt%count/=9) error stop 'FORMAT tree'
+        if (any(fmt%items(:9)%code/=[fmt_group,fmt_i,fmt_x,fmt_p,fmt_e,fmt_unlimited,fmt_g,fmt_colon,fmt_string])) &
+            error stop 'FORMAT descriptor codes'
         if (fmt%items(2)%parent/=1.or.fmt%items(7)%parent/=6) error stop 'FORMAT parent'
         associate(r=>fmt%items(5)%width)
             if (fmt%text(r%first:r%last)/='12') error stop 'Split FORMAT descriptor'

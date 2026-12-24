@@ -144,8 +144,8 @@ contains
             if (cursor%closing.or.head%scope_delta<0) then
                 if (head%scope_delta<0) then
                     if (word=='end') then
-                        if (stmt_label(items(scope)%kind) /= next) cycle
-                    else if (stmt_label(items(scope)%kind) /= word(4:)) then
+                        if (items(scope)%kind /= keyword_kind(next)) cycle
+                    else if (items(scope)%kind /= keyword_kind(word(4:))) then
                         cycle
                     end if
                 end if
@@ -162,11 +162,11 @@ contains
                 cycle
             end if
             if (head%scope_delta>0.and.word=='block') then
-                call begin_scope('block',0)
+                call begin_scope(stmt_block,0)
                 items(s)%tag='C'
                 cycle
             else if (head%scope_delta>0.and.word/='type') then
-                call begin_scope('interface',merge(p+1,0,word == 'interface' .and. p < last))
+                call begin_scope(stmt_interface,merge(p+1,0,word == 'interface' .and. p < last))
                 cycle
             else if (head%scope_delta>0) then
                 t = p+1
@@ -174,7 +174,7 @@ contains
                     if (token(t) == '::') exit
                     t = t+1
                 end do
-                call begin_scope('type',merge(t+1,p+1,t < last))
+                call begin_scope(stmt_type,merge(t+1,p+1,t < last))
                 cycle
             end if
             select case(word)
@@ -274,7 +274,7 @@ contains
                 if (word/='end') next=word(4:)
                 if (next=='team') next='change'
                 if (next=='enumerationtype') next='enumeration'
-                if (container /= scope .and. stmt_label(items(container)%kind) == next) then
+                if (container /= scope .and. items(container)%kind == keyword_kind(next)) then
                     items(container)%closing=s
                     container=items(container)%parent
                     items(s)%tag = 'C'
@@ -306,11 +306,11 @@ contains
         end subroutine
 
         subroutine begin_scope(kind,name)
-            character(*), intent(in) :: kind
+            integer, intent(in) :: kind
             integer, intent(in) :: name
-            items(s)%kind = keyword_kind(kind)
+            items(s)%kind = kind
             items(s)%may_execute = items(s)%kind == stmt_block
-            items(s)%tag = achar(iachar(kind(:1))-32)
+            items(s)%tag = achar(iachar(stmt_label(kind)(:1))-32)
             items(s)%opens=.true.
             if (name > 0 .and. name <= last) items(s)%name = name
             scope = s

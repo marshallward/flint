@@ -10,7 +10,7 @@ module flint_source
     use semantic_views, only: name_hash
     use syntax, only: classify, statement
     use index_statistics, only: metrics, measure
-    use flint_statements, only: stmt_block, stmt_interface, stmt_label
+    use flint_statements, only: stmt_block, stmt_interface, stmt_label, stmt_program
     implicit none
     private
     public :: source_file, token, liminal, source_fragment, options
@@ -117,7 +117,7 @@ module flint_source
 
     type, extends(source_span) :: outline_entry
         private
-        character(16) :: category
+        integer :: category
         integer :: owner=0,opening=0,closing=0,name_first=0,name_last=0
         logical :: implicit_main=.false.,abstract_interface=.false.,last_child=.true.
     contains
@@ -616,7 +616,7 @@ contains
         do s=1,ns
             p=items(s)%scope
             if (p>ns.and.position(p)==0) then
-                call add('program',0,s,items(p)%closing,0,0)
+                call add(stmt_program,0,s,items(p)%closing,0,0)
                 position(p)=n
             end if
             if (items(s)%name == 0 .and. items(s)%kind /= stmt_interface) cycle
@@ -624,12 +624,12 @@ contains
             do while(items(p)%kind == stmt_block)
                 p=items(p)%scope
             end do
-            call add(stmt_label(items(s)%kind), position(p), s, items(s)%closing, items(s)%code, items(s)%name)
+            call add(items(s)%kind, position(p), s, items(s)%closing, items(s)%code, items(s)%name)
             position(s)=n
         end do
     contains
         subroutine add(category,parent,opening,closing,code,name)
-            character(*), intent(in) :: category
+            integer, intent(in) :: category
             integer, intent(in) :: parent,opening,closing,code,name
             integer :: previous
             n=n+1
@@ -651,7 +651,7 @@ contains
                     return
                 end if
                 node%left=v%source_lo(code)
-                if (category=='interface') then
+                if (category==stmt_interface) then
                     node%abstract_interface=matches_key(v%text,v%lo(code),v%hi(code),'abstract')
                     node%name_last=v%stmt(opening+1)
                 end if
@@ -676,7 +676,7 @@ contains
     function entry_kind(self) result(category)
         class(outline_entry), intent(in) :: self
         character(16) :: category
-        category=self%category
+        category=stmt_label(self%category)
     end function
 
     function entry_name(self) result(value)

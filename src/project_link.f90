@@ -2,6 +2,7 @@
 ! Entry 1 groups externals. The remaining entries are contiguous by file.
 ! Typed readers retain the export cache for queries after linking.
 module project_link
+    use flint_statements, only: stmt_block, stmt_external, stmt_interface, stmt_module, stmt_submodule, stmt_type
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: lower, bucket
     use binding_maps, only: binding_result, procedure_binding, ambiguous_binding, unbound, opaque_binding
@@ -29,7 +30,7 @@ contains
         if (present(bindings_only)) edges = .not. bindings_only
         ok = .false.
         external%name = 'External'
-        external%kind = 'external'
+        external%kind = stmt_external
         external%snapshots = files%snapshot
         n = 1
         do f=1,size(files)
@@ -54,14 +55,14 @@ contains
                     e%file = f
                     e%local = i
                     e%key = lower(d%name)
-                    if (d%kind == 'block') then
+                    if (d%kind == stmt_block) then
                         e%parent = base + d%parent
                         ! Make BLOCK-local types searchable for typed
                         ! queries. Documentation excludes BLOCK subtrees.
                         if (typing) e%root = entries(e%parent)%root
                         cycle
                     end if
-                    if (d%kind == 'module' .or. d%kind == 'submodule') then
+                    if (d%kind == stmt_module .or. d%kind == stmt_submodule) then
                         call cache%register_module(e%key, n, duplicate)
                         if (duplicate .and. edges) then
                             write(error_unit,'(a)') 'Duplicate module: '//d%name
@@ -70,13 +71,13 @@ contains
                         e%root = n
                         cycle
                     end if
-                    if (d%abstract .and. d%kind /= 'type') then
+                    if (d%abstract .and. d%kind /= stmt_type) then
                         ! An abstract body can import host names without
                         ! becoming a callable child of the host.
                         if (d%body .and. d%parent > 0) e%parent = base + d%parent
                         cycle
                     end if
-                    if (d%kind == 'interface' .and. (len(d%name) == 0 .or. d%specifics%n == 0)) cycle
+                    if (d%kind == stmt_interface .and. (len(d%name) == 0 .or. d%specifics%n == 0)) cycle
                     e%parent = base + d%parent
                     if (d%parent == 0) then
                         e%parent = 1
@@ -152,8 +153,8 @@ contains
             associate(d => entries(i)%unit)
                 if (typing .and. d%count == 0 .and. .not. emit_edges) cycle
                 ! Navigation retains imports and type references inside BLOCK.
-                if ((entries(i)%root == 0 .and. d%kind /= 'block') .or. &
-                    (d%count == 0 .and. (entries(i)%root == i .or. d%kind == 'block'))) then
+                if ((entries(i)%root == 0 .and. d%kind /= stmt_block) .or. &
+                    (d%count == 0 .and. (entries(i)%root == i .or. d%kind == stmt_block))) then
                     allocate(entries(i)%calls(0), entries(i)%specifics(0))
                     cycle
                 end if
@@ -173,7 +174,7 @@ contains
                         scope = i - entries(i)%local + site%scope
                         ! Component names do not hide type names in the
                         ! enclosing scope (e.g. type(box) :: box).
-                        if (site%form == site_type .and. d%kind == 'type') scope = entries(i)%parent
+                        if (site%form == site_type .and. d%kind == stmt_type) scope = entries(i)%parent
                         ! Query identity includes BLOCK scope and call form.
                         ! Chain the first occurrences within this caller only.
                         h = modulo(ieor(bucket(key, size(queries)), scope), size(queries)) + 1

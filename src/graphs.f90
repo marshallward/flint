@@ -6,8 +6,10 @@ module graphs
     implicit none
     private
     public :: graph_options, graph_node, connect, export_graphs
+    integer, parameter, public :: graph_none=0, graph_dot=1, graph_d2=2
+    character(3), parameter, public :: graph_label(*) = [character(3) :: 'dot', 'd2']
     type graph_options
-        character(3) :: format=''
+        integer :: format=graph_none
         integer :: depth=1
         logical :: include_private=.false., html=.false.
     end type
@@ -45,7 +47,8 @@ contains
         character(:), allocatable :: path,prefix,page,color,link
         logical :: reverse,dot
         ok=.false.
-        dot=options%format=='dot'
+        if (options%format<1.or.options%format>size(graph_label)) return
+        dot=options%format==graph_dot
         allocate(queue(size(nodes)),distance(size(nodes)),grouped(size(nodes)))
         distance=-1
         do root=1,size(nodes)
@@ -73,7 +76,7 @@ contains
                     end if
                     head=head+1
                 end do
-                path=dir//'/'//prefix//nodes(root)%id//'.'//trim(options%format)
+                path=dir//'/'//prefix//nodes(root)%id//'.'//trim(graph_label(options%format))
                 open(newunit=unit,file=path,status='replace',action='write',iostat=status)
                 if (status/=0) then
                     write(error_unit,'(a)') 'Cannot open '//path

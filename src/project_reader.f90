@@ -1,6 +1,7 @@
 ! Map one selected semantic view into the linked project. Snapshot checks
 ! prevent a token from another view being interpreted as a local reference.
 module project_reader
+    use flint_statements, only: stmt_function, stmt_type
     use bulk_scanner, only: lower
     use macro_records, only: snapshot_id
     use semantic_views, only: semantic_source
@@ -206,7 +207,7 @@ contains
         if (.not. self%snapshot%matches(v%snapshot)) return
         if (definition <= 1 .or. definition > size(self%entries)) return
         associate(e => self%entries(definition))
-            if (e%unit%kind /= 'type') return
+            if (e%unit%kind /= stmt_type) return
             key = lower(transfer(v%text(v%lo(t)+1:v%hi(t)), key))
             slot = e%unit%objects%locate(key)
             if (slot == 0) return
@@ -260,7 +261,7 @@ contains
         class(project_lookup), intent(inout) :: self
         type(semantic_source), intent(in) :: v
         integer, intent(in) :: scope,t
-        character(*), intent(in) :: kind
+        integer, intent(in) :: kind
         type(binding_result) :: answer
         character(v%hi(t)-v%lo(t)) :: name
         logical :: incomplete
@@ -284,7 +285,7 @@ contains
         type(linked_type), intent(out) :: info
         integer :: slot
         elemental = .false.
-        target = self%specific_procedure(v,scope,t,'function')
+        target = self%specific_procedure(v,scope,t,stmt_function)
         if (target == 0) return
         associate(e => self%entries(target))
             if (.not. allocated(e%unit%types)) return

@@ -3,6 +3,8 @@ module tagging
     use syntax, only: statement
     use flint_semantics, only: semantic_index, analysis_file, dependency_cursor
     use flint_semantics, only: coshape_spec, expression_requirement
+    use flint_semantics, only: coverage_label, parse_label, require_any, requirement_category, requirement_rank
+    use flint_semantics, only: kind_unknown, kind_default
     use json_output, only: quoted
     use grammar_output, only: show_grammar, show_shape, show_format, show_header
     use flint_lexical, only: lexical_form, spelling_part
@@ -287,7 +289,7 @@ contains
             if (json.and.regions%ncoshapes>0) call show_coshapes(regions)
             if (json) call show_control(regions)
             if (json) write(output_unit,'(a)',advance='no') &
-                ',"expression_coverage":"'//trim(regions%coverage)//'","expressions":['
+                ',"expression_coverage":"'//trim(coverage_label(regions%coverage))//'","expressions":['
             do k=1,regions%count
                 associate(r=>regions%items(k)%tokens,role=>role_label(regions%items(k)%role))
                     a=regions%items(k)%associate_name
@@ -330,7 +332,7 @@ contains
                         if (options%trees.and.tree%root/=0) then
                             call print_tree()
                         else
-                            if (options%trees) write(output_unit,'(a)',advance='no') ' ['//trim(tree%status)//']'
+                            if (options%trees) write(output_unit,'(a)',advance='no') ' ['//trim(parse_label(tree%status))//']'
                             do t=r%first,r%last
                                 write(output_unit,'(2a)',advance='no') ' ',token(t)
                             end do
@@ -377,14 +379,15 @@ contains
             d=uses%destination
             if (json) then
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"path":'//json_path//',"statement":',s,',"line":',line, &
-                    ',"kind":"'//trim(stmt_label(items(s)%kind))//'","expression_coverage":"'//trim(regions%coverage)//'"'
+                    ',"kind":"'//trim(stmt_label(items(s)%kind))// &
+                    '","expression_coverage":"'//trim(coverage_label(regions%coverage))//'"'
                 if (.not.uses%parsed) write(output_unit,'(a)',advance='no') ',"parse_incomplete":true'
                 call show_control(regions)
                 write(output_unit,'(a)',advance='no') ',"accesses":['
             else
                 if (uses%count==0.and..not.gap) return
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') path//':',line,': #',s,':'
-                if (.not.regions%complete()) write(output_unit,'(a)',advance='no') ' ['//trim(regions%coverage)//']'
+                if (.not.regions%complete()) write(output_unit,'(a)',advance='no') ' ['//trim(coverage_label(regions%coverage))//']'
                 if (.not.uses%parsed) write(output_unit,'(a)',advance='no') ' [parse_incomplete]'
                 if (d>0.and..not.options%unresolved) &
                     write(output_unit,'(a)',advance='no') ' '//token(uses%items(d)%token-shift)//' <-'
@@ -446,8 +449,9 @@ contains
             print '(a)', '}'
         end subroutine
 
-        function binding(i) result(label)
+        function binding(i,resolved) result(label)
             integer, intent(in) :: i
+            logical, optional, intent(out) :: resolved
             character(10) :: label
             integer :: kind
             if (options%types) then
@@ -455,6 +459,7 @@ contains
             else
                 kind = binding_kinds(i)
             end if
+            if (present(resolved)) resolved=.true.
             select case (kind)
             case (intrinsic_binding)
                 label='intrinsic'
@@ -464,6 +469,7 @@ contains
                 label='procedure'
             case default
                 label='unresolved'
+                if (present(resolved)) resolved=.false.
             end select
         end function
 
@@ -513,7 +519,7 @@ contains
                     if (f%type_name/=0) write(output_unit,'(a)',advance='no') ',"name":'//quoted(type_spelling(f%type_name))
                     if (f%type_name==0.and.f%project_definition/=0) write(output_unit,'(a)',advance='no') &
                         ',"name":'//quoted(lookup%type_name(f%project_definition))
-                    if (f%kind/='') write(output_unit,'(a)',advance='no') ',"kind":'//quoted(trim(f%kind))
+                    if (f%kind_form/=kind_unknown) write(output_unit,'(a)',advance='no') ',"kind":'//quoted(trim(f%kind))
                     if (f%rank>=0) write(output_unit,'(a,i0)',advance='no') ',"rank":',f%rank
                     write(output_unit,'(a)',advance='no') '}'
                 else
@@ -521,8 +527,8 @@ contains
                         label='type('//type_spelling(f%type_name)//')'
                     else if (f%project_definition/=0) then
                         label='type('//lookup%type_name(f%project_definition)//')'
-                    else if (f%category/=unknown.and.f%kind/='default') then
-                        if (f%kind=='') then
+                    else if (f%category/=unknown.and.f%kind_form/=kind_default) then
+                        if (f%kind_form==kind_unknown) then
                             label=label//'(?)'
                         else
                             label=label//'('//trim(f%kind)//')'
@@ -550,8 +556,8 @@ contains
             integer, parameter :: levels=64
             integer :: i,t,depth,ends(0:levels)
             character(6*levels) :: prefix
-            character(10) :: arm
-            logical :: branches
+            character(10) :: arm, label
+            logical :: branches, resolved
             i=tree%root
             depth=0
             ends(0)=0
@@ -577,7 +583,8 @@ contains
                         case (keyword_node,control_node,defined_unary,defined_binary)
                             write(output_unit,'(a)',advance='no') '['//token(n%token-shift)//']'
                         case (reference_node)
-                            if (binding(i)/='unresolved') write(output_unit,'(a)',advance='no') '['//trim(binding(i))//']'
+                            label=binding(i,resolved)
+                            if (resolved) write(output_unit,'(a)',advance='no') '['//trim(label)//']'
                         end select
                         if (options%types) call show_type(i)
                         if (.not.branches.or.depth==levels-1) write(output_unit,'(a)',advance='no') '('
@@ -637,7 +644,7 @@ contains
 
         subroutine tree_record()
             integer :: i,c,rule
-            write(output_unit,'(a)',advance='no') ',"parse":"'//trim(tree%status)//'"'
+            write(output_unit,'(a)',advance='no') ',"parse":"'//trim(parse_label(tree%status))//'"'
             if (tree%root==0) return
             write(output_unit,'(a,i0,a)',advance='no') ',"tree":{"root":',tree%root,',"nodes":['
             do i=1,tree%count
@@ -696,8 +703,10 @@ contains
             call idx%requirement(s,regions%items(k),e)
             if (e%rule==0) return
             write(output_unit,'(a,i0)',advance='no') ',"requires":{"rule":',e%rule
-            if (e%category/='') write(output_unit,'(a)',advance='no') ',"category":"'//trim(e%category)//'"'
-            if (e%rank/='') write(output_unit,'(a)',advance='no') ',"rank":"'//trim(e%rank)//'"'
+            if (e%category/=require_any) write(output_unit,'(a)',advance='no') &
+                ',"category":"'//trim(requirement_category(e%category))//'"'
+            if (e%rank/=require_any) write(output_unit,'(a)',advance='no') &
+                ',"rank":"'//trim(requirement_rank(e%rank))//'"'
             if (e%variable) write(output_unit,'(a)',advance='no') ',"variable":true'
             if (e%constant) write(output_unit,'(a)',advance='no') ',"constant":true'
             if (e%default_kind) write(output_unit,'(a)',advance='no') ',"default_kind":true'

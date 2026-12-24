@@ -16,7 +16,7 @@ module expression_regions
     use specification_syntax, only: implicit_spec, next_implicit, data_set, next_set, data_constant, next_constant, &
                                     equivalence_object, next_equivalence, next_storage_object
     use procedure_headers, only: header_spec, read_procedure_header
-    use region_model, only: region_list, expression_region
+    use region_model, only: region_list, expression_region, coverage_unsupported
     use declaration_regions, only: declaration_regions_for, prefix, binding, declaration_type, intrinsic_selector
     use flint_roles, only: role_argument, role_assigned_label, role_association, role_bind_name, role_callee, &
         role_case_lower, role_case_upper, role_case_value, role_condition, role_cosubscript, role_data_object, &
@@ -73,7 +73,7 @@ contains
         call result%reset()
         if (first>last) return
         if (p<first.or.p>last) then
-            result%coverage='unsupported'
+            result%coverage=coverage_unsupported
             return
         end if
         select case(item%kind)

@@ -140,6 +140,22 @@ For binding alone, declare ``integer, allocatable :: kinds(:)`` and use
 ``kinds(i)`` equals the preliminary ``bindings(i)%kind``. If you later
 need inference, bind the same tree into full records first.
 
+Native code can test ``regions%complete()`` or compare ``regions%coverage``
+with ``coverage_complete``, ``coverage_partial`` or ``coverage_unsupported``.
+Compare ``tree%status`` with ``parse_complete``, ``parse_unsupported`` or
+``parse_depth_limit``. These fields now hold integers. Import the constants
+from ``flint_semantics``. Use ``coverage_label(regions%coverage)`` and
+``parse_label(tree%status)`` for the text shown by the CLI.
+
+``fact%kind`` retains the selector text or display label. Use
+``fact%kind_form`` to distinguish ``kind_default``, ``kind_double``,
+``kind_explicit`` and ``kind_unknown``. For example, ``real(default)``
+has an explicit selector named ``default``. A plain ``real`` declaration
+has default kind. Flint cannot assume the named constant's value. When
+constructing a fact directly, use ``call fact%set_kind(kind_default)``
+or ``call fact%set_selector('wp', owner)``. ``call fact%copy_kind(other)``
+copies the form, spelling and owner together.
+
 Where the frontend reads source
 -------------------------------
 
@@ -399,6 +415,12 @@ Context and expression requirements
 
 ``expected`` records selected requirements on an expression region,
 including category, rank, variable, constant and default-kind requirements.
+The ``category`` and ``rank`` fields use integer codes from
+``flint_semantics``. ``require_any`` means unconstrained in either field.
+Categories are ``require_integer``, ``require_logical``, ``require_character``
+and ``require_numeric``. Ranks are ``require_scalar``, ``require_array``
+and ``require_scalar_or_vector``. Use ``requirement_category(expected%category)``
+and ``requirement_rank(expected%rank)`` for labels.
 Rule zero means no requirement was recorded. With inferred facts,
 ``expected%compare(facts(tree%root))`` returns ``agrees``, ``conflict``
 or ``unknown`` for the available type and rank evidence. Check for a
@@ -455,7 +477,10 @@ direct inquiry even when expression trees are disabled::
     end if
 
 Items are stored in opening order. ``parent`` is an item index, zero
-for an outer item. ``code`` is lower case. Groups include their repeat
+for an outer item. ``code`` is now an integer. Import constants such as
+``fmt_group``, ``fmt_p`` and ``fmt_e`` from ``flint_semantics`` to test
+it. ``format_label(d%code)`` gives the lowercase JSON label, while the
+``chars`` span preserves the written spelling. Groups include their repeat
 and parentheses. In ``(2(I3,1X),1PE12.4E3)``, the scale and exponential
 edits are separate items even when the ordinary lexer returns ``PE12``
 as one token. ``repeat``, ``width``, ``digits``, ``exponent``,

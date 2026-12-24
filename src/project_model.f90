@@ -71,7 +71,8 @@ module project_model
         ! for empty files and incomplete scopes with no linked units.
         type(snapshot_id), allocatable :: snapshots(:)
         integer :: result_numeric = 0,offset = 0
-        character(16) :: kind
+        ! Opening statement code, or stmt_external for the synthetic root.
+        integer :: kind
         integer :: parent = 0,opening = 0
         logical :: abstract = .false., default_public = .true., body = .false.
         type(names) :: args, exports, hidden, specifics

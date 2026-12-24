@@ -5,6 +5,8 @@ module macro_records
     implicit none
     private
     public :: snapshot_id, macro_table, macro_timeline, macro_history, included_source
+    integer, parameter, public :: cpp_default=1, cpp_traditional=2, cpp_paste=3
+    character(11), parameter, public :: cpp_mode_label(*) = [character(11) :: 'default', 'traditional', 'paste']
 
     ! A reproducible input fingerprint, independent of workspace addresses
     ! and worker order. It detects accidental reuse, not concurrent writes:
@@ -26,7 +28,7 @@ module macro_records
     end type
     type macro_table
         type(snapshot_id) :: inputs=initial_snapshot
-        character(16) :: cpp_mode='default'
+        integer :: cpp_mode=cpp_default
         type(macro_event), allocatable :: entries(:)
         logical :: configured=.false.
         integer :: used = 0

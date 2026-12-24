@@ -1,5 +1,6 @@
 ! Node-indexed results shared by binding, inference and access analysis.
 module type_facts
+    use iso_fortran_env, only: int8
     use intrinsic_modules, only: parameter_name
     use declared_types, only: unknown
     use binding_maps, only: unbound
@@ -8,6 +9,7 @@ module type_facts
     implicit none
     private
     public :: type_fact, reference_binding, same_kind, selector
+    integer(int8), parameter, public :: kind_unknown=0, kind_default=1, kind_double=2, kind_explicit=3
     ! A target is either an opening statement in this view or a unit
     ! in this link. Neither is the result variable's declaration.
     type reference_binding
@@ -24,8 +26,15 @@ module type_facts
         integer :: index_token=0, associate_token=0
         ! Symbolic selectors are source spellings, not target kind numbers.
         character(63) :: kind=''
+        ! DEFAULT and DOUBLE are legal identifiers too. Keep the origin
+        ! of the spelling in the byte beside the 63-character selector.
+        integer(int8) :: kind_form=kind_unknown
         ! Never dereference a project identity as a local statement/token.
         integer :: project_definition=0, kind_owner=0
+    contains
+        procedure :: set_kind
+        procedure :: set_selector
+        procedure :: copy_kind
     end type
 contains
     function module_parameter(self) result(name)
@@ -35,9 +44,46 @@ contains
         if (self%object_owner==0) name=parameter_name(self%object_slot)
     end function
 
-    logical function same_kind(a,b)
+    pure subroutine set_kind(self, form)
+        class(type_fact), intent(inout) :: self
+        integer(int8), intent(in) :: form
+        self%kind_owner = 0
+        self%kind_form = form
+        select case(form)
+        case (kind_default)
+            self%kind = 'default'
+        case (kind_double)
+            self%kind = 'double'
+        case default
+            self%kind = ''
+            self%kind_form = kind_unknown
+        end select
+    end subroutine
+
+    pure subroutine set_selector(self, key, owner)
+        class(type_fact), intent(inout) :: self
+        character(*), intent(in) :: key
+        integer, intent(in) :: owner
+        if (key == '' .or. len_trim(key) > len(self%kind)) then
+            call self%set_kind(kind_unknown)
+            return
+        end if
+        self%kind_form = kind_explicit
+        self%kind = key
+        self%kind_owner = owner
+    end subroutine
+
+    pure subroutine copy_kind(self, other)
+        class(type_fact), intent(inout) :: self
+        type(type_fact), intent(in) :: other
+        self%kind_form = other%kind_form
+        self%kind = other%kind
+        self%kind_owner = other%kind_owner
+    end subroutine
+
+    pure logical function same_kind(a,b)
         type(type_fact), intent(in) :: a,b
-        same_kind=a%kind==b%kind.and.a%kind_owner==b%kind_owner
+        same_kind=a%kind_form==b%kind_form.and.a%kind==b%kind.and.a%kind_owner==b%kind_owner
     end function
 
     function selector(v,a,b) result(key)

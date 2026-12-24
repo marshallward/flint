@@ -1,6 +1,7 @@
 ! Capture one semantic view before linking. Only callers requesting source
 ! correspondence retain statement tables and included header indices.
 module project_summary
+    use flint_statements, only: stmt_function, stmt_program, stmt_submodule, stmt_type
     use bulk_scanner, only: lower
     use preprocessing, only: macro_history
     use frontend, only: source_index, index_buffer
@@ -19,7 +20,7 @@ module project_summary
     use project_model, only: project_file, unit_model, call_site, object_info, object_type, default_kind, double_kind
     use project_model, only: site_call, site_designator, site_operand, site_import, site_extends, site_type, site_dispatch
     use flint_statements, only: stmt_block, stmt_call, stmt_contains, stmt_declaration, stmt_dimension, stmt_external, &
-        stmt_final, stmt_generic, stmt_interface, stmt_intrinsic, stmt_label, stmt_private, &
+        stmt_final, stmt_generic, stmt_interface, stmt_intrinsic, stmt_private, &
         stmt_procedure, stmt_public, stmt_use, stmt_import, stmt_allocatable, stmt_pointer, stmt_target, stmt_common
     implicit none
     private
@@ -218,7 +219,7 @@ contains
             associate(d => file%units(p))
                 select case(st(s)%kind)
                 case (stmt_contains)
-                    if (d%kind == 'type') binding_part = p
+                    if (d%kind == stmt_type) binding_part = p
                 case (stmt_public, stmt_private)
                     ! PRIVATE after CONTAINS governs type-bound procedures.
                     if (p == binding_part) cycle
@@ -249,7 +250,7 @@ contains
                         end do
                     end if
                 case (stmt_procedure, stmt_generic, stmt_final)
-                    if (d%kind == 'interface') call record_specifics(d, a, last)
+                    if (d%kind == stmt_interface) call record_specifics(d, a, last)
                 case (stmt_external, stmt_intrinsic)
                     do j=a+1,last
                         if (hash(j) == 0) cycle
@@ -270,7 +271,7 @@ contains
         if (typed) then
             do p=1,ubound(file%units, 1)
                 associate(d => file%units(p))
-                    if (d%kind /= 'function') cycle
+                    if (d%kind /= stmt_function) cycle
                     s = d%opening
                     call record_result(d)
                 end associate
@@ -339,11 +340,11 @@ contains
             do i=1,implicit_mains
                 file%units(i)%opening = size(stmt) + i - 1
                 file%units(i)%name = '(unnamed)'
-                file%units(i)%kind = 'program'
+                file%units(i)%kind = stmt_program
                 file%units(i)%offset = view%source_lo(st(size(stmt)+i-1)%code)
             end do
             file%units(0)%name = 'External'
-            file%units(0)%kind = 'external'
+            file%units(0)%kind = stmt_external
             complete = .true.
         end subroutine prepare_units
 
@@ -356,11 +357,11 @@ contains
                 d%opening = statement_id
                 d%parent = parent
                 d%offset = view%source_lo(first)
-                d%kind = stmt_label(st(statement_id)%kind)
+                d%kind = st(statement_id)%kind
                 d%name = ''
                 name_token = st(statement_id)%name
                 if (name_token > 0) d%name = token(name_token)
-                if (d%kind == 'function') then
+                if (d%kind == stmt_function) then
                     ! Only explicit intrinsic type prefixes. Do not
                     ! infer a result from a name inside a selector.
                     do j=first,name_token-2
@@ -370,13 +371,13 @@ contains
                         if (d%result_numeric /= 0) exit
                     end do
                 end if
-                if (d%kind == 'submodule') then
+                if (d%kind == stmt_submodule) then
                     d%host = lower(token(first+2))
                     d%name = token(first+2)//'@'//d%name
                     if (finish == first + 6) d%host = d%host//'@'//lower(token(first+4))
                 end if
                 d%abstract = spelling(text, lo, hi, first) == 'abstract'
-                if (d%kind == 'type') then
+                if (d%kind == stmt_type) then
                     do j=first+1,name_token-1
                         if (token(j-1) /= ',') cycle
                         select case(spelling(text, lo, hi, j))
@@ -393,12 +394,12 @@ contains
                         end select
                     end do
                 end if
-                if (d%kind == 'interface' .and. name_token > 0) then
+                if (d%kind == stmt_interface .and. name_token > 0) then
                     do j=name_token+1,finish
                         d%name = d%name//token(j)
                     end do
                 end if
-                if (file%units(parent)%kind == 'interface') then
+                if (file%units(parent)%kind == stmt_interface) then
                     d%body = .true.
                     if (isolated_interface(view, st(statement_id), statement_id)) allocate(d%host_names)
                     d%abstract = file%units(parent)%abstract
@@ -627,7 +628,7 @@ contains
             integer, intent(in) :: left,right
             integer :: caller
             caller = p
-            do while(file%units(caller)%kind == 'block')
+            do while(file%units(caller)%kind == stmt_block)
                 caller = file%units(caller)%parent
             end do
             call candidates(file%units(caller), left, right)

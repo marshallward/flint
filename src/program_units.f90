@@ -1,6 +1,8 @@
 ! Pair sparse scanner events and track headerless main programs.
 module program_units
-    use declarations, only: spelling, keyword_length
+    use declarations, only: spelling
+    use statement_heads, only: keyword_kind
+    use flint_statements, only: stmt_program, stmt_submodule
     implicit none
     private
     public :: unit, unit_cursor, collect_units
@@ -8,8 +10,7 @@ module program_units
     ! Statement bounds are inclusive. Parent indexes this table, not the
     ! statement array. Keyword and name are token indices, zero if absent.
     type unit
-        character(keyword_length) :: kind
-        integer :: first, last, parent, keyword, name, closing
+        integer :: kind, first, last, parent, keyword, name, closing
     end type
 
     ! A headerless main may start on another scope's opening statement,
@@ -31,7 +32,7 @@ contains
         type(unit), allocatable, intent(out) :: units(:)
         type(unit), allocatable :: work(:)
         integer :: e,t,s,n,parent,first,last,ns,name,checked,a
-        character(keyword_length) :: kind
+        integer :: kind
 
         ns=size(stmt)-1
         allocate(work(size(events)))
@@ -74,14 +75,14 @@ contains
                     last=main_end(e)
                     if (last>0) then
                         n=n+1
-                        work(n)=unit('program',first,last,0,0,0,last)
+                        work(n)=unit(stmt_program,first,last,0,0,0,last)
                         parent=n
                     end if
                 end if
             end if
             if (t>0) then
-                kind=spelling(text,lo,hi,t)
-                name=merge(stmt(s+1),t+1,kind=='submodule')
+                kind=keyword_kind(spelling(text,lo,hi,t))
+                name=merge(stmt(s+1),t+1,kind==stmt_submodule)
                 n=n+1
                 work(n)=unit(kind,s,ns,parent,t,name,0)
                 parent=n

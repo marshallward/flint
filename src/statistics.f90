@@ -1,4 +1,5 @@
 module index_statistics
+    use flint_statements, only: stmt_function, stmt_module, stmt_procedure, stmt_program, stmt_submodule, stmt_subroutine
     use iso_fortran_env, only: int8, int64
     use bulk_scanner, only: inactive_bit, newline, space_gap, comment, directive, signature
     use declarations, only: span
@@ -37,17 +38,17 @@ contains
         end if
         do j = 1, size(units)
             select case (units(j)%kind)
-            case ('program')
+            case (stmt_program)
                 m%programs = m%programs+1
-            case ('module')
+            case (stmt_module)
                 m%modules = m%modules+1
-            case ('submodule')
+            case (stmt_submodule)
                 m%submodules = m%submodules+1
-            case ('procedure')
+            case (stmt_procedure)
                 m%separate_procedures = m%separate_procedures+1
-            case ('function')
+            case (stmt_function)
                 m%functions = m%functions+1
-            case ('subroutine')
+            case (stmt_subroutine)
                 m%subroutines = m%subroutines+1
             end select
         end do

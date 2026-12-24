@@ -1,6 +1,7 @@
 ! Execute a validated command. Analysis and output workspaces live for one invocation.
 module flint_cli
-    use command_line, only: cli_options, parse_cli
+    use command_line, only: cli_options, parse_cli, cmd_index, cmd_outline, cmd_lexemes, cmd_format, cmd_tag, &
+        cmd_navigate, cmd_macros, cmd_check, cmd_generate
     use termination, only: exit_status
     use iso_fortran_env, only: error_unit, int64
     use bulk_scanner, only: fixed_form
@@ -49,8 +50,8 @@ contains
             call list_features(cli%json,cli%tags%profile)
             return
         end if
-        if (failed .and. cli%formatting_mode) call exit_status(2)
-        if (cli%formatting_mode) then
+        if (failed .and. cli%action==cmd_format) call exit_status(2)
+        if (cli%action==cmd_format) then
             call configure(cli%style,cli%config_file,cli%omit)
             do i=1,nfiles
                 if (.not.fixed_form(files(i)%value,cli%config%form)) cycle
@@ -66,23 +67,23 @@ contains
         else
             call filter(cli%omit)
         end if
-        if (cli%navigating.or.cli%inventory) then
+        if (cli%action==cmd_navigate.or.cli%action==cmd_macros) then
             if (failed) call exit_status(2)
             if (nfiles==0) then
                 write(error_unit,'(a)') 'flint: no Fortran sources selected'
                 call exit_status(1)
             end if
-            if (cli%inventory) then
+            if (cli%action==cmd_macros) then
                 call report_macros(files(:nfiles),cli%query,cli%json,status)
             else
                 cli%config%cache=>cache
                 cache%pinned=.true.
-                call navigate(files(:nfiles),cli%config,trim(cli%command),cli%query,cli%graph%depth,cli%ascii,cli%json, &
+                call navigate(files(:nfiles),cli%config,cli%navigation,cli%query,cli%graph%depth,cli%ascii,cli%json, &
                     status,cli%roots,cli%omit)
             end if
             call exit_status(status)
         end if
-        if (cli%command=='index') then
+        if (cli%action==cmd_index) then
             ! Keep metrics contiguous. Bulk indexing needs neither semantic
             ! workspaces nor a second copy of the per-file counts for output.
             cli%config%cache=>cache
@@ -97,8 +98,8 @@ contains
             call report_index(stats,cli%config%enabled,cli%extended,cli%json)
             stop
         end if
-        if (cli%checking.or.cli%generating) then
-            call source_directories(cli%config,cli%generating)
+        if (any(cli%action==[cmd_check,cmd_generate])) then
+            call source_directories(cli%config,cli%action==cmd_generate)
             if (nfiles==0.or.failed) then
                 write(error_unit,'(a)') 'flint: unable to select Fortran sources'
                 call exit_status(2)
@@ -111,10 +112,10 @@ contains
             call move_alloc(files(i)%value,results(i)%path)
         end do
         if (.not.cli%style%write_file) cli%config%cache=>cache
-        request%semantic=cli%show_tags
-        request%capture_headers=cli%checking.or.cli%generating.or.cli%tags%types.or.cli%tags%expanded
-        if (cli%formatting_mode) request=format_request(cli%style,cli%config)
-        bind_names=cli%formatting_mode.and.request%capture_headers
+        request%semantic=cli%action==cmd_tag
+        request%capture_headers=any(cli%action==[cmd_check,cmd_generate]).or.cli%tags%types.or.cli%tags%expanded
+        if (cli%action==cmd_format) request=format_request(cli%style,cli%config)
+        bind_names=cli%action==cmd_format.and.request%capture_headers
         if (cli%tags%types) then
             policy_includes%roots=cli%roots
             policy_includes%omit=cli%omit
@@ -147,8 +148,8 @@ contains
             !$omp end parallel do
         else
             ! Keep printed locations in input order; summary mode parallelizes files.
-            !$omp parallel do schedule(dynamic) if(.not. (cli%show_units .or. cli%show_lexemes &
-            !$omp     .or. cli%formatting_mode .or. cli%show_tags .or. len(cli%query) > 0))
+            !$omp parallel do schedule(dynamic) if(len(cli%query)==0 .and. &
+            !$omp     .not.any(cli%action==[cmd_outline,cmd_lexemes,cmd_format,cmd_tag]))
             do i = 1, nfiles
                 call inspect(results(i),i)
             end do
@@ -161,12 +162,12 @@ contains
             close(cli%config%log_unit)
         end if
         if (failed .or. any(results%failed)) call exit_status(2)
-        if (cli%generating) then
+        if (cli%action==cmd_generate) then
             call generate(docs,cli%destination,cli%markup,cli%graph,cli%output,generated)
             if (.not.generated) call exit_status(2)
             stop
         end if
-        if (cli%checking) then
+        if (cli%action==cmd_check) then
             omissions=0
             do i=1,nfiles
                 call check_docs(docs(i),results(i)%path,cli%strict,cli%arguments,omissions,cli%deferred)
@@ -175,14 +176,14 @@ contains
             if (omissions>0) call exit_status(1)
             stop
         end if
-        if (cli%formatting_mode) then
+        if (cli%action==cmd_format) then
             if (any(results%issues)) call exit_status(1)
             if (any(results%changed) .and. .not. cli%style%write_file) call exit_status(1)
             stop
         end if
         if (cli%modern .and. len(cli%query) > 0 .and. sum(results%matches) == 0) call exit_status(1)
-        if (cli%show_tags.and.cli%strict.and.any(results%issues)) call exit_status(1)
-        if (cli%modern .and. (len(cli%query) > 0 .or. cli%show_units .or. cli%show_lexemes .or. cli%show_tags)) stop
+        if (cli%action==cmd_tag.and.cli%strict.and.any(results%issues)) call exit_status(1)
+        if (cli%modern .and. (len(cli%query) > 0 .or. any(cli%action==[cmd_outline,cmd_lexemes,cmd_tag]))) stop
         label = 'Raw source: '
         if (cli%config%enabled) label = 'Active source: '
         print '(4(a,i0),a)', label, size(results), ' files, ', &
@@ -252,10 +253,10 @@ contains
             info%tokens=input%token_fragment_count()
             info%statements=input%statement_count()
             info%units=input%unit_header_count()
-            if (cli%show_units) then
+            if (cli%action==cmd_outline) then
                 call show_outline(info%path,input,cli%flat.or..not.cli%modern,cli%ascii,printed_tree)
                 return
-            else if (.not.cli%show_lexemes) then
+            else if (cli%action/=cmd_lexemes) then
                 if (len(cli%query)==0) return
                 shown=0
                 call cli%search%start(input)
@@ -285,7 +286,7 @@ contains
             type(format_plan) :: plan
             logical :: ok
 
-            if (.not.(cli%checking.or.cli%generating.or.cli%formatting_mode.or.cli%show_tags)) then
+            if (.not.any(cli%action==[cmd_check,cmd_generate,cmd_format,cmd_tag])) then
                 call inspect_source(info)
                 return
             end if
@@ -298,17 +299,17 @@ contains
             end if
             info%failed=.not.ok
             if (.not.ok) return
-            if (cli%checking.or.cli%generating) then
+            if (any(cli%action==[cmd_check,cmd_generate])) then
                 call file%documentation(docs(file_index),ok)
                 info%failed=.not.ok
                 if (.not.ok) write(error_unit,'(a)') info%path//': incomplete documentation scope'
-            else if (cli%formatting_mode) then
+            else if (cli%action==cmd_format) then
                 call file%prepare_format(cli%style,plan)
                 call emit_format(info,file,plan)
             else if (cli%tags%expanded) then
                 call tag_expanded(cli%json,cli%tags,info%path,file,cli%config,ok)
                 info%failed=.not.ok
-            else if (cli%show_tags) then
+            else if (cli%action==cmd_tag) then
                 if (project_types) then
                     call project%select_file(file_index,file,ok)
                     if (.not.ok) then

@@ -5,6 +5,7 @@ module expression_results
         power, multiply, divide, add, subtract, concat, eq, ne, lt, le, gt, ge, logical_and, logical_or, &
         equivalent, inequivalent
     use type_facts, only: type_fact, same_kind
+    use type_facts, only: kind_default, kind_unknown
     use declared_types, only: same_name, unknown, whole, floating, cmplx_type, boolean, string_type, derived
     use semantic_views, only: semantic_source
     implicit none
@@ -30,7 +31,7 @@ contains
                 f=type_fact(rank=1)
                 return
             end if
-            if (.not.same_kind(f,facts(j))) f%kind=''
+            if (.not.same_kind(f,facts(j))) call f%set_kind(kind_unknown)
             j=tree%nodes(j)%next
         end do
     end function
@@ -57,7 +58,7 @@ contains
                         f=type_fact()
                         return
                     end if
-                    if (.not.same_kind(f,facts(j))) f%kind=''
+                    if (.not.same_kind(f,facts(j))) call f%set_kind(kind_unknown)
                     if (f%rank/=facts(j)%rank) f%rank=-1
                 end if
             end if
@@ -158,31 +159,27 @@ contains
             if (x>cmplx_type.or.y>cmplx_type) return
             f%category=max(x,y)
             if (same_kind(a,b).or.(y==whole.and.(x/=whole.or.op==power))) then
-                f%kind=a%kind
-                f%kind_owner=a%kind_owner
+                call f%copy_kind(a)
             else if (x==whole.and.y/=whole) then
-                f%kind=b%kind
-                f%kind_owner=b%kind_owner
+                call f%copy_kind(b)
             end if
         case (eq,ne,lt,le,gt,ge)
             if (x==boolean.or.y==boolean) return
             if ((x==string_type).neqv.(y==string_type)) return
             if ((x==cmplx_type.or.y==cmplx_type).and.op/=eq.and.op/=ne) return
             f%category=boolean
-            f%kind='default'
+            call f%set_kind(kind_default)
         case (concat)
             if (x/=string_type.or.y/=string_type) return
             f%category=string_type
             if (same_kind(a,b)) then
-                f%kind=a%kind
-                f%kind_owner=a%kind_owner
+                call f%copy_kind(a)
             end if
         case (logical_and,logical_or,equivalent,inequivalent)
             if (x/=boolean.or.y/=boolean) return
             f%category=boolean
             if (same_kind(a,b)) then
-                f%kind=a%kind
-                f%kind_owner=a%kind_owner
+                call f%copy_kind(a)
             end if
         case default
             return
@@ -198,14 +195,12 @@ contains
         ! Two integer parts imply default real components.
         ! Never order two distinct symbolic real kinds.
         if (a%category==whole.and.b%category==whole) then
-            f%kind='default'
+            call f%set_kind(kind_default)
         else if (a%category==floating.and.(b%category==whole.or. &
                  (b%category==floating.and.same_kind(a,b)))) then
-            f%kind=a%kind
-            f%kind_owner=a%kind_owner
+            call f%copy_kind(a)
         else if (a%category==whole.and.b%category==floating) then
-            f%kind=b%kind
-            f%kind_owner=b%kind_owner
+            call f%copy_kind(b)
         end if
     end function
 end module expression_results

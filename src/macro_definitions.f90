@@ -2,7 +2,7 @@
 module macro_definitions
     use iso_fortran_env, only: int8
     use bulk_scanner, only: index_source, directive, separator
-    use macro_records, only: macro_table, snapshot_id, initial_snapshot
+    use macro_records, only: macro_table, snapshot_id, initial_snapshot, cpp_paste
     use semantic_views, only: semantic_source, name_hash
     use conditions, only: argument, arguments, identifier
     implicit none
@@ -220,7 +220,7 @@ contains
             ! Keep ## out of the Fortran lexer. Remember its byte
             ! position so it can be attached to the right operand.
             k=0
-            if (history%cpp_mode=='paste'.and.index(macro%replacement(p:),'##')/=0) then
+            if (history%cpp_mode==cpp_paste.and.index(macro%replacement(p:),'##')/=0) then
                 allocate(markers(m/2))
                 quote=' '
                 j=1

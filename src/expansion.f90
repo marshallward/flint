@@ -4,7 +4,7 @@
 module expansion
     use iso_fortran_env, only: int8, error_unit
     use bulk_scanner, only: outline, code_token, folded_code
-    use macro_records, only: macro_table, macro_timeline
+    use macro_records, only: macro_table, macro_timeline, cpp_traditional
     use semantic_views, only: semantic_source, invocation, occurrence_set, name_hash
     use macro_definitions, only: piece, definition, expansion_workspace, prepare, lookup, lookup_name, compile, reserve, matches
     use program_units, only: collect_units
@@ -571,7 +571,7 @@ contains
                         if (p<size(d%body)) raw=raw.or.d%paste(p+1)
                     end if
                     adjacent=.false.
-                    if (history%cpp_mode=='traditional'.and.p>1.and.level==0) then
+                    if (history%cpp_mode==cpp_traditional.and.p>1.and.level==0) then
                         adjacent=d%body(p-1)%hi==d%body(p)%lo.and.matches(view,d%body(p-1),')').and.d%body(p)%hash/=0
                     end if
                     if (matches(view,d%body(p),'(')) level=level+1

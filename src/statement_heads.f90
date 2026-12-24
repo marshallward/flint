@@ -230,8 +230,8 @@ contains
         end select
     end function single_statement
 
-    ! Only called after disambiguating declarations, assignments and
-    ! compound keywords. The sparse unit index supplies its own spelling.
+    ! Decode a source keyword after disambiguating declarations and
+    ! assignments. An incomplete END may have no matching keyword.
     integer function keyword_kind(keyword) result(kind)
         character(*), intent(in) :: keyword
 
@@ -331,7 +331,7 @@ contains
         case ('enumeration')
             kind = stmt_enumeration
         case default
-            error stop 'syntax: unknown statement keyword'
+            kind = stmt_other
         end select
     end function keyword_kind
 end module statement_heads

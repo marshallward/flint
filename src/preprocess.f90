@@ -4,6 +4,7 @@ module preprocessing
     use bulk_scanner, only: bom, scan_file, fixed_form
     use conditions, only: environment, macro, identifier, evaluate, whitespace
     use macro_records, only: snapshot_id, initial_snapshot, macro_table, macro_timeline, macro_history, included_source
+    use macro_records, only: cpp_mode_label
     use source_input, only: header_cache, read_source, load_header
     use directive_text, only: clean, validate_macro, validate_extensions
     implicit none
@@ -39,18 +40,17 @@ contains
         logical, optional, intent(in) :: capture_headers
         logical, intent(out) :: ok
         type(environment) :: env
-        integer :: i
+        integer :: i, mode
         env = config%initial
         mask = achar(0)
-        select case(config%cpp_mode)
-        case ('default','traditional','paste')
-        case default
+        mode = findloc(cpp_mode_label, config%cpp_mode, dim=1)
+        if (mode == 0) then
             ok=.false.
             return
-        end select
+        end if
         if (present(history)) then
             history%configured=.true.
-            history%cpp_mode=config%cpp_mode
+            history%cpp_mode=mode
             call history%inputs%add_string(trim(config%cpp_mode))
             call history%inputs%add_integer(config%ndirs)
             do i=1,config%ndirs

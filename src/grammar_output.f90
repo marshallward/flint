@@ -3,6 +3,7 @@ module grammar_output
     use iso_fortran_env, only: output_unit
     use json_output, only: quoted, field, number
     use flint_semantics, only: semantic_index, statement_form, scope_parts, array_spec, format_spec, header_spec
+    use flint_semantics, only: format_label
     use expression_regions, only: region_list
     implicit none
     private
@@ -141,7 +142,7 @@ contains
         do k=1,f%count
             if (k>1) write(output_unit,'(a)',advance='no') ','
             associate(d=>f%items(k))
-                write(output_unit,'(a,i0,a,i0,a,i0,a,i0,a)',advance='no') '{"code":"'//trim(d%code)// &
+                write(output_unit,'(a,i0,a,i0,a,i0,a,i0,a)',advance='no') '{"code":"'//trim(format_label(d%code))// &
                     '","rule":',d%rule,',"parent":',d%parent,',"chars":[',d%chars%first,',',d%chars%last,']'
                 call field('repeat',d%repeat)
                 call field('width',d%width)

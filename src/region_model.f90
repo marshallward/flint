@@ -9,6 +9,8 @@ module region_model
     implicit none
     private
     public :: expression_region, region_list
+    integer, parameter, public :: coverage_complete=1, coverage_partial=2, coverage_unsupported=3
+    character(11), parameter, public :: coverage_label(*) = [character(11) :: 'complete','partial','unsupported']
 
     type expression_region
         type(span) :: tokens
@@ -25,7 +27,7 @@ module region_model
         integer :: nloops=0
         integer :: image_control=0, all_images=0
         integer :: count=0
-        character(11) :: coverage='complete'
+        integer :: coverage=coverage_complete
     contains
         procedure :: reset
         procedure :: complete
@@ -45,17 +47,17 @@ contains
         result%nloops = 0
         result%image_control = 0
         result%all_images = 0
-        result%coverage = 'complete'
+        result%coverage = coverage_complete
     end subroutine
 
     pure logical function complete(result)
         class(region_list), intent(in) :: result
-        complete = result%coverage == 'complete'
+        complete = result%coverage == coverage_complete
     end function
 
     subroutine finish(result)
         class(region_list), intent(inout) :: result
-        if (result%count == 0 .and. .not.result%complete()) result%coverage = 'unsupported'
+        if (result%count == 0 .and. .not.result%complete()) result%coverage = coverage_unsupported
     end subroutine
 
     subroutine append_loop(result,loop)
@@ -74,7 +76,7 @@ contains
 
     subroutine incomplete(result)
         class(region_list), intent(inout) :: result
-        result%coverage = 'partial'
+        result%coverage = coverage_partial
     end subroutine
 
     subroutine add(result,a,b,role,index_token,set_number)

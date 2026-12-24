@@ -4,6 +4,7 @@ module flint_standards
     use control_syntax, only: loop_control, read_loop, goto_spec, read_goto, control_header, read_control
     use flint_lexical, only: lexical_form, describe_atom, name_rule
     use flint_semantics, only: semantic_index, concurrent_header, region_list, format_spec
+    use flint_semantics, only: fmt_h, fmt_unlimited, fmt_ex, fmt_at, fmt_lz, fmt_lzs, fmt_lzp
     use expressions, only: expression_tree, read_expression, conditional_node
     use expressions, only: image_node, stat_node, team_node, team_number_node, notify_node, multiple_node, multiple_triplet_node
     use declarations, only: spelling
@@ -182,15 +183,15 @@ contains
                     end do
                     t=fmt%first_token+q-1
                     select case(fmt%items(i)%code)
-                    case ('h')
+                    case (fmt_h)
                         call add('format-h',t)
-                    case ('unlimited')
+                    case (fmt_unlimited)
                         call add('unlimited-format',t)
-                    case ('ex')
+                    case (fmt_ex)
                         call add('format-ex',t)
-                    case ('at')
+                    case (fmt_at)
                         call add('format-at',t)
-                    case ('lz','lzs','lzp')
+                    case (fmt_lz,fmt_lzs,fmt_lzp)
                         call add('format-leading-zero',t)
                     end select
                 end do
