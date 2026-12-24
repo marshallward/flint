@@ -1,0 +1,539 @@
+Fortran frontend library
+========================
+
+Run ``make frontend`` to build ``build/libflint_frontend.a`` and the
+Fortran modules. Start with ``flint_source`` for original text, logical
+tokens and outlines. Use ``flint_analysis`` with ``flint_semantics`` for
+expanded tokens, declarations and expressions. The ``flint_*`` modules
+are the experimental public interface. The optional Python scanner uses
+the separate ``libflint_scan.so``.
+
+Loading a file or a string
+--------------------------
+
+Both ``source_file`` and ``analysis_file`` accept ``load(path,ok)`` and
+``load_string(path,bytes,ok)``. The path determines source form and the
+starting directory for includes. The optional ``config`` argument follows
+``ok``. Check ``ok`` before using the result. For example::
+
+    program inspect
+        use flint_analysis, only: analysis_file
+        use flint_semantics, only: semantic_index
+        implicit none
+        type(analysis_file), target :: file
+        type(semantic_index), target :: idx
+        logical :: ok
+
+        call file%load_string('memory.f90', 'program p; print *, 1; end', ok)
+        if (.not. ok) error stop 'Analysis failed'
+        call idx%build(file)
+        print *, idx%statement_count(), idx%token_count()
+        print *, idx%spelling(idx%token_count())
+    end program inspect
+
+Save this as ``inspect.f90`` and compile with the compiler used to build
+the archive. With GNU Fortran::
+
+    gfortran -fopenmp -Ibuild inspect.f90 build/libflint_frontend.a -o inspect
+    ./inspect
+
+The example has three statements and ends with the token ``end``.
+Statement numbers refer to the primary file. ``idx%token_count()`` bounds
+token inquiries in the active semantic view, which can include expanded
+macros and project-owned includes. ``idx%count()`` remains an alias for
+``idx%statement_count()``. A source file's ``token_count()`` counts its
+own logical tokens. Token numbers cannot be shared between views.
+
+``load_string`` copies a scalar string. If you already own an allocatable
+array of single characters, ``call file%load(path,ok,snapshot=bytes)``
+on an ``analysis_file`` moves the allocation into the file. An unallocated
+snapshot returns false. ``call file%take_snapshot(bytes)`` moves it back.
+Rebuild borrowed views after reloading or moving the source.
+
+Native inquiries
+----------------
+
+Build a small dependency reporter with::
+
+    make build/dependencies
+    build/dependencies tests/fixtures/geometry.F90
+
+It prints one row per named input, using statement numbers::
+
+    6: area <- value:width
+    6: area <- value:height
+
+The example enables preprocessing with no initial definitions. It uses
+the same statement and access inquiries as ``tag --dependencies``.
+The following interfaces are available from the archive:
+
+* **Source statistics.** With ``use flint_source, only: source_file, metrics``,
+  call ``file%statistics(stats,extended=.true.)`` on a loaded file.
+  ``stats`` is a ``type(metrics)`` containing counts such as ``statements``,
+  ``modules`` and ``arguments``. The ``index`` command calls
+  ``index_file(path,stats,ok,config,extended)`` from the same module to
+  avoid building a line lookup table for each file.
+* **Documentation.** ``flint_analysis`` provides ``analysis_file``,
+  ``options``, ``document`` and ``doc_issue``. Call
+  ``file%load(path,ok,config)`` and, on success, ``file%documentation(doc,ok)``.
+  ``read_document(path,doc,ok,config)`` combines these steps.
+  ``doc%notes(i)`` accompanies ``doc%units(i)``; index zero represents
+  the external group. ``doc%missing(path,strict,arguments,issues,n)``
+  returns the first ``n`` entries of an allocatable ``doc_issue`` array
+  in source order. The document owns its data after the file is released.
+* **Statements and expressions.** Declare both the ``analysis_file`` and
+  the ``flint_semantics`` ``semantic_index`` with ``target``. After
+  ``call idx%build(file)``, iterate ``s=1,idx%statement_count()`` and inspect
+  ``idx%items(s)%kind`` using the integer constants in ``flint_statements``.
+  ``call idx%regions(s,list,access=.true.)``
+  includes assignment targets. Use ``idx%expression`` on individual
+  regions or ``idx%dependencies(s,list,uses,cursor)`` on the whole list.
+  The `analysis stages <grammar.rst#analysis-stages>`_ can also be
+  called separately on a reusable tree.
+  Use a fresh ``dependency_cursor`` for each forward pass over a file;
+  omit it for isolated statements without previous-write tracking.
+  ``idx%spelling(token)`` reads tokens in the semantic context, including
+  expanded macros. These token numbers are local to that context.
+* **Formatting.** ``call file%spacing_edits(style,changes,ok,blocked)``
+  accepts a ``policy`` from ``flint_analysis`` and an ``edit_batch`` from
+  ``source_edits``. It leaves the source untouched and emits no diagnostics.
+  On success, ``changes%items(:changes%count)`` holds the proposed edits
+  when the count is positive. ``blocked`` reports edits dropped to avoid
+  length violations. Fixed form returns ``ok=.false.``. The CLI uses
+  ``prepare_format`` and ``check_format`` to report diagnostics in file
+  order before applying its separate diff and write policies.
+* **Navigation.** ``flint_project`` exposes ``project_index`` and
+  ``project_visitor``. Declare the index with ``target`` and call
+  ``project%build(paths,ok,config)`` with a ``type(string)`` array.
+  ``config`` is optional. The earlier ``paths,config,ok`` order also works.
+  Pass an optional ``include_policy`` implementation to identify
+  project-owned includes. By default only primary files are owned.
+  Reuse the linked index with
+  ``project%visit(command,name,depth,visitor,status)`` for ``calls``,
+  ``callers``, ``uses`` and ``extends``. The first argument also accepts
+  ``query_calls``, ``query_callers``, ``query_uses`` and ``query_extends``
+  from ``flint_project``. ``query_label`` maps codes to command names.
+  To handle integer roles, extend ``project_event_visitor`` and implement
+  ``receive`` with the same arguments as ``accept`` except for an integer
+  ``role``. Compare it with constants such as ``event_definition`` or
+  ``event_call`` and use ``event_label(role)`` for display.
+  The original ``project_visitor`` continues to receive names,
+  roles, parents, paths, line numbers, depths and last-child flags.
+  ``visit_ok`` (0) means success and ``visit_missing`` (1) means no match.
+  ``visit_error`` (2) covers ambiguity, an invalid command or a query
+  before a successful build.
+* **Macro inventory.** ``flint_macros`` provides ``macro_index`` and
+  ``macro_visitor``. ``call inventory%build(paths,ok,visitor)`` visits
+  directives mentioning macro names in all branches. Omit the visitor
+  to collect just ``inventory%keys``, ``totals`` and ``includes``.
+  Use ``keys%n`` as the populated length of the name and count arrays.
+
+Ownership and reuse
+-------------------
+
+The semantic index borrows the
+file and any supplied project lookup. Keep their targets alive and unchanged
+while querying. Rebuild indexes in place; intrinsic assignment of objects
+containing internal pointers does not rebase those pointers. For a linked
+type lookup or formatting pass, ``flint_analysis`` also provides
+``analysis_set``. The CLI captures one summary per file, links the set
+once and reconstructs each file from its retained snapshot.
+Call ``reserve(n)`` before capture. After a successful link, another
+capture or link returns ``ok=.false.`` and preserves the existing set.
+Finish using its readers before calling ``reserve`` to start a new set.
+``select_file`` requires a typed link and a matching semantic view.
+
+Run ``make check-native`` for all native tests. To check a single area,
+build and run its program, for example ``make build/test_lifecycle``
+followed by ``build/test_lifecycle``. The corresponding file in ``tests/``
+shows the calling sequence:
+
+* ``lifecycle.f90`` checks snapshots, view lifetimes and linked summaries.
+* ``analysis.f90`` exercises the public inquiries and visitors.
+* ``frontend.f90`` checks indexing, expansion and source refresh.
+* ``declarations.f90``, ``expressions.f90`` and ``project.f90`` exercise
+  statement readers, expression analysis and linking independently.
+
+Tokens, gaps and comments
+-------------------------
+
+The experimental ``flint_source`` module provides direct inquiries over
+one file. ``flint lexemes`` uses its physical fragment interface. Build
+and run a standalone consumer with::
+
+    make build/docstrings
+    build/docstrings examples/docstrings.f90
+    build/docstrings --outline examples/docstrings.f90
+
+The example implements its own ``docstring(gap)`` function for adjacent
+``!>`` and ``!!`` lines. By default it reports the following token;
+``--outline`` limits it to explicit outline entries and prints their
+kinds and names. A minimal inquiry looks like this::
+
+    use flint_source, only: source_file, token, liminal
+    implicit none
+    type(source_file), target :: file
+    type(token) :: word
+    type(liminal) :: gap
+    logical :: ok
+    integer :: i
+
+    call file%load('tests/fixed/loops.f',ok)
+    if (.not.ok) error stop 'Cannot read source'
+    do i=1,file%token_count()
+        word=file%token(i)
+        gap=word%before()
+        print *, word%line(), word%column(), word%spelling(), gap%count()
+    end do
+
+The default is raw source. Configured
+preprocessing selects active tokens without expanding macro bodies.
+Check ``ok`` before inquiries. Declare the owner ``target``; handles
+borrow it and expire on assignment, reload or destruction. Token and
+fragment indices start at one. Out-of-range indices are programming
+errors. ``offsets()`` returns the zero-based half-open byte range;
+``line()`` and ``column()`` are one-based, counting columns in bytes.
+
+``word%text()`` returns the original bytes covered by a logical token;
+``word%spelling()`` returns its reconstructed spelling. ``file%gap(i)``
+is the gap after token ``i`` and before token ``i+1``. Gap zero precedes
+the first token, and covers the entire file if there are no tokens.
+Iterate a gap with ``gap%count()`` and ``gap%fragment(j)``. To include
+fragments *inside* continued tokens, use ``file%fragment_count()`` and
+``file%fragment(j)`` or ``call file%visit_comments(visit)``. The callback
+takes one ``type(source_fragment), intent(in)`` argument. It receives
+every physical fragment classified as a comment, in source order; use
+``inactive()`` to check CPP selection. Opaque disabled lines remain opaque.
+
+For a single token, ``word%is_name()`` tests for an identifier (including
+keyword spellings) and ``word%matches('total')`` ignores case. To search
+the whole file, use the same iterator as ``flint find``::
+
+    use flint_source, only: source_file, name_search, name_match, token
+    implicit none
+    type(source_file), target :: file
+    type(name_search) :: search
+    type(name_match) :: hit
+    type(token) :: field
+    logical :: ok
+
+    call search%compile('grid%area',ok)
+    if (.not.ok) error stop 'Invalid query'
+    call file%load_string('demo.f90','x = Grid % AREA + grid%area',ok)
+    if (.not.ok) error stop 'Cannot read source'
+    call search%start(file)
+    do while (search%next(hit))
+        field=hit%component(2)
+        print '(i0,4a)', field%column(), ': ', field%spelling(), ' in ', hit%text()
+    end do
+
+Compile an identifier or a ``%``-separated chain once. Call ``start``
+for each loaded file or to rewind. ``next`` yields overlapping matches
+in source order within individual statements. It overwrites its output
+argument; a saved copy remains valid while the file is unchanged.
+``hit%component_count()`` counts names, excluding separators. For the
+first hit above, ``hit%spelling()`` is ``Grid%AREA`` and ``hit%text()``
+is ``Grid % AREA``. Matching is lexical and does not require resolved
+declarations. ``file%line_text(i)`` returns the original bytes of line
+``i`` without its line ending, for ``1`` through ``file%line_count()``.
+
+Native outline inquiries
+------------------------
+
+``flint outline`` uses the experimental ``flint_source`` interface.
+The same entries can be read in source order without parsing CLI output::
+
+    use flint_source, only: source_file, source_outline, outline_entry
+    implicit none
+    type(source_file), target :: file
+    type(source_outline) :: tree
+    type(outline_entry) :: node
+    integer :: i
+    logical :: ok
+
+    call file%load('tests/fixtures/geometry.F90',ok)
+    if (.not.ok) error stop 'Cannot read source'
+    call file%outline(tree)
+    do i=1,tree%count()
+        node=tree%entry(i)
+        print '(i0,4a)',node%line(),': ',trim(node%kind()),' ',node%name()
+    end do
+
+``parent()`` gives the enclosing entry's one-based index in this outline,
+or zero at file scope. ``is_last_child()`` is true when no later entry
+has the same parent. Anonymous blocks are skipped. ``opening_statement()``
+and ``closing_statement()`` are one-based file statement numbers; zero
+means no matching close was found. ``is_implicit()`` identifies a
+headerless program. Its opening is the first statement of the program,
+its header span is empty and it has no name. ``is_abstract()`` distinguishes
+an abstract interface from an unnamed ordinary interface.
+
+``name()`` preserves case and joins generic names such as ``operator(+)``.
+``text()`` preserves the physical bytes from the first code token through
+the name, including any procedure prefix. For just the program units,
+``call file%outline(tree,units_only=.true.)`` skips statement classification
+and starts each explicit heading at the unit keyword, as in ``--flat``.
+Parent indices refer to the selected view. Entries borrow the file and
+remain usable when the outline is rebuilt, until the file is reloaded
+or released.
+
+``first_token()`` returns the first token of the opening statement in
+either view. Its preceding liminal can contain documentation. Try the
+standalone example on its own source::
+
+    make build/docstrings
+    build/docstrings --outline examples/docstrings.f90
+
+Example: MOM6 index case
+------------------------
+
+``examples/index_case.f90`` is a standalone consumer of the native API.
+Build it and run it on a MOM6 checkout with dynamic symmetric memory::
+
+    make build/index_case
+    mom=samples/mom6
+    build/index_case -I "$mom/src/framework" \
+        -I "$mom/config_src/memory/dynamic_symmetric" \
+        "$mom/src/core/MOM_dynamics_unsplit.F90"
+
+Pass all related files in one invocation to resolve USE renames and
+derived-type components across files. For example, in Bash::
+
+    mapfile -d '' sources < <(find "$mom/src" -type f -iname '*.f90' \
+        ! -path '*/CVmix/*' -print0 | sort -z)
+    build/index_case -I "$mom/src/framework" \
+        -I "$mom/config_src/memory/dynamic_symmetric" "${sources[@]}"
+
+The checker infers case separately for each dimension from symbolic
+bounds after preprocessing. For instance, ``G%IsdB:G%IedB`` suggests ``I``,
+``G%jsd:G%jed`` suggests ``j``, ``GV%ke`` suggests ``k``, and ``0:GV%ke``
+or ``nk+1`` suggests ``K``. It also checks vertical profiles and slices.
+The same loop can legitimately contain ``u(I,j,k)`` and ``h(i,j,k)``.
+Only the spelling of the subscript at each reference matters. A simple
+literal offset such as ``K-1`` preserves the expectation.
+
+Diagnostics include the subscript's physical line and byte column and
+the declaration's location. Treat them as review candidates: for example,
+an extra storage element can look like an interface dimension. Unresolved
+arrays, unknown dimensions, sections, more complex subscript expressions
+and index spellings supplied by macro replacements are skipped. The tool
+never edits files. Exit status is 0 for no findings, 1 for findings and
+2 for a usage or analysis error. Counts go to standard error.
+
+The checker defaults to at most six OpenMP workers and prints findings
+in input order. Set ``OMP_NUM_THREADS`` to override the default, up to
+the number of files and available processors. Each worker
+copies the linked ``project%imports`` into a private ``project_lookup``
+and selects a snapshot with ``call file%select_view(reader,i,ok)``.
+The project owns the shared declarations and must outlive all readers.
+
+By default the checker reloads candidate files after linking and checks
+their snapshots. Pass ``--retain`` to keep their expanded tokens, source
+bytes and classified statements in memory instead. This saves a second
+preprocessing pass, but memory consumption grows with the total size of
+the candidate files. Both modes collect declarations from all files.
+
+For retained files, ``call file%release_tokens()`` drops the physical
+and logical token tables before declaration capture. It invalidates
+borrowed logical tokens; reload the file before requesting those tokens,
+documentation or formatting. Keep both the file and its declaration
+index alive as ``target`` objects. After linking and selecting the
+file, ``call idx%resolve_declarations(reader)`` prepares the same index
+for expression queries without classifying the statements again.
+
+``idx%capture_declarations`` reuses the statement classification from
+project summary collection for an uncomposed primary file. In the second
+pass, ``idx%may_subscript(s,'ijk')`` cheaply checks for a single-letter
+name following an opening parenthesis or comma, ignoring case. It also
+accepts an optional expression region. Calls can match this filter, so
+the checker still parses and binds each candidate. Passing
+``resolve_data=.true.`` to ``idx%expression`` requests declaration
+identities without classifying accesses. ``call idx%read_token(t,word)``
+copies a spelling into a caller-owned deferred-length allocatable string.
+
+The example collects declarations before checking references, so input
+order is immaterial. On a ``semantic_index``, ``entity_count(s)`` counts
+the declarators of statement ``s``. ``call idx%declarator(s,k,t,shape)``
+returns the name token and the inclusive token span of its shape, including
+parentheses. A zero first token means no known shape. For a data reference,
+``call idx%declaration(binding,file,t)`` identifies the local declaration
+(``file=0``) or the defining file's one-based project index and semantic
+token. A zero ``t`` means unknown. Use token numbers only with their
+own view. ``call idx%location(t,line,column,exact)`` returns zero locations
+for tokens outside the primary source. ``exact`` tests whether the physical
+bytes spell the token verbatim; it does not establish edit safety.
+
+Low-level source analysis
+-------------------------
+
+By default ``analyze_file`` reads includes afresh on every call. To share
+header bytes and failed probes across workers, point ``options%cache`` at
+a ``header_cache`` target for one immutable set of inputs. Use a fresh
+cache after changing files or include search paths. The ordinary cache
+holds up to 32 small headers or misses. For multi-pass analysis set
+``cache%pinned=.true.`` before the first read to retain every successful
+and failed include probe. ``analyze_buffer`` rebuilds the index and macro
+history from ``source_file%text`` using that cache and the same options.
+Any views borrowed from the previous index expire at this point.
+If the refresh fails, the bytes remain available but the index and
+macro history are cleared. Check ``ok`` before borrowing another view.
+
+Semantic views carry a reproducible fingerprint of the path, bytes,
+standard mode, selection mask and preprocessing inputs, including
+initial definitions, include paths and recursively loaded header bytes.
+Reconstructing the same input without retaining header tables is valid.
+The fingerprint detects accidental stale reuse; writes still compare
+the actual source bytes. Relink after changing a project input: matching
+one file does not establish that its providers are current.
+
+Macro history records ordered definitions and undefinitions at byte
+offsets. An empty replacement differs from an undefined macro. Nested
+include changes take effect at the include site in directive order.
+Each captured header maps local byte offsets to versions of the same
+translation-unit history. A checkpoint identifies the last visible
+event at the first active line or after a change, including changes in
+nested includes. Re-including a header can give it a different timeline.
+An expansion workspace indexes ordered events by case-sensitive name
+once for the header pass. Expansion looks up the latest visible event
+at use, including for split identifiers before continuation assembly.
+Compiled bodies contain view-local offsets and are discarded between
+headers; the workspace belongs to a single worker. Binding summaries
+reuse one temporary header index. Request the optional ``project_map``
+when source annotations need all the header views.
+
+The physical index keeps every lexeme, including fragments separated by
+continuations, in ``ends`` and ``kinds``. ``tokens`` counts physical token
+fragments. Rescanning compacts the assembly arrays in place; use the size
+of ``logical_tokens``'s ``lo`` array for the logical token count. Fixed
+form uses a separate spelling buffer because blanks within a token
+can disappear and continued literals can gain implicit blanks. The returned view must
+not outlive its source; declare the owning ``source_file`` with ``target``.
+Use ``lo`` and ``hi`` for spelling in the view,
+and ``source_lo`` and ``source_hi`` for the covering range in the original file.
+That range can contain continuation markers, comments and line breaks.
+
+``classify`` allocates ``statement%decl`` only for recognized declarations.
+``symbols.f90`` looks up declared names in one token view. ``entity_ref``
+identifies the owning scope, declaring statement, declarator within that
+statement and name token. A zero statement indicates no match. The
+``callable`` flag is independent of whether a name is a dummy argument
+or component. References are local to their view; token numbers cannot
+be transferred between logical and macro-expanded views.
+
+``project.f90`` exposes the project API without the CLI or documentation
+modules. For a first read, follow one file through these modules:
+
+* ``project_summary`` collects declarations and reference sites in ``summarize``.
+* ``project_link`` connects scopes in ``collect_project``, binds sites
+  and optionally builds the call graph.
+* ``project_resolution`` follows local declarations, USE and host
+  association in ``resolve``. Only CALL and parenthesized designators
+  can fall back to a global procedure. A module export is always looked
+  up lexically, even when the importing site is a CALL.
+* ``project_reader`` checks the selected source snapshot before projecting
+  the linked results onto that file's tokens.
+
+``project_model`` defines the records shared by those stages.
+``project_names`` maintains the ordered name sets used for object slots.
+To trace a particular step with Flint, try
+``build/flint calls project_link::collect_project src``.
+
+``summarize`` copies per-file semantic facts from a semantic view into a
+``project_file``. Supply the captured macro history to include header
+declarations. The optional ``project_map`` retains statement and scope
+correspondence for source annotations. The summary survives release of
+the source buffer. ``collect_project`` links summaries into project-wide
+units, including resolved calls and generic specifics. Its unit pointers
+borrow the input summaries and the external group; keep both targets alive
+while using the linked index.
+Each procedure retains individual candidate sites with physical offsets,
+semantic token indices and lexical scopes. Each site's inclusive ``first``
+and ``last`` index its original spelling in ``unit%spellings``.
+A BLOCK can introduce a binding
+without becoming the caller. ``project_unit%bindings(j)`` corresponds to
+``unit%sites(j)`` even for repeated references. The site's integer ``form``
+describes the source occurrence. Use the named constants from ``project``:
+``site_call`` (CALL), ``site_designator`` (a name followed by parentheses),
+``site_operand``, ``site_import``, ``site_extends``, ``site_type`` and
+``site_dispatch`` (a component call). These replace the former single
+characters C, F, V, I, E, T and D respectively. A designator may resolve
+to an array reference. ``binding_result`` distinguishes
+data, procedures, intrinsics, indirect procedures, derived types, ambiguous
+references, opaque imports and unknown names. Project object identities use
+the owning unit and object slot. ``file_bindings`` maps these answers back
+to one semantic view, retaining statement indices only for declarations in
+that file. A token indexes a slot in the per-file map; only candidate
+occurrences need full binding results. ``calls`` collapses repeated edges
+after lookup. Module export
+lookups are cached during linking. Typed readers retain the cache for
+later queries. Large sibling lists are indexed
+by folded spelling. Edges are deduplicated by identity before a stable
+sort on the displayed label.
+
+``file_bindings(entries,file,view,map,ok)`` rejects stale inputs or
+inconsistent sites with ``ok=.false.`` and no partial map. A matching
+file with no sites succeeds. Before using token numbers with a retained
+map, check ``map%valid_for(view)`` once per view. ``propose_spacing``
+and ``diagnose`` do this on entry and return ``ok=.false.`` with no
+edits or findings on mismatch, even for a projected map with zero sites.
+A default ``binding_map()`` explicitly selects local-only lookup.
+``map%at(token,answer,covered)`` distinguishes
+an uncovered token from a covered but unresolved name (``unbound``).
+``summarize(..., operands=.true.)`` also collects potential operands for
+the addition check, including declaration initializers with addition
+chains. This is a selective reference index, not a list of
+every identifier. For lexical search, use the original logical tokens.
+
+Use ``view%occurrences(statement,left,right,hits)`` with the physical
+range of a logical name. A discarded macro argument has no occurrences;
+a duplicated one can have several. ``map%project_binding(hits,answer,status)``
+returns ``projected`` only for consistent known bindings. Other statuses
+are ``uncovered``, ``unresolved``, ``conflicting`` and ``nonprojectable``.
+The last includes opaque expansions, empty results and stale views.
+A single-token alias supplies lookup context only. A projected binding
+does not make the invocation range a replacement target. Comma spacing
+uses this check for expanded function references and edits physical gaps;
+ordinary unexpanded references can still use local formatting heuristics.
+
+``source_edits`` in ``edits.f90`` applies a batch to the original byte
+array without modifying it. Each ``edit(first,last,replacement)`` uses a
+zero-based, half-open byte range. Equal offsets insert bytes; an empty
+replacement deletes the range. Edits must be ordered and disjoint.
+Insertions at the same position retain their order and must precede a
+replacement starting there. The optional integer ``tag`` is caller metadata.
+When the count is unknown, ``edit_batch%append`` grows the storage on
+demand. Pass the populated slice ``batch%items(:batch%count)`` to the
+engine once the batch contains edits.
+
+``validate_edits`` checks the batch and can return the final size.
+``apply_edits`` validates before allocating a result. ``verify_edits``
+checks that the result contains exactly the requested replacements and
+all intervening original bytes. This is byte verification, not a check
+of Fortran semantics. ``source_diff`` in ``diff.f90`` verifies the batch
+and result before writing a unified patch to a supplied output unit.
+Patch headers quote spaces, tabs, double quotes and backslashes for GNU
+``patch -p0 --binary``. Other ASCII control characters in a pathname
+cause an error before that file's patch is emitted.
+It tracks complete unchanged lines across insertions and deletions.
+Patch records use LF, retaining CR bytes as source data. The formatter
+handles rule diagnostics and file replacement separately.
+
+Physical lexeme arrays
+~~~~~~~~~~~~~~~~~~~~~~
+
+``index_source`` returns the lexeme count in ``counts(4)``. Lexeme ``i``
+ends at ``ends(i)`` and begins immediately after the previous lexeme.
+``kinds(i)`` records its spelling category; ``inactive_bit`` marks excluded
+source without erasing it. Only ``code_token`` enters the active token
+index. Disabled lines that cannot be scanned are retained as opaque text.
+LF, CRLF, CR, a UTF-8 BOM and a missing final newline are preserved.
+
+In Fortran, token ``i`` and token ``i+1`` share one gap. Get its inclusive
+range in the lexeme arrays with::
+
+    call liminal_range(ends(:counts(4)), hi(:counts(1)), i, first, last)
+
+Use gap zero for leading material and gap ``counts(1)`` for trailing
+material. A source with no active tokens consists entirely of gap zero.
+An empty gap has ``first > last``. The CLI releases the buffers after
+processing each file; the library caller controls their lifetime.

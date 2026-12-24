@@ -19,7 +19,7 @@ program dependencies
     call file%load(path,ok,options(enabled=.true.))
     if (.not.ok) error stop 'Cannot load source'
     call idx%build(file)
-    do s=1,idx%count()
+    do s = 1, idx%statement_count()
         call idx%regions(s,regions,access=.true.)
         call idx%dependencies(s,regions,uses,cursor)
         if (uses%destination==0) cycle

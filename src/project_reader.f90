@@ -64,6 +64,7 @@ contains
         integer :: i,first,last,j,s,site
         ok = .false.
         if (allocated(self%owner)) deallocate(self%owner, self%definitions)
+        if (.not. allocated(view%stmt)) return
         if (.not. allocated(self%base)) return
         if (file < 1 .or. file >= size(self%base)) return
         if (.not. self%entries(1)%unit%snapshots(file)%matches(view%snapshot)) return

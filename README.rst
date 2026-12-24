@@ -133,7 +133,7 @@ See the `documentation index <docs/index.rst>`_ for detailed usage:
 * `Formatting and configuration <docs/cli.rst#native-formatter>`_.
 * `Documentation checks and generation <docs/cli.rst#native-documentation>`_.
 * `MOM6 benchmarks <docs/performance.rst>`_.
-* `Fortran frontend library <docs/cli.rst#frontend-library>`_.
+* `Fortran frontend library <docs/frontend.rst>`_.
 * `Optional Python package and flint-py <python/docs/guide.rst>`_.
 * `Changelog and upgrading from 0.0.1 <CHANGELOG.rst>`_.
 * `Supported scope and limitations <docs/limitations.rst>`_.

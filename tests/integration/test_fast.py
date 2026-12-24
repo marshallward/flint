@@ -255,6 +255,28 @@ end subroutine
             self.assertEqual(sorted(r['line'] for r in rows('uses', 'api::work')), [2, 8, 10, 11])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
+    def test_navigation_growth_and_duplicate_sites(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'links.f90')
+            targets = [f'worker{i:02}' for i in range(19)]
+            missing = [f'missing{i}' for i in range(10)]
+            calls = [*reversed(targets), *missing]
+            path.write_text('subroutine run\n' +
+                            ''.join(f'call {name}\n' for name in calls * 2) +
+                            'end\nsubroutine sink\nend\n' +
+                            ''.join(f'subroutine {name}\ncall sink\nend\n' for name in targets))
+
+            def children(command, root):
+                output = subprocess.check_output([cli, command, root, '--json', path])
+                return [json.loads(line) for line in output.splitlines()[1:]]
+
+            rows = children('calls', 'run')
+            self.assertEqual([r['name'] for r in rows], targets + missing)
+            self.assertEqual([r['line'] for r in rows if r['kind'] == 'unresolved'], list(range(21, 31)))
+            self.assertEqual([r['name'] for r in children('callers', 'sink')], targets)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check to build the CLI')
     def test_include_navigation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp, 'src')

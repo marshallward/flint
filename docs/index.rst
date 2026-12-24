@@ -25,7 +25,7 @@ Native command-line tool (flint)
   `expression grammar <expression-grammar.rst>`_.
 * `Checking and applying formatting changes <cli.rst#native-formatter>`_.
 * `Checking comments and generating reference pages <cli.rst#native-documentation>`_.
-* `Native frontend library <cli.rst#frontend-library>`_
+* `Native frontend library <frontend.rst>`_
   and `performance measurements <performance.rst>`_.
 
 Python command-line tool (flint-py)

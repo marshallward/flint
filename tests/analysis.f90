@@ -50,7 +50,7 @@ program test_analysis
     use flint_semantics, only: fmt_group, fmt_i, fmt_x, fmt_p, fmt_e, fmt_unlimited, fmt_g, fmt_colon, fmt_string
     use flint_semantics, only: statement_form, scope_parts, expression_requirement, array_spec
     use flint_standards, only: language_profile, feature_list, collect_features, catalog
-    use flint_project, only: project_index, string, query_calls
+    use flint_project, only: project_index, string, query_calls, visit_ok, visit_missing, visit_error
     use flint_macros, only: macro_index
     use source_edits, only: edit_batch, apply_edits
     use formatting, only: assignment
@@ -105,20 +105,26 @@ program test_analysis
     call macros%build(paths,ok,cpp)
     if (.not.ok.or.cpp%count/=2.or.macros%keys%n/=2) error stop 'Macro inventory'
     if (macros%totals(2)%before_set/=1) error stop 'Before-set test'
+    call project%visit(query_calls,'demo',1,hits,status)
+    if (status/=visit_error.or.hits%count/=0) error stop 'Query before build'
+    call project%build(paths(2:),ok)
+    if (.not.ok) error stop 'Default project build'
+    call project%build(paths,ok,config=config)
+    if (.not.ok) error stop 'Configured project build'
     call project%build(paths,config,ok)
     if (.not.ok) error stop 'Project build'
     call project%visit('calls','DEMO',1,hits,status)
-    if (status/=0.or.hits%count/=2.or.hits%name/='geometry::area'.or.hits%line/=5) error stop 'Calls'
+    if (status/=visit_ok.or.hits%count/=2.or.hits%name/='geometry::area'.or.hits%line/=5) error stop 'Calls'
     hits%count=0
     call project%visit(query_calls,'DEMO',1,hits,status)
-    if (status/=0.or.hits%count/=2.or.hits%name/='geometry::area') error stop 'Numeric query'
+    if (status/=visit_ok.or.hits%count/=2.or.hits%name/='geometry::area') error stop 'Numeric query'
     call project%visit(0,'DEMO',1,hits,status)
-    if (status/=2.or.hits%count/=2) error stop 'Invalid query code'
+    if (status/=visit_error.or.hits%count/=2) error stop 'Invalid query code'
     hits%count=0
     call project%visit('uses','area',1,hits,status)
-    if (status/=0.or.hits%count/=2.or.hits%role/='call'.or.hits%parent/='geometry::area') error stop 'Uses'
+    if (status/=visit_ok.or.hits%count/=2.or.hits%role/='call'.or.hits%parent/='geometry::area') error stop 'Uses'
     call project%visit('callers','missing',1,hits,status)
-    if (status/=1.or.hits%count/=2) error stop 'Missing definition'
+    if (status/=visit_missing.or.hits%count/=2) error stop 'Missing definition'
 
     style%enabled=.false.
     style%enabled(assignment)=.true.
@@ -152,8 +158,7 @@ contains
         type(reference_binding), allocatable :: bindings(:)
         integer :: mode, s
 
-        snapshot = transfer(code, [' '])
-        call file%load('aliases.f90', ok, config, snapshot=snapshot)
+        call file%load_string('aliases.f90', code, ok, config)
         if (.not. ok) error stop 'Association input'
         do mode = 1, 2
             call idx%build(file, types=mode == 2)
@@ -181,8 +186,7 @@ contains
         type(reference_binding), allocatable :: bindings(:)
         integer :: root
 
-        snapshot = transfer('program p; integer i, a(4); a(i) = 2; end', [' '])
-        call file%load('stages.f90', ok, config, snapshot=snapshot)
+        call file%load_string('stages.f90', 'program p; integer i, a(4); a(i) = 2; end', ok)
         if (.not. ok) error stop 'Stage input'
         call idx%build(file, trees=.false.)
         call idx%regions(3, regions, access=.true.)

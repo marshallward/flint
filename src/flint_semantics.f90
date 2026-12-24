@@ -79,7 +79,9 @@ module flint_semantics
         procedure :: build
         procedure :: capture_declarations
         procedure :: resolve_declarations
-        procedure :: count
+        procedure :: statement_count
+        procedure :: count => statement_count
+        procedure :: token_count
         procedure :: spelling
         procedure :: lexical
         procedure :: read_token
@@ -185,9 +187,17 @@ contains
         end if
     end subroutine
 
-    integer function count(self)
+    integer function statement_count(self)
         class(semantic_index), intent(in) :: self
-        count=size(self%file%source%index%view%stmt)-1
+        statement_count = 0
+        if (associated(self%file)) statement_count = size(self%file%source%index%view%stmt) - 1
+    end function
+
+    ! Token inquiries use the composed context when includes participate.
+    integer function token_count(self)
+        class(semantic_index), intent(in) :: self
+        token_count = 0
+        if (associated(self%context)) token_count = size(self%context%lo)
     end function
 
     subroutine lexical(self,t,form,label)

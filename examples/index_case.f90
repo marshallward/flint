@@ -136,12 +136,12 @@ contains
             stop 2
         end if
         total=0
-        do s=1,idx%count()
+        do s = 1, idx%statement_count()
             total=total+idx%entity_count(s)
             if (.not.files(f)%candidate) files(f)%candidate=idx%may_subscript(s,'ijk')
         end do
         allocate(files(f)%fields(total))
-        do s=1,idx%count()
+        do s = 1, idx%statement_count()
             do k=1,idx%entity_count(s)
                 call idx%declarator(s,k,t,shape)
                 if (shape%first==0) cycle
@@ -274,7 +274,7 @@ contains
         else
             call idx%build(file,lookup=reader)
         end if
-        do s=1,idx%count()
+        do s = 1, idx%statement_count()
             if (.not.idx%may_subscript(s,'ijk')) cycle
             call idx%regions(s,list,access=.true.)
             do k=1,list%count

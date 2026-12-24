@@ -145,13 +145,22 @@ contains
         character(*), intent(in) :: path
         logical, intent(out) :: ok
         type(options), optional, intent(in) :: config
-        if (present(config)) then
-            call analyze_file(path,config,source_request,self%data,ok)
-        else
-            call analyze_file(path,options(),source_request,self%data,ok)
-        end if
+        call scan_source(path, self%data, ok, config)
         if (ok) call index_lines(self%data%text,self%starts)
     end subroutine
+
+    ! Statistics-only callers skip the per-line lookup table.
+    subroutine scan_source(path, data, ok, config)
+        character(*), intent(in) :: path
+        type(file_data), intent(out) :: data
+        logical, intent(out) :: ok
+        type(options), optional, intent(in) :: config
+        if (present(config)) then
+            call analyze_file(path, config, source_request, data, ok)
+        else
+            call analyze_file(path, options(), source_request, data, ok)
+        end if
+    end subroutine scan_source
 
     integer function line_count(self)
         class(source_file), intent(in) :: self
@@ -558,10 +567,10 @@ contains
         character(*), intent(in) :: path
         type(metrics), intent(out) :: stats
         logical, intent(out) :: ok
-        type(options), intent(in) :: config
+        type(options), optional, intent(in) :: config
         logical, optional, intent(in) :: extended
         type(source_file) :: file
-        call analyze_file(path,config,source_request,file%data,ok)
+        call scan_source(path, file%data, ok, config)
         if (ok) call file%statistics(stats,extended)
     end subroutine
 

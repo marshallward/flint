@@ -35,6 +35,8 @@ OUT = build
 CLI = $(OUT)/flint
 LIB = $(OUT)/libflint_scan.so
 FRONTEND = $(OUT)/libflint_frontend.a
+ARCHIVE_TESTS = frontend declarations expressions project lifecycle edits consumers recognition fixed inquiry
+ARCHIVE_BINS = $(addprefix $(OUT)/test_,$(ARCHIVE_TESTS))
 MOM6 = samples/mom6
 MAX_MS ?= 100
 export OMP_NUM_THREADS ?= 6
@@ -111,7 +113,7 @@ $(OUT)/toolchain: FORCE Makefile
 
 clean:
 	$(RM) $(FRONTEND_OBJECTS) $(CLI_OBJECTS) $(C_OBJECTS) $(OUT)/replace.o $(OUT)/*.mod
-	$(RM) $(FRONTEND) $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers
+	$(RM) $(FRONTEND) $(ARCHIVE_BINS) $(OUT)/test_analysis
 	$(RM) $(CLI) $(LIB) $(OUT)/test_liminals $(OUT)/shared/bulk_scanner.mod $(OUT)/tests/bulk_scanner.mod
 	$(RM) $(OUT)/version.inc $(OUT)/version.inc.tmp $(OUT)/explanations.inc
 	$(RM) $(OUT)/toolchain $(OUT)/toolchain.tmp $(OUT)/toolchain.f90 $(OUT)/toolchain.probe
@@ -259,19 +261,14 @@ $(OUT)/test_liminals: src/bulk.f90 src/states.inc tests/liminals.f90 Makefile
 $(OUT)/docstrings $(OUT)/dependencies $(OUT)/index_case: $(OUT)/%: examples/%.f90 $(FRONTEND)
 	$(FC) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
-$(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_recognition $(OUT)/test_fixed $(OUT)/test_inquiry: \
-    $(OUT)/test_%: tests/%.f90 $(FRONTEND)
-	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
-
-$(OUT)/test_consumers: tests/consumers.f90 $(FRONTEND)
+$(ARCHIVE_BINS): $(OUT)/test_%: tests/%.f90 $(FRONTEND)
 	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
 
 $(OUT)/test_analysis: tests/analysis.f90 $(FRONTEND)
 	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) $(call module_dir,$(OUT)) -I$(OUT) $^ -o $@
 
 check: check-native
-check-native: cli $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits $(OUT)/test_consumers $(OUT)/test_recognition \
-              $(OUT)/test_fixed $(OUT)/test_inquiry $(OUT)/test_analysis $(OUT)/docstrings $(OUT)/dependencies
+check-native: cli $(OUT)/test_liminals $(ARCHIVE_BINS) $(OUT)/test_analysis $(OUT)/docstrings $(OUT)/dependencies
 	$(OUT)/test_liminals
 	$(OUT)/test_recognition
 	$(OUT)/test_fixed
@@ -281,6 +278,10 @@ check-native: cli $(OUT)/test_liminals $(OUT)/test_frontend $(OUT)/test_edits $(
 	$(OUT)/docstrings examples/docstrings.f90
 	$(OUT)/docstrings --outline examples/docstrings.f90
 	$(OUT)/test_frontend
+	$(OUT)/test_declarations
+	$(OUT)/test_expressions
+	$(OUT)/test_project
+	$(OUT)/test_lifecycle
 	$(OUT)/test_edits
 	$(OUT)/test_consumers
 	$(CLI) index tests/fixtures
