@@ -1,7 +1,10 @@
-! Associate actual expressions with dummy slots without inspecting types.
+! Associate actual expressions with dummy slots. Consult operand facts
+! only when more than one signature fits the written arguments.
 ! A failed match leaves the procedure identity intact.
 module intrinsic_arguments
     use intrinsic_catalog, only: argument_form, max_dummies
+    use type_facts, only: type_fact
+    use declared_types, only: unknown, boolean
     use expressions, only: expression_tree, keyword_node, triplet_node
     use semantic_views, only: semantic_source
     use declarations, only: spelling, keyword_length
@@ -17,15 +20,17 @@ module intrinsic_arguments
         integer :: value(max_dummies)=0
         logical :: by_name(max_dummies)=.false.
         logical :: alternate=.false.
+        integer :: dim_or_mask=0
         integer :: status=matched
     end type
 contains
-    subroutine match_arguments(form,v,tree,base,args)
+    subroutine match_arguments(form,v,tree,base,args,facts)
         type(argument_form), intent(in) :: form
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
         integer, intent(in) :: base
         type(argument_map), intent(out) :: args
+        type(type_fact), optional, intent(in) :: facts(:)
         type(names) :: keywords
         integer :: j,slot,positional,value
         logical :: named,seen_keyword
@@ -91,6 +96,21 @@ contains
             j=tree%nodes(j)%next
         end do
         if (any(args%value(:form%required)==0)) args%status=missing_argument
+        if (.not.form%dim_or_mask.or.args%status/=matched) return
+        ! Only the two-positional-argument form is ambiguous. A third
+        ! argument, including MASK=, fixes the second position as DIM.
+        j=args%value(2)
+        if (j==0.or.args%by_name(2).or.args%value(3)/=0) return
+        if (present(facts)) then
+            if (facts(j)%category==boolean.or.(facts(j)%category==unknown.and.facts(j)%rank>0)) then
+                args%value(3)=j
+                args%value(2)=0
+                return
+            end if
+            if (facts(j)%category/=unknown) return
+        end if
+        args%dim_or_mask=j
+        args%value(2)=0
     end subroutine
 
     ! Numbered dummies A1, A2, ... may be sparse. Store only encountered

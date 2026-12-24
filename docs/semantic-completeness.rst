@@ -10,8 +10,8 @@ language requirements; several rows share a spelling.
 
 The biggest gap is between identifying a possible intrinsic and knowing
 which procedure a reference denotes. Of 186 standard generic functions,
-168 appear in Flint's callable list. Only 21 received an intrinsic
-binding in the expression probes, and 20 supplied a result category.
+168 appear in Flint's callable list. Only 29 received an intrinsic
+binding in the expression probes, and 28 supplied a result category.
 For example, ``len('abc')`` parses and ``len`` is listed, yet the
 reference remains unresolved. ``null(mold=p)`` binds but its result
 stays unknown even with ``integer, pointer :: p``.
@@ -50,7 +50,7 @@ The sweep checks extraction and parsing. Most unimplemented signatures
 use placeholder names for required arguments. The probes do not enumerate
 all optional combinations, validate a whole program or prove that a
 processor supplies an optional facility. The tool also checks specific
-positive results: category, kind and rank for 20 generic controls, and
+positive results: category, kind and rank for 28 generic controls, and
 identity and available type facts for 73 constants. It checks the sets
 of bound and typed functions against the inventory, so new answers prompt
 review. ``--details`` adds each source site and the argument controls.
@@ -106,15 +106,15 @@ separate decisions in today's code:
    trailing blank that Fortran already ignored in comparisons.
 2. ``expression_bindings.f90`` considers local declarations, array
    shapes and linked bindings. The typed expression pass separately
-   looks up the full identifier in the 21 modeled entries of the same
+   looks up the full identifier in the 29 modeled entries of the same
    catalog, then checks visibility. A catalog match alone cannot rule
    out a local declaration hiding an intrinsic.
 3. ``intrinsic_arguments`` maps actuals to up to eight fixed slots or
    handles numbered arguments for MAX and MIN. ``intrinsic_types``
-   uses the resulting map to infer characteristics. An alternative such as
-   ``sum(array,mask)`` versus ``sum(array,dim,mask)`` needs actual
-   characteristics as well as position and keyword. Each modeled
-   entry currently selects one argument form.
+   uses the resulting map to infer characteristics. For ``sum(a,x)``,
+   a logical second actual selects MASK. An integer selects DIM. If
+   either interpretation remains possible, association retains the
+   unresolved node and result inference uses only common characteristics.
 
 **16.3–16.6, models and subroutines.** Numeric and bit models impose
 constraints on types and kinds; target values such as precision and bit
@@ -146,10 +146,11 @@ The current generic rules have different limits:
    SHAPE, "Integer vector, assumed-size exclusion and simple KIND checks", "Dynamic availability, general constant expressions"
    "ABS, SQRT", "Numeric category and elemental rank", "Permitted kinds and operand constraints"
    "INT, REAL", "Symbolic KIND and complex component kind", "BOZ and enumeration forms, valid kind expressions"
-   "ANY", "Logical kind and DIM rank reduction", "DIM range and mask eligibility"
+   "ALL, ANY, COUNT", "Logical mask, literal DIM bounds, result kind and rank reduction", "Symbolic DIM and general KIND expressions"
+   "SUM, PRODUCT, MAXVAL, MINVAL", "Element category and kind, DIM or MASK association, rank and simple extent checks", "General mask conformance, symbolic DIM, character length"
    "MIN, MAX", "Variadic keywords and scalar expansion", "Extent conformance, equal kinds and character length"
    TRIM, "Character kind", "Length and argument eligibility"
-   SIZE, "Scalar integer, array rank, literal DIM bounds and simple KIND checks", "Dynamic availability, symbolic DIM and general constant expressions"
+   "SIZE, LBOUND, UBOUND", "Array rank, scalar or vector result, literal DIM bounds and simple KIND checks", "Dynamic availability, symbolic DIM and general constant expressions"
    "LCOBOUND, UCOBOUND", "Vector or scalar with DIM", "Corank, DIM range and coarray eligibility"
    "THIS_IMAGE, NUM_IMAGES, IMAGE_INDEX", "Selected team and coarray forms", "Team identity, cosubscript shape and overload constraints"
    NULL, "Binding only", "MOLD characteristics, then permitted contextual sources in table 16.5"
@@ -157,8 +158,8 @@ The current generic rules have different limits:
 **Inquiry checks.** ``size(1)`` has invalid arguments and an integer
 result. Failed association such as ``size(kind=4)`` leaves the result
 unknown. ``allocated(1)``, ``associated(1)`` and ``present(1)`` have
-invalid arguments and logical results. ``any([.true.],dim=2)`` still
-gives logical with unchecked arguments.
+invalid arguments and logical results. ``any([.true.],dim=2)`` reports
+``dim_range`` while retaining its logical result.
 
 ``present(x)`` requires an accessible optional dummy name; ``present((x))``
 is invalid. ``allocated(a)`` requires an allocatable object regardless of
@@ -166,20 +167,30 @@ its current allocation. ``associated(p)`` requires a pointer whose
 association status is defined, so a pointer declaration alone gives
 unknown. A known incompatibility with TARGET still gives invalid.
 
-An assumed-rank dummy permits ``size(a)``. An assumed-size array needs
-a DIM strictly below its rank. The checker compares signed integer
+An assumed-rank dummy permits ``size(a)``. For an assumed-size array,
+SIZE and UBOUND require DIM strictly below its rank; LBOUND permits
+the last dimension or no DIM. LBOUND, UBOUND and COUNT exclude an
+optional dummy as DIM. The checker compares signed integer
 literals to the rank without folding expressions. Unknown runtime bounds,
 allocation, pointer association or optional presence can leave the
 answer unknown. Project summaries retain explicit declaration attributes
 through renaming. Separate attribute statements in imported scopes and
 component references can still lack evidence even when their rank
-is available. The KIND argument of SIZE and SHAPE accepts scalar integer
+is available. The shared KIND check accepts scalar integer
 literals, known integer named constants and simple ``kind(x)`` inquiries,
 rejects known local variables,
 and leaves more complex expressions open. Processor support for the
 requested kind is outside this check. ``tools/corpus.py --semantic``
 counts checked references, including nested calls, separately from
 root categories.
+
+**Array reductions.** A scalar logical MASK is conformable with any
+array. For array masks, Flint compares ranks and, on demand, extents
+from simple signed literal bounds and constructors of scalar elements.
+It recognizes a common source in expressions such as ``sum(a,a>0)``.
+Equal rank alone leaves mask conformance unknown. The checker does not
+evaluate symbolic bounds, section lengths or target-dependent kinds.
+Literal SELECT RANK guards supply branch-local rank evidence.
 
 **16.10, module inventory.** Counts use the defining provider. An entity
 re-exported from another module retains its identity.
@@ -251,8 +262,8 @@ Order of work
    on the same references, including missing providers and shadowing.
 2. Extend type and attribute checks after argument association.
    Use the argument controls and NULL with and without
-   MOLD as acceptance cases. Add DIM, MASK and KIND alternatives before
-   expanding reductions. Record effects for non-input arguments.
+   MOLD as acceptance cases. Extend shape evidence to sections and
+   imported bounds. Record effects for non-input arguments.
 3. Add module type identities and re-export paths. Use C_PTR versus
    C_FUNPTR and IEEE flags shared between modules as counterexamples
    to spelling-only matching.

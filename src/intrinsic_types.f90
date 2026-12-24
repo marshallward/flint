@@ -2,7 +2,8 @@
 ! An unknown result does not undo the binding or alter the expression tree.
 module intrinsic_types
     use intrinsic_catalog, only: logical_inquiry, absolute_value, square_root, to_real, to_integer, &
-        logical_reduction, trim_string, array_size, cobound, integer_inquiry, image_number, extremum, contextual, array_shape
+        logical_reduction, trim_string, array_size, bound_result, integer_inquiry, image_number, extremum, contextual, &
+        array_shape, count_reduction, numeric_reduction, ordered_reduction
     use intrinsic_arguments, only: argument_map, matched
     use expression_results, only: include_rank
     use type_facts, only: type_fact, same_kind, selector
@@ -41,9 +42,9 @@ contains
                 f=image_result(args,facts)
             case (extremum)
                 f=extremum_result(tree,base,facts)
-            case (array_size,cobound)
+            case (array_size,bound_result)
                 f=type_fact(whole,0)
-                if (rule==cobound.and.actual(2)==0) f%rank=1
+                if (rule==bound_result.and.actual(2)==0) f%rank=1
                 call result_kind(actual(3))
             case (trim_string)
                 associate(arg=>facts(actual(1)))
@@ -74,13 +75,27 @@ contains
                         end if
                     end if
                 end associate
-            case (logical_reduction)
+            case (logical_reduction,count_reduction,numeric_reduction,ordered_reduction)
                 associate(arg=>facts(actual(1)))
-                    if (arg%category/=unknown.and.arg%category/=boolean) return
-                    if (arg%rank==0) return
-                    f=type_fact(boolean,0)
-                    call f%copy_kind(arg)
+                    select case(rule)
+                    case(count_reduction)
+                        f=type_fact(whole,0)
+                        call result_kind(actual(3))
+                    case(logical_reduction)
+                        if (arg%category/=unknown.and.arg%category/=boolean) return
+                        if (arg%rank==0) return
+                        f=type_fact(boolean,0)
+                        call f%copy_kind(arg)
+                    case default
+                        if (arg%rank==0) return
+                        if (rule==numeric_reduction.and.arg%category>cmplx_type) return
+                        if (rule==ordered_reduction.and.any(arg%category==[boolean,cmplx_type,derived])) return
+                        f=type_fact(arg%category,0)
+                        call f%copy_kind(arg)
+                    end select
                     if (actual(2)/=0) f%rank=max(-1,arg%rank-1)
+                    ! Both alternatives reduce a vector to a scalar.
+                    if (args%dim_or_mask/=0.and.arg%rank/=1) f%rank=-1
                 end associate
             end select
         end associate

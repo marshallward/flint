@@ -2185,6 +2185,132 @@ character(len=8,kind=ck) :: s
                         self.assertEqual(root['binding'], 'intrinsic', expr)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_array_intrinsics(self):
+        # Argument validity, category, kind and result rank are independent.
+        cases = [
+            ('lbound(b)', 'valid', 'integer', 'default', 1),
+            ('lbound(b,2)', 'valid', 'integer', 'default', 0),
+            ('ubound(b)', 'invalid assumed_size_dim', 'integer', 'default', 1),
+            ('ubound(b,2)', 'invalid assumed_size_dim', 'integer', 'default', 0),
+            ('ubound(kind=ik,array=b,dim=1)', 'valid', 'integer', 'ik', 0),
+            ('lbound(c)', 'valid', 'integer', 'default', 1),
+            ('ubound(c,1)', 'unknown dim_unknown', 'integer', 'default', 0),
+            ('lbound(a,d)', 'invalid dim_optional', 'integer', 'default', 0),
+            ('ubound(a,kind=i)', 'invalid kind_constant', 'integer', 'i', 1),
+            ('ubound(a,kind=8)', 'valid', 'integer', '8', 1),
+            ('lbound(1)', 'invalid array_required', 'integer', 'default', 1),
+            ('all(m)', 'valid', 'logical', '1', 0),
+            ('any(m,dim=3)', 'invalid dim_range', 'logical', '1', 1),
+            ('all(mask=m,dim=d)', 'unknown dim_unknown', 'logical', '1', 1),
+            ('any(m,dim=[1])', 'invalid dim_integer_scalar', 'logical', '1', 1),
+            ('any(.true.)', 'invalid logical_array', 'unknown', None, None),
+            ('count(m,d)', 'invalid dim_optional', 'integer', 'default', 1),
+            ('count(m,2,ik)', 'valid', 'integer', 'ik', 1),
+            ('count(mask=m,kind=kind(1))', 'valid', 'integer', None, 0),
+            ('count(a)', 'invalid logical_array', 'integer', 'default', 0),
+            ('count(m,kind=1.)', 'invalid kind_integer_scalar', 'integer', None, 0),
+            ('sum(a)', 'valid', 'real', '8', 0),
+            ('sum(a,m)', 'valid', 'real', '8', 0),
+            ('sum(a,2,m)', 'valid', 'real', '8', 1),
+            ('sum(a,dim=m)', 'invalid dim_integer_scalar', 'real', '8', 1),
+            ('sum(a,mask=i)', 'invalid mask_logical', 'real', '8', 0),
+            ('sum(a,unknown_arg)', 'unknown dim_or_mask', 'real', '8', None),
+            ('sum(v,unknown_arg)', 'unknown dim_or_mask', 'real', '8', 0),
+            ('sum(a,unknown_arg,mask=m)', 'unknown dim_unknown', 'real', '8', 1),
+            ('sum(a,dim=i,mask=bad)', 'invalid mask_shape', 'real', '8', 1),
+            ('sum(a,mask=m(:,1))', 'invalid mask_shape', 'real', '8', 0),
+            ('sum(a,dim=1,dim=2)', 'invalid association', 'unknown', None, None),
+            ('sum(a,mask=m,1)', 'invalid association', 'unknown', None, None),
+            ('sum(z,mask=.true.)', 'valid', 'complex', '8', 0),
+            ('sum(m)', 'invalid numeric_array', 'unknown', None, None),
+            ('sum(b)', 'invalid reduction_shape', 'real', '8', 0),
+            ('product(c)', 'invalid reduction_shape', 'real', '8', 0),
+            ('product(dim=2,mask=m,array=a)', 'valid', 'real', '8', 1),
+            ('product(x,x>0)', 'valid', 'real', '8', 0),
+            ('product(x,y)', 'unknown mask_shape_unknown', 'real', '8', 0),
+            ('product([2,3],[.true.,.false.])', 'valid', 'integer', 'default', 0),
+            ('maxval(a,1,.false.)', 'valid', 'real', '8', 1),
+            ('maxval(z)', 'invalid ordered_array', 'unknown', None, None),
+            ('minval(words)', 'valid', 'character', 'default', 0),
+            ('minval(v,[.true.])', 'invalid mask_shape', 'real', '8', 0),
+            ('sum(a,mask=bad2)', 'invalid mask_shape', 'real', '8', 0),
+            ('sum(empty,mask=empty_mask)', 'valid', 'real', 'default', 0),
+            ('sum(sum(a,1))', 'valid', 'real', '8', 0),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'arrays.f90')
+            path.write_text('''subroutine inspect(x,y,b,c,d,n)
+use unavailable, only: unknown_arg
+intrinsic sum, product, minval, maxval, count, all, any, lbound, ubound
+integer, parameter :: ik=4
+integer :: i,n
+integer, optional :: d
+real(8) :: a(2,3), v(2), x(:,:), b(3,*), c(..)
+logical(1) :: m(-1:0,3), bad(3,2), bad2(n,4), y(:,:)
+complex(8) :: z(3)
+character(4) :: words(2)
+real :: empty(3:1)
+logical :: empty_mask(0)
+''' + ''.join(f'print *, {call}\n' for call, *_ in cases) + '''end
+program shadow
+integer :: sum(2), count(2), ubound(2)
+print *, sum(1), count(1), ubound(1)
+end
+''')
+            for source in (path, path.parent):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', source]
+                trees = [e['tree'] for row in map(json.loads, subprocess.check_output(cmd).splitlines())
+                         if row['kind'] == 'print' for e in row['expressions']]
+                roots = [t['nodes'][t['root']-1] for t in trees]
+                self.assertEqual(len(roots), len(cases)+3)
+                for node in roots[-3:]:
+                    self.assertNotIn('argument_status', node)
+                for (call, expected, category, kind, rank), node in zip(cases, roots):
+                    self.assertEqual(node['binding'], 'intrinsic', call)
+                    self.assertEqual([node.get('argument_status'), node.get('argument_reason', '')],
+                                     [expected.partition(' ')[0], expected.partition(' ')[2]], call)
+                    result = node['type']
+                    self.assertEqual((result['category'], result.get('kind'), result.get('rank')),
+                                     (category, kind, rank), call)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_rank_guard_reductions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'rank.f90')
+            path.write_text('''subroutine inspect(x)
+real(8) :: x(..)
+select rank (x)
+rank (1)
+  print *,sum(x,1)
+rank (3)
+  print *,sum(x,1)
+rank (*)
+  print *,ubound(x)
+rank default
+  print *,size(x)
+end select
+select rank (y=>x)
+rank (2)
+  print *,sum(y,2)
+  block
+    integer y(2)
+    print *,sum(y)
+  end block
+end select
+print *,sum(x)
+end
+''')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', path]
+            trees = [e['tree'] for row in map(json.loads, subprocess.check_output(cmd).splitlines())
+                     if row['kind'] == 'print' for e in row['expressions']]
+            roots = [t['nodes'][t['root']-1] for t in trees]
+            self.assertEqual([(n['argument_status'], n['type'].get('rank')) for n in roots],
+                             [('valid', 0), ('valid', 2), ('invalid', 1), ('valid', 0),
+                              ('valid', 1), ('valid', 0), ('invalid', 0)])
+            self.assertEqual(roots[4]['type']['kind'], '8')
+            self.assertEqual(roots[5]['type']['category'], 'integer')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_size_arguments(self):
         cases = {
             'a': 'valid', 'array=a,kind=ik,dim=(+2_8)': 'valid', 'a,1,old': 'valid',

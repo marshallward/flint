@@ -861,8 +861,10 @@ array constructors. Supply the same CPP options used to build the file
 when macros contribute to declarations.
 
 ``tag --types --json`` adds ``argument_status`` to references to
-``PRESENT``, ``ALLOCATED``, ``ASSOCIATED``, ``KIND``, ``RANK``, ``SHAPE``
-and ``SIZE``. For ``real a(3)`` and ``integer i``, ``size(a,1)`` is
+``PRESENT``, ``ALLOCATED``, ``ASSOCIATED``, ``KIND``, ``RANK``, ``SHAPE``,
+``SIZE``, ``LBOUND``, ``UBOUND``, ``ALL``, ``ANY``, ``COUNT``, ``SUM``,
+``PRODUCT``, ``MAXVAL`` and ``MINVAL``.
+For ``real a(3)`` and ``integer i``, ``size(a,1)`` is
 ``valid``, ``size(a,2)`` is ``invalid`` with ``argument_reason``
 ``dim_range``, and ``size(a,i)`` is ``unknown`` with reason
 ``dim_unknown``. All three have scalar integer results. An absent status
@@ -971,7 +973,7 @@ preserved symbolically. For example, ``shape(x,kind=ik)`` returns
 ``integer(ik) rank=1``. Flint does not evaluate ``ik``.
 
 ``num_images`` and ``image_index`` return scalar default integers.
-``lcobound`` and ``ucobound`` return integer vectors, or scalars with
+``lbound``, ``ubound``, ``lcobound`` and ``ucobound`` return integer vectors, or scalars with
 DIM, and preserve a simple KIND selector. ``this_image()`` returns a
 scalar. ``this_image(coarray=a)`` returns a vector unless DIM is present.
 When a positional argument could be TEAM or COARRAY, rank can be unknown.
@@ -992,9 +994,18 @@ specified. ``int`` likewise defaults to default integer. Explicit KIND
 arguments follow the same rules as ``size``. A BOZ literal such as
 ``z'ff'`` has no intrinsic category; ``int(z'ff')`` is scalar integer.
 
-``any(mask)`` returns a scalar of the mask's logical kind.
-``any(mask,dim=1)`` reduces the rank by one. If the mask rank is
-unknown, the latter result has unknown rank.
+``all`` and ``any`` preserve the mask's logical kind. ``count`` gives
+an integer of default or specified kind. ``sum`` and ``product`` preserve
+the numeric element type and kind. ``maxval`` and ``minval`` accept
+integer, real and character arrays. These reductions give a scalar
+without DIM and reduce the rank by one with DIM.
+
+For ``real a(2,3)`` and ``logical m(2,3)``, ``sum(a,m)`` is scalar,
+``sum(a,1,m)`` is a vector and ``sum(a,mask=m(:,1))`` reports invalid
+arguments with reason ``mask_shape``. If the second argument of
+``sum(a,x)`` could be either DIM or MASK, the result keeps the real
+category and the rank is unknown. Use ``dim=`` or ``mask=`` to see
+the result for a specific form.
 
 For a directly resolved function, ``--types`` reports
 ``reference[procedure]`` and reads the result from the type prefix or
@@ -1012,11 +1023,13 @@ contained functions; select the defining modules as well to follow USE
 association, including renames and re-exports. The procedure name node
 itself has no data type. This pass does not validate argument conformance.
 
-Type inference does not check conformance or resolve inherited components, dynamic
-dispatch, generic calls, indirect calls, other intrinsic calls, implicit
-typing or all forms of shadowing. SELECT TYPE
-and SELECT RANK associate names hide outer declarations and intrinsics,
-but their guards do not yet refine types or ranks.
+Type inference does not check general conformance or resolve inherited
+components, dynamic dispatch, user-defined generic calls, indirect calls,
+other intrinsic calls, implicit typing or all forms of shadowing.
+SELECT RANK refines the selector within each literal rank guard, including
+when there is no explicit associate name. RANK (*) gives a rank-one
+assumed-size array and RANK DEFAULT preserves assumed rank. Symbolic
+guard values and SELECT TYPE refinements remain open.
 
 With ``--json``, typed nodes carry a ``type`` object with ``category``
 and optional ``kind``, derived type ``name`` and integer ``rank`` (zero

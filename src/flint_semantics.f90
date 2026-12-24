@@ -25,7 +25,8 @@ module flint_semantics
     use statement_forms, only: statement_form, syntax_part, read_form
     use expression_requirements, only: expression_requirement, read_requirement
     use expression_requirements, only: require_any, require_integer, require_logical, require_character, &
-        require_numeric, require_scalar, require_array, require_scalar_or_vector, requirement_category, requirement_rank
+        require_numeric, require_ordered, require_scalar, require_array, require_scalar_or_vector, &
+        requirement_category, requirement_rank
     use expressions, only: expression_tree, read_expression, name_node, reference_node, literal_node, add, subtract
     use expression_bindings, only: bind_references, collect_association_names
     use expressions, only: component_node, triplet_node, coindexed_node, image_node, stat_node, team_node, &
@@ -62,7 +63,7 @@ module flint_semantics
     public :: kind_unknown, kind_default, kind_double, kind_explicit
     public :: arguments_unchecked, arguments_valid, arguments_invalid, arguments_unknown
     public :: argument_status_label, argument_reason_label
-    public :: require_any, require_integer, require_logical, require_character, require_numeric
+    public :: require_any, require_integer, require_logical, require_character, require_numeric, require_ordered
     public :: require_scalar, require_array, require_scalar_or_vector, requirement_category, requirement_rank
     public :: coverage_complete, coverage_partial, coverage_unsupported, coverage_label
     public :: parse_complete, parse_unsupported, parse_depth_limit, parse_label

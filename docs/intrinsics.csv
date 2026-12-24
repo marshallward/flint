@@ -9,10 +9,10 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.9,intrinsic,adjustr,elemental function,(string),same as string,listed,open,open,open,
 16.9.10,intrinsic,aimag,elemental function,(z),real component,listed,open,open,open,
 16.9.11,intrinsic,aint,elemental function,"(a [, kind])",real of input kind unless kind supplied,listed,open,open,open,
-16.9.12,intrinsic,all,transformational function,"(mask) | (mask, dim)",mask logical reduction,listed,open,open,open,
+16.9.12,intrinsic,all,transformational function,"(mask) | (mask, dim)",mask logical reduction,listed,partial,partial,partial,test_array_intrinsics
 16.9.13,intrinsic,allocated,inquiry function,(array) | (scalar),default logical,listed,partial,partial,partial,test_inquiry_arguments
 16.9.14,intrinsic,anint,elemental function,"(a [, kind])",real of input kind unless kind supplied,listed,open,open,open,
-16.9.15,intrinsic,any,transformational function,"(mask) | (mask, dim)",mask logical reduction,listed,partial,partial,partial,test_argument_dependent_intrinsics
+16.9.15,intrinsic,any,transformational function,"(mask) | (mask, dim)",mask logical reduction,listed,partial,partial,partial,test_array_intrinsics
 16.9.16,intrinsic,asin,elemental function,(x),same as first,listed,open,open,open,
 16.9.17,intrinsic,asind,elemental function,(x),same as first,listed,open,open,open,
 16.9.18,intrinsic,asinh,elemental function,(x),same as first,listed,open,open,open,
@@ -63,7 +63,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.63,intrinsic,cosh,elemental function,(x),same as first,listed,open,open,open,
 16.9.64,intrinsic,coshape,inquiry function,"(coarray [, kind])",integer(kind?) vector,absent,open,open,open,
 16.9.65,intrinsic,cospi,elemental function,(x),same as first,absent,open,open,open,
-16.9.66,intrinsic,count,transformational function,"(mask [, dim, kind])",integer(kind?) reduction,listed,open,open,open,
+16.9.66,intrinsic,count,transformational function,"(mask [, dim, kind])",integer(kind?) reduction,listed,partial,partial,partial,test_array_intrinsics
 16.9.67,intrinsic,cpu_time,subroutine,(time),-,listed,open,n/a,open,
 16.9.68,intrinsic,cshift,transformational function,"(array, shift [, dim])",same as array,listed,open,open,open,
 16.9.69,intrinsic,date_and_time,subroutine,"([date, time, zone, values])",-,listed,open,n/a,open,
@@ -116,7 +116,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.116,intrinsic,is_iostat_end,elemental function,(i),default logical,listed,open,open,open,
 16.9.117,intrinsic,is_iostat_eor,elemental function,(i),default logical,listed,open,open,open,
 16.9.118,intrinsic,kind,inquiry function,(x),default integer,listed,partial,partial,partial,test_inquiry_arguments
-16.9.119,intrinsic,lbound,inquiry function,"(array [, dim, kind])",integer(kind?) vector or scalar with dim,listed,open,open,open,
+16.9.119,intrinsic,lbound,inquiry function,"(array [, dim, kind])",integer(kind?) vector or scalar with dim,listed,partial,partial,partial,test_array_intrinsics
 16.9.120,intrinsic,lcobound,inquiry function,"(coarray [, dim, kind])",integer(kind?) vector or scalar with dim,listed,partial,partial,partial,test_coarray_controls
 16.9.121,intrinsic,leadz,elemental function,(i),default integer,listed,open,open,open,
 16.9.122,intrinsic,len,inquiry function,"(string [, kind])",integer(kind?),listed,open,open,open,
@@ -135,13 +135,13 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.135,intrinsic,max,elemental function,"(a1, a2 [, a3, ...])",common type and kind; longest character length,listed,partial,partial,partial,test_argument_dependent_intrinsics
 16.9.136,intrinsic,maxexponent,inquiry function,(x),default integer,listed,open,open,open,
 16.9.137,intrinsic,maxloc,transformational function,"(array, dim [, mask, kind, back]) | (array [, mask, kind, back])",integer(kind?) vector or rank-1 with dim,listed,open,open,open,
-16.9.138,intrinsic,maxval,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,open,open,open,
+16.9.138,intrinsic,maxval,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,partial,partial,partial,test_array_intrinsics
 16.9.139,intrinsic,merge,elemental function,"(tsource, fsource, mask)",same as tsource,listed,open,open,open,
 16.9.140,intrinsic,merge_bits,elemental function,"(i, j, mask)",same integer kind as non-BOZ input,listed,open,open,open,
 16.9.141,intrinsic,min,elemental function,"(a1, a2 [, a3, ...])",common type and kind; longest character length,listed,partial,partial,partial,test_argument_dependent_intrinsics
 16.9.142,intrinsic,minexponent,inquiry function,(x),default integer,listed,open,open,open,
 16.9.143,intrinsic,minloc,transformational function,"(array, dim [, mask, kind, back]) | (array [, mask, kind, back])",integer(kind?) vector or rank-1 with dim,listed,open,open,open,
-16.9.144,intrinsic,minval,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,open,open,open,
+16.9.144,intrinsic,minval,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,partial,partial,partial,test_array_intrinsics
 16.9.145,intrinsic,mod,elemental function,"(a, p)",same as first,listed,open,open,open,
 16.9.146,intrinsic,modulo,elemental function,"(a, p)",same as first,listed,open,open,open,
 16.9.147,intrinsic,move_alloc,conditionally simple subroutine,"(from, to [, stat, errmsg])",-,listed,open,n/a,open,
@@ -162,7 +162,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.162,intrinsic,precision,inquiry function,(x),default integer,listed,open,open,open,
 16.9.163,intrinsic,present,inquiry function,(a),default logical,listed,partial,partial,partial,test_inquiry_arguments
 16.9.164,intrinsic,previous,elemental function,"(a [, stat])",same as first,absent,open,open,open,
-16.9.165,intrinsic,product,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,open,open,open,
+16.9.165,intrinsic,product,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,partial,partial,partial,test_array_intrinsics
 16.9.166,intrinsic,radix,inquiry function,(x),default integer,listed,open,open,open,
 16.9.167,intrinsic,random_init,subroutine,"(repeatable, image_distinct)",-,listed,open,n/a,open,
 16.9.168,intrinsic,random_number,subroutine,(harvest),-,listed,open,n/a,open,
@@ -198,7 +198,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.198,intrinsic,sqrt,elemental function,(x),same as first,listed,partial,partial,partial,test_argument_dependent_intrinsics
 16.9.199,intrinsic,stopped_images,transformational function,"([team, kind])",integer(kind?) vector,absent,open,open,open,
 16.9.200,intrinsic,storage_size,inquiry function,"(a [, kind])",integer(kind?),listed,open,open,open,
-16.9.201,intrinsic,sum,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,open,open,open,
+16.9.201,intrinsic,sum,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,partial,partial,partial,test_array_intrinsics
 16.9.202,intrinsic,system_clock,subroutine,"([count, count_rate, count_max])",-,listed,open,n/a,open,
 16.9.203,intrinsic,tan,elemental function,(x),same as first,listed,open,open,open,
 16.9.204,intrinsic,tand,elemental function,(x),same as first,listed,open,open,open,
@@ -212,7 +212,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.212,intrinsic,transfer,transformational function,"(source, mold [, size])",mold type; scalar or vector,listed,open,open,open,
 16.9.213,intrinsic,transpose,transformational function,(matrix),matrix element; rank 2,listed,open,open,open,
 16.9.214,intrinsic,trim,transformational function,(string),string kind; trimmed length,listed,partial,partial,partial,test_argument_dependent_intrinsics
-16.9.215,intrinsic,ubound,inquiry function,"(array [, dim, kind])",integer(kind?) vector or scalar with dim,listed,open,open,open,
+16.9.215,intrinsic,ubound,inquiry function,"(array [, dim, kind])",integer(kind?) vector or scalar with dim,listed,partial,partial,partial,test_array_intrinsics
 16.9.216,intrinsic,ucobound,inquiry function,"(coarray [, dim, kind])",integer(kind?) vector or scalar with dim,listed,partial,partial,partial,test_coarray_controls
 16.9.217,intrinsic,unpack,transformational function,"(vector, mask, field)",vector element; mask shape,listed,open,open,open,
 16.9.218,intrinsic,verify,elemental function,"(string, set [, back, kind])",integer(kind?),listed,open,open,open,

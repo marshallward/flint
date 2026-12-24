@@ -2,9 +2,12 @@
 ! requirements for individual operands and check relations after matching.
 module intrinsic_checks
     use intrinsic_catalog, only: size_check, present_check, allocated_check, associated_check, kind_check, rank_check, shape_check
+    use intrinsic_catalog, only: lbound_check, ubound_check, logical_check, count_check, numeric_check, ordered_check
     use intrinsic_arguments, only: argument_map, matched
     use argument_checks, only: argument_check, dummy_requirement, check_arguments, operand, literal_axis
     use expression_requirements, only: expression_requirement, require_integer, require_scalar, require_array
+    use expression_requirements, only: require_logical, require_numeric, require_ordered
+    use declared_types, only: is_assumed_rank
     use type_facts, only: type_fact, reference_binding, kind_explicit
     use declared_types, only: is_assumed_size, is_constant, attributes_known, is_pointer, is_target, is_optional, &
                               is_allocatable, is_dummy, is_procedure, is_assumed_type, is_unlimited, unknown, derived
@@ -17,13 +20,17 @@ module intrinsic_checks
         assumed_size_dim=5, dim_integer=6, dim_range=7, dim_unknown=8, kind_integer=9, &
         kind_constant=10, kind_unknown=11, optional_dummy=12, allocatable_required=13, allocated_rank=14, &
         pointer_required=15, target_required=16, target_rank=17, target_type=18, target_kind=19, pointer_status=20, &
-        intrinsic_type=21, data_object=22, source_assumed_size=23, source_unknown=24, source_availability=25
-    character(24), parameter :: argument_reason_label(0:25)=[character(24) :: '', 'association', &
+        intrinsic_type=21, data_object=22, source_assumed_size=23, source_unknown=24, source_availability=25, &
+        dim_optional=26, logical_array=27, numeric_array=28, ordered_array=29, mask_logical=30, mask_unknown=31, &
+        mask_shape=32, mask_shape_unknown=33, dim_or_mask=34, reduction_shape=35
+    character(24), parameter :: argument_reason_label(0:35)=[character(24) :: '', 'association', &
         'array_required','array_unknown','array_availability','assumed_size_dim','dim_integer_scalar', &
         'dim_range','dim_unknown','kind_integer_scalar','kind_constant','kind_unknown', &
         'optional_dummy','allocatable_required','allocated_rank','pointer_required','target_required', &
         'target_rank','target_type','target_kind','pointer_status','intrinsic_type','data_object', &
-        'source_assumed_size','source_unknown','source_availability']
+        'source_assumed_size','source_unknown','source_availability','dim_optional','logical_array', &
+        'numeric_array','ordered_array','mask_logical','mask_unknown','mask_shape','mask_shape_unknown', &
+        'dim_or_mask','reduction_shape']
     type(expression_requirement), parameter :: scalar_integer=expression_requirement( &
         category=require_integer,rank=require_scalar)
     type(expression_requirement), parameter :: any_type=expression_requirement()
@@ -37,12 +44,23 @@ module intrinsic_checks
         pointer_required,required=is_pointer)]
     type(dummy_requirement), parameter :: shape_args(*)=[dummy_requirement(any_type,data_object,source_unknown, &
         availability=source_availability),integer_kind]
-    ! J3/24-007 16.9.194, in dummy order regardless of keyword order.
+    type(dummy_requirement), parameter :: dimension_arg=dummy_requirement(scalar_integer,dim_integer,dim_unknown)
+    type(dummy_requirement), parameter :: optional_mask=dummy_requirement( &
+        expression_requirement(category=require_logical),mask_logical,mask_unknown,availability=mask_unknown)
+    ! In dummy order regardless of keyword order. An absent slot costs no check.
     type(dummy_requirement), parameter :: size_args(*)=[ &
         dummy_requirement(expression_requirement(rank=require_array),array_required,array_unknown, &
                           availability=availability,allow_assumed_rank=.true.), &
-        dummy_requirement(scalar_integer,dim_integer,dim_unknown), &
-        integer_kind]
+        dimension_arg,integer_kind]
+    type(dummy_requirement), parameter :: logical_args(*)=[ &
+        dummy_requirement(expression_requirement(category=require_logical,rank=require_array), &
+                          logical_array,array_unknown,availability=availability),dimension_arg,integer_kind]
+    type(dummy_requirement), parameter :: numeric_args(*)=[ &
+        dummy_requirement(expression_requirement(category=require_numeric,rank=require_array), &
+                          numeric_array,array_unknown,availability=availability),dimension_arg,optional_mask]
+    type(dummy_requirement), parameter :: ordered_args(*)=[ &
+        dummy_requirement(expression_requirement(category=require_ordered,rank=require_array), &
+                          ordered_array,array_unknown,availability=availability),dimension_arg,optional_mask]
 contains
     function check_intrinsic(check,args,v,tree,facts,bindings) result(answer)
         integer, intent(in) :: check
@@ -52,7 +70,7 @@ contains
         type(type_fact), intent(in) :: facts(:)
         type(reference_binding), intent(in) :: bindings(:)
         type(argument_check) :: answer
-        integer :: a,d,axis,rank
+        integer :: a,rank,m
         logical :: assumed_size
         if (args%status/=matched) then
             call answer%reject(association)
@@ -97,21 +115,59 @@ contains
                 call answer%reject(data_object)
             if (facts(a)%category==unknown.and.iand(bindings(a)%attributes,ior(is_assumed_type,is_unlimited))==0) &
                 call answer%uncertain(data_object)
-        case(size_check)
+        case(size_check,lbound_check,ubound_check)
             answer=check_arguments(size_args,args%value,tree,facts,bindings)
-            d=args%value(2)
-            if (d==0) then
-                if (assumed_size) call answer%reject(assumed_size_dim)
-            else if (literal_axis(v,tree,d,axis)) then
-                if (axis<1.or.(rank>=0.and.axis>rank)) call answer%reject(dim_range)
-                if (assumed_size.and.axis==rank) call answer%reject(assumed_size_dim)
-                if (rank<0) call answer%uncertain(dim_unknown)
-            else
-                call answer%uncertain(dim_unknown)
+            call check_dimension(assumed_size.and.check/=lbound_check)
+        case(logical_check,count_check,numeric_check,ordered_check)
+            select case(check)
+            case(logical_check,count_check)
+                answer=check_arguments(logical_args,args%value,tree,facts,bindings)
+            case(numeric_check)
+                answer=check_arguments(numeric_args,args%value,tree,facts,bindings)
+            case(ordered_check)
+                answer=check_arguments(ordered_args,args%value,tree,facts,bindings)
+            end select
+            if (restricted_array(a)) call answer%reject(reduction_shape)
+            if (args%dim_or_mask/=0) call answer%uncertain(dim_or_mask)
+            call check_dimension(.false.)
+            if ((check==numeric_check.or.check==ordered_check).and.args%value(3)/=0) then
+                m=operand(tree,args%value(3))
+                if (restricted_array(m)) call answer%reject(reduction_shape)
+                call answer%conformable(v,tree,facts,bindings,a,m,mask_shape,mask_shape_unknown)
             end if
         case default
             error stop 'Missing intrinsic argument checker'
         end select
+    contains
+        ! A whole assumed-size array lacks a shape. Assumed-rank and
+        ! assumed-type names are restricted to specific inquiries (C715, C840).
+        logical function restricted_array(j)
+            integer, intent(in) :: j
+            restricted_array=tree%nodes(j)%kind==name_node.and. &
+                iand(bindings(j)%attributes,ior(is_assumed_size,ior(is_assumed_rank,is_assumed_type)))/=0
+        end function
+
+        subroutine check_dimension(exclude_last)
+            logical, intent(in) :: exclude_last
+            integer :: d,axis
+            d=args%value(2)
+            if (d==0) then
+                if (exclude_last) call answer%reject(assumed_size_dim)
+                return
+            end if
+            ! These three signatures explicitly exclude optional dummy DIM.
+            if (check==lbound_check.or.check==ubound_check.or.check==count_check) then
+                if (tree%nodes(d)%kind==name_node.and.iand(bindings(d)%attributes,is_optional)/=0) &
+                    call answer%reject(dim_optional)
+            end if
+            if (literal_axis(v,tree,d,axis)) then
+                if (axis<1.or.axis>15.or.(rank>=0.and.axis>rank)) call answer%reject(dim_range)
+                if (exclude_last.and.axis==rank) call answer%reject(assumed_size_dim)
+                if (rank<0) call answer%uncertain(dim_unknown)
+            else
+                call answer%uncertain(dim_unknown)
+            end if
+        end subroutine
     end function
 
     ! 16.9.20: reject provable data pointer incompatibilities. Procedure

@@ -2,33 +2,41 @@
 ! A listed name alone supplies no argument or result rule.
 type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('abs', generic_function, absolute_value, a_form), &
+    intrinsic_entry('all', generic_function, logical_reduction, mask_form, logical_check), &
     intrinsic_entry('allocated', generic_function, logical_inquiry, allocated_form, allocated_check), &
-    intrinsic_entry('any', generic_function, logical_reduction, mask_form), &
+    intrinsic_entry('any', generic_function, logical_reduction, mask_form, logical_check), &
     intrinsic_entry('associated', generic_function, logical_inquiry, pointer_form, associated_check), &
+    intrinsic_entry('count', generic_function, count_reduction, count_form, count_check), &
     intrinsic_entry('image_index', generic_function, integer_inquiry, index_form), &
     intrinsic_entry('int', generic_function, to_integer, conversion_form), &
     intrinsic_entry('kind', generic_function, integer_inquiry, x_form, kind_check), &
-    intrinsic_entry('lcobound', generic_function, cobound, cobound_form), &
+    intrinsic_entry('lbound', generic_function, bound_result, size_form, lbound_check), &
+    intrinsic_entry('lcobound', generic_function, bound_result, cobound_form), &
     intrinsic_entry('max', generic_function, extremum, extrema_form), &
+    intrinsic_entry('maxval', generic_function, ordered_reduction, reduction_form, ordered_check), &
     intrinsic_entry('min', generic_function, extremum, extrema_form), &
+    intrinsic_entry('minval', generic_function, ordered_reduction, reduction_form, ordered_check), &
     intrinsic_entry('null', generic_function, contextual, mold_form), &
     intrinsic_entry('num_images', generic_function, integer_inquiry, team_form), &
     intrinsic_entry('present', generic_function, logical_inquiry, a_form, present_check), &
+    intrinsic_entry('product', generic_function, numeric_reduction, reduction_form, numeric_check), &
     intrinsic_entry('rank', generic_function, integer_inquiry, a_form, rank_check), &
     intrinsic_entry('real', generic_function, to_real, conversion_form), &
     intrinsic_entry('shape', generic_function, array_shape, shape_form, shape_check), &
     intrinsic_entry('size', generic_function, array_size, size_form, size_check), &
     intrinsic_entry('sqrt', generic_function, square_root, x_form), &
+    intrinsic_entry('sum', generic_function, numeric_reduction, reduction_form, numeric_check), &
     intrinsic_entry('this_image', generic_function, image_number, image_form), &
     intrinsic_entry('trim', generic_function, trim_string, string_form), &
-    intrinsic_entry('ucobound', generic_function, cobound, cobound_form), &
+    intrinsic_entry('ubound', generic_function, bound_result, size_form, ubound_check), &
+    intrinsic_entry('ucobound', generic_function, bound_result, cobound_form), &
     ! Listed spellings for formatting and external name lookup.
     intrinsic_entry('abort', other_callable), intrinsic_entry('access', other_callable), &
     intrinsic_entry('achar', generic_function), intrinsic_entry('acos', generic_function), &
     intrinsic_entry('acosd', generic_function), intrinsic_entry('acosh', generic_function), &
     intrinsic_entry('adjustl', generic_function), intrinsic_entry('adjustr', generic_function), &
     intrinsic_entry('aimag', generic_function), intrinsic_entry('aint', generic_function), &
-    intrinsic_entry('alarm', other_callable), intrinsic_entry('all', generic_function), &
+    intrinsic_entry('alarm', other_callable), &
     intrinsic_entry('allocate', other_callable), intrinsic_entry('alog', specific_function), &
     intrinsic_entry('and', other_callable), intrinsic_entry('anint', generic_function), &
     intrinsic_entry('asin', generic_function), intrinsic_entry('asind', generic_function), &
@@ -60,7 +68,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('conjg', generic_function), intrinsic_entry('cos', generic_function), &
     intrinsic_entry('cosd', generic_function), intrinsic_entry('cosh', generic_function), &
     intrinsic_entry('cotan', other_callable), intrinsic_entry('cotand', other_callable), &
-    intrinsic_entry('count', generic_function), intrinsic_entry('cpu_time', generic_subroutine), &
+    intrinsic_entry('cpu_time', generic_subroutine), &
     intrinsic_entry('cshift', generic_function), intrinsic_entry('ctime', other_callable), &
     intrinsic_entry('date_and_time', generic_subroutine), intrinsic_entry('dble', generic_function), &
     intrinsic_entry('dcmplx', other_callable), intrinsic_entry('deallocate', other_callable), &
@@ -103,7 +111,6 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('isatty', other_callable), intrinsic_entry('ishft', generic_function), &
     intrinsic_entry('ishftc', generic_function), intrinsic_entry('isnan', other_callable), &
     intrinsic_entry('itime', other_callable), intrinsic_entry('kill', other_callable), &
-    intrinsic_entry('lbound', generic_function), &
     intrinsic_entry('leadz', generic_function), intrinsic_entry('len', generic_function), &
     intrinsic_entry('len_trim', generic_function), intrinsic_entry('lge', generic_function), &
     intrinsic_entry('lgt', generic_function), intrinsic_entry('link', other_callable), &
@@ -116,10 +123,10 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('malloc', other_callable), intrinsic_entry('maskl', generic_function), &
     intrinsic_entry('maskr', generic_function), intrinsic_entry('matmul', generic_function), &
     intrinsic_entry('maxexponent', generic_function), intrinsic_entry('maxloc', generic_function), &
-    intrinsic_entry('maxval', generic_function), intrinsic_entry('mclock', other_callable), &
+    intrinsic_entry('mclock', other_callable), &
     intrinsic_entry('mclock8', other_callable), intrinsic_entry('merge', generic_function), &
     intrinsic_entry('merge_bits', generic_function), intrinsic_entry('minexponent', generic_function), &
-    intrinsic_entry('minloc', generic_function), intrinsic_entry('minval', generic_function), &
+    intrinsic_entry('minloc', generic_function), &
     intrinsic_entry('mod', generic_function), intrinsic_entry('modulo', generic_function), &
     intrinsic_entry('move_alloc', generic_subroutine), intrinsic_entry('mvbits', generic_subroutine), &
     intrinsic_entry('nearest', generic_function), intrinsic_entry('new_line', generic_function), &
@@ -128,7 +135,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('pack', generic_function), intrinsic_entry('parity', generic_function), &
     intrinsic_entry('perror', other_callable), intrinsic_entry('popcnt', generic_function), &
     intrinsic_entry('poppar', generic_function), intrinsic_entry('precision', generic_function), &
-    intrinsic_entry('product', generic_function), intrinsic_entry('radix', generic_function), &
+    intrinsic_entry('radix', generic_function), &
     intrinsic_entry('ran', other_callable), intrinsic_entry('rand', other_callable), &
     intrinsic_entry('random_init', generic_subroutine), intrinsic_entry('random_number', generic_subroutine), &
     intrinsic_entry('random_seed', generic_subroutine), intrinsic_entry('range', generic_function), &
@@ -147,14 +154,14 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('sizeof', other_callable), intrinsic_entry('sleep', other_callable), &
     intrinsic_entry('spacing', generic_function), intrinsic_entry('spread', generic_function), &
     intrinsic_entry('srand', other_callable), intrinsic_entry('stat', other_callable), &
-    intrinsic_entry('storage_size', generic_function), intrinsic_entry('sum', generic_function), &
+    intrinsic_entry('storage_size', generic_function), &
     intrinsic_entry('symlnk', other_callable), intrinsic_entry('system', other_callable), &
     intrinsic_entry('system_clock', generic_subroutine), intrinsic_entry('tan', generic_function), &
     intrinsic_entry('tand', generic_function), intrinsic_entry('tanh', generic_function), &
     intrinsic_entry('time', other_callable), intrinsic_entry('time8', other_callable), &
     intrinsic_entry('tiny', generic_function), intrinsic_entry('trailz', generic_function), &
     intrinsic_entry('transfer', generic_function), intrinsic_entry('transpose', generic_function), &
-    intrinsic_entry('ttynam', other_callable), intrinsic_entry('ubound', generic_function), &
+    intrinsic_entry('ttynam', other_callable), &
     intrinsic_entry('umask', other_callable), intrinsic_entry('unlink', other_callable), &
     intrinsic_entry('unpack', generic_function), intrinsic_entry('verify', generic_function), &
     intrinsic_entry('xor', other_callable)]

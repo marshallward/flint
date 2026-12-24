@@ -1,12 +1,15 @@
 ! Preliminary binding uses declaration shape and lexical visibility. It
 ! does not evaluate selectors or require type facts or project lookup.
 module expression_bindings
+    use iso_fortran_env, only: int16
+    use control_syntax, only: control_header, read_control
     use declarations, only: span
     use semantic_views, only: semantic_source
     use expressions, only: expression_tree, reference_node, coindexed_node, component_node, literal_node, name_node
     use expression_regions, only: region_list, collect_regions
     use concurrent_syntax, only: concurrent_header, read_concurrent
-    use flint_statements, only: stmt_associate, stmt_change, stmt_data, stmt_do, stmt_forall, stmt_forall_stmt, stmt_select
+    use flint_statements, only: stmt_associate, stmt_change, stmt_data, stmt_do, stmt_forall, stmt_forall_stmt, &
+                               stmt_select, stmt_guard
     use syntax, only: statement
     use type_facts, only: reference_binding
     use symbols, only: local_names, entity_ref, same_name, binding_map, binding_result, unbound, data_binding, &
@@ -19,6 +22,8 @@ module expression_bindings
         integer :: token, opening, closing
         logical :: concurrent_index=.false.
         integer :: first=0,last=0
+        integer :: rank_guard=0
+        integer(int16) :: attributes=0
     end type
 contains
     ! Names are sufficient for binding. Only inference requests the parallel
@@ -31,6 +36,7 @@ contains
         type(span), allocatable, optional, intent(out) :: sources(:)
         type(region_list) :: regions
         type(concurrent_header) :: header
+        type(control_header) :: control
         integer :: s, closing, k, capacity
 
         count = 0
@@ -57,10 +63,17 @@ contains
                 end do
             case (stmt_associate, stmt_change, stmt_select)
                 call collect_regions(v, s, st(s), regions)
+                if (st(s)%kind==stmt_select.and.regions%count==1) then
+                    control=read_control(v,stmt_select,st(s)%code,v%stmt(s+1))
+                    if (control%rule==1151.and.control%complete) then
+                        call rank_associations(regions%items(1)%associate_name,regions%items(1)%tokens)
+                        cycle
+                    end if
+                end if
                 do k = 1, regions%count
                     associate (r => regions%items(k))
                         if (r%associate_name == 0) cycle
-                        ! SELECT TYPE/RANK shadows outer names, but its
+                        ! SELECT TYPE shadows outer names, but its
                         ! type depends on a guard we do not refine yet.
                         if (st(s)%kind == stmt_select) then
                             call append(association_name(r%associate_name, s, closing), span())
@@ -72,6 +85,25 @@ contains
             end select
         end do
     contains
+        ! R1151/R1152. Each guard introduces its own interval, even
+        ! without an explicit associate name. Ignore guards of nested SELECTs.
+        subroutine rank_associations(alias,selector)
+            integer, intent(in) :: alias
+            type(span), intent(in) :: selector
+            integer :: name,guard,j
+            name=alias
+            if (name==0) name=selector%first
+            guard=0
+            do j=s+1,closing
+                if (j/=closing) then
+                    if (st(j)%kind/=stmt_guard.or.st(j)%parent/=s) cycle
+                end if
+                if (guard/=0) call append(association_name(name,s,closing,first=v%stmt(guard+1)+1, &
+                    last=v%stmt(j),rank_guard=guard),selector)
+                guard=j
+            end do
+        end subroutine
+
         subroutine append(name, source)
             type(association_name), intent(in) :: name
             type(span), intent(in) :: source

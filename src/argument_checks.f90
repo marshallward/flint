@@ -5,6 +5,10 @@ module argument_checks
     use type_facts, only: type_fact, reference_binding, arguments_valid, arguments_invalid, arguments_unknown
     use expressions, only: expression_tree, name_node, literal_node, group_node, component_node, positive, negative, &
                            reference_node, array_node, complex_node
+    use expressions, only: type_spec_node, logical_not, power, multiply, divide, add, subtract, concat, &
+                           eq, ne, lt, le, gt, ge, logical_and, logical_or, equivalent, inequivalent
+    use array_specs, only: literal_extents
+    use declared_types, only: same_name
     use binding_maps, only: data_binding, intrinsic_binding
     use flint_lexical, only: lexical_form, describe_atom, integer_rule
     use semantic_views, only: semantic_source
@@ -29,6 +33,7 @@ module argument_checks
         procedure :: apply
         procedure :: reject
         procedure :: uncertain
+        procedure :: conformable
     end type
 contains
     ! The caller associates actuals and checks required slots first.
@@ -136,6 +141,93 @@ contains
             i=tree%nodes(i)%child
         end do
     end function
+
+    ! Scalar expansion is allowed. Otherwise all corresponding extents
+    ! must agree; a known mismatch takes precedence over an unknown axis.
+    subroutine conformable(self,v,tree,facts,bindings,left,right,conflict,missing)
+        class(argument_check), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        type(expression_tree), intent(in) :: tree
+        type(type_fact), intent(in) :: facts(:)
+        type(reference_binding), intent(in) :: bindings(:)
+        integer, intent(in) :: left,right,conflict,missing
+        integer :: n,a,b,i,x(15),y(15)
+        n=facts(left)%rank
+        if (n==0.or.facts(right)%rank==0) return
+        if (n<0.or.facts(right)%rank<0) then
+            call self%uncertain(missing)
+            return
+        end if
+        if (n/=facts(right)%rank.or.n>size(x)) then
+            call self%reject(conflict)
+            return
+        end if
+        a=shape_operand(left)
+        b=shape_operand(right)
+        ! For example, SUM(a, a>0) needs no values of a's bounds.
+        if (tree%nodes(a)%kind==name_node.and.tree%nodes(b)%kind==name_node) then
+            if (bindings(a)%declared_shape%first/=0.and. &
+                bindings(a)%declared_shape%first==bindings(b)%declared_shape%first) then
+                if (same_name(v%text,v%lo,v%hi,v%hash,tree%nodes(a)%token,tree%nodes(b)%token)) return
+            end if
+        end if
+        call extents(a,x(:n))
+        call extents(b,y(:n))
+        do i=1,n
+            if (x(i)<0.or.y(i)<0) then
+                call self%uncertain(missing)
+            else if (x(i)/=y(i)) then
+                call self%reject(conflict)
+                return
+            end if
+        end do
+    contains
+        integer function shape_operand(root) result(j)
+            integer, intent(in) :: root
+            integer :: l,r
+            j=root
+            do
+                l=tree%nodes(j)%child
+                select case(tree%nodes(j)%kind)
+                case(group_node,positive,negative,logical_not)
+                    j=l
+                case(power,multiply,divide,add,subtract,concat,eq,ne,lt,le,gt,ge,logical_and,logical_or,equivalent,inequivalent)
+                    r=tree%nodes(l)%next
+                    if (facts(l)%rank==n.and.facts(r)%rank==0) then
+                        j=l
+                    else if (facts(r)%rank==n.and.facts(l)%rank==0) then
+                        j=r
+                    else
+                        return
+                    end if
+                case default
+                    return
+                end select
+            end do
+        end function
+
+        subroutine extents(j,values)
+            integer, intent(in) :: j
+            integer, intent(out) :: values(:)
+            integer :: item,total
+            values=-1
+            select case(tree%nodes(j)%kind)
+            case(name_node)
+                if (bindings(j)%declared_shape%first/=0) call literal_extents(v,bindings(j)%declared_shape,values)
+            case(array_node)
+                total=0
+                item=tree%nodes(j)%child
+                do while(item/=0)
+                    if (tree%nodes(item)%kind/=type_spec_node) then
+                        if (facts(item)%rank/=0) return
+                        total=total+1
+                    end if
+                    item=tree%nodes(item)%next
+                end do
+                values(1)=total
+            end select
+        end subroutine
+    end subroutine
 
     ! Only the relation to a possible rank matters. Saturating at 16
     ! avoids host integer overflow even for very long literal spellings.

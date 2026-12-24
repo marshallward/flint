@@ -3,6 +3,7 @@ module type_facts
     use iso_fortran_env, only: int8, int16
     use intrinsic_modules, only: parameter_name
     use declared_types, only: unknown
+    use declarations, only: span
     use binding_maps, only: unbound
     use semantic_views, only: semantic_source
     use bulk_scanner, only: fold_span
@@ -22,6 +23,9 @@ module type_facts
         ! Call-site evidence never propagates through a result expression.
         integer(int8) :: argument_status=arguments_unchecked, argument_reason=0
         integer(int16) :: attributes=0
+        ! Borrowed from a local declaration. Read extents only when a
+        ! relation between actual arguments needs more than their ranks.
+        type(span) :: declared_shape
     contains
         procedure :: module_parameter
     end type

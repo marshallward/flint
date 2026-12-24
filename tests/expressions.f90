@@ -15,6 +15,7 @@ program test_expressions
     call check_expression_results()
     call check_intrinsic_catalog()
     call check_intrinsic_arguments()
+    call check_reduction_arguments()
     call check_dummy_requirements()
 contains
     subroutine check_dummy_requirements()
@@ -159,6 +160,40 @@ contains
         if (procedures(intrinsic_id('compiler_version'))%family/=environment_procedure.or. &
             procedures(intrinsic_id('c_sizeof'))%family/=c_procedure) error stop 'Lost module provider'
     end subroutine check_intrinsic_catalog
+
+    subroutine check_reduction_arguments()
+        use intrinsic_catalog, only: intrinsic_id, procedures, forms
+        use intrinsic_arguments, only: argument_map, match_arguments, matched
+        use symbols, only: boolean
+        character(*), parameter :: code='program p; print *,sum(a,x); end'
+        type(source_file) :: file
+        type(statement), allocatable :: st(:)
+        type(region_list) :: regions
+        type(expression_tree) :: tree
+        type(argument_map) :: args
+        type(type_fact), allocatable :: facts(:)
+        integer :: base,x
+        logical :: ok
+        file%text=transfer(code,[' '])
+        call analyze_buffer('memory',options(),analysis_request(semantic=.true.),file,ok)
+        if (.not.ok) error stop 'Reduction input'
+        associate(v=>file%index%view,form=>forms(procedures(intrinsic_id('sum'))%form))
+            call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,st)
+            call collect_regions(v,2,st(2),regions)
+            call read_expression(v,regions%items(1)%tokens,tree)
+            base=tree%nodes(tree%root)%child
+            x=tree%nodes(tree%nodes(base)%next)%next
+            call match_arguments(form,v,tree,base,args)
+            if (args%status/=matched.or.args%dim_or_mask/=x.or.any(args%value(2:)/=0)) error stop 'Premature DIM'
+            allocate(facts(tree%count))
+            facts(x)=type_fact(boolean,0)
+            call match_arguments(form,v,tree,base,args,facts)
+            if (args%dim_or_mask/=0.or.any(args%value(2:3)/=[0,x])) error stop 'Scalar MASK'
+            facts(x)=type_fact(whole,0)
+            call match_arguments(form,v,tree,base,args,facts)
+            if (args%dim_or_mask/=0.or.any(args%value(2:3)/=[x,0])) error stop 'Integer DIM'
+        end associate
+    end subroutine
 
     subroutine check_intrinsic_arguments()
         use declarations, only: spelling

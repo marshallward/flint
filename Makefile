@@ -195,7 +195,7 @@ $(OUT)/regions.o: $(OUT)/declaration_regions.o $(OUT)/concurrent.o
 $(OUT)/expressions.o: $(OUT)/declarations.o $(OUT)/semantic_views.o $(OUT)/flint_lexical.o
 $(OUT)/expression_bindings.o: $(OUT)/expressions.o $(OUT)/regions.o $(OUT)/symbols.o $(OUT)/type_facts.o
 $(OUT)/type_facts.o: $(OUT)/declared_types.o $(OUT)/binding_maps.o $(OUT)/intrinsic_modules.o
-$(OUT)/intrinsic_arguments.o: $(OUT)/intrinsic_catalog.o $(OUT)/expressions.o $(OUT)/project_names.o
+$(OUT)/intrinsic_arguments.o: $(OUT)/intrinsic_catalog.o $(OUT)/expressions.o $(OUT)/project_names.o $(OUT)/type_facts.o
 $(OUT)/expression_results.o: $(OUT)/type_facts.o $(OUT)/expressions.o
 $(OUT)/intrinsic_types.o: $(OUT)/expression_results.o $(OUT)/intrinsic_arguments.o $(OUT)/symbols.o
 $(OUT)/argument_checks.o: $(OUT)/requirements.o $(OUT)/expressions.o

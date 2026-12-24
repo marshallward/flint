@@ -8,7 +8,7 @@ module array_specs
     use flint_lexical, only: lexical_form, describe_atom, integer_rule
     implicit none
     private
-    public :: array_spec, dimension_spec, read_array_spec, array_spec_rank
+    public :: array_spec, dimension_spec, read_array_spec, array_spec_rank, literal_extents
     type dimension_spec
         type(span) :: lower, upper
         integer :: colon = 0, star = 0, rule = 0
@@ -38,14 +38,74 @@ contains
         if (present(rule)) rule=merge(spec%rule,0,spec%complete)
     end function array_spec_rank
 
+    ! Use the rank-only scan to avoid allocating a dimension list for
+    ! conformance checks. A negative extent means insufficient evidence.
+    subroutine literal_extents(v,tokens,extents)
+        type(semantic_source), intent(in) :: v
+        type(span), intent(in) :: tokens
+        integer, intent(out) :: extents(:)
+        type(array_spec) :: spec
+        integer :: rank
+        extents=-1
+        call scan(v,tokens,spec,rank=rank,extents=extents)
+        if (rank/=size(extents)) extents=-1
+    end subroutine
+
+    integer function literal_extent(v,d) result(n)
+        type(semantic_source), intent(in) :: v
+        type(dimension_spec), intent(in) :: d
+        integer :: low,high
+        n=-1
+        low=1
+        if (d%upper%first==0) return
+        if (d%lower%first/=0) then
+            if (.not.bound(d%lower,low)) return
+        end if
+        if (.not.bound(d%upper,high)) return
+        n=max(0,high-low+1)
+    contains
+        logical function bound(tokens,value) result(known)
+            type(span), intent(in) :: tokens
+            integer, intent(out) :: value
+            type(lexical_form) :: form
+            integer :: t,sign,offset
+            known=.false.
+            t=tokens%first
+            sign=1
+            if (tokens%last==t+1) then
+                select case(spelling(v%text,v%lo,v%hi,t))
+                case('-')
+                    sign=-1
+                case('+')
+                case default
+                    return
+                end select
+                t=t+1
+            end if
+            if (tokens%last/=t) return
+            call describe_atom(v%text,v%lo,v%hi,t,t,form)
+            if (form%rule/=integer_rule.or.form%constraint/=0) return
+            offset=v%lo(form%body%token)
+            value=0
+            do t=offset+form%body%first,offset+form%body%last
+                ! Leave room for the difference of two signed bounds.
+                if (value>(huge(value)/2-10)/10) return
+                value=10*value+iachar(v%text(t))-iachar('0')
+            end do
+            value=sign*value
+            known=.true.
+        end function
+    end function
+
     ! Rank inquiries need only the current dimension and list summary.
     ! Materialize the ordered spans only for structural inquiries.
-    subroutine scan(v, tokens, spec, deferred, allocation, pointer_bounds, rank)
+    subroutine scan(v, tokens, spec, deferred, allocation, pointer_bounds, rank, extents)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: tokens
         type(array_spec), intent(out) :: spec
         logical, optional, intent(in) :: deferred, allocation, pointer_bounds
         integer, optional, intent(out) :: rank
+        integer, optional, intent(inout) :: extents(:)
         type(dimension_spec), allocatable :: dims(:), more(:)
         type(dimension_spec) :: d
         integer :: a, b, i, left, n, colon, stars, open_ends, first_rule
@@ -95,6 +155,9 @@ contains
                     open_ends = open_ends + 1
                 end if
                 n = n + 1
+                if (present(extents)) then
+                    if (n<=size(extents)) extents(n)=literal_extent(v,d)
+                end if
                 if (n == 1) then
                     first_rule = d%rule
                     ! A single dimension is already available in d.

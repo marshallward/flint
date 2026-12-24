@@ -371,7 +371,9 @@ After ``idx%infer`` or ``idx%expression``, inspect the reference node's
 ``arguments_valid``, ``arguments_invalid`` and ``arguments_unknown``.
 ``arguments_unchecked`` is the initial value after binding and remains
 on nodes without a checker. The current checkers cover ``PRESENT``,
-``ALLOCATED``, ``ASSOCIATED``, ``KIND``, ``RANK``, ``SHAPE`` and ``SIZE``.
+``ALLOCATED``, ``ASSOCIATED``, ``KIND``, ``RANK``, ``SHAPE``, ``SIZE``,
+``LBOUND``, ``UBOUND``, ``ALL``, ``ANY``, ``COUNT``, ``SUM``, ``PRODUCT``,
+``MAXVAL`` and ``MINVAL``.
 Use ``argument_status_label(status)`` and
 ``argument_reason_label(bindings(i)%argument_reason)`` for display.
 Reason zero gives an empty label. A known contradiction takes precedence
@@ -382,6 +384,12 @@ belongs to the inner reference. Both the reference and the addition
 can still have scalar integer results in ``facts``. The status describes
 the intrinsic's argument requirements given the inferred operands;
 it does not certify the whole expression or target kind support.
+
+For a rank-two real ``a``, ``sum(a,x)`` has a scalar result when ``x``
+is logical and a rank-one result when ``x`` is an integer scalar. If
+both forms are possible, ``facts(i)%rank`` is −1 and the category and
+kind of ``a`` remain available. For a vector both alternatives are scalar.
+An explicit ``mask=x`` or ``dim=x`` fixes the argument position.
 
 Low-level source analysis
 -------------------------

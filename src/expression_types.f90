@@ -9,13 +9,15 @@ module expression_types
         add, subtract, concat, eq, ne, lt, le, gt, ge, logical_and, logical_or, equivalent, inequivalent
     use type_facts, only: type_fact, reference_binding, selector
     use type_facts, only: kind_default, kind_double, kind_unknown, arguments_valid
-    use declared_types, only: is_constant, is_assumed_type, is_unlimited
+    use declared_types, only: is_constant, is_assumed_type, is_unlimited, is_assumed_size, is_assumed_rank, &
+                             is_dummy, is_optional
+    use control_syntax, only: control_header, read_control
     use expression_results, only: sequence_result, conditional_result, elemental_rank, section_result, &
                                  binary_result, complex_result
     use intrinsic_catalog, only: intrinsic_id, procedures, forms, no_check, kind_check
     use intrinsic_arguments, only: argument_map, match_arguments
     use intrinsic_checks, only: check_intrinsic
-    use argument_checks, only: argument_check
+    use argument_checks, only: argument_check, literal_axis
     use intrinsic_types, only: intrinsic_result
     use symbols, only: data_binding, intrinsic_binding, procedure_binding
     use symbols, only: complex_part_binding, type_parameter_binding
@@ -52,6 +54,8 @@ contains
         type(span), allocatable :: sources(:)
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
+        type(type_fact) :: selector_value
+        type(reference_binding) :: selector_binding(1)
         integer :: total, k, opening, scope
 
         call collect_association_names(v, st, table%names, total, sources)
@@ -61,10 +65,22 @@ contains
         do while (k <= total)
             opening = table%names(k)%opening
             scope = st(opening)%scope
+            if (table%names(k)%rank_guard/=0) then
+                ! C1155: a single name. Infer it once outside all guards.
+                selector_value=type_fact()
+                selector_binding=reference_binding()
+                call read_expression(v,sources(k),tree)
+                if (tree%root/=0.and.tree%count==1) then
+                    call infer_types(v,tree,st,scope,names,facts,table,lookup,selector_binding)
+                    selector_value=facts(tree%root)
+                end if
+            end if
             do while (k <= total)
                 if (table%names(k)%opening /= opening) exit
                 if (table%names(k)%concurrent_index) then
                     table%values(k) = index_fact(table%names(k)%token, sources(k))
+                else if (table%names(k)%rank_guard/=0) then
+                    call rank_fact(k,table%names(k)%rank_guard)
                 else if (sources(k)%first /= 0) then
                     table%values(k) = selector_fact(sources(k))
                 end if
@@ -73,6 +89,32 @@ contains
             table%count = k - 1
         end do
     contains
+        ! 11.1.10.3: retain the selector's type and kind. RANK DEFAULT
+        ! keeps the original attributes; RANK(*) is rank-one assumed-size.
+        subroutine rank_fact(slot,guard)
+            integer, intent(in) :: slot,guard
+            type(control_header) :: h
+            integer :: rank
+            table%values(slot)=selector_value
+            associate(flags=>table%names(slot)%attributes,f=>table%values(slot))
+                flags=selector_binding(1)%attributes
+                h=read_control(v,st(guard)%kind,st(guard)%code,v%stmt(guard+1))
+                if (.not.h%complete.or.h%contents%first==0) return
+                flags=iand(flags,not(ior(is_assumed_rank,ior(is_optional,is_dummy))))
+                f%rank=-1
+                if (spelling(v%text,v%lo,v%hi,h%contents%first)=='*') then
+                    flags=ior(flags,is_assumed_size)
+                    f%rank=1
+                    return
+                end if
+                call read_expression(v,h%contents,tree)
+                if (tree%root==0) return
+                if (literal_axis(v,tree,tree%root,rank)) then
+                    if (rank>=0.and.rank<=15) f%rank=rank
+                end if
+            end associate
+        end subroutine
+
         function selector_fact(tokens) result(f)
             type(span), intent(in) :: tokens
             type(type_fact) :: f
@@ -177,7 +219,10 @@ contains
             type(declaration_facts) :: info
             if (ref%statement==0) return
             info=facts_for(v,st,ref)
-            if (present(part).and.present(bindings)) bindings(part)%attributes=info%attributes
+            if (present(part).and.present(bindings)) then
+                bindings(part)%attributes=info%attributes
+                bindings(part)%declared_shape=info%shape
+            end if
             f=specification(v,names,info%spec,ref%scope)
             if (f%category==unknown.and.iand(info%attributes,ior(is_assumed_type,is_unlimited))==0) return
             f%rank=info%rank
@@ -321,6 +366,7 @@ contains
                     end if
                     if (k/=0) then
                         f=aliases%values(k)
+                        if (present(bindings).and.present(part)) bindings(part)%attributes=aliases%names(k)%attributes
                         if (.not.aliases%names(k)%concurrent_index) then
                             f%index_token=0
                             f%associate_token=aliases%names(k)%token
@@ -492,7 +538,7 @@ contains
             type(argument_map) :: args
             type(argument_check) :: checked
             associate(proc=>procedures(id))
-                call match_arguments(forms(proc%form),v,tree,base,args)
+                call match_arguments(forms(proc%form),v,tree,base,args,facts)
                 if (present(bindings).and.proc%check/=no_check) then
                     checked=check_intrinsic(proc%check,args,v,tree,facts,bindings)
                     bindings(call_node)%argument_status=checked%status
