@@ -10,7 +10,7 @@ language requirements; several rows share a spelling.
 
 The biggest gap is between identifying a possible intrinsic and knowing
 which procedure a reference denotes. Of 186 standard generic functions,
-167 appear in Flint's callable list. Only 18 received an intrinsic
+168 appear in Flint's callable list. Only 18 received an intrinsic
 binding in the expression probes, and 17 supplied a result category.
 For example, ``len('abc')`` parses and ``len`` is listed, yet the
 reference remains unresolved. ``null(mold=p)`` binds but its result
@@ -99,23 +99,22 @@ Clause 16: procedures and intrinsic modules
 **16.1–16.2, classification and argument association.** There are three
 separate decisions in today's code:
 
-1. ``intrinsic_name`` in ``syntax.f90``
-   consults a generated spelling list. ``project_link`` also uses that
-   list for external resolution. Of 217 generics, 196 are listed:
-   167 functions and 29 subroutines. The omissions include ``rank``,
-   ``reduce``, ``get_team``, ``split`` and ``tokenize``.
+1. The formatter and project linker consult ``intrinsic_catalog``.
+   Of 217 generics, 197 are listed: 168 functions and 29 subroutines.
+   The omissions include ``reduce``, ``get_team``, ``split`` and
+   ``tokenize``. The original audit missed ``rank`` because of a
+   trailing blank that Fortran already ignored in comparisons.
 2. ``expression_bindings.f90`` considers local declarations, array
    shapes and linked bindings. The typed expression pass separately
-   calls ``resolve_intrinsic`` in ``intrinsic_types.f90``. Its 18-name
-   selection precedes the checks for shadowing and association.
-   ``spelling`` in ``declarations.f90`` uses a 16-character keyword buffer and
-   returns blank for longer names. Eight standard generics exceed that
-   length, including ``selected_real_kind`` and ``get_command_argument``.
-3. ``intrinsic_result`` matches up to three dummy slots. MAX and MIN
-   have a separate variadic matcher. An alternative such as
+   looks up the full identifier in the 18 modeled entries of the same
+   catalog, then checks visibility. A catalog match alone cannot rule
+   out a local declaration hiding an intrinsic.
+3. ``intrinsic_arguments`` maps actuals to up to eight fixed slots or
+   handles numbered arguments for MAX and MIN. ``intrinsic_types``
+   uses the resulting map to infer characteristics. An alternative such as
    ``sum(array,mask)`` versus ``sum(array,dim,mask)`` needs actual
-   characteristics as well as position and keyword. The current slots
-   cannot express all the standard signatures.
+   characteristics as well as position and keyword. Each modeled
+   entry currently selects one argument form.
 
 **16.3–16.6, models and subroutines.** Numeric and bit models impose
 constraints on types and kinds; target values such as precision and bit
@@ -221,12 +220,12 @@ Clause 18: C interoperability
 Order of work
 -------------
 
-1. Establish one provider-aware identity for ordinary generics, specific
-   names and module entities. Preserve full identifiers and distinguish
-   extensions. Check standalone binding, linked binding and inference
+1. Extend the shared catalog to distinguish multiple identities under
+   one spelling, including generic and specific procedures and entities
+   supplied by modules. Check standalone binding, linked binding and inference
    on the same references, including missing providers and shadowing.
-2. Separate argument association and constraint evidence from result
-   inference. Use the five invalid controls and NULL with and without
+2. Add type and attribute checks after argument association.
+   Use the five invalid controls and NULL with and without
    MOLD as acceptance cases. Add DIM, MASK and KIND alternatives before
    expanding reductions. Record effects for non-input arguments.
 3. Add module type identities and re-export paths. Use C_PTR versus

@@ -1,0 +1,90 @@
+! A spelling is a candidate. Its visibility still depends on the scope.
+! Catalog indices are internal; zero means no candidate.
+module intrinsic_catalog
+    implicit none
+    private
+    public :: intrinsic_id, intrinsic_name, procedures, modeled_count, intrinsic_entry
+    public :: argument_form, forms, max_dummies
+    integer, parameter, public :: generic_function=1, generic_subroutine=2, specific_function=3, &
+        environment_procedure=4, c_procedure=5, other_callable=6
+    integer, parameter, public :: no_rule=0, logical_inquiry=1, absolute_value=2, square_root=3, &
+        to_real=4, to_integer=5, logical_reduction=6, trim_string=7, array_size=8, cobound=9, &
+        integer_inquiry=10, image_number=11, extremum=12, contextual=13
+
+    ! Fixed signatures use bounded stack storage. Variadic arguments stay
+    ! in tree order and never index a buffer by a user-supplied suffix.
+    integer, parameter :: max_dummies=8
+    character(16), parameter :: empty(max_dummies)=''
+    type argument_form
+        integer :: required=0
+        character(16) :: dummy(max_dummies)=''
+        integer :: alternate_slot=0
+        character(16) :: alternate=''
+        logical :: variadic=.false.
+    end type
+    ! Store each form once, including when two result rules share it.
+    integer, parameter :: a_form=1, x_form=2, conversion_form=3, mask_form=4, allocated_form=5, &
+        pointer_form=6, string_form=7, size_form=8, cobound_form=9, index_form=10, team_form=11, &
+        image_form=12, mold_form=13, extrema_form=14
+    type(argument_form), parameter :: forms(*)=[ &
+        argument_form(1,[character(16)::'a',empty(2:)]), &
+        argument_form(1,[character(16)::'x',empty(2:)]), &
+        argument_form(1,[character(16)::'a','kind',empty(3:)]), &
+        argument_form(1,[character(16)::'mask','dim',empty(3:)]), &
+        argument_form(1,[character(16)::'array',empty(2:)],1,'scalar'), &
+        argument_form(1,[character(16)::'pointer','target',empty(3:)]), &
+        argument_form(1,[character(16)::'string',empty(2:)]), &
+        argument_form(1,[character(16)::'array','dim','kind',empty(4:)]), &
+        argument_form(1,[character(16)::'coarray','dim','kind',empty(4:)]), &
+        argument_form(2,[character(16)::'coarray','sub','team',empty(4:)],3,'team_number'), &
+        argument_form(0,[character(16)::'team',empty(2:)],1,'team_number'), &
+        argument_form(0,[character(16)::'coarray','dim','team',empty(4:)]), &
+        argument_form(0,[character(16)::'mold',empty(2:)]), &
+        argument_form(required=2,variadic=.true.)]
+
+    type intrinsic_entry
+        character(32) :: name
+        integer :: family
+        integer :: rule=no_rule, form=0
+    end type
+    include 'intrinsics.inc'
+    integer, parameter :: modeled_count=count(procedures%rule/=no_rule)
+contains
+    ! Both ranges are sorted independently. Expression inference can
+    ! stop after the first; the linker and formatter use the entire set.
+    pure integer function intrinsic_id(name, modeled_only) result(id)
+        character(*), intent(in) :: name
+        logical, optional, intent(in) :: modeled_only
+        id=search(name,1,modeled_count)
+        if (id/=0) return
+        if (present(modeled_only)) then
+            if (modeled_only) return
+        end if
+        id=search(name,modeled_count+1,size(procedures))
+    end function
+
+    pure integer function search(name,first,last) result(id)
+        character(*), intent(in) :: name
+        integer, intent(in) :: first,last
+        integer :: lo,hi,mid
+        id=0
+        lo=first
+        hi=last
+        do while(lo<=hi)
+            mid=(lo+hi)/2
+            if (name==procedures(mid)%name) then
+                id=mid
+                return
+            else if (name<procedures(mid)%name) then
+                hi=mid-1
+            else
+                lo=mid+1
+            end if
+        end do
+    end function
+
+    pure logical function intrinsic_name(name)
+        character(*), intent(in) :: name
+        intrinsic_name=intrinsic_id(name)/=0
+    end function
+end module intrinsic_catalog

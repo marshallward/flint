@@ -5,7 +5,9 @@ module expression_types
                              binary_rule, octal_rule, hex_rule
     use expressions
     use type_facts, only: type_fact, reference_binding, same_kind, selector
-    use intrinsic_types, only: resolve_intrinsic, intrinsic_result
+    use intrinsic_catalog, only: intrinsic_id, procedures, forms
+    use intrinsic_arguments, only: argument_map, match_arguments
+    use intrinsic_types, only: intrinsic_result
     use symbols, only: data_binding, intrinsic_binding, procedure_binding
     use symbols, only: complex_part_binding, type_parameter_binding
     use expression_bindings, only: association_name, association_at, collect_association_names
@@ -493,22 +495,33 @@ contains
             end do
         end function
 
+        ! Resolve a bare procedure designator once. Components, aliases
+        ! and implied DO indices cannot fall through to same-named functions.
         logical function function_call(id,base,f) result(found)
             integer, intent(in) :: id,base
             type(type_fact), intent(out) :: f
             type(entity_ref) :: ref
             type(linked_type) :: info
             type(reference_binding) :: binding
-            integer :: t,p
+            integer :: t,p,generic
             logical :: elemental
             found=.false.
-            if (tree%nodes(base)%kind/=name_node.or.facts(base)%category/=unknown) return
+            if (tree%nodes(base)%kind/=name_node) return
             if (facts(base)%associate_token/=0.or.facts(base)%index_token/=0) return
             p=tree%nodes(id)%parent
             if (p/=0) then
                 if (tree%nodes(p)%kind==component_node.and.tree%nodes(p)%child/=id) return
             end if
             t=tree%nodes(base)%token
+            generic=visible_intrinsic(t)
+            if (generic/=0) then
+                if (present(bindings)) bindings(id)%kind=intrinsic_binding
+                facts(base)=type_fact()
+                f=intrinsic_call(generic,base)
+                found=.true.
+                return
+            end if
+            if (facts(base)%category/=unknown) return
             if (present(lookup)) then
                 call lookup%function_result(v,scope,t,binding%project_function,elemental,info)
                 if (binding%project_function==0) return
@@ -522,6 +535,29 @@ contains
             if (present(bindings)) bindings(id)=binding
             if (elemental.and.f%rank==0) f%rank=elemental_rank(base)
             found=.true.
+        end function
+
+        integer function visible_intrinsic(t) result(id)
+            integer, intent(in) :: t
+            integer :: candidate
+            id=0
+            candidate=intrinsic_id(selector(v,v%lo(t),v%hi(t)),modeled_only=.true.)
+            if (candidate==0) return
+            if (.not.names%allows_intrinsic(v,st,t,scope,present(lookup))) return
+            if (present(lookup)) then
+                if (.not.lookup%allows_intrinsic(v,scope,trim(procedures(candidate)%name))) return
+            end if
+            id=candidate
+        end function
+
+        function intrinsic_call(id,base) result(f)
+            integer, intent(in) :: id,base
+            type(type_fact) :: f
+            type(argument_map) :: args
+            associate(proc=>procedures(id))
+                call match_arguments(forms(proc%form),v,tree,base,args)
+                f=intrinsic_result(proc%rule,args,v,tree,scope,names,facts,base)
+            end associate
         end function
 
         function selected(base) result(f)
@@ -602,7 +638,6 @@ contains
         subroutine evaluate(id)
             integer, intent(in) :: id
             integer :: a,b
-            character(16) :: generic
             associate(node=>tree%nodes(id),f=>facts(id))
                 a=node%child
                 select case(node%kind)
@@ -623,14 +658,7 @@ contains
                             return
                         end if
                     end if
-                    generic=resolve_intrinsic(v,tree,st,scope,names,facts(a),lookup,id)
-                    if (generic/='') then
-                        if (present(bindings)) bindings(id)%kind=intrinsic_binding
-                        facts(a)=type_fact()
-                        f=intrinsic_result(generic,v,tree,scope,names,facts,a)
-                    else if (.not.function_call(id,a,f)) then
-                        f=selected(a)
-                    end if
+                    if (.not.function_call(id,a,f)) f=selected(a)
                 case (conditional_node)
                     f=alternatives(a)
                 case (array_node,implied_do_node)

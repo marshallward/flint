@@ -168,7 +168,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.168,intrinsic,random_number,subroutine,(harvest),-,listed,open,n/a,open,
 16.9.169,intrinsic,random_seed,subroutine,"([size, put, get])",-,listed,open,n/a,open,
 16.9.170,intrinsic,range,inquiry function,(x),default integer,listed,open,open,open,
-16.9.171,intrinsic,rank,inquiry function,(a),default integer,absent,open,open,open,
+16.9.171,intrinsic,rank,inquiry function,(a),default integer,listed,open,open,open,
 16.9.172,intrinsic,real,elemental function,"(a [, kind])",real(kind?) unless complex without kind,listed,partial,partial,partial,test_argument_dependent_intrinsics
 16.9.173,intrinsic,reduce,transformational function,"(array, operation [, mask, identity, ordered]) | (array, operation, dim [, mask, identity, ordered])",array element reduction,absent,open,open,open,
 16.9.174,intrinsic,repeat,transformational function,"(string, ncopies)",string kind; repeated length,listed,open,open,open,

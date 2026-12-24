@@ -68,14 +68,15 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 
 FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 directive_text.f90 preprocess.f90 \
                    declarations.f90 flint_lexical.f90 flint_statements.f90 program_units.f90 statement_heads.f90 \
-                   syntax.f90 semantic_views.f90 macro_definitions.f90 expansion.f90 \
+                   intrinsic_catalog.f90 syntax.f90 semantic_views.f90 macro_definitions.f90 expansion.f90 \
                    expressions.f90 array_specs.f90 type_selectors.f90 procedure_headers.f90 intrinsic_modules.f90 association_syntax.f90 \
                    flint_roles.f90 token_syntax.f90 action_syntax.f90 specification_syntax.f90 control_syntax.f90 \
                    io_syntax.f90 image_syntax.f90 attribute_objects.f90 \
                    declared_types.f90 binding_maps.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
                    concurrent.f90 coarrays.f90 \
                    formats.f90 region_model.f90 declaration_regions.f90 regions.f90 type_facts.f90 expression_bindings.f90 \
-                   intrinsic_types.f90 expression_types.f90 access.f90 scope_syntax.f90 header_syntax.f90 form_model.f90 \
+                   intrinsic_arguments.f90 intrinsic_types.f90 expression_types.f90 access.f90 scope_syntax.f90 \
+                   header_syntax.f90 form_model.f90 \
                    execution_forms.f90 statement_forms.f90 requirements.f90 \
                    project_names.f90 project_model.f90 project_summary.f90 project_link.f90 project_reader.f90 project.f90 \
                    inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
@@ -173,7 +174,8 @@ $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/program_units.o: $(OUT)/declarations.o
 $(OUT)/statement_heads.o: $(OUT)/declarations.o $(OUT)/flint_statements.o
-$(OUT)/syntax.o: src/intrinsics.inc $(OUT)/program_units.o $(OUT)/statement_heads.o
+$(OUT)/intrinsic_catalog.o: src/intrinsics.inc
+$(OUT)/syntax.o: $(OUT)/intrinsic_catalog.o $(OUT)/program_units.o $(OUT)/statement_heads.o
 $(OUT)/binding_maps.o: $(OUT)/semantic_views.o
 $(OUT)/declared_types.o: $(OUT)/procedure_headers.o $(OUT)/type_selectors.o $(OUT)/array_specs.o
 $(OUT)/symbols.o: $(OUT)/declared_types.o $(OUT)/binding_maps.o
@@ -188,7 +190,8 @@ $(OUT)/regions.o: $(OUT)/declaration_regions.o $(OUT)/concurrent.o
 $(OUT)/expressions.o: $(OUT)/declarations.o $(OUT)/semantic_views.o $(OUT)/flint_lexical.o
 $(OUT)/expression_bindings.o: $(OUT)/expressions.o $(OUT)/regions.o $(OUT)/symbols.o $(OUT)/type_facts.o
 $(OUT)/type_facts.o: $(OUT)/declared_types.o $(OUT)/binding_maps.o $(OUT)/intrinsic_modules.o
-$(OUT)/intrinsic_types.o: $(OUT)/type_facts.o $(OUT)/expressions.o $(OUT)/project.o
+$(OUT)/intrinsic_arguments.o: $(OUT)/intrinsic_catalog.o $(OUT)/expressions.o $(OUT)/project_names.o
+$(OUT)/intrinsic_types.o: $(OUT)/type_facts.o $(OUT)/intrinsic_arguments.o $(OUT)/symbols.o
 $(OUT)/expression_types.o: $(OUT)/intrinsic_types.o $(OUT)/expression_bindings.o $(OUT)/bulk.o $(OUT)/symbols.o \
                            $(OUT)/declarations.o $(OUT)/project.o
 $(OUT)/access.o: $(OUT)/flint_roles.o $(OUT)/expressions.o $(OUT)/type_facts.o
@@ -204,7 +207,7 @@ $(OUT)/doc_checks.o: $(OUT)/paths.o $(OUT)/documentation.o
 $(OUT)/project_names.o: $(OUT)/bulk.o $(OUT)/preprocess.o
 $(OUT)/project_model.o: $(OUT)/project_names.o $(OUT)/declared_types.o $(OUT)/binding_maps.o $(OUT)/intrinsic_modules.o
 $(OUT)/project_summary.o: $(OUT)/project_model.o $(OUT)/frontend.o $(OUT)/symbols.o
-$(OUT)/project_link.o: $(OUT)/project_model.o $(OUT)/intrinsic_modules.o
+$(OUT)/project_link.o: $(OUT)/project_model.o $(OUT)/intrinsic_modules.o $(OUT)/intrinsic_catalog.o
 $(OUT)/project_reader.o: $(OUT)/project_link.o
 $(OUT)/project.o: $(OUT)/project_summary.o $(OUT)/project_reader.o
 $(OUT)/inclusion.o: $(OUT)/project.o $(OUT)/frontend.o $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/preprocess.o

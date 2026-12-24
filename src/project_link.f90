@@ -4,7 +4,7 @@
 module project_link
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: lower, bucket
-    use syntax, only: intrinsic_name
+    use intrinsic_catalog, only: intrinsic_id, procedures, generic_subroutine
     use intrinsic_modules, only: parameter_id, intrinsic_module, nonintrinsic_module
     use binding_maps, only: binding_result, unbound, data_binding, procedure_binding, intrinsic_binding, &
                        indirect_binding, ambiguous_binding, type_binding, opaque_binding
@@ -649,24 +649,18 @@ contains
         character(*), intent(in) :: name
         logical, intent(in) :: called
         type(binding_result) :: answer
-        integer :: candidate
+        integer :: candidate, id
 
         answer = binding_result()
         ! A global definition alone cannot override an intrinsic function.
         ! CALL, however, can refer to an external subroutine named MAX.
-        if (intrinsic_name(name)) then
+        id = intrinsic_id(name)
+        if (id /= 0) then
             answer = binding_result(intrinsic_binding)
-            if (.not. called) return
+            if (.not. called .or. procedures(id)%family == generic_subroutine) return
             candidate = child(entries, 1, name, .true.)
             if (candidate == 0) return
             if (entries(candidate)%unit%kind /= 'subroutine') return
-            select case(name)
-            case ('cpu_time','date_and_time','event_query','execute_command_line','get_command', &
-                  'get_command_argument','get_environment_variable','move_alloc','mvbits','random_init', &
-                  'random_number','random_seed','system_clock','co_broadcast','co_max','co_min','co_reduce','co_sum')
-                return
-            end select
-            if (index(name, 'atomic_') == 1) return
             answer = binding_result(procedure_binding, candidate)
         else
             candidate = child(entries, 1, name, .false.)

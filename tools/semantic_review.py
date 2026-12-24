@@ -62,12 +62,30 @@ def inventory():
                   'ieee_features': 13, 'iso_c_binding': 49, 'iso_fortran_env': 42}:
         raise ValueError(f'check the J3/24-007 inventory: {counts}')
     native = (ROOT / 'src/intrinsics.inc').read_text()
-    names = set(re.findall(r"'([a-z0-9_]+)'", native))
+    entries = re.findall(r"intrinsic_entry\('([a-z0-9_]+)',\s*([a-z_]+)", native)
+    catalog = dict(entries)
+    if len(catalog) != len(entries) or len(entries) != native.count('intrinsic_entry('):
+        raise ValueError('duplicate or malformed native catalog entry')
+    generic_names = {r['name'] for r in rows if r['reference'].startswith('16.9.')}
     tests = (ROOT / 'tests/integration/test_fast.py').read_text()
     for row in rows:
         name = row['name']
-        if (name in names) != (row['callable_list'] == 'listed'):
+        if (name in catalog) != (row['callable_list'] == 'listed'):
             raise ValueError(f'update callable_list for {name}')
+        if name in catalog:
+            family = catalog[name]
+            if row['reference'].startswith('16.9.'):
+                expected = 'generic_' + row['entity'].split()[-1]
+            elif row['entity'].endswith('specific') and name not in generic_names:
+                expected = 'specific_function'
+            elif row['provider'] == 'iso_c_binding' and row['entity'].endswith(('function', 'subroutine')):
+                expected = 'c_procedure'
+            elif row['provider'] == 'iso_fortran_env' and row['entity'].endswith('function'):
+                expected = 'environment_procedure'
+            else:
+                expected = family  # Shared spelling, e.g. the INT8 extension and module parameter.
+            if family != expected:
+                raise ValueError(f'{name}: expected {expected}, found {family}')
         evidence = row['evidence']
         if evidence.startswith('test_') and f'def {evidence}(' not in tests:
             raise ValueError(f'check evidence for {name}: {evidence}')

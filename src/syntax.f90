@@ -1,5 +1,6 @@
 ! Statement and scope metadata shared by tag and documentation consumers.
 module syntax
+    use intrinsic_catalog, only: intrinsic_name
     use iso_c_binding, only: c_bool
     use declarations, only: declaration, parse_declaration, spelling, keyword_length
     use program_units, only: unit, unit_cursor, collect_units
@@ -31,15 +32,6 @@ module syntax
         type(declaration), allocatable :: decl
     end type
 contains
-    logical function intrinsic_name(name)
-        character(*), intent(in) :: name
-        select case(name)
-        include 'intrinsics.inc'
-        case default
-            intrinsic_name = .false.
-        end select
-    end function
-
     subroutine classify(text,lo,hi,hash,stmt,units,items)
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),hash(:),stmt(:)

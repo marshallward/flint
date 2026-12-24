@@ -175,6 +175,22 @@ modules identify where to change a reader or trace a result:
 * ``declared_types`` reads declaration facts, ``symbols`` indexes visible
   names and ``binding_maps`` projects occurrence bindings onto physical
   source ranges.
+* ``intrinsic_catalog`` owns the native callable names in ``intrinsics.inc``.
+  The formatter asks whether a name is listed. The linker also uses its
+  procedure family. Expression inference checks visibility before applying
+  a modeled entry's argument form and result rule. The optional Python
+  frontend maintains its own list.
+* For ``size(kind=4,array=a)``, ``intrinsic_arguments`` records the nodes
+  for ``a`` and ``4`` in slots one and three, leaving DIM absent.
+  ``intrinsic_types`` can then describe a scalar integer with the written
+  kind selector. An argument matching failure leaves the intrinsic binding
+  intact and the result unknown.
+
+To model an existing spelling, move its entry from the listed range to
+the modeled range in ``src/intrinsics.inc``. Keep each range sorted.
+Reuse an argument form and result rule where possible. Catalog indices
+can change when entries move. Update the `semantic inventory
+<semantic-completeness.rst>`_ and run ``make check check-integration``.
 
 To inspect both descriptions of a statement in Flint's own source::
 
