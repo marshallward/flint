@@ -19,6 +19,7 @@ ACTUALS = {
     'image_index': 'co, [1]', 'int': '1.5', 'lcobound': 'co', 'max': '1,2',
     'min': '1,2', 'null': 'mold=p', 'num_images': '', 'present': 'opt',
     'real': '1', 'size': '[1,2]', 'sqrt': '4.0', 'this_image': '',
+    'kind': '1.0', 'rank': 'a', 'shape': '[1,2]',
     'trim': "'abc '", 'ucobound': 'co', 'merge': '1,2,.true.',
     'sum': '[1,2]', 'len': "'abc'", 'reshape': '[1,2],[2]', 'conjg': '(1.,2.)',
     'dble': '1', 'ieee_is_nan': '1.0', 'c_associated': 'c_null_ptr', 'c_sizeof': 'ci',
@@ -30,7 +31,7 @@ SPECIFIC_VALUES = {'default integer': '2', 'default real': '0.5', 'default compl
 # First alternative only, using ACTUALS above. A second alternative with a
 # known result must not conceal a regression in the typed control.
 EXPECTED_CATEGORY = {
-    'integer': 'abs image_index int lcobound max min num_images size this_image ucobound',
+    'integer': 'abs image_index int kind lcobound max min num_images rank shape size this_image ucobound',
     'logical': 'allocated any associated present',
     'real': 'real sqrt',
     'character': 'trim',
@@ -178,8 +179,9 @@ def observe(cli, source, sites):
 
 def argument_controls(cli, details):
     calls = {'size(1)': 'invalid', 'size([1],dim=2)': 'invalid', 'size([1],dim=i)': 'unknown',
-             'size(kind=4)': 'invalid', 'present(1)': None, 'allocated(1)': None,
-             'associated(1)': None, 'any([.true.],dim=2)': None}
+             'size(kind=4)': 'invalid', 'present(1)': 'invalid', 'allocated(1)': 'invalid',
+             'associated(1)': 'invalid', 'any([.true.],dim=2)': None, 'kind(i)': 'valid',
+             'rank(missing)': 'unknown', 'shape(i,kind=i)': 'invalid'}
     with tempfile.TemporaryDirectory() as work:
         path = Path(work, 'arguments.f90')
         path.write_text('program probe\ninteger i\n' + ''.join(f'call observe({c})\n' for c in calls) + 'end\n')
@@ -221,10 +223,11 @@ def review(cli, details=False):
                     if row['entity'].endswith('function') and fact['category'] != 'unknown':
                         typed.add(key)
                     if row['entity'].endswith('function') and name in categories and key not in checked:
-                        if name == 'size' and root.get('argument_status') != 'valid':
+                        if name in ('size', 'rank', 'kind', 'shape', 'allocated', 'present', 'associated') and \
+                                root.get('argument_status') != ('unknown' if name == 'associated' else 'valid'):
                             raise ValueError(f'{key}: unexpected argument status: {root}')
                         expected = {'category': categories[name], 'kind': 'default',
-                                    'rank': int(name in ('lcobound', 'ucobound'))}
+                                    'rank': int(name in ('lcobound', 'ucobound', 'shape'))}
                         if root.get('binding') != 'intrinsic' or fact != expected:
                             raise ValueError(f'{key}: unexpected control result: {root}')
                         checked.add(key)

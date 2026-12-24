@@ -2200,7 +2200,7 @@ character(len=8,kind=ck) :: s
             'a,1,dim=2': 'invalid association', 'array=a,1': 'invalid association',
             'a,foo=2': 'invalid association', 'a,1,4,5': 'invalid association',
             'missing': 'unknown array_unknown', 'a,i': 'unknown dim_unknown', 'c,1': 'unknown dim_unknown',
-            'a,kind=kind(1)': 'unknown kind_unknown', 'a,kind=missing': 'unknown kind_unknown',
+            'a,kind=kind(1)': 'valid', 'a,kind=missing': 'unknown kind_unknown',
             'p': 'unknown array_availability', 'o': 'unknown array_availability',
             'r': 'unknown array_availability', 'z': 'unknown array_availability',
         }
@@ -2423,6 +2423,90 @@ end program
                 self.assertIn('reference[procedure] : real rank=1(vector', out)
                 self.assertIn('reference : unknown(missing', out)
                 self.assertIn('reference[procedure] : unknown(untyped', out)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_inquiry_arguments(self):
+        cases = {
+            'present(a=x)': 'valid', 'present(other)': 'valid', 'present(proc)': 'valid',
+            'present((x))': 'invalid optional_dummy', 'present(x(1))': 'invalid optional_dummy',
+            'present(i)': 'invalid optional_dummy', 'present(1)': 'invalid optional_dummy',
+            'present(undecided)': 'unknown optional_dummy', 'present()': 'invalid association',
+            'allocated(a)': 'valid', 'allocated(array=a)': 'valid', 'allocated(scalar=s)': 'valid',
+            'allocated(box%values)': 'valid', 'allocated(a(:))': 'invalid allocatable_required',
+            'allocated((a))': 'invalid allocatable_required', 'allocated(1)': 'invalid allocatable_required',
+            'allocated(array=s)': 'invalid allocated_rank', 'allocated(scalar=a)': 'invalid allocated_rank',
+            'allocated(p)': 'invalid allocatable_required', 'allocated(missing)': 'unknown allocatable_required',
+            'associated(p)': 'unknown pointer_status', 'associated(target=y,pointer=p)': 'unknown pointer_status',
+            'associated(p,z)': 'unknown pointer_status', 'associated(1)': 'invalid pointer_required',
+            'associated(a)': 'invalid pointer_required', 'associated(p,1)': 'invalid target_required',
+            'associated(p,i)': 'invalid target_required', 'associated(p,v)': 'invalid target_rank',
+            'associated(p,n)': 'invalid target_type', 'associated(p,w)': 'invalid target_kind',
+            'associated(pv,v([1]))': 'invalid target_required', 'associated(pv,v(:))': 'unknown pointer_status',
+            'associated(p,v(1))': 'unknown pointer_status',
+            'kind(x=r)': 'valid', 'kind(1.0)': 'valid', 'kind(box)': 'invalid intrinsic_type',
+            "kind(z'ff')": 'invalid data_object',
+            'kind(d)': 'invalid intrinsic_type', 'kind(missing)': 'unknown intrinsic_type',
+            'kind(x=1,x=2)': 'invalid association', 'kind(a=1)': 'invalid association',
+            'rank(a=box)': 'valid', 'rank(d)': 'valid', 'rank(c)': 'valid', 'rank(proc)': 'invalid data_object',
+            'rank(missing)': 'unknown data_object', 'rank(x=1)': 'invalid association',
+            'shape(1)': 'valid', 'shape(c)': 'valid', 'shape(d)': 'valid', 'shape(b)': 'invalid source_assumed_size',
+            'shape(kind=ik,source=r)': 'valid', 'shape(r,kind=kind(1))': 'valid',
+            'shape(a)': 'unknown source_availability', 'shape(r,kind=i)': 'invalid kind_constant',
+            'shape(r,[1])': 'invalid kind_integer_scalar', 'shape(kind=4)': 'invalid association',
+            'shape(missing)': 'unknown source_unknown',
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'inquiry.f90')
+            path.write_text('''subroutine inspect(x,other,proc,b,c,d)
+use unavailable, only: missing, undecided
+intrinsic kind, rank, shape
+integer, parameter :: ik=4
+integer :: i, other
+optional other
+procedure(), optional :: proc
+real, optional :: x(:)
+real :: b(2,*), c(..)
+type(*) :: d(..)
+type(real(8)) :: r(2)
+real, allocatable :: a(:), s
+real(8), pointer :: p, pv(:)
+real(8), target :: y, v(2)
+real(08) :: z
+target z
+integer, target :: n
+real(4), target :: w
+type container
+  real, allocatable :: values(:)
+end type
+type(container) :: box
+''' + ''.join(f'print *, {call}\n' for call in cases) + '''end
+program shadow
+integer :: kind(2), rank(2), shape(2)
+print *, kind(1), rank(1), shape(1)
+end
+''')
+            for source in (path, path.parent):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', source]
+                trees = [e['tree'] for row in map(json.loads, subprocess.check_output(cmd).splitlines())
+                         if row['kind'] == 'print' for e in row['expressions']]
+                roots = [t['nodes'][t['root']-1] for t in trees]
+                self.assertEqual(len(roots), len(cases)+3)
+                for node in roots[-3:]:
+                    self.assertNotIn('argument_status', node)
+                for (call, expected), node in zip(cases.items(), roots):
+                    self.assertEqual(node['binding'], 'intrinsic', call)
+                    self.assertEqual([node.get('argument_status'), node.get('argument_reason', '')],
+                                     [expected.partition(' ')[0], expected.partition(' ')[2]], call)
+                    category = 'integer' if call.startswith(('kind', 'rank', 'shape')) else 'logical'
+                    result = {'category': category, 'rank': int(call.startswith('shape')), 'kind': 'default'}
+                    if expected.endswith(' association'):
+                        result = {'category': 'unknown'}
+                    elif call.startswith('shape(') and ',' in call:
+                        if 'kind=ik' in call or 'kind=i)' in call:
+                            result['kind'] = 'ik' if 'kind=ik' in call else 'i'
+                        else:
+                            del result['kind']
+                    self.assertEqual(node['type'], result, call)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_inquiry_results(self):

@@ -585,7 +585,7 @@ contains
                     if (typed) then
                         info%rank = declared_rank(view, st, declared_entity(st, s, h), attributes=info%attributes)
                         ! Separate attribute statements need not be in this summary.
-                        info%attributes = iand(info%attributes,not(attributes_known))
+                        info%attributes = ior(spec%attributes,iand(info%attributes,not(attributes_known)))
                     end if
                     key = lower(token(decl%entities(h)%tokens%first))
                     if (access == attr_public) call d%exports%add(key)

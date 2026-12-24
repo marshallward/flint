@@ -8,10 +8,11 @@ module expression_types
         type_spec_node, conditional_node, coindexed_node, positive, negative, logical_not, power, multiply, divide, &
         add, subtract, concat, eq, ne, lt, le, gt, ge, logical_and, logical_or, equivalent, inequivalent
     use type_facts, only: type_fact, reference_binding, selector
-    use type_facts, only: kind_default, kind_double, kind_unknown
+    use type_facts, only: kind_default, kind_double, kind_unknown, arguments_valid
+    use declared_types, only: is_constant, is_assumed_type, is_unlimited
     use expression_results, only: sequence_result, conditional_result, elemental_rank, section_result, &
                                  binary_result, complex_result
-    use intrinsic_catalog, only: intrinsic_id, procedures, forms, no_check
+    use intrinsic_catalog, only: intrinsic_id, procedures, forms, no_check, kind_check
     use intrinsic_arguments, only: argument_map, match_arguments
     use intrinsic_checks, only: check_intrinsic
     use argument_checks, only: argument_check
@@ -178,7 +179,7 @@ contains
             info=facts_for(v,st,ref)
             if (present(part).and.present(bindings)) bindings(part)%attributes=info%attributes
             f=specification(v,names,info%spec,ref%scope)
-            if (f%category==unknown) return
+            if (f%category==unknown.and.iand(info%attributes,ior(is_assumed_type,is_unlimited))==0) return
             f%rank=info%rank
             if (f%category==derived) then
                 ! Resolve the type in the declaring scope, even when a
@@ -256,6 +257,10 @@ contains
             rank=facts(chain)%rank
             facts(chain)=facts(part)
             if (tree%nodes(chain)%child==part) return
+            if (present(bindings)) then
+                bindings(chain)%attributes=0
+                if (rank==0.and.tree%nodes(part)%kind==name_node) bindings(chain)%attributes=bindings(part)%attributes
+            end if
             if (rank<0.or.(rank>0.and.facts(part)%rank/=0)) then
                 facts(chain)%rank=-1
             else if (rank>0) then
@@ -492,6 +497,14 @@ contains
                     checked=check_intrinsic(proc%check,args,v,tree,facts,bindings)
                     bindings(call_node)%argument_status=checked%status
                     bindings(call_node)%argument_reason=checked%reason
+                    ! 10.1.12: the kind of a typed variable or literal is
+                    ! fixed without evaluating its value or the target kind.
+                    if (proc%check==kind_check.and.checked%status==arguments_valid) then
+                        select case(tree%nodes(args%value(1))%kind)
+                        case(name_node,literal_node)
+                            bindings(call_node)%attributes=is_constant
+                        end select
+                    end if
                 end if
                 f=intrinsic_result(proc%rule,args,v,tree,scope,names,facts,base)
             end associate

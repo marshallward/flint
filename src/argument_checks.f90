@@ -1,9 +1,11 @@
 ! Requirements on a single associated actual. No procedure catalogue,
 ! source-name lookup or particular argument ordering is needed here.
 module argument_checks
-    use iso_fortran_env, only: int8
+    use iso_fortran_env, only: int8, int16
     use type_facts, only: type_fact, reference_binding, arguments_valid, arguments_invalid, arguments_unknown
-    use expressions, only: expression_tree, name_node, literal_node, group_node, component_node, positive, negative
+    use expressions, only: expression_tree, name_node, literal_node, group_node, component_node, positive, negative, &
+                           reference_node, array_node, complex_node
+    use binding_maps, only: data_binding, intrinsic_binding
     use flint_lexical, only: lexical_form, describe_atom, integer_rule
     use semantic_views, only: semantic_source
     use declared_types, only: attributes_known, is_constant, is_pointer, is_allocatable, is_optional, is_assumed_rank
@@ -17,9 +19,9 @@ module argument_checks
         ! Reason codes are supplied by the signature. A zero availability
         ! code means the argument need not be allocated/present/associated.
         integer :: conflict, missing
-        integer(int8) :: required=0
+        integer(int16) :: required=0
         integer :: attribute_conflict=0, availability=0
-        logical :: allow_assumed_rank=.false.
+        logical :: allow_assumed_rank=.false., name_only=.false.
     end type
     type argument_check
         integer(int8) :: status=arguments_valid, reason=0
@@ -42,7 +44,22 @@ contains
         integer :: i,j
         do i=1,size(rules)
             if (actuals(i)==0) cycle
-            j=operand(tree,actuals(i))
+            j=actuals(i)
+            ! Grouping preserves a value, but (x) is not the name x or
+            ! an allocatable/pointer designator.
+            if (rules(i)%name_only.and.tree%nodes(j)%kind/=name_node) then
+                call answer%reject(rules(i)%conflict)
+                cycle
+            end if
+            if (iand(rules(i)%required,ior(is_pointer,is_allocatable))/=0) then
+                select case(tree%nodes(j)%kind)
+                case(name_node,component_node,reference_node)
+                case default
+                    call answer%reject(rules(i)%conflict)
+                    cycle
+                end select
+            end if
+            j=operand(tree,j)
             call answer%apply(rules(i),tree%nodes(j)%kind,facts(j),bindings(j))
         end do
     end function
@@ -70,13 +87,21 @@ contains
         integer, intent(in) :: kind
         type(type_fact), intent(in) :: fact
         type(reference_binding), intent(in) :: binding
-        integer(int8), parameter :: dynamic=ior(is_pointer,ior(is_allocatable,is_optional))
-        integer(int8) :: flags,required
+        integer(int16), parameter :: dynamic=ior(is_pointer,ior(is_allocatable,is_optional))
+        integer(int16) :: flags,required
         integer :: conflict
         ! Attributes of an array declaration do not generally apply to
         ! an element, a section, or the result of a function reference.
         flags=0
-        if (kind==name_node) flags=binding%attributes
+        select case(kind)
+        case(name_node,component_node)
+            flags=binding%attributes
+        case(reference_node)
+            if (binding%kind==intrinsic_binding) flags=binding%attributes
+            if (iand(rule%required,ior(is_pointer,is_allocatable))/=0) then
+                if (binding%kind==data_binding.or.iand(binding%attributes,attributes_known)/=0) flags=attributes_known
+            end if
+        end select
         if (rule%expected%category/=require_any.or.rule%expected%rank/=require_any) then
             select case(rule%expected%assess(fact))
             case(requirement_conflict)
@@ -92,7 +117,8 @@ contains
         end if
         required=rule%required
         if (rule%expected%constant) required=ior(required,is_constant)
-        if (kind==literal_node) flags=ior(attributes_known,is_constant)
+        if (kind==literal_node.or.kind==complex_node) flags=ior(attributes_known,is_constant)
+        if (kind==array_node.and.iand(required,is_constant)==0) flags=attributes_known
         if (iand(flags,required)==required) return
         conflict=merge(rule%attribute_conflict,rule%conflict,rule%attribute_conflict/=0)
         if (iand(flags,attributes_known)/=0) then

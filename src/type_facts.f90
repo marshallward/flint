@@ -1,6 +1,6 @@
 ! Node-indexed results shared by binding, inference and access analysis.
 module type_facts
-    use iso_fortran_env, only: int8
+    use iso_fortran_env, only: int8, int16
     use intrinsic_modules, only: parameter_name
     use declared_types, only: unknown
     use binding_maps, only: unbound
@@ -20,7 +20,8 @@ module type_facts
         integer :: declaration_token=0, object_owner=0, object_slot=0
         integer :: project_subroutine=0
         ! Call-site evidence never propagates through a result expression.
-        integer(int8) :: argument_status=arguments_unchecked, argument_reason=0, attributes=0
+        integer(int8) :: argument_status=arguments_unchecked, argument_reason=0
+        integer(int16) :: attributes=0
     contains
         procedure :: module_parameter
     end type

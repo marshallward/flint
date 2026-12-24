@@ -370,7 +370,8 @@ After ``idx%infer`` or ``idx%expression``, inspect the reference node's
 ``bindings(i)%argument_status``. ``flint_semantics`` exports
 ``arguments_valid``, ``arguments_invalid`` and ``arguments_unknown``.
 ``arguments_unchecked`` is the initial value after binding and remains
-on nodes without a checker. Currently only intrinsic ``SIZE`` has one.
+on nodes without a checker. The current checkers cover ``PRESENT``,
+``ALLOCATED``, ``ASSOCIATED``, ``KIND``, ``RANK``, ``SHAPE`` and ``SIZE``.
 Use ``argument_status_label(status)`` and
 ``argument_reason_label(bindings(i)%argument_reason)`` for display.
 Reason zero gives an empty label. A known contradiction takes precedence

@@ -2,7 +2,7 @@
 ! its units and their spellings. A project_unit borrows a unit_model and
 ! stores the bindings specific to one link.
 module project_model
-    use iso_fortran_env, only: int8
+    use iso_fortran_env, only: int16
     use declared_types, only: is_constant
     use macro_records, only: snapshot_id
     use binding_maps, only: binding_result, type_binding
@@ -52,7 +52,7 @@ module project_model
     type object_type
         integer :: category = unknown, rank = -1, kind = 0, site = 0
         integer :: name_token = 0
-        integer(int8) :: attributes = 0
+        integer(int16) :: attributes = 0
     end type
 
     type type_table
@@ -66,7 +66,7 @@ module project_model
         integer :: category = unknown, rank = -1, definition = 0
         character(:), allocatable :: selector
         logical :: default_kind = .false., double_precision = .false.
-        integer(int8) :: attributes = 0
+        integer(int16) :: attributes = 0
     end type
 
     type unit_model

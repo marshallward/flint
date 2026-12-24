@@ -16,6 +16,7 @@ module intrinsic_arguments
         ! Node indices refer to the actual values, skipping keyword wrappers.
         integer :: value(max_dummies)=0
         logical :: by_name(max_dummies)=.false.
+        logical :: alternate=.false.
         integer :: status=matched
     end type
 contains
@@ -49,7 +50,10 @@ contains
                 else
                     slot=0
                     if (key/='') slot=findloc(form%dummy,key,dim=1)
-                    if (key==form%alternate) slot=form%alternate_slot
+                    if (key/=''.and.key==form%alternate) then
+                        slot=form%alternate_slot
+                        args%alternate=.true.
+                    end if
                     if (slot==0) then
                         args%status=unknown_keyword
                         return

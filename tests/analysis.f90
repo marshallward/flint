@@ -147,7 +147,33 @@ program test_analysis
     call expression_stages()
     call association_stages()
     call size_stages()
+    call inquiry_stages()
 contains
+    subroutine inquiry_stages()
+        use flint_semantics, only: arguments_valid, arguments_invalid, arguments_unknown
+        type(expression_tree) :: tree
+        type(type_fact), allocatable :: facts(:)
+        type(reference_binding), allocatable :: bindings(:)
+        integer, parameter :: expected(*)=[arguments_valid,arguments_invalid,arguments_unknown, &
+                                          arguments_valid,arguments_valid,arguments_valid]
+        integer :: i,root
+        call file%load_string('inquiry.f90','subroutine inspect(x); type(real(8)),optional::x; '// &
+            'real,pointer::p; print *,present(x),allocated(x),associated(p),kind(x),rank(x),shape(1,kind=kind(1)); '// &
+            'end',ok,config)
+        if (.not.ok) error stop 'Inquiry input'
+        call idx%build(file,types=.true.)
+        call idx%regions(4,regions)
+        if (regions%count/=size(expected)) error stop 'Inquiry output count'
+        do i=1,regions%count
+            call idx%expression(4,regions%items(i),tree,facts,bindings)
+            root=tree%root
+            if (root==0) error stop 'Inquiry parse'
+            if (bindings(root)%argument_status/=expected(i)) error stop 'Inquiry argument status'
+            if (facts(root)%rank/=merge(1,0,i==6)) error stop 'Inquiry result rank'
+        end do
+        if (count(bindings(:tree%count)%argument_status==arguments_valid)/=2) error stop 'Nested kind inquiry'
+    end subroutine
+
     subroutine size_stages()
         use flint_semantics, only: arguments_unchecked, arguments_valid, arguments_invalid, arguments_unknown, &
                                    argument_reason_label

@@ -2,18 +2,21 @@
 ! A listed name alone supplies no argument or result rule.
 type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('abs', generic_function, absolute_value, a_form), &
-    intrinsic_entry('allocated', generic_function, logical_inquiry, allocated_form), &
+    intrinsic_entry('allocated', generic_function, logical_inquiry, allocated_form, allocated_check), &
     intrinsic_entry('any', generic_function, logical_reduction, mask_form), &
-    intrinsic_entry('associated', generic_function, logical_inquiry, pointer_form), &
+    intrinsic_entry('associated', generic_function, logical_inquiry, pointer_form, associated_check), &
     intrinsic_entry('image_index', generic_function, integer_inquiry, index_form), &
     intrinsic_entry('int', generic_function, to_integer, conversion_form), &
+    intrinsic_entry('kind', generic_function, integer_inquiry, x_form, kind_check), &
     intrinsic_entry('lcobound', generic_function, cobound, cobound_form), &
     intrinsic_entry('max', generic_function, extremum, extrema_form), &
     intrinsic_entry('min', generic_function, extremum, extrema_form), &
     intrinsic_entry('null', generic_function, contextual, mold_form), &
     intrinsic_entry('num_images', generic_function, integer_inquiry, team_form), &
-    intrinsic_entry('present', generic_function, logical_inquiry, a_form), &
+    intrinsic_entry('present', generic_function, logical_inquiry, a_form, present_check), &
+    intrinsic_entry('rank', generic_function, integer_inquiry, a_form, rank_check), &
     intrinsic_entry('real', generic_function, to_real, conversion_form), &
+    intrinsic_entry('shape', generic_function, array_shape, shape_form, shape_check), &
     intrinsic_entry('size', generic_function, array_size, size_form, size_check), &
     intrinsic_entry('sqrt', generic_function, square_root, x_form), &
     intrinsic_entry('this_image', generic_function, image_number, image_form), &
@@ -100,7 +103,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('isatty', other_callable), intrinsic_entry('ishft', generic_function), &
     intrinsic_entry('ishftc', generic_function), intrinsic_entry('isnan', other_callable), &
     intrinsic_entry('itime', other_callable), intrinsic_entry('kill', other_callable), &
-    intrinsic_entry('kind', generic_function), intrinsic_entry('lbound', generic_function), &
+    intrinsic_entry('lbound', generic_function), &
     intrinsic_entry('leadz', generic_function), intrinsic_entry('len', generic_function), &
     intrinsic_entry('len_trim', generic_function), intrinsic_entry('lge', generic_function), &
     intrinsic_entry('lgt', generic_function), intrinsic_entry('link', other_callable), &
@@ -129,14 +132,14 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('ran', other_callable), intrinsic_entry('rand', other_callable), &
     intrinsic_entry('random_init', generic_subroutine), intrinsic_entry('random_number', generic_subroutine), &
     intrinsic_entry('random_seed', generic_subroutine), intrinsic_entry('range', generic_function), &
-    intrinsic_entry('rank', generic_function), intrinsic_entry('rename', other_callable), &
+    intrinsic_entry('rename', other_callable), &
     intrinsic_entry('repeat', generic_function), intrinsic_entry('reshape', generic_function), &
     intrinsic_entry('rrspacing', generic_function), intrinsic_entry('rshift', other_callable), &
     intrinsic_entry('same_type_as', generic_function), intrinsic_entry('scale', generic_function), &
     intrinsic_entry('scan', generic_function), intrinsic_entry('secnds', other_callable), &
     intrinsic_entry('second', other_callable), intrinsic_entry('selected_char_kind', generic_function), &
     intrinsic_entry('selected_int_kind', generic_function), intrinsic_entry('selected_real_kind', generic_function), &
-    intrinsic_entry('set_exponent', generic_function), intrinsic_entry('shape', generic_function), &
+    intrinsic_entry('set_exponent', generic_function), &
     intrinsic_entry('shifta', generic_function), intrinsic_entry('shiftl', generic_function), &
     intrinsic_entry('shiftr', generic_function), intrinsic_entry('sign', generic_function), &
     intrinsic_entry('signal', other_callable), intrinsic_entry('sin', generic_function), &

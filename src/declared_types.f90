@@ -1,10 +1,10 @@
 ! Local declaration identities and type, rank and role inquiries.
 module declared_types
-    use iso_fortran_env, only: int8
+    use iso_fortran_env, only: int16
     use array_specs, only: array_spec_rank
     use type_selectors, only: type_selector, read_selector
     use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
-    use declarations, only: span, spelling, attr_optional, attr_allocatable
+    use declarations, only: span, spelling, attr_optional, attr_allocatable, attr_target
     use bulk_scanner, only: folded_code
     use syntax, only: statement
     use semantic_views, only: semantic_source
@@ -20,17 +20,19 @@ module declared_types
     integer, parameter :: integer_type=-1,real_type=-2
     integer, parameter :: object_role=1, parameter_role=2, component_role=3, dummy_role=4, procedure_role=5
 
-    ! One byte of positive evidence. Only a complete local declaration
+    ! Positive evidence. Only a complete local declaration
     ! permits a caller to interpret an unset attribute as false.
-    integer(int8), parameter, public :: attributes_known=1, is_constant=2, is_pointer=4, is_allocatable=8, &
-        is_optional=16, is_assumed_size=32, is_assumed_rank=64
+    integer(int16), parameter, public :: attributes_known=1, is_constant=2, is_pointer=4, is_allocatable=8, &
+        is_optional=16, is_assumed_size=32, is_assumed_rank=64, is_target=128, is_dummy=256, &
+        is_procedure=512, is_assumed_type=1024, is_unlimited=2048
+    public :: mark_optional_dummy
     ! References belong to one token stream. A zero statement is a miss;
     ! entity is the one-based declarator, or zero for a type definition.
     type entity_ref
         integer :: scope=0, statement=0, entity=0, name=0
         logical :: callable=.false.
         type(span) :: separate_shape
-        integer(int8) :: attributes=0
+        integer(int16) :: attributes=0
     end type
     integer, parameter :: prefix_result=-2
     ! Borrow token spans from the same view as the entity_ref. The selector
@@ -39,12 +41,13 @@ module declared_types
         integer :: category=unknown, type_name=0
         type(span) :: selector
         logical :: default_kind=.false., double_precision=.false.
+        integer(int16) :: attributes=0
     end type
     type declaration_facts
         type(type_specification) :: spec
         type(span) :: shape
         integer :: rank=-1
-        integer(int8) :: attributes=0
+        integer(int16) :: attributes=0
     end type
 contains
     pure integer function intrinsic_category(spec) result(category)
@@ -83,22 +86,39 @@ contains
         type(type_specification) :: spec
         character(16) :: word
         type(type_selector) :: params
+        integer :: first,last
+        first=a
+        last=b
         word=spelling(v%text,v%lo,v%hi,a)
         if (word=='type'.or.word=='class') then
             if (b<a+3) return
+            if (b==a+3.and.spelling(v%text,v%lo,v%hi,a+2)=='*') then
+                spec%attributes=merge(is_assumed_type,is_unlimited,word=='type')
+                return
+            end if
             if (v%hash(a+2)==0) return
-            spec%category=derived
-            spec%type_name=a+2
-            return
+            ! R703 also permits TYPE(intrinsic-type-spec). Interpret
+            ! selectors inside that wrapper in their original token view.
+            if (word=='type') then
+                word=spelling(v%text,v%lo,v%hi,a+2)
+                first=a+2
+                last=b-1
+                if (word=='double'.and.first==last) word=''
+            end if
+            if (intrinsic_category(word)==unknown) then
+                spec%category=derived
+                spec%type_name=a+2
+                return
+            end if
         end if
         spec%category=intrinsic_category(word)
         if (spec%category==unknown) return
         if (word=='double'.or.word=='doubleprecision'.or.word=='doublecomplex') then
             spec%double_precision=.true.
-        else if (a==b) then
+        else if (first==last) then
             spec%default_kind=.true.
-        else if (spelling(v%text,v%lo,v%hi,a+1)=='(') then
-            params = read_selector(v, a, b)
+        else if (spelling(v%text,v%lo,v%hi,first+1)=='(') then
+            params = read_selector(v, first, last)
             if (.not. params%complete) return
             spec%selector = params%kind
             spec%default_kind = params%kind%first == 0
@@ -152,6 +172,7 @@ contains
             end associate
         end if
         f%rank=declared_rank(v,items,ref,f%shape,f%attributes)
+        f%attributes=ior(f%attributes,f%spec%attributes)
     end function
 
     integer function declared_rank(v,items,ref,bounds,attributes) result(rank)
@@ -159,7 +180,7 @@ contains
         type(statement), intent(in) :: items(0:)
         type(entity_ref), intent(in) :: ref
         type(span), optional, intent(out) :: bounds
-        integer(int8), optional, intent(out) :: attributes
+        integer(int16), optional, intent(out) :: attributes
         integer :: rule
         type(span) :: shape
         logical :: rank_unknown
@@ -203,13 +224,34 @@ contains
         type(entity_ref) :: ref
         associate(decl=>items(s)%decl)
             ref=entity_ref(items(s)%scope,s,j,decl%entities(j)%tokens%first,decl%is_procedure)
-            if (.not.ref%callable) ref%attributes=attributes_known
+            ref%attributes=attributes_known
+            if (ref%callable) ref%attributes=ior(ref%attributes,is_procedure)
             if (decl%is_parameter) ref%attributes=ior(ref%attributes,is_constant)
             if (decl%is_pointer) ref%attributes=ior(ref%attributes,is_pointer)
             if (decl%has(attr_allocatable)) ref%attributes=ior(ref%attributes,is_allocatable)
             if (decl%has(attr_optional)) ref%attributes=ior(ref%attributes,is_optional)
+            if (decl%has(attr_target)) ref%attributes=ior(ref%attributes,is_target)
         end associate
     end function
+
+    ! PRESENT requires the name in the declaring procedure's dummy list.
+    ! Consult only that header when indexing an OPTIONAL declaration.
+    subroutine mark_optional_dummy(v,items,ref)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        type(entity_ref), intent(inout) :: ref
+        type(span) :: group
+        integer :: s,t
+        s=ref%scope
+        if (items(s)%kind/=stmt_function.and.items(s)%kind/=stmt_subroutine) return
+        if (items(s)%name==0) return
+        group=dummy_arguments(v%text,v%lo,v%hi,items(s)%name+1,v%stmt(s+1))
+        do t=group%first+1,group%last-1
+            if (.not.same_name(v%text,v%lo,v%hi,v%hash,t,ref%name)) cycle
+            ref%attributes=ior(ref%attributes,is_dummy)
+            return
+        end do
+    end subroutine
 
     ! Index by scope, including slot zero and headerless main programs.
     subroutine argument_lists(text,lo,hi,stmt,items,args)

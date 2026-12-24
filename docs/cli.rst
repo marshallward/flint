@@ -860,8 +860,9 @@ category, kind and rank through common intrinsic operators, sections and
 array constructors. Supply the same CPP options used to build the file
 when macros contribute to declarations.
 
-``tag --types --json`` adds ``argument_status`` to intrinsic ``SIZE``
-reference nodes. For ``real a(3)`` and ``integer i``, ``size(a,1)`` is
+``tag --types --json`` adds ``argument_status`` to references to
+``PRESENT``, ``ALLOCATED``, ``ASSOCIATED``, ``KIND``, ``RANK``, ``SHAPE``
+and ``SIZE``. For ``real a(3)`` and ``integer i``, ``size(a,1)`` is
 ``valid``, ``size(a,2)`` is ``invalid`` with ``argument_reason``
 ``dim_range``, and ``size(a,i)`` is ``unknown`` with reason
 ``dim_unknown``. All three have scalar integer results. An absent status
@@ -960,8 +961,14 @@ the generic independently of the result. For example, ``null()`` reports
 depend on context. In ``real, pointer :: p => null()``, ``p`` still
 has its declared type and ``associated(p)`` returns scalar logical.
 The result belongs to the call; the procedure name itself has no data
-type. Flint checks argument count and keywords for result inference
-but does not validate argument attributes.
+type. The arguments of ``associated(p)`` can still have status
+``unknown`` because the pointer declaration alone cannot establish
+whether its association status is defined at the call.
+
+``kind`` and ``rank`` return scalar default integers. ``shape`` returns
+an integer vector even for a scalar source. A simple explicit KIND is
+preserved symbolically. For example, ``shape(x,kind=ik)`` returns
+``integer(ik) rank=1``. Flint does not evaluate ``ik``.
 
 ``num_images`` and ``image_index`` return scalar default integers.
 ``lcobound`` and ``ucobound`` return integer vectors, or scalars with

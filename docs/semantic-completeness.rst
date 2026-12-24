@@ -10,8 +10,8 @@ language requirements; several rows share a spelling.
 
 The biggest gap is between identifying a possible intrinsic and knowing
 which procedure a reference denotes. Of 186 standard generic functions,
-168 appear in Flint's callable list. Only 18 received an intrinsic
-binding in the expression probes, and 17 supplied a result category.
+168 appear in Flint's callable list. Only 21 received an intrinsic
+binding in the expression probes, and 20 supplied a result category.
 For example, ``len('abc')`` parses and ``len`` is listed, yet the
 reference remains unresolved. ``null(mold=p)`` binds but its result
 stays unknown even with ``integer, pointer :: p``.
@@ -50,10 +50,10 @@ The sweep checks extraction and parsing. Most unimplemented signatures
 use placeholder names for required arguments. The probes do not enumerate
 all optional combinations, validate a whole program or prove that a
 processor supplies an optional facility. The tool also checks specific
-positive results: category, kind and rank for 17 generic controls, and
+positive results: category, kind and rank for 20 generic controls, and
 identity and available type facts for 73 constants. It checks the sets
 of bound and typed functions against the inventory, so new answers prompt
-review. ``--details`` adds each source site and five invalid controls.
+review. ``--details`` adds each source site and the argument controls.
 
 Reading the inventory
 ---------------------
@@ -106,7 +106,7 @@ separate decisions in today's code:
    trailing blank that Fortran already ignored in comparisons.
 2. ``expression_bindings.f90`` considers local declarations, array
    shapes and linked bindings. The typed expression pass separately
-   looks up the full identifier in the 18 modeled entries of the same
+   looks up the full identifier in the 21 modeled entries of the same
    catalog, then checks visibility. A catalog match alone cannot rule
    out a local declaration hiding an intrinsic.
 3. ``intrinsic_arguments`` maps actuals to up to eight fixed slots or
@@ -140,7 +140,10 @@ The current generic rules have different limits:
 .. csv-table::
    :header: Family, Evidence, Remaining checks
 
-   "PRESENT, ALLOCATED, ASSOCIATED", "Scalar default logical", "Optional dummy, allocatable, pointer and target eligibility"
+   "PRESENT, ALLOCATED", "Optional dummy names, allocatable attributes and ARRAY or SCALAR keyword rank", "Incomplete declaration and designator evidence"
+   ASSOCIATED, "Pointer and target attributes, rank, intrinsic category and decimal kind conflicts", "Defined association status, procedure interfaces, polymorphism and vector subscripts"
+   "KIND, RANK", "Default integer scalar, intrinsic type or data object evidence", "Unresolved types and expressions"
+   SHAPE, "Integer vector, assumed-size exclusion and simple KIND checks", "Dynamic availability, general constant expressions"
    "ABS, SQRT", "Numeric category and elemental rank", "Permitted kinds and operand constraints"
    "INT, REAL", "Symbolic KIND and complex component kind", "BOZ and enumeration forms, valid kind expressions"
    "ANY", "Logical kind and DIM rank reduction", "DIM range and mask eligibility"
@@ -151,10 +154,17 @@ The current generic rules have different limits:
    "THIS_IMAGE, NUM_IMAGES, IMAGE_INDEX", "Selected team and coarray forms", "Team identity, cosubscript shape and overload constraints"
    NULL, "Binding only", "MOLD characteristics, then permitted contextual sources in table 16.5"
 
-**16.9.194, SIZE.** ``size(1)`` has invalid arguments and an integer
+**Inquiry checks.** ``size(1)`` has invalid arguments and an integer
 result. Failed association such as ``size(kind=4)`` leaves the result
-unknown. ``allocated(1)``, ``associated(1)``, ``present(1)`` and
-``any([.true.],dim=2)`` still give logical with unchecked arguments.
+unknown. ``allocated(1)``, ``associated(1)`` and ``present(1)`` have
+invalid arguments and logical results. ``any([.true.],dim=2)`` still
+gives logical with unchecked arguments.
+
+``present(x)`` requires an accessible optional dummy name; ``present((x))``
+is invalid. ``allocated(a)`` requires an allocatable object regardless of
+its current allocation. ``associated(p)`` requires a pointer whose
+association status is defined, so a pointer declaration alone gives
+unknown. A known incompatibility with TARGET still gives invalid.
 
 An assumed-rank dummy permits ``size(a)``. An assumed-size array needs
 a DIM strictly below its rank. The checker compares signed integer
@@ -163,8 +173,9 @@ allocation, pointer association or optional presence can leave the
 answer unknown. Project summaries retain explicit declaration attributes
 through renaming. Separate attribute statements in imported scopes and
 component references can still lack evidence even when their rank
-is available. KIND accepts scalar integer
-literals and known integer named constants, rejects known local variables,
+is available. The KIND argument of SIZE and SHAPE accepts scalar integer
+literals, known integer named constants and simple ``kind(x)`` inquiries,
+rejects known local variables,
 and leaves more complex expressions open. Processor support for the
 requested kind is outside this check. ``tools/corpus.py --semantic``
 counts checked references, including nested calls, separately from
@@ -238,8 +249,8 @@ Order of work
    one spelling, including generic and specific procedures and entities
    supplied by modules. Check standalone binding, linked binding and inference
    on the same references, including missing providers and shadowing.
-2. Add type and attribute checks after argument association.
-   Use the five invalid controls and NULL with and without
+2. Extend type and attribute checks after argument association.
+   Use the argument controls and NULL with and without
    MOLD as acceptance cases. Add DIM, MASK and KIND alternatives before
    expanding reductions. Record effects for non-input arguments.
 3. Add module type identities and re-export paths. Use C_PTR versus

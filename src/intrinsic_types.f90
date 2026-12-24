@@ -2,7 +2,7 @@
 ! An unknown result does not undo the binding or alter the expression tree.
 module intrinsic_types
     use intrinsic_catalog, only: logical_inquiry, absolute_value, square_root, to_real, to_integer, &
-        logical_reduction, trim_string, array_size, cobound, integer_inquiry, image_number, extremum, contextual
+        logical_reduction, trim_string, array_size, cobound, integer_inquiry, image_number, extremum, contextual, array_shape
     use intrinsic_arguments, only: argument_map, matched
     use expression_results, only: include_rank
     use type_facts, only: type_fact, same_kind, selector
@@ -34,6 +34,9 @@ contains
             case (integer_inquiry)
                 f=type_fact(whole,0)
                 call f%set_kind(kind_default)
+            case (array_shape)
+                f=type_fact(whole,1)
+                call result_kind(actual(2))
             case (image_number)
                 f=image_result(args,facts)
             case (extremum)

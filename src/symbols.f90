@@ -1,6 +1,6 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
-    use declared_types, only: is_constant, is_pointer, is_optional, is_allocatable
+    use declared_types, only: is_constant, is_pointer, is_optional, is_allocatable, is_target, mark_optional_dummy
     use scope_syntax, only: statement_dummy_end
     use intrinsic_modules, only: intrinsic_module, parameter_id
     use declared_types, only: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role, &
@@ -215,6 +215,7 @@ contains
         logical, optional, intent(in) :: binding_only,linked
         integer :: s,j,last,p,a,b,role
         integer :: first_attribute
+        type(entity_ref) :: declared
         logical :: elemental, full, direct
         type(use_spec) :: use_stmt
         type(use_item) :: item
@@ -229,7 +230,9 @@ contains
             self%parent(s)=items(s)%scope
             if (allocated(items(s)%decl)) then
                 do j=1,size(items(s)%decl%entities)
-                    call self%add(hash,declared_entity(items,s,j))
+                    declared=declared_entity(items,s,j)
+                    if (full.and.iand(declared%attributes,is_optional)/=0) call mark_optional_dummy(imports,items,declared)
+                    call self%add(hash,declared)
                 end do
             else if (items(s)%kind == stmt_type .and. items(s)%name > 0) then
                 call self%add(hash,entity_ref(items(s)%scope,s,0,items(s)%name))
@@ -355,6 +358,7 @@ contains
                     ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.false.)
                     if (ref%entity<=0) cycle
                     ref%attributes=ior(ref%attributes,is_optional)
+                    call mark_optional_dummy(v,items,ref)
                     call self%add(v%hash,ref)
                 end do
             case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer, stmt_common)
@@ -362,7 +366,7 @@ contains
                 do while (objects%next(v, object))
                     if (object%shape%first == 0) then
                         if (items(s)%kind == stmt_common) call self%add(v%hash, entity_ref(scope,s,hides_intrinsic,object%name))
-                        if (items(s)%kind/=stmt_allocatable.and.items(s)%kind/=stmt_pointer) cycle
+                        if (items(s)%kind/=stmt_allocatable.and.items(s)%kind/=stmt_pointer.and.items(s)%kind/=stmt_target) cycle
                     end if
                     ref = self%find(v%text, v%lo, v%hi, v%hash, object%name, scope, host=.false.)
                     if (ref%statement==0.and.object%shape%first==0) cycle
@@ -370,6 +374,7 @@ contains
                     if (object%shape%first/=0) ref%separate_shape = object%shape
                     if (items(s)%kind==stmt_allocatable) ref%attributes=ior(ref%attributes,is_allocatable)
                     if (items(s)%kind==stmt_pointer) ref%attributes=ior(ref%attributes,is_pointer)
+                    if (items(s)%kind==stmt_target) ref%attributes=ior(ref%attributes,is_target)
                     call self%add(v%hash, ref)
                 end do
             end select
