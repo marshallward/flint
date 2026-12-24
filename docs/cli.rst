@@ -1723,11 +1723,35 @@ This requires the generator's Python dependencies including Fypp and
 joblib. ``--stdlib`` expects an existing tree with generated ``temp``
 directories under ``src``. Generation is outside the timed runs.
 
-The first pass counts compact expression records and unsupported or
-depth-limited trees. Missing regions and unrecognized statements are
-outside this count. The remaining runs measure median elapsed time for
+The first pass counts expression regions and unsupported or depth-limited
+trees in ``tag --tree --json``. Compact output can span several lines
+when a token contains a newline. Missing regions and unrecognized
+statements are outside this count. The remaining runs measure median elapsed time for
 ``tag --tree --compact`` with output discarded, and median peak resident
 memory where ``wait4`` is available. Use ``--runs 0`` for counts alone.
+
+For semantic coverage, run the same inputs through ``tag --types --json``::
+
+    python tools/corpus.py --semantic --corpus flint --corpus mom6
+    python tools/corpus.py --semantic --stdlib /path/to/generated/stdlib > coverage.jsonl
+
+This mode skips timing and emits one JSON object per corpus. By default
+it includes Flint's ``src`` and surveys stdlib source, tests and examples
+as three separate projects. ``files`` counts paths with emitted statements.
+``statements`` counts region extraction outcomes, ``regions`` counts parse
+outcomes and ``categories`` counts parsed expression roots. ``references``
+includes nested reference nodes; ``unknown_references`` counts only
+reference roots with unknown category, grouped by reported binding.
+``missing_rank`` and ``missing_kind`` count omitted fields by category;
+the kind count excludes unknown and derived categories.
+
+The ``top_`` lists show up to ten case-folded spellings per group.
+``top_containing_unresolved`` counts each spelling once per unknown
+root, including nested references. Different spellings can overlap.
+``examples`` gives the first path and statement line for each parse
+failure role and unknown root shape. Generated paths are relative to
+the stdlib root. See the `semantic review <semantic-review.rst>`_ for
+the baseline and interpretation.
 
 The native pass records source byte spans, statement boundaries, name
 hashes, candidate declarations and explicit program unit boundaries.

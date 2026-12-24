@@ -1,8 +1,9 @@
 Native frontend review: where expression types come from
 ========================================================
 
-Review baseline: ``fdf6947``. The examples and measurements below describe
-that revision. The experimental type pass now handles ASSOCIATE shadowing
+For the latest counts and priorities, see `Coverage after the frontend
+refactor`_. The original review starts at ``fdf6947``. The experimental
+type pass now handles ASSOCIATE shadowing
 as described in `Expression trees <cli.rst#expression-trees>`_.
 
 Two problems need different remedies. Flint can miss a component type
@@ -643,3 +644,175 @@ For a project example at MOM6 revision ``a90e165cf``::
 some argument types are unknown. A matching global spelling alone
 does not establish a target. Generic selection, procedure pointers
 and dynamic dispatch require further resolution.
+
+Coverage after the frontend refactor
+------------------------------------
+
+At ``0228060``, Flint identified a category for **96.96% of parsed
+MOM6 roots**, up from 90.8% at ``e5139b1``. The number of unknowns fell
+from 20,718 to 7,305 while the number of extracted regions grew from
+225,572 to 240,567. The populations changed; the difference cannot be
+attributed to a single pass. All 168,482 emitted MOM6 statements now
+report complete region extraction.
+
+Reproduce the review
+~~~~~~~~~~~~~~~~~~~~
+
+From the repository root, with the sample trees installed::
+
+    make -j6 cli
+    python tools/corpus.py --semantic > coverage.jsonl
+
+Use ``--corpus mom6`` for one project, or ``--stdlib /path/to/generated/stdlib``
+to reuse a generated tree. The survey streams ``tag --types --json``.
+It uses the ordinary value regions; ``--access`` also requests assignment
+targets and other sites and would change the denominator.
+
+* MOM6 ``a90e165cf``: ``src`` with ``framework`` and the dynamic symmetric
+  memory include directory, excluding CVmix. No external FMS provider.
+* LAPACK 3.12.0: ``SRC`` including ``DEPRECATED``, without BLAS or INSTALL.
+* LFortran ``b97b238a63``: ``integration_tests`` with ``--no-standard``,
+  excluding ``lapack_02.f90`` and ``fixed_form_empty_01.f90`` as before.
+  The fixtures have no common CPP configuration.
+* stdlib ``7aee5222``: rank-4 generated Fortran, with ``include`` on the
+  search path. Each directory is a separate project in the main tables.
+* Flint: ``src`` with the same CLI used for the other projects.
+
+Recognition and parsing
+~~~~~~~~~~~~~~~~~~~~~~~
+
+``Files`` counts distinct paths in the statement stream. ``Partial`` and
+``Unsupported`` refer to statement-level expression extraction. ``Unread``
+counts extracted regions with no parse tree. A complete statement can
+have no expressions, and a partial one can still supply useful regions.
+
+.. csv-table::
+   :header: Project, Files, Statements, Partial, Unsupported, Regions, Unread
+
+   MOM6, 247, 168482, 0, 0, 240567, 0
+   LAPACK, 2133, 272240, 0, 0, 423734, 0
+   LFortran, 8543, 329811, 9, 2448, 291088, 160
+   stdlib/src, 203, 385433, 0, 0, 519521, 0
+   stdlib/test, 92, 44559, 0, 0, 69257, 0
+   stdlib/example, 357, 5080, 0, 0, 4445, 0
+   Flint, 90, 22440, 0, 8, 21531, 0
+
+All eight unsupported Flint statements are INCLUDEs. In LFortran,
+2,009 unsupported statements are in ``template_*`` fixtures. The 160
+unread regions span 59 files: 86 in ``template_*``, 52 in ``cpp_pre_*``,
+14 in ``fixed_form_*`` and eight elsewhere. These are filename groups.
+For example, ``cpp_pre_01.f90:7`` contains a C comment and
+``template_contains_order_01.f90:32`` uses braces for instantiation.
+Inspect extension syntax, preprocessing and source form before attributing
+the failures to the Fortran 2023 expression grammar.
+
+Counting compact output lines previously gave 291,109 LFortran regions.
+The extra 21 lines are embedded newlines in token spellings, including
+``cpp_pre_121.f90:4``. Both survey modes now count structured records.
+These measures cannot detect missing operands in a supposedly complete
+statement or establish conformance to all 502 productions.
+
+Binding and inference
+~~~~~~~~~~~~~~~~~~~~~
+
+Each parsed expression contributes one root. ``Known`` is the percentage
+with a known category. ``No rank`` counts known-category roots with no
+reported rank. ``No kind`` counts known intrinsic categories with no
+reported kind. These columns can overlap. A symbolic kind counts as
+reported without evaluating it or proving equivalence.
+
+.. csv-table::
+   :header: Project, Parsed, Unknown category, Known, No rank, No kind
+
+   MOM6, 240567, 7305, 96.96%, 38, 146
+   LAPACK, 423734, 4516, 98.93%, 12826, 18362
+   LFortran, 290928, 36368, 87.50%, 1021, 2145
+   stdlib/src, 519521, 23550, 95.47%, 1741, 30921
+   stdlib/test, 69257, 17524, 74.70%, 14, 894
+   stdlib/example, 4445, 1210, 72.78%, 0, 2
+   Flint, 21531, 1516, 92.96%, 8, 49
+
+The next table counts **all reference nodes** after inference, including
+nested nodes. The last two columns restrict the count to reference roots
+with unknown category. ``Unresolved`` is the CLI's fallback label; it
+does not distinguish ambiguous names, missing providers, constructors,
+indirect references or other unsupported cases. Bare names have no such
+label. These numbers cannot be compared directly with the earlier
+instrumented resolver breakdown.
+
+.. csv-table::
+   :header: Project, References, Unresolved, Unknown reference roots, Of those unresolved
+
+   MOM6, 65272, 9873, 2804, 1637
+   LAPACK, 117473, 19298, 2389, 2178
+   LFortran, 101774, 35497, 15703, 14575
+   stdlib/src, 155251, 20580, 9691, 9440
+   stdlib/test, 29454, 19459, 8735, 8715
+   stdlib/example, 1149, 986, 691, 687
+   Flint, 6556, 2454, 552, 535
+
+Project boundaries and spot checks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Selecting stdlib source, tests and examples together reduced unknown
+test roots from 17,524 to 10,744 (15.51%) and example roots from 1,210
+to 969 (21.80%). The source count stayed at 23,550. Region totals were
+unchanged. Reproduce with a generated tree, grouping records by directory::
+
+    build/flint tag --types --json -I "$root/include" \
+        "$root/src" "$root/test" "$root/example" > linked.jsonl
+
+In isolation, 2,864 unknown test roots were unresolved references
+spelled ``allocated``. Missing wildcard providers can hide an intrinsic.
+Preserve that uncertainty when the selected inputs do not resolve it.
+
+On MOM6, ``MOM_ALE.F90:403`` reports a scalar default integer for
+``register_diag_field``. The check at ``MOM_tracer_hor_diff.F90:747``
+still gives scalar ``diag_ctrl`` for ``CS%diag``. The expansion at
+``MOM_tracer_advect.F90:474`` gives scalar integers for all four grid
+bounds. These checks sample known answers; the percentages measure
+availability, not correctness.
+
+What to tackle next
+~~~~~~~~~~~~~~~~~~~
+
+1. **Model intrinsic module entities symbolically.** Generated
+   ``stdlib_kinds.f90:5`` imports ``int8``, ``int16``, ``int32`` and
+   ``int64`` from ``iso_fortran_env``. These spellings account for
+   4,472 unknown bare roots in stdlib source. Flint itself has 209
+   ``output_unit`` and 47 ``error_unit`` unknown bare roots. Start with
+   scalar integer named constants, test ONLY, renames, re-exports and
+   shadowing, and leave processor-dependent values unevaluated.
+2. **Extend intrinsic signatures after checking binding.** Among unknown
+   roots, unresolved ``merge`` occurs in 2,595 stdlib source expressions,
+   ``sum`` in 1,907 LFortran expressions and ``len`` in 1,408. For LAPACK,
+   ``dble`` occurs in 1,010, ``conjg`` in 846 and ``dconjg`` in 600.
+   Counts include nested references once per spelling per root, overlap,
+   and do not guarantee a result. Test elemental rank, optional DIM,
+   mixed kinds and locally declared names.
+3. **Check typed EXTERNALs before assuming a subscript.** Of 12,826
+   LAPACK roots with known category and missing rank, 8,428 are references;
+   3,167 of those are spelled ``lsame``. In ``DEPRECATED/cgegs.f``,
+   lines 263 and 266 declare LSAME logical and EXTERNAL. Line 275 reports
+   logical, unresolved, with no rank even when its implementation is added::
+
+       build/flint tag --types --json -L 275 \
+           samples/lapack/SRC/DEPRECATED/cgegs.f samples/lapack/BLAS/SRC/lsame.f
+
+   ``function_call`` currently returns early for a known base category.
+   Check explicit procedure evidence separately from array and substring
+   selection. A type declaration on its own cannot decide the binding.
+4. **Separate inherited data from type-bound calls.** MOM6 has 598 unknown
+   component roots: 235 end in names and 363 in parenthesized references.
+   ``Recon1d_type.F90`` declares ``n`` at line 18 and deferred ``f`` and
+   ``dfdx`` at lines 36 and 38. Check ancestor visibility and declared
+   interface results independently of dynamic dispatch. Parentheses
+   alone also occur on array components.
+
+Keep contextual results and absent providers separate. Of MOM6's 1,165
+unknown reference roots bound to intrinsics, 1,114 are ``null``. A call
+such as ``NULL()`` at ``MOM_ALE.F90:80`` needs context. Another 1,657
+unknown bare roots are spelled ``FATAL``, ``WARNING`` or ``NOTE``.
+``MOM_error_handler.F90:9`` imports these from ``MOM_error_infra``
+outside the surveyed tree. Guessing from the spelling would obscure
+which declarations the project actually supplies.

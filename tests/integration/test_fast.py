@@ -8,12 +8,43 @@ from pathlib import Path
 import unittest
 
 from bulk import compiler
+from corpus import semantic_counts
 from fast import Project
 from generate_states import HERE, write_states
 from flint.tools.gendoc import generate_docs
 
 
 class SourceIndexTests(unittest.TestCase):
+    def test_semantic_coverage_counts(self):
+        # A nested reference counts toward binding coverage, but only the
+        # expression root contributes to category and rank coverage.
+        records = [
+            {'path': 'x', 'line': 1, 'kind': 'assignment', 'expression_coverage': 'complete',
+             'expressions': [
+                 {'role': 'rhs', 'parse': 'complete', 'first': 9, 'tokens': ['x', '%', 'F', '(', ')'],
+                  'tree': {'root': 2, 'nodes': [
+                      {'kind': 'name', 'first': 9},
+                      {'kind': 'component', 'children': [1, 3], 'type': {'category': 'unknown', 'rank': 0}},
+                      {'kind': 'reference', 'binding': 'unresolved', 'first': 11, 'children': [4]},
+                      {'kind': 'name', 'first': 11, 'token': 11}]}},
+                 {'role': 'condition', 'parse': 'complete',
+                  'tree': {'root': 1, 'nodes': [{'kind': 'name', 'type': {'category': 'logical'}}]}}]},
+            {'path': 'x', 'line': 2, 'kind': 'call', 'expression_coverage': 'partial',
+             'expressions': [{'role': 'argument', 'parse': 'depth_limit'}]},
+            {'path': 'y', 'line': 1, 'kind': 'include', 'expression_coverage': 'unsupported', 'expressions': []},
+        ]
+        report = semantic_counts(iter(records))
+        self.assertEqual(report['files'], 2)
+        self.assertEqual(report['statements'], {'complete': 1, 'partial': 1, 'unsupported': 1})
+        self.assertEqual(report['regions'], {'complete': 2, 'depth_limit': 1})
+        self.assertEqual(report['categories'], {'unknown': 1, 'logical': 1})
+        self.assertEqual(report['missing_rank'], {'logical': 1})
+        self.assertEqual(report['references'], {'unresolved': 1})
+        self.assertEqual(report['unknown_roots'], {'component': 1})
+        self.assertEqual(report['top_component'], {'f': 1})
+        self.assertEqual(report['top_containing_unresolved'], {'f': 1})
+        self.assertEqual(report['examples']['parse:argument'], ['x', 2])
+
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the examples')
     def test_index_case(self):
         checker = Path(os.environ['FLINT_NATIVE']).with_name('index_case')
