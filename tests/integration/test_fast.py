@@ -146,6 +146,7 @@ RUN(NAME unlimited EXTRA_ARGS --cpp --fixed-form --fixed-line-length=none)
         self.assertEqual(report['regions'], {'complete': 2, 'depth_limit': 1})
         self.assertEqual(report['categories'], {'unknown': 1, 'logical': 1})
         self.assertEqual(report['missing_rank'], {'logical': 1})
+        self.assertEqual(report['missing_kind_value'], {'logical': 1})
         self.assertEqual(report['references'], {'unresolved': 1})
         self.assertEqual(report['unknown_roots'], {'component': 1})
         self.assertEqual(report['top_component'], {'f': 1})
@@ -2815,6 +2816,69 @@ end program
                 nodes = outputs(src)
                 self.assertNotIn('kind_value', nodes[0]['type'])
                 self.assertNotIn('inquiry_value', nodes[1]['type'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_linked_selector_and_storage_sizes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, 'parent.f90').write_text('''module parent
+use iso_fortran_env, only: int64
+use iso_c_binding, only: small => c_int8_t, c_int16_t, c_float_complex
+implicit none
+private
+integer, parameter :: idx = int64
+complex*16 :: z
+integer(small) :: b
+integer(c_int16_t) :: h
+complex(c_float_complex) :: c
+end module
+''')
+            Path(tmp, 'child.f90').write_text('''submodule(parent) child
+contains
+subroutine probe
+integer*2 :: a(4)
+print *, size(a,kind=idx), size(a,kind=int64), z, b, h, c, a, kind(z)
+end subroutine
+end submodule
+''')
+            for model in ('gfortran', 'standard'):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--kind-values', '--processor='+model, tmp]
+                rows = list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+                roots = [t['nodes'][t['root']-1] for r in rows if r['kind'] == 'print'
+                         for t in (e['tree'] for e in r['expressions'])]
+                self.assertEqual([n.get('argument_status') for n in roots[:2]], ['valid', 'valid'])
+                self.assertEqual([n['type'].get('kind_value') for n in roots],
+                                 [8,8,8,1,2,4,2,4] if model == 'gfortran' else [None]*8)
+                self.assertEqual(roots[-1]['type'].get('inquiry_value'), 8 if model == 'gfortran' else None)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_shape_and_predicates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'shape.f90')
+            path.write_text('''subroutine probe(x)
+use, intrinsic :: ieee_arithmetic, only: finite => ieee_is_finite, ieee_is_nan
+real(8) :: x(4)
+integer :: dims(2)
+print *, huge(x), finite(x), ieee_is_nan(1), huge(.true.)
+print *, reshape(x,[2,2]), reshape(x,dims), reshape(x,[5]), reshape(x,[-1])
+print *, reshape(x,[2,3],pad=[1._8],order=[2,1]), reshape(x,[2,2],order=[1,1])
+print *, reshape(x,[5],pad=[1.]), reshape(x,[0]), reshape(x,[integer::])
+end
+subroutine other
+print *, ieee_is_nan(0.)
+end
+''')
+            for source in (path, path.parent):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--kind-values', source]
+                rows = list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+                roots = [t['nodes'][t['root']-1] for r in rows if r['kind'] == 'print'
+                         for t in (e['tree'] for e in r['expressions'])]
+                self.assertNotEqual(roots[-1].get('binding'), 'intrinsic')
+                self.assertEqual([n.get('argument_status') for n in roots[:-1]],
+                                 ['valid', 'valid', 'invalid', 'invalid', 'valid', 'unknown', 'invalid',
+                                  'invalid', 'valid', 'invalid', 'invalid', 'valid', 'invalid'])
+                self.assertEqual([roots[i]['type']['rank'] for i in (0, 1, 4, 5, 8)], [0, 1, 2, 2, 2])
+                self.assertEqual(roots[1]['type']['category'], 'logical')
+                self.assertEqual([roots[i]['type']['kind_value'] for i in (0, 4, 8)], [8]*3)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_mixed_numeric_defaults(self):

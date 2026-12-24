@@ -4,15 +4,16 @@ module intrinsic_catalog
     implicit none
     private
     public :: intrinsic_id, intrinsic_name, procedures, modeled_count, intrinsic_entry
-    public :: argument_form, forms, max_dummies
+    public :: argument_form, forms, max_dummies, module_function
     integer, parameter, public :: generic_function=1, generic_subroutine=2, specific_function=3, &
-        environment_procedure=4, c_procedure=5, other_callable=6
+        environment_procedure=4, c_procedure=5, other_callable=6, ieee_procedure=7
     integer, parameter, public :: no_rule=0, logical_inquiry=1, absolute_value=2, real_complex_result=3, &
         to_real=4, to_integer=5, logical_reduction=6, trim_string=7, array_size=8, bound_result=9, &
         integer_inquiry=10, image_number=11, extremum=12, contextual=13, array_shape=14, &
         count_reduction=15, numeric_reduction=16, ordered_reduction=17, real_result=18, &
         imaginary_part=19, complex_result=20, arithmetic_pair=21, real_pair=22, double_pair=23, angle_result=24, &
-        round_real=25, round_integer=26, to_double=27, to_complex=28, to_logical=29
+        round_real=25, round_integer=26, to_double=27, to_complex=28, to_logical=29, &
+        huge_result=30, reshape_result=31, ieee_predicate=32
 
     ! Fixed signatures use bounded stack storage. Variadic arguments stay
     ! in tree order and never index a buffer by a user-supplied suffix.
@@ -32,7 +33,8 @@ module intrinsic_catalog
         pointer_form=6, string_form=7, size_form=8, cobound_form=9, index_form=10, team_form=11, &
         image_form=12, mold_form=13, extrema_form=14, shape_form=15, count_form=16, reduction_form=17, z_form=18, &
         xy_form=19, yx_form=20, angle_form=21, ab_form=22, ap_form=23, xs_form=24, xi_form=25, &
-        complex_form=26, logical_form=27, char_kind_form=28, int_kind_form=29, logical_kind_form=30, real_kind_form=31
+        complex_form=26, logical_form=27, char_kind_form=28, int_kind_form=29, logical_kind_form=30, real_kind_form=31, &
+        reshape_form=32
     type(argument_form), parameter :: forms(*)=[ &
         argument_form(1,[character(16)::'a',empty(2:)]), &
         argument_form(1,[character(16)::'x',empty(2:)]), &
@@ -64,7 +66,8 @@ module intrinsic_catalog
         argument_form(1,[character(16)::'name',empty(2:)]), &
         argument_form(1,[character(16)::'r',empty(2:)]), &
         argument_form(1,[character(16)::'bits',empty(2:)]), &
-        argument_form(0,[character(16)::'p','r','radix',empty(4:)])]
+        argument_form(0,[character(16)::'p','r','radix',empty(4:)]), &
+        argument_form(2,[character(16)::'source','shape','pad','order',empty(5:)])]
 
     integer, parameter, public :: no_check=0, size_check=1, present_check=2, allocated_check=3, &
         associated_check=4, kind_check=5, rank_check=6, shape_check=7, lbound_check=8, ubound_check=9, &
@@ -73,7 +76,8 @@ module intrinsic_catalog
         unit_check=20, real_unit_check=21, positive_check=22, gamma_check=23, dim_check=24, sign_check=25, &
         remainder_check=26, hypot_check=27, atan_check=28, angle_check=29, nearest_check=30, scale_check=31, &
         dprod_check=32, rounding_check=33, conversion_check=34, cmplx_check=35, logical_conversion_check=36, &
-        extrema_check=37, select_char_check=38, select_int_check=39, select_logical_check=40, select_real_check=41
+        extrema_check=37, select_char_check=38, select_int_check=39, select_logical_check=40, select_real_check=41, &
+        huge_check=42, reshape_check=43
     type intrinsic_entry
         character(32) :: name
         integer :: family
@@ -82,6 +86,16 @@ module intrinsic_catalog
     include 'intrinsics.inc'
     integer, parameter :: modeled_count=count(procedures%rule/=no_rule)
 contains
+    pure integer function module_function(provider,name) result(id)
+        character(*), intent(in) :: provider,name
+        id=0
+        if (provider/='ieee_arithmetic') return
+        id=intrinsic_id(name,modeled_only=.true.)
+        if (id/=0) then
+            if (procedures(id)%family/=ieee_procedure) id=0
+        end if
+    end function
+
     ! Both ranges are sorted independently. Expression inference can
     ! stop after the first; the linker and formatter use the entire set.
     pure integer function intrinsic_id(name, modeled_only) result(id)

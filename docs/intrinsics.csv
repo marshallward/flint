@@ -93,7 +93,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.93,intrinsic,get_command_argument,subroutine,"(number [, value, length, status, errmsg])",-,listed,open,n/a,open,
 16.9.94,intrinsic,get_environment_variable,subroutine,"(name [, value, length, status, trim_name, errmsg])",-,listed,open,n/a,open,
 16.9.95,intrinsic,get_team,transformational function,([level]),team_type,absent,open,open,open,
-16.9.96,intrinsic,huge,inquiry function,(x),scalar of input type and kind,listed,open,open,open,
+16.9.96,intrinsic,huge,inquiry function,(x),scalar of input type and kind,listed,partial,partial,partial,test_shape_and_predicates
 16.9.97,intrinsic,hypot,elemental function,"(x, y)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.98,intrinsic,iachar,elemental function,"(c [, kind])",integer(kind?),listed,open,open,open,
 16.9.99,intrinsic,iall,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,open,open,open,
@@ -172,7 +172,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.172,intrinsic,real,elemental function,"(a [, kind])",real(kind?) unless complex without kind,listed,partial,partial,partial,test_conversions
 16.9.173,intrinsic,reduce,transformational function,"(array, operation [, mask, identity, ordered]) | (array, operation, dim [, mask, identity, ordered])",array element reduction,absent,open,open,open,
 16.9.174,intrinsic,repeat,transformational function,"(string, ncopies)",string kind; repeated length,listed,open,open,open,
-16.9.175,intrinsic,reshape,transformational function,"(source, shape [, pad, order])",source element; rank=size(shape),listed,open,open,open,
+16.9.175,intrinsic,reshape,transformational function,"(source, shape [, pad, order])",source element; rank=size(shape),listed,partial,partial,partial,test_shape_and_predicates
 16.9.176,intrinsic,rrspacing,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
 16.9.177,intrinsic,same_type_as,inquiry function,"(a, b)",default logical,listed,open,open,open,
 16.9.178,intrinsic,scale,elemental function,"(x, i)",same as first,listed,partial,partial,partial,test_binary_math
@@ -226,8 +226,8 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 17.11.9,ieee_exceptions,ieee_get_status,simple subroutine,(status_value),-,absent,open,n/a,open,
 17.11.10,ieee_arithmetic,ieee_get_underflow_mode,simple subroutine,(gradual),-,absent,open,n/a,open,
 17.11.11,ieee_arithmetic,ieee_int,elemental function,"(a, round [, kind])",integer(kind?),absent,open,open,open,
-17.11.12,ieee_arithmetic,ieee_is_finite,elemental function,(x),default logical,absent,open,open,open,
-17.11.13,ieee_arithmetic,ieee_is_nan,elemental function,(x),default logical,absent,open,open,open,
+17.11.12,ieee_arithmetic,ieee_is_finite,elemental function,(x),default logical,listed,partial,partial,partial,test_shape_and_predicates
+17.11.13,ieee_arithmetic,ieee_is_nan,elemental function,(x),default logical,listed,partial,partial,partial,test_shape_and_predicates
 17.11.14,ieee_arithmetic,ieee_is_negative,elemental function,(x),default logical,absent,open,open,open,
 17.11.15,ieee_arithmetic,ieee_is_normal,elemental function,(x),default logical,absent,open,open,open,
 17.11.16,ieee_arithmetic,ieee_logb,elemental function,(x),same as first,absent,open,open,open,

@@ -667,7 +667,7 @@ From the repository root, with the sample trees installed::
     python tools/corpus.py --semantic > coverage.jsonl
 
 Use ``--corpus mom6`` for one project, or ``--stdlib /path/to/generated/stdlib``
-to reuse a generated tree. The survey streams ``tag --types --json``.
+to reuse a generated tree. The survey streams ``tag --kind-values``.
 It uses the ordinary value regions; ``--access`` also requests assignment
 targets and other sites and would change the denominator.
 

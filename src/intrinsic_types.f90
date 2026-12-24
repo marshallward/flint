@@ -1,6 +1,9 @@
 ! Infer characteristics from a resolved procedure and associated arguments.
 ! An unknown result does not undo the binding or alter the expression tree.
 module intrinsic_types
+    use intrinsic_catalog, only: huge_result, reshape_result, ieee_predicate
+    use argument_checks, only: array_elements
+    use type_facts, only: reference_binding
     use intrinsic_catalog, only: to_double, to_complex, to_logical
     use intrinsic_catalog, only: round_real, round_integer
     use intrinsic_catalog, only: logical_inquiry, absolute_value, real_complex_result, to_real, to_integer, &
@@ -20,7 +23,8 @@ module intrinsic_types
     private
     public :: intrinsic_result
 contains
-    function intrinsic_result(rule,args,v,tree,scope,names,facts,base) result(f)
+    function intrinsic_result(rule,args,v,tree,scope,names,facts,base,bindings) result(f)
+        type(reference_binding), optional, intent(in) :: bindings(:)
         integer, intent(in) :: rule,scope,base
         type(argument_map), intent(in) :: args
         type(semantic_source), intent(in) :: v
@@ -32,6 +36,26 @@ contains
         if (args%status/=matched) return
         associate(actual=>args%value)
             select case(rule)
+            case(huge_result)
+                associate(x=>facts(actual(1)))
+                    if (x%category/=whole.and.x%category/=floating) return
+                    f=type_fact(x%category,0)
+                    call f%copy_kind(x)
+                end associate
+            case(ieee_predicate)
+                f=type_fact(boolean,facts(actual(1))%rank)
+                call f%set_kind(kind_default)
+            case(reshape_result)
+                associate(source=>facts(actual(1)),shape=>facts(actual(2)))
+                    f%category=source%category
+                    f%type_name=source%type_name
+                    f%definition=source%definition
+                    f%project_definition=source%project_definition
+                    call f%copy_kind(source)
+                    if (shape%rank/=1.or.shape%category/=whole) return
+                    f%rank=array_elements(v,tree,facts,actual(2),bindings)
+                    if (f%rank<1.or.f%rank>15) f%rank=-1
+                end associate
             case (contextual)
                 return
             case (logical_inquiry)

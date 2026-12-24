@@ -54,6 +54,7 @@ module project_model
     type object_type
         integer :: category = unknown, rank = -1, kind = 0, site = 0
         integer :: name_token = 0, initializer=0
+        integer(int16) :: storage_bytes=0
         integer(int16) :: attributes = 0
     end type
 
@@ -73,6 +74,7 @@ module project_model
         logical :: default_kind = .false., double_precision = .false.
         integer(int16) :: attributes = 0
         type(kind_query) :: query
+        integer(int16) :: storage_bytes=0
     end type
 
     type unit_model
@@ -157,6 +159,7 @@ contains
         if (slot < 1 .or. slot > self%unit%objects%n) return
         associate(t => self%unit%types%objects(slot))
             info%category = t%category
+            info%storage_bytes=t%storage_bytes
             info%rank = t%rank
             info%attributes = t%attributes
             info%default_kind = t%kind == default_kind

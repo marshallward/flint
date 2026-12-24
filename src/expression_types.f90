@@ -1,6 +1,7 @@
 ! Optional facts indexed by expression node. The syntax tree stays reusable
 ! even when a declaration or the meaning of an operator is unknown.
 module expression_types
+    use intrinsic_catalog, only: ieee_procedure
     use kind_queries, only: kind_query, inquiry, read_query
     use intrinsic_modules, only: parameter_id
     use intrinsic_catalog, only: select_int_check, select_real_check, select_logical_check, select_char_check
@@ -214,6 +215,7 @@ contains
         integer :: k
         character(63) :: key
         f%category=spec%category
+        f%storage_bytes=spec%storage_bytes
         f%type_name=spec%type_name
         k=spec%selector%first
         if (spec%double_precision) then
@@ -266,7 +268,7 @@ contains
                 end if
                 call evaluate(i)
                 associate(f=>facts(i))
-                    if (f%kind_value==0.and.f%kind_form/=kind_unknown) then
+                    if (f%kind_value==0.and.(f%kind_form/=kind_unknown.or.f%storage_bytes>0)) then
                         call f%resolve_kind(names%processor)
                         if (f%kind_owner/=0.and.f%kind_value==0) then
                             if (present(lookup)) then
@@ -495,6 +497,7 @@ contains
             integer, intent(in) :: owner
             type(type_fact) :: f
             f%category=info%category
+            f%storage_bytes=info%storage_bytes
             f%rank=info%rank
             f%project_definition=info%definition
             if (present(lookup).and.info%query%id/=0) f%kind_value=lookup%query_value(names%processor,owner,info%query,0)
@@ -629,11 +632,24 @@ contains
 
         integer function visible_intrinsic(t) result(id)
             integer, intent(in) :: t
-            integer :: candidate
+            integer :: candidate,opening
+            character(63) :: key
             id=0
-            candidate=intrinsic_id(selector(v,v%lo(t),v%hi(t)),modeled_only=.true.)
-            if (candidate==0) return
-            if (.not.names%allows_intrinsic(v,st,t,scope,present(lookup))) return
+            key=selector(v,v%lo(t),v%hi(t))
+            candidate=intrinsic_id(key,modeled_only=.true.)
+            if (candidate/=0) then
+                if (procedures(candidate)%family==ieee_procedure) candidate=0
+            end if
+            ! A USE rename may have an arbitrary spelling, even that of
+            ! another intrinsic. A module procedure needs import evidence.
+            if (candidate==0.or..not.names%allows_intrinsic(v,st,t,scope,present(lookup))) then
+                if (present(lookup)) then
+                    id=lookup%imported_intrinsic(v,scope,trim(key))
+                else
+                    id=names%module_parameter(v,st,t,scope,opening,procedure_only=.true.)
+                end if
+                return
+            end if
             if (present(lookup)) then
                 if (.not.lookup%allows_intrinsic(v,scope,trim(procedures(candidate)%name))) return
             end if
@@ -661,7 +677,7 @@ contains
                         end select
                     end if
                 end if
-                f=intrinsic_result(proc%rule,args,v,tree,scope,names,facts,base)
+                f=intrinsic_result(proc%rule,args,v,tree,scope,names,facts,base,bindings)
                 if (args%status/=matched) return
                 select case(proc%check)
                 case(kind_check)

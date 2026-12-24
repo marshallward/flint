@@ -1,7 +1,7 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
     use kind_queries, only: kind_query, read_query
-    use intrinsic_catalog, only: procedures, kind_check
+    use intrinsic_catalog, only: procedures, kind_check, module_function
     use type_facts, only: kind_default, kind_double
     use flint_processor, only: processor_model, decimal_kind
     use procedure_interfaces, only: procedure_interface, read_interface
@@ -59,7 +59,7 @@ module symbols
         ! the head at each scope and the previous USE at each statement.
         integer, allocatable :: wildcard(:)
         integer, allocatable :: local_use(:)
-        logical :: standard_use=.false., local_env=.false., local_c=.false.
+        logical :: standard_use=.false., local_env=.false., local_c=.false., local_ieee=.false.
         ! Zero allows the host, -1 excludes it, positive values link
         ! imported name tokens in entries, separate from local buckets.
         integer, allocatable :: host(:)
@@ -297,6 +297,8 @@ contains
                         self%local_env=.true.
                     case ('iso_c_binding')
                         self%local_c=.true.
+                    case ('ieee_arithmetic')
+                        self%local_ieee=.true.
                     end select
                 case (stmt_import)
                     call record_import(self, p, read_import(imports, a, last))
@@ -494,7 +496,8 @@ contains
 
     ! Without a project, consult only direct standard USEs. A local
     ! nonintrinsic module takes precedence unless INTRINSIC was written.
-    integer function module_parameter(self,v,items,t,scope,opening,selector_name) result(id)
+    integer function module_parameter(self,v,items,t,scope,opening,selector_name,procedure_only) result(id)
+        logical, optional, intent(in) :: procedure_only
         character(*), optional, intent(in) :: selector_name
         class(local_names), intent(in) :: self
         type(semantic_source), intent(in) :: v
@@ -550,13 +553,21 @@ contains
                 if (spec%preference/=intrinsic_module) then
                     if (self%local_env.and.provider=='iso_fortran_env') provider=''
                     if (self%local_c.and.provider=='iso_c_binding') provider=''
+                    if (self%local_ieee.and.provider=='ieee_arithmetic') provider=''
                 end if
                 candidate=0
+                key=''
                 if (remote<0) then
-                    if (spec%standard) candidate=parameter_id(provider,local)
+                    if (len_trim(local)<=len(key)) key=local
                 else if (spec%standard.and.v%hi(remote)-v%lo(remote)<=len(key)) then
                     call fold_span(v%text,v%lo(remote),v%hi(remote),key)
-                    candidate=parameter_id(provider,key)
+                end if
+                if (spec%standard) then
+                    if (present(procedure_only)) then
+                        if (procedure_only) candidate=module_function(provider,key)
+                    else
+                        candidate=parameter_id(provider,key)
+                    end if
                 end if
                 if (candidate==0.and..not.explicit) cycle
                 opening=p
@@ -848,6 +859,7 @@ contains
         if (ref%statement<=0.or.ref%entity<=0) return
         info=facts_for(v,items,ref)
         f%category=info%spec%category
+        f%storage_bytes=info%spec%storage_bytes
         if (info%spec%default_kind) call f%set_kind(kind_default)
         if (info%spec%double_precision) call f%set_kind(kind_double)
         t=info%spec%selector%first

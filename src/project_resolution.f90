@@ -3,7 +3,7 @@
 module project_resolution
     use flint_statements, only: stmt_function, stmt_interface, stmt_subroutine, stmt_type
     use bulk_scanner, only: bucket
-    use intrinsic_catalog, only: intrinsic_id, procedures, generic_subroutine
+    use intrinsic_catalog, only: intrinsic_id, procedures, generic_subroutine, module_function, ieee_procedure
     use intrinsic_modules, only: parameter_id, intrinsic_module, nonintrinsic_module
     use binding_maps, only: binding_result, unbound, data_binding, procedure_binding, intrinsic_binding, &
                        indirect_binding, ambiguous_binding, type_binding, opaque_binding
@@ -371,6 +371,12 @@ contains
                 end if
                 if (provider == 0) then
                     if (preference /= nonintrinsic_module) then
+                        parameter=module_function(module_name,symbol)
+                        if (parameter/=0) then
+                            call accept(binding_result(intrinsic_binding,entity=parameter))
+                            if (answer%kind==ambiguous_binding) return
+                            cycle
+                        end if
                         parameter = parameter_id(module_name, symbol)
                         if (parameter /= 0) then
                             ! No source unit or editable declaration for an intrinsic parameter.
@@ -439,6 +445,9 @@ contains
         ! A global definition alone cannot override an intrinsic function.
         ! CALL, however, can refer to an external subroutine named MAX.
         id = intrinsic_id(name)
+        if (id/=0) then
+            if (procedures(id)%family==ieee_procedure) id=0
+        end if
         if (id /= 0) then
             answer = binding_result(intrinsic_binding)
             if (.not. called .or. procedures(id)%family == generic_subroutine) return

@@ -202,7 +202,7 @@ $(OUT)/type_facts.o: $(OUT)/declared_types.o $(OUT)/binding_maps.o $(OUT)/flint_
 $(OUT)/argument_association.o: $(OUT)/expressions.o $(OUT)/project_names.o $(OUT)/type_facts.o
 $(OUT)/intrinsic_arguments.o: $(OUT)/intrinsic_catalog.o $(OUT)/argument_association.o
 $(OUT)/expression_results.o: $(OUT)/type_facts.o $(OUT)/expressions.o
-$(OUT)/intrinsic_types.o: $(OUT)/expression_results.o $(OUT)/intrinsic_arguments.o $(OUT)/symbols.o
+$(OUT)/intrinsic_types.o: $(OUT)/expression_results.o $(OUT)/intrinsic_arguments.o $(OUT)/symbols.o $(OUT)/argument_checks.o
 $(OUT)/argument_checks.o: $(OUT)/requirements.o $(OUT)/expressions.o
 $(OUT)/procedure_checks.o: $(OUT)/procedure_interfaces.o $(OUT)/argument_association.o $(OUT)/argument_checks.o \
                            $(OUT)/argument_reasons.o $(OUT)/project_reader.o

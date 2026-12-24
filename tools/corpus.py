@@ -130,6 +130,8 @@ def semantic_counts(records):
                 counts['missing_rank'][category] += 1
             if category not in ('unknown', 'absent', 'derived') and 'kind' not in fact:
                 counts['missing_kind'][category] += 1
+            if category not in ('unknown', 'absent', 'derived') and 'kind_value' not in fact:
+                counts['missing_kind_value'][category] += 1
             if category != 'unknown':
                 continue
 
@@ -173,7 +175,7 @@ def semantic_counts(records):
 
 
 def semantic_survey(cli, name, flags, root=None):
-    cmd = [cli, 'tag', '--types', '--json', *flags]
+    cmd = [cli, 'tag', '--kind-values', *flags]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE) as process:
         report = semantic_counts(map(json.loads, process.stdout))
         if process.wait():
@@ -193,7 +195,7 @@ def main():
     parser.add_argument('--stdlib', type=Path, help='existing generated stdlib tree with src, test, example and include')
     parser.add_argument('--corpus', action='append', choices=['mom6','lapack','lfortran','stdlib','flint'])
     parser.add_argument('--semantic', action='store_true',
-                        help='stream tag --types --json and emit one coverage summary per corpus instead of timings')
+                        help='stream tag --kind-values and emit one coverage summary per corpus instead of timings')
     args = parser.parse_args()
     if args.runs < 0:
         parser.error('--runs must be nonnegative')

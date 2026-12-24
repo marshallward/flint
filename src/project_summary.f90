@@ -551,6 +551,7 @@ contains
             if (.not. typed) return
             if (.not. allocated(d%types)) allocate(d%types)
             info%category = spec%category
+            info%storage_bytes=spec%storage_bytes
             if (spec%default_kind) info%kind = default_kind
             if (spec%double_precision) info%kind = double_kind
             t = spec%selector%first

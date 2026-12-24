@@ -39,7 +39,7 @@ ACTUALS.update(dict.fromkeys(['atan', 'atand', 'atanpi'], '1.'))
 ACTUALS.update(mod='3,2', modulo='3,2', scale='1.,2', set_exponent='1.,2')
 ROUNDING = 'aint anint ceiling floor nint exponent'
 ACTUALS.update(dict.fromkeys(ROUNDING.split(), '1.5'))
-ACTUALS.update(cmplx='1.', logical='.true.')
+ACTUALS.update(cmplx='1.', logical='.true.', huge='[1]', ieee_is_finite='1.')
 
 SPECIFIC_VALUES = {'default integer': '2', 'default real': '0.5', 'default complex': '(1.,2.)',
                    'default character': "'a'", 'double precision real': '0.5d0'}
@@ -47,10 +47,10 @@ SPECIFIC_VALUES = {'default integer': '2', 'default real': '0.5', 'default compl
 # First alternative only, using ACTUALS above. A second alternative with a
 # known result must not conceal a regression in the typed control.
 EXPECTED_CATEGORY = {
-    'integer': 'abs count image_index int kind lbound lcobound max maxval min minval num_images product '
+    'integer': 'huge reshape abs count image_index int kind lbound lcobound max maxval min minval num_images product '
                'rank shape size sum this_image ubound ucobound mod modulo ceiling floor nint exponent '
                'selected_char_kind selected_int_kind selected_real_kind selected_logical_kind',
-    'logical': 'all allocated any associated present logical',
+    'logical': 'all allocated any associated present logical ieee_is_finite ieee_is_nan',
     'real': 'real dble sqrt aimag atan atand atanpi scale set_exponent aint anint ' + UNARY_REAL + ' ' + PAIR_REAL,
     'complex': 'conjg cmplx',
     'character': 'trim',
@@ -62,7 +62,7 @@ VALID_ARGUMENTS.update(UNARY_REAL.split(), ['abs', 'sqrt', 'aimag', 'conjg'])
 VALID_ARGUMENTS.update(PAIR_REAL.split(), 'atan atand atanpi mod modulo scale set_exponent'.split())
 VALID_ARGUMENTS.update(ROUNDING.split())
 VALID_ARGUMENTS.update('int real dble cmplx logical'.split())
-VALID_ARGUMENTS.update(['min', 'max'])
+VALID_ARGUMENTS.update(['min', 'max', 'huge', 'reshape', 'ieee_is_nan', 'ieee_is_finite'])
 VALID_ARGUMENTS.update(name for name in ACTUALS if name.startswith('selected_'))
 
 
@@ -258,7 +258,7 @@ def review(cli, details=False):
                         if name == 'associated' and root.get('argument_status') != 'unknown':
                             raise ValueError(f'{key}: unexpected argument status: {root}')
                         expected = {'category': categories[name], 'kind': 'double' if name in ('dprod', 'dble') else 'default',
-                                    'rank': int(name in ('lbound', 'ubound', 'lcobound', 'ucobound', 'shape'))}
+                                    'rank': int(name in ('lbound', 'ubound', 'lcobound', 'ucobound', 'shape', 'reshape'))}
                         if root.get('binding') != 'intrinsic' or fact != expected:
                             raise ValueError(f'{key}: unexpected control result: {root}')
                         checked.add(key)

@@ -40,6 +40,7 @@ module type_facts
         ! DEFAULT and DOUBLE are legal identifiers too. Keep the origin
         ! of the spelling in the byte beside the 63-character selector.
         integer(int8) :: kind_form=kind_unknown
+        integer(int16) :: storage_bytes=0
         ! Never dereference a project identity as a local statement/token.
         integer :: project_definition=0, kind_owner=0, kind_value=0
         ! Positive selector returned by KIND or SELECTED_*_KIND. Distinct
@@ -65,6 +66,7 @@ contains
         self%kind_owner = 0
         self%kind_value = 0
         self%kind_form = form
+        self%storage_bytes=0
         select case(form)
         case (kind_default)
             self%kind = 'default'
@@ -85,6 +87,7 @@ contains
             return
         end if
         self%kind_form = kind_explicit
+        self%storage_bytes=0
         self%kind = key
         self%kind_owner = owner
         self%kind_value = 0
@@ -94,6 +97,7 @@ contains
         class(type_fact), intent(inout) :: self
         type(type_fact), intent(in) :: other
         self%kind_form = other%kind_form
+        self%storage_bytes=other%storage_bytes
         self%kind = other%kind
         self%kind_owner = other%kind_owner
         self%kind_value = other%kind_value
@@ -102,6 +106,23 @@ contains
     subroutine resolve_kind(self,model)
         class(type_fact), intent(inout) :: self
         type(processor_model), intent(in) :: model
+        integer :: width
+        ! GNU star sizes count bytes for the whole entity. COMPLEX*16
+        ! uses two eight-byte components; REAL*16 uses a single one.
+        if (self%storage_bytes>0.and.model%gnu_order) then
+            width=self%storage_bytes
+            select case(self%category)
+            case(whole,boolean)
+                if (any(width==[1,2,4,8,16])) self%kind_value=width
+            case(floating,cmplx_type)
+                if (self%category==cmplx_type) then
+                    if (mod(width,2)/=0) return
+                    width=width/2
+                end if
+                if (any(width==[4,8,10,16])) self%kind_value=width
+            end select
+            return
+        end if
         select case(self%kind_form)
         case(kind_default)
             select case(self%category)
@@ -124,7 +145,9 @@ contains
     pure logical function same_kind(a,b)
         type(type_fact), intent(in) :: a,b
         same_kind=a%kind_form==b%kind_form.and.a%kind==b%kind.and.a%kind_owner==b%kind_owner
-        if (a%category==b%category.and.(a%kind_value>0.or.b%kind_value>0)) then
+        if (a%kind_value==0.and.b%kind_value==0) return
+        if (a%category==b%category.or.(a%category==floating.and.b%category==cmplx_type).or. &
+           (a%category==cmplx_type.and.b%category==floating)) then
             if (a%kind_form==kind_unknown.or.b%kind_form==kind_unknown.or. &
                 (a%kind_value>0.and.b%kind_value>0)) same_kind=a%kind_value==b%kind_value
         end if

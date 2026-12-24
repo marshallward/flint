@@ -994,6 +994,11 @@ For example, with ``integer(int32) :: n`` and ``int32`` imported from
 8 with ``-fdefault-integer-8``. This can change generic selection and
 whether a procedure call reports ``kind_mismatch``.
 
+The GNU profile interprets legacy numeric and logical star sizes as
+bytes. For example, ``complex*16`` has two eight-byte components and
+therefore ``kind_value`` 8. Standard and file profiles leave these
+extensions unresolved. ``character*16`` supplies a length.
+
 To capture a different target, compile the probe with the application's
 compiler and flags and run it on the target::
 
@@ -1010,7 +1015,10 @@ available choices in each family: Flint selects the smallest sufficient
 range or precision. The Fortran 2018 probe omits logical selection.
 Add entries such as ``logical_8 = 1`` and ``logical_32 = 4`` for logical
 storage sizes in bits. The GNU profile assumes binary reals including
-kinds 10 and 16 and logical kinds 1, 2, 4, 8 and 16.
+kinds 10 and 16 and logical kinds 1, 2, 4, 8 and 16. The probe also
+reports C interoperability kinds, including target-dependent values
+such as ``c_long``, ``c_size_t`` and ``c_intptr_t`` that the built-in
+profile leaves unknown.
 
 ``--kind-values`` distinguishes two numbers. For ``real(8) :: x``,
 ``kind(x)`` returns a default integer: under GNU defaults its
@@ -1502,7 +1510,7 @@ statements are outside this count. The remaining runs measure median elapsed tim
 ``tag --tree --compact`` with output discarded, and median peak resident
 memory where ``wait4`` is available. Use ``--runs 0`` for counts alone.
 
-For semantic coverage, run the same inputs through ``tag --types --json``::
+For semantic coverage, run the same inputs through ``tag --kind-values``::
 
     python tools/corpus.py --semantic --corpus flint --corpus mom6
     python tools/corpus.py --semantic --stdlib /path/to/generated/stdlib > coverage.jsonl
@@ -1514,8 +1522,10 @@ as three separate projects. ``files`` counts paths with emitted statements.
 outcomes and ``categories`` counts parsed expression roots. ``references``
 includes nested reference nodes; ``unknown_references`` counts only
 reference roots with unknown category, grouped by reported binding.
-``missing_rank`` and ``missing_kind`` count omitted fields by category;
-the kind count excludes unknown and derived categories.
+``missing_rank``, ``missing_kind`` and ``missing_kind_value`` count omitted
+fields by category. Both kind counts exclude unknown and derived categories.
+The first kind count tracks symbolic selectors, the second numeric values.
+For example, GNU ``complex*16`` contributes to the first count only.
 
 The ``top_`` lists show up to ten case-folded spellings per group.
 ``top_containing_unresolved`` counts each spelling once per unknown

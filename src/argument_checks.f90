@@ -8,7 +8,7 @@ module argument_checks
                            reference_node, array_node, complex_node
     use expressions, only: type_spec_node, logical_not, power, multiply, divide, add, subtract, concat, &
                            eq, ne, lt, le, gt, ge, logical_and, logical_or, equivalent, inequivalent
-    use array_specs, only: literal_extents
+    use array_specs, only: literal_extents, element_count
     use declared_types, only: same_name, unknown
     use binding_maps, only: data_binding, intrinsic_binding
     use flint_lexical, only: lexical_form, describe_atom, integer_rule, real_rule
@@ -19,7 +19,7 @@ module argument_checks
     implicit none
     private
     public :: argument_check, dummy_requirement, literal_axis, operand, check_arguments, literal_number, number_evidence
-    public :: constructor_size
+    public :: constructor_size, array_elements
     type literal_number
         logical :: known=.false.,zero=.false.,negative=.false.,fraction=.false.,exponent=.false.
         integer :: units=0
@@ -240,6 +240,23 @@ contains
             end select
         end subroutine
     end subroutine
+
+    integer function array_elements(v,tree,facts,node,bindings) result(total)
+        type(semantic_source), intent(in) :: v
+        type(expression_tree), intent(in) :: tree
+        type(type_fact), intent(in) :: facts(:)
+        integer, intent(in) :: node
+        type(reference_binding), optional, intent(in) :: bindings(:)
+        integer :: j
+        total=-1
+        j=operand(tree,node)
+        select case(tree%nodes(j)%kind)
+        case(array_node)
+            total=constructor_size(tree,facts,j)
+        case(name_node)
+            if (present(bindings)) total=element_count(v,bindings(j)%declared_shape,facts(j)%rank)
+        end select
+    end function
 
     integer function constructor_size(tree,facts,j) result(total)
         type(expression_tree), intent(in) :: tree

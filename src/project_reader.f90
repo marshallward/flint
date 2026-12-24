@@ -58,6 +58,7 @@ module project_reader
         procedure :: dummy_definition
         procedure :: guard_definition
         procedure :: allows_intrinsic
+        procedure :: imported_intrinsic
         procedure :: declared_definition
         procedure :: component
         procedure :: type_name
@@ -259,14 +260,29 @@ contains
         type(linked_type), intent(out) :: info
         type(binding_result) :: answer
         character(v%hi(t)-v%lo(t)) :: name
-        integer :: via
+        integer :: via,current
         logical :: incomplete
         opening = 0
         owner = 0
         slot = 0
         name = transfer(v%text(v%lo(t)+1:v%hi(t)), name)
         answer = self%lookup_name(v, scope, lower(name), site_operand, incomplete, via)
-        if (via == 0) return
+        current=self%scope_owner(v,scope)
+        if (current<=1) return
+        ! Host association can cross a submodule boundary without USE.
+        ! A provider's statement numbers are not in the selected view.
+        if (via==0) then
+            if (incomplete.or.answer%kind/=data_binding.or.answer%owner<=1) return
+            via=answer%owner
+            if (self%entries(via)%file==self%entries(current)%file) return
+        end if
+        if (self%entries(via)%file/=self%entries(current)%file) then
+            via=current
+            do while(self%entries(via)%parent>1)
+                if (self%entries(self%entries(via)%parent)%file/=self%entries(via)%file) exit
+                via=self%entries(via)%parent
+            end do
+        end if
         opening = self%entries(via)%unit%opening
         if (answer%kind /= data_binding) return
         if (answer%owner == 0) then
@@ -419,6 +435,7 @@ contains
             info=self%entries(owner)%type_of(answer%entity)
         end if
         f%category=info%category
+        f%storage_bytes=info%storage_bytes
         if (info%default_kind) call f%set_kind(kind_default)
         if (info%double_precision) call f%set_kind(kind_double)
         call f%resolve_kind(model)
@@ -533,6 +550,18 @@ contains
             info = e%type_of(slot)
         end associate
     end subroutine
+
+    integer function imported_intrinsic(self,v,scope,name) result(id)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope
+        character(*), intent(in) :: name
+        type(binding_result) :: answer
+        logical :: incomplete
+        id=0
+        answer=self%lookup_name(v,scope,name,site_operand,incomplete)
+        if (.not.incomplete.and.answer%kind==intrinsic_binding) id=answer%entity
+    end function
 
     ! The caller has already matched a supported intrinsic spelling. Use
     ! the normal designator lookup to check for a shadowing project entity.

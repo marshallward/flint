@@ -47,7 +47,10 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('floor', generic_function, round_integer, conversion_form, rounding_check), &
     intrinsic_entry('fraction', generic_function, real_result, x_form, real_check), &
     intrinsic_entry('gamma', generic_function, real_result, x_form, gamma_check), &
+    intrinsic_entry('huge', generic_function, huge_result, x_form, huge_check), &
     intrinsic_entry('hypot', generic_function, real_pair, xy_form, hypot_check), &
+    intrinsic_entry('ieee_is_finite', ieee_procedure, ieee_predicate, x_form, real_check), &
+    intrinsic_entry('ieee_is_nan', ieee_procedure, ieee_predicate, x_form, real_check), &
     intrinsic_entry('image_index', generic_function, integer_inquiry, index_form), &
     intrinsic_entry('int', generic_function, to_integer, conversion_form, conversion_check), &
     intrinsic_entry('kind', generic_function, integer_inquiry, x_form, kind_check), &
@@ -71,6 +74,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('product', generic_function, numeric_reduction, reduction_form, numeric_check), &
     intrinsic_entry('rank', generic_function, integer_inquiry, a_form, rank_check), &
     intrinsic_entry('real', generic_function, to_real, conversion_form, conversion_check), &
+    intrinsic_entry('reshape', generic_function, reshape_result, reshape_form, reshape_check), &
     intrinsic_entry('rrspacing', generic_function, real_result, x_form, real_check), &
     intrinsic_entry('scale', generic_function, real_pair, xi_form, scale_check), &
     intrinsic_entry('selected_char_kind', generic_function, integer_inquiry, char_kind_form, select_char_check), &
@@ -152,7 +156,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('getenv', other_callable), intrinsic_entry('getgid', other_callable), &
     intrinsic_entry('getlog', other_callable), intrinsic_entry('getpid', other_callable), &
     intrinsic_entry('getuid', other_callable), intrinsic_entry('gmtime', other_callable), &
-    intrinsic_entry('hostnm', other_callable), intrinsic_entry('huge', generic_function), &
+    intrinsic_entry('hostnm', other_callable), &
     intrinsic_entry('iachar', generic_function), &
     intrinsic_entry('iall', generic_function), intrinsic_entry('iand', generic_function), &
     intrinsic_entry('iany', generic_function), intrinsic_entry('iargc', other_callable), &
@@ -193,7 +197,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('random_init', generic_subroutine), intrinsic_entry('random_number', generic_subroutine), &
     intrinsic_entry('random_seed', generic_subroutine), intrinsic_entry('range', generic_function), &
     intrinsic_entry('rename', other_callable), &
-    intrinsic_entry('repeat', generic_function), intrinsic_entry('reshape', generic_function), &
+    intrinsic_entry('repeat', generic_function), &
     intrinsic_entry('rshift', other_callable), &
     intrinsic_entry('same_type_as', generic_function), &
     intrinsic_entry('scan', generic_function), intrinsic_entry('secnds', other_callable), &

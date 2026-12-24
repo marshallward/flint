@@ -10,7 +10,10 @@ module flint_processor
         'default_integer','default_logical','default_real','double_precision','default_character', &
         'int8','int16','int32','int64','real32','real64','real128', &
         'c_int','c_float','c_double','c_bool','c_char','c_int32_t','c_int64_t','c_size_t','c_long', &
-        'ascii','iso_10646']
+        'ascii','iso_10646','c_int8_t','c_int16_t','c_signed_char','c_short','c_long_long', &
+        'c_float_complex','c_double_complex','c_long_double','c_long_double_complex','c_intptr_t','c_ptrdiff_t', &
+        'c_int_least8_t','c_int_least16_t','c_int_least32_t','c_int_least64_t', &
+        'c_int_fast8_t','c_int_fast16_t','c_int_fast32_t','c_int_fast64_t','c_intmax_t']
     integer, parameter :: max_kinds=16
     type selection
         integer :: kind=0, digits=0, exponent=0
@@ -32,7 +35,7 @@ module flint_processor
     end type
     ! Common GNU Fortran defaults. Leave ABI-dependent C sizes unspecified.
     type(processor_model), parameter :: gfortran_model=processor_model(4,4,4,8,1, &
-        [1,2,4,8,4,8,16,4,4,8,1,1,4,8,0,0,1,4],.true., &
+        [1,2,4,8,4,8,16,4,4,8,1,1,4,8,0,0,1,4,1,2,1,2,8,4,8,0,0,0,0,1,2,4,8,0,0,0,0,0],.true., &
         [selection(1,2),selection(2,4),selection(4,9),selection(8,18),selection(16,38), &
          spread(selection(),1,max_kinds-5)], &
         [selection(4,6,37),selection(8,15,307),selection(10,18,4931),selection(16,33,4931), &

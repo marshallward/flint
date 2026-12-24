@@ -1,6 +1,13 @@
 ! Check associated actuals independently of the result rule. Use dummy
 ! requirements for individual operands and check relations after matching.
 module intrinsic_checks
+    use intrinsic_catalog, only: huge_check, reshape_check
+    use argument_checks, only: array_elements
+    use array_specs, only: literal_bound
+    use declarations, only: span
+    use expressions, only: array_node, type_spec_node
+    use argument_reasons, only: rank_mismatch, derived_compatibility
+    use declared_types, only: string_type
     use flint_processor, only: processor_model
     use intrinsic_catalog, only: select_char_check, select_int_check, select_logical_check, select_real_check
     use expression_requirements, only: require_character
@@ -118,6 +125,13 @@ contains
         ! SELECTED_REAL_KIND permits any nonempty subset, including R
         ! or RADIX alone. There need not be a first operand.
         select case(check)
+        case(huge_check)
+            answer=check_arguments([dummy_requirement(expression_requirement(category=require_integer_real), &
+                arithmetic_required,source_unknown)],args%value,tree,facts,bindings)
+            return
+        case(reshape_check)
+            call check_reshape()
+            return
         case(select_int_check,select_logical_check,select_real_check)
             if (all(args%value==0)) then
                 call answer%reject(association)
@@ -205,14 +219,108 @@ contains
             call check_elemental()
         end select
     contains
-        ! A1 and A2 are required, but any number of further arguments
-        ! can follow. Keep independent witnesses for type, kind and shape
-        ! so a missing first operand fact cannot hide later conflicts.
+        subroutine check_reshape()
+            type(dummy_requirement), parameter :: array=dummy_requirement(expression_requirement(rank=require_array), &
+                array_required,array_unknown,availability=source_availability)
+            type(dummy_requirement), parameter :: vector=dummy_requirement(expression_requirement( &
+                category=require_integer,rank=require_array),integer_required,source_unknown,availability=source_availability)
+            integer :: source,shape,pad,order,n,j,k,axis,extent,total,available,fill
+            logical :: seen(15),known,zero
+            answer=check_arguments([array,vector,array,vector],args%value,tree,facts,bindings)
+            source=args%value(1)
+            shape=operand(tree,args%value(2))
+            pad=args%value(3)
+            order=args%value(4)
+            if (facts(shape)%rank>1) call answer%reject(rank_mismatch)
+            n=array_elements(v,tree,facts,shape,bindings)
+            if (n==0.or.n>15) call answer%reject(shape_mismatch)
+            if (n<0) call answer%uncertain(shape_unknown)
+            fill=0
+            if (pad/=0) then
+                fill=array_elements(v,tree,facts,pad,bindings)
+                associate(x=>facts(source),y=>facts(pad))
+                    if (x%category==unknown.or.y%category==unknown) then
+                        call answer%uncertain(source_unknown)
+                    else if (x%category/=y%category) then
+                        call answer%reject(type_mismatch)
+                    else if (x%category==derived) then
+                        call answer%uncertain(derived_compatibility)
+                    else
+                        call answer%matching_kind(x,y,kind_mismatch,kind_unknown)
+                        if (x%category==string_type) call answer%uncertain(shape_unknown)
+                    end if
+                end associate
+            end if
+            if (order/=0) then
+                order=operand(tree,order)
+                if (facts(order)%rank>1) call answer%reject(rank_mismatch)
+                k=array_elements(v,tree,facts,order,bindings)
+                if (k>=0.and.n>=0.and.k/=n) call answer%reject(shape_mismatch)
+                if (tree%nodes(order)%kind/=array_node.or.k<0) then
+                    call answer%uncertain(shape_unknown)
+                else
+                    seen=.false.
+                    j=tree%nodes(order)%child
+                    do while(j/=0)
+                        if (tree%nodes(j)%kind/=type_spec_node) then
+                            if (.not.literal_axis(v,tree,j,axis)) then
+                                call answer%uncertain(shape_unknown)
+                            else if (axis<1.or.axis>15.or.axis>k) then
+                                call answer%reject(value_domain)
+                            else
+                                if (seen(axis)) call answer%reject(value_domain)
+                                seen(axis)=.true.
+                            end if
+                        end if
+                        j=tree%nodes(j)%next
+                    end do
+                end if
+            end if
+            if (tree%nodes(shape)%kind/=array_node) then
+                call answer%uncertain(shape_unknown)
+                return
+            end if
+            total=1
+            known=.true.
+            zero=.false.
+            j=tree%nodes(shape)%child
+            do while(j/=0)
+                associate(node=>tree%nodes(j))
+                    if (node%kind/=type_spec_node) then
+                        if (.not.literal_bound(v,span(node%first,node%last),extent)) then
+                            known=.false.
+                        else if (extent<0) then
+                            call answer%reject(value_domain)
+                        else if (extent==0) then
+                            zero=.true.
+                        else if (total>huge(total)/extent) then
+                            known=.false.
+                        else
+                            total=total*extent
+                        end if
+                    end if
+                    j=node%next
+                end associate
+            end do
+            if (.not.known) call answer%uncertain(shape_unknown)
+            if (zero.or..not.known.or.fill>0) return
+            available=array_elements(v,tree,facts,source,bindings)
+            if (available>=total) return
+            if (available<0.or.fill<0) then
+                call answer%uncertain(shape_unknown)
+            else
+                call answer%reject(shape_mismatch)
+            end if
+        end subroutine
+
         subroutine selection_arguments()
             type(dummy_requirement), parameter :: arg=dummy_requirement(scalar_integer,kind_integer,source_unknown)
             answer=check_arguments([arg,arg,arg],args%value,tree,facts,bindings)
         end subroutine
 
+        ! A1 and A2 are required, but any number of further arguments
+        ! can follow. Keep independent witnesses for type, kind and shape
+        ! so a missing first operand fact cannot hide later conflicts.
         subroutine check_extrema()
             integer :: j,k,category,kind_source,array_source
             category=unknown

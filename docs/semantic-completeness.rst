@@ -10,8 +10,9 @@ language requirements; several rows share a spelling.
 
 The biggest gap is between identifying a possible intrinsic and knowing
 which procedure a reference denotes. Of 186 standard generic functions,
-176 appear in Flint's callable list. Only 95 received an intrinsic
-binding in the expression probes, and 94 supplied a result category.
+176 appear in Flint's callable list. Of these, 97 received an intrinsic
+binding in the expression probes, and 96 supplied a result category.
+Two additional functions from IEEE_ARITHMETIC bind and supply a category.
 For example, ``len('abc')`` parses and ``len`` is listed, yet the
 reference remains unresolved. ``null(mold=p)`` binds but its result
 stays unknown even with ``integer, pointer :: p``.
@@ -50,7 +51,7 @@ The sweep checks extraction and parsing. Most unimplemented signatures
 use placeholder names for required arguments. The probes do not enumerate
 all optional combinations, validate a whole program or prove that a
 processor supplies an optional facility. The tool also checks specific
-positive results: category, kind and rank for 94 generic controls, and
+positive results: category, kind and rank for 98 function controls, and
 identity and available type facts for 73 constants. It checks the sets
 of bound and typed functions against the inventory, so new answers prompt
 review. ``--details`` adds each source site and the argument controls.
@@ -107,7 +108,7 @@ separate decisions in today's code:
    trailing blank that Fortran already ignored in comparisons.
 2. ``expression_bindings.f90`` considers local declarations, array
    shapes and linked bindings. The typed expression pass separately
-   looks up the full identifier in the 95 modeled entries of the same
+   looks up the full identifier in the 99 modeled entries of the same
    catalog, then checks visibility. A catalog match alone cannot rule
    out a local declaration hiding an intrinsic.
 3. ``argument_association`` maps actuals to dummy slots for both
@@ -147,6 +148,8 @@ The current generic rules have different limits:
    "KIND, RANK", "Default integer scalar, intrinsic type or data object evidence", "Unresolved types and expressions"
    "SELECTED_INT_KIND, SELECTED_REAL_KIND, SELECTED_LOGICAL_KIND, SELECTED_CHAR_KIND", "Scalar arguments and positive selections from literal requests", "General constant expressions, negative failure codes and nonbinary reals"
    SHAPE, "Integer vector, assumed-size exclusion and simple KIND checks", "Dynamic availability, general constant expressions"
+   HUGE, "Integer or real argument, scalar result of the same kind", "Numeric value of the model limit"
+   RESHAPE, "Source type and kind, rank from SHAPE length, literal extents, source capacity, PAD and ORDER checks", "Dynamic sizes, general constant expressions, derived and character parameters"
    "Unary mathematics, AIMAG, CONJG", "Element category, component kind, rank and simple literal domain checks", "General value ranges, complex zero and processor rounding"
    "Binary mathematics and angles", "Unary or binary ATAN forms, scalar expansion, category, kind and nonzero constraints", "Symbolic kind equality, array values and general conformance"
    "AINT, ANINT, FLOOR, CEILING, NINT, EXPONENT", "Real operand, elemental rank, default or selected kind", "Representability and general kind expressions"
@@ -231,10 +234,10 @@ Clause 17: IEEE arithmetic
   query from a change to floating-point state without simulating either.
 * **17.10–17.12:** All 65 procedure specifications have inventory rows.
   Use the individual headings for alternatives, such as the optional
-  ROUND argument to IEEE_RINT. No module-specific signature was resolved.
-  Start with ``ieee_is_nan(x)`` (elemental default logical) and
-  ``ieee_class(x)`` (elemental IEEE_CLASS_TYPE), then compare their
-  results with ``ieee_value(x,class)`` and the stateful subroutines.
+  ROUND argument to IEEE_RINT. ``ieee_is_nan(x)`` and ``ieee_is_finite(x)``
+  require an import from IEEE_ARITHMETIC. Flint checks for a real operand
+  and returns default logical with the operand's rank. Processor support
+  for the datatype and NaNs remains unchecked.
 
 Clause 18: C interoperability
 -----------------------------

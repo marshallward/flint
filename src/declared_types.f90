@@ -1,7 +1,7 @@
 ! Local declaration identities and type, rank and role inquiries.
 module declared_types
     use iso_fortran_env, only: int16
-    use array_specs, only: array_spec_rank
+    use array_specs, only: array_spec_rank, literal_bound
     use type_selectors, only: type_selector, read_selector
     use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
     use declarations, only: span, spelling, attr_optional, attr_allocatable, attr_target, attr_intent
@@ -42,6 +42,7 @@ module declared_types
         integer :: category=unknown, type_name=0
         type(span) :: selector
         logical :: default_kind=.false., double_precision=.false.
+        integer(int16) :: storage_bytes=0
         integer(int16) :: attributes=0
     end type
     type declaration_facts
@@ -87,7 +88,7 @@ contains
         type(type_specification) :: spec
         character(16) :: word
         type(type_selector) :: params
-        integer :: first,last
+        integer :: first,last,width
         first=a
         last=b
         word=spelling(v%text,v%lo,v%hi,a)
@@ -127,6 +128,10 @@ contains
         else if (spec%category == string_type) then
             ! CHARACTER*len supplies only a length.
             spec%default_kind = .true.
+        else if (last==first+2.and.spelling(v%text,v%lo,v%hi,first+1)=='*') then
+            if (literal_bound(v,span(last,last),width)) then
+                if (width>0.and.width<=32) spec%storage_bytes=int(width,int16)
+            end if
         end if
     end function
 

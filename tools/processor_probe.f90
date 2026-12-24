@@ -2,6 +2,10 @@
 program processor_probe
     use iso_fortran_env, only: int8,int16,int32,int64,real32,real64,real128
     use iso_c_binding, only: c_int,c_float,c_double,c_bool,c_char,c_int32_t,c_int64_t,c_size_t,c_long
+    use iso_c_binding, only: c_int8_t,c_int16_t,c_signed_char,c_short,c_long_long,c_float_complex, &
+        c_double_complex,c_long_double,c_long_double_complex,c_intptr_t,c_ptrdiff_t,c_intmax_t, &
+        c_int_least8_t,c_int_least16_t,c_int_least32_t,c_int_least64_t, &
+        c_int_fast8_t,c_int_fast16_t,c_int_fast32_t,c_int_fast64_t
     implicit none
     integer :: p,k,next,lo,hi,mid
     call emit('default_integer',kind(0))
@@ -25,6 +29,26 @@ program processor_probe
     call emit('c_int64_t',c_int64_t)
     call emit('c_size_t',c_size_t)
     call emit('c_long',c_long)
+    call emit('c_int8_t',c_int8_t)
+    call emit('c_int16_t',c_int16_t)
+    call emit('c_signed_char',c_signed_char)
+    call emit('c_short',c_short)
+    call emit('c_long_long',c_long_long)
+    call emit('c_float_complex',c_float_complex)
+    call emit('c_double_complex',c_double_complex)
+    call emit('c_long_double',c_long_double)
+    call emit('c_long_double_complex',c_long_double_complex)
+    call emit('c_intptr_t',c_intptr_t)
+    call emit('c_ptrdiff_t',c_ptrdiff_t)
+    call emit('c_intmax_t',c_intmax_t)
+    call emit('c_int_least8_t',c_int_least8_t)
+    call emit('c_int_least16_t',c_int_least16_t)
+    call emit('c_int_least32_t',c_int_least32_t)
+    call emit('c_int_least64_t',c_int_least64_t)
+    call emit('c_int_fast8_t',c_int_fast8_t)
+    call emit('c_int_fast16_t',c_int_fast16_t)
+    call emit('c_int_fast32_t',c_int_fast32_t)
+    call emit('c_int_fast64_t',c_int_fast64_t)
     call emit('ascii',selected_char_kind('ASCII'))
     call emit('iso_10646',selected_char_kind('ISO_10646'))
     ! Discover boundaries without declaring variables of unsupported

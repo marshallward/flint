@@ -70,6 +70,7 @@ contains
                         associate(arg=>sig%dummy(d),f=>sig%dummy(d)%declared)
                             arg%attributes=ior(arg%attributes,info%attributes)
                             f%category=info%spec%category
+                            f%storage_bytes=info%spec%storage_bytes
                             if (info%spec%type_name/=0) then
                                 f%type_name=info%spec%type_name
                                 arg%parameterized=decl%spec%last>f%type_name+1
