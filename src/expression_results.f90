@@ -162,10 +162,12 @@ contains
         case (power,multiply,divide,add,subtract)
             if (x>cmplx_type.or.y>cmplx_type) return
             f%category=max(x,y)
-            if (same_kind(a,b).or.(y==whole.and.(x/=whole.or.op==power))) then
-                call f%copy_kind(a)
-            else if (x==whole.and.y/=whole) then
+            ! Default integer and default real can have different kind
+            ! numbers. Choose the noninteger operand before comparing kinds.
+            if (x==whole.and.y/=whole) then
                 call f%copy_kind(b)
+            else if (same_kind(a,b).or.(y==whole.and.(x/=whole.or.op==power))) then
+                call f%copy_kind(a)
             else if (x==whole.and.y==whole.and.a%kind_value>0.and.b%kind_value>0) then
                 wider=0
                 if (present(model)) wider=model%wider_integer(a%kind_value,b%kind_value)

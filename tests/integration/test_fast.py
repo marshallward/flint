@@ -2817,6 +2817,31 @@ end program
                 self.assertNotIn('inquiry_value', nodes[1]['type'])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_mixed_numeric_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'mixed.f90')
+            path.write_text('''program demo
+integer :: n
+real :: dt
+complex :: z
+print *, n*dt, dt*n, n+dt, dt+n, n/z, z/n, n**dt, dt**n
+call take(n*dt)
+contains
+subroutine take(x)
+real :: x
+end subroutine
+end program
+''')
+            for source in (path, path.parent):
+                for flag, expected in [('-fdefault-real-8', 8), ('-fdefault-integer-8', 4)]:
+                    cmd = [os.environ['FLINT_NATIVE'], 'tag', '--kind-values', flag, source]
+                    rows = list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+                    types = [t['nodes'][t['root']-1]['type'] for r in rows if r['kind'] == 'print'
+                             for t in (e['tree'] for e in r['expressions'])]
+                    self.assertEqual([t['kind_value'] for t in types], [expected]*8)
+                    self.assertEqual([r['argument_status'] for r in rows if r['kind'] == 'call'], ['valid'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_processor_kinds(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'target.f90')
