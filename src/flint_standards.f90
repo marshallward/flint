@@ -1,6 +1,7 @@
 ! Feature history and project policy are independent of recognition.
 ! Years denote editions (including the informal names F90 and F95).
 module flint_standards
+    use control_syntax, only: loop_control, read_loop, goto_spec, read_goto, control_header, read_control
     use flint_lexical, only: lexical_form, describe_atom, name_rule
     use flint_semantics, only: semantic_index, concurrent_header, region_list, format_spec
     use expressions, only: expression_tree, read_expression, conditional_node
@@ -126,6 +127,9 @@ contains
         type(semantic_index), intent(in) :: idx
         integer, intent(in) :: s
         type(feature_list), intent(inout) :: list
+        type(loop_control) :: loop
+        type(goto_spec) :: jump
+        type(control_header) :: header
         type(concurrent_header) :: h
         type(format_spec) :: fmt
         type(region_list) :: regions
@@ -193,22 +197,20 @@ contains
                 return
             case (stmt_do, stmt_forall, stmt_forall_stmt)
                 if (kind == stmt_do) then
-                    q=p+1
-                    if (q>last) return
-                    associate(label=>v%text(v%lo(q)+1:v%hi(q)))
-                        if (all(label>='0'.and.label<='9')) then
-                            terminal=item%closing
-                            if (terminal>0) then
-                                if (idx%items(terminal)%shared_terminal.or. &
-                                    (idx%items(terminal)%kind /= stmt_continue .and. &
-                                     idx%items(terminal)%kind /= stmt_end_construct)) then
-                                    call add('nonblock-do',q)
-                                    return
-                                end if
+                    loop = read_loop(v,p,last)
+                    q = loop%label
+                    if (q /= 0) then
+                        terminal = item%closing
+                        if (terminal > 0) then
+                            if (idx%items(terminal)%shared_terminal .or. &
+                                (idx%items(terminal)%kind /= stmt_continue .and. &
+                                 idx%items(terminal)%kind /= stmt_end_construct)) then
+                                call add('nonblock-do',q)
+                                return
                             end if
-                            call add('label-do',q)
                         end if
-                    end associate
+                        call add('label-do',q)
+                    end if
                 else
                     call add('forall',p)
                 end if
@@ -226,23 +228,17 @@ contains
                     end if
                 end do
             case (stmt_goto)
-                q=p+1
-                if (word(p)=='go') q=q+1
-                if (q>last) return
-                if (word(q)=='(') then
-                    call add('computed-goto',p)
-                else if (v%hash(q)/=0) then
-                    call add('assigned-goto',p)
-                end if
+                jump = read_goto(v,p,last)
+                if (jump%index%first /= 0) call add('computed-goto',p)
+                if (jump%variable /= 0) call add('assigned-goto',p)
             case (stmt_select)
-                select case(word(p))
-                case ('select')
-                    if (p<last) call add('select-'//word(p+1),p)
-                case ('selecttype')
+                header = read_control(v,kind,p,last)
+                select case (header%rule)
+                case (1155)
                     call add('select-type',p)
-                case ('selectcase')
+                case (1143)
                     call add('select-case',p)
-                case ('selectrank')
+                case (1151)
                     call add('select-rank',p)
                 end select
             case (stmt_declaration)

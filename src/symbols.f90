@@ -475,7 +475,8 @@ contains
             else if (items(s)%kind == stmt_type .and. items(s)%name > 0) then
                 call self%add(hash,entity_ref(items(s)%scope,s,0,items(s)%name))
             else if (items(s)%kind == stmt_dimension .or. items(s)%kind == stmt_target .or. &
-                     items(s)%kind == stmt_allocatable .or. items(s)%kind == stmt_pointer) then
+                     items(s)%kind == stmt_allocatable .or. items(s)%kind == stmt_pointer .or. &
+                     items(s)%kind == stmt_common) then
                 if (first_attribute == 0) first_attribute = s
             else if (full .and. items(s)%kind == stmt_use) then
                 last=imports%stmt(s+1)
@@ -544,20 +545,10 @@ contains
                     do j=b+2,last
                         if (hash(j)/=0) call self%add(hash,entity_ref(s,s,hides_intrinsic,j))
                     end do
-                case (stmt_external, stmt_common, stmt_intrinsic)
+                case (stmt_external, stmt_intrinsic)
                     role = merge(explicit_intrinsic, hides_intrinsic, items(s)%kind == stmt_intrinsic)
                     j=a+1
                     do while(j<=last)
-                        if (spelling(imports%text,imports%lo,imports%hi,j)=='/') then
-                            ! Skip the COMMON block name.
-                            j=j+1
-                            do while(j<=last)
-                                if (spelling(imports%text,imports%lo,imports%hi,j)=='/') exit
-                                j=j+1
-                            end do
-                            j=j+1
-                            cycle
-                        end if
                         if (hash(j)/=0) call self%add(hash,entity_ref(p,s,role,j))
                         if (spelling(imports%text,imports%lo,imports%hi,j)=='(') then
                             j=group_end(imports%text,imports%lo,imports%hi,j,last)
@@ -585,11 +576,14 @@ contains
 
         do s = first, size(v%stmt)-1
             select case (items(s)%kind)
-            case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer)
+            case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer, stmt_common)
                 scope = items(s)%scope
                 objects = read_objects(v, items(s), s)
                 do while (objects%next(v, object))
-                    if (object%shape%first == 0) cycle
+                    if (object%shape%first == 0) then
+                        if (items(s)%kind == stmt_common) call self%add(v%hash, entity_ref(scope,s,hides_intrinsic,object%name))
+                        cycle
+                    end if
                     ref = self%find(v%text, v%lo, v%hi, v%hash, object%name, scope, host=.false.)
                     if (ref%statement == 0) ref = entity_ref(scope, s, attribute_name, object%name)
                     ref%separate_shape = object%shape

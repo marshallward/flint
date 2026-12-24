@@ -2838,6 +2838,69 @@ end
             self.assertEqual(field(fmt,2,'string'), 'X = ')
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_shared_statement_readers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'parts.f90')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--grammar', '--access', '--json', path]
+
+            def read(code):
+                path.write_text(code)
+                return {r['line']: r for r in map(json.loads, subprocess.check_output(cmd).splitlines())}
+
+            rows = read('''subroutine run()
+implicit integer(kind=4)(i-n), real(a-h,o-z)
+common /pool/ a(max(1,n),2), b /other/ x
+real :: a, b, x
+equivalence (b,a(1,1))
+data ((a(i,j),i=1,2),j=1,2) /4*0/
+call obj(i)%run(x=f(1,2),*10)
+allocate(real(8) :: obj(i)%a(0:n)[*],stat=s)
+deallocate(obj(i)%a,errmsg=msg)
+nullify(obj(i)%p)
+write(*,fmt=fmt,iostat=s) (a(i,1),i=1,n)
+inquire(iolength=n) a
+sync images(*,stat=s)
+do i=1,max(2,n),2
+if (i>1) call work(a)
+end do
+select case(i)
+case(1:3,5)
+stop 2,quiet=.true.
+end select
+10 return
+end
+''')
+            for line, rule in enumerate([866,876,0,873,840,1521,929,944,942,1211,1230,1170,1122,1141,
+                                         1134,1143,1144,1162,1145,1545], 2):
+                if rule:
+                    grammar = rows[line]['grammar']
+                    self.assertEqual(grammar['rule'], rule, line)
+                    self.assertTrue(grammar['complete'], line)
+
+            def parts(line):
+                return [part.get('rule') for part in rows[line]['grammar']['parts']]
+
+            self.assertEqual(parts(3), [None,877,814,877,None,877])
+            self.assertEqual(parts(5), [874,875,875])
+            self.assertEqual(parts(6), [841,842,843,844,843,844,846,847])
+            self.assertEqual(parts(7), [1522,1523,1523,1525])
+            self.assertEqual(parts(8), [None,933,937,939,940,930])
+            self.assertEqual(parts(9), [934,945])
+            self.assertEqual(parts(11), [1213,1213,1213,1217,1218,1219])
+            self.assertEqual(parts(13), [1171,1169])
+            self.assertEqual(parts(18), [1148,1148])
+            expr = rows[12]['expressions'][-1]['tree']['nodes'][0]
+            self.assertEqual(expr['type']['rank'], 2)
+            self.assertEqual(expr['declaration_token'], rows[4]['entities'][0]['token'])
+            bad = ['call f(a,)', 'call f(*bad)', 'allocate(a,stat=)', 'deallocate(a,mold=b)', 'nullify()',
+                   'common /x/ a,', 'equivalence (a)', 'data a /2*/', 'write(*,*) (a(i),i=1)',
+                   'sync images(*,stat=s,stat=t)', 'inquire(iolength=n)', 'implicit real()']
+            rows = read('subroutine bad()\n' + '\n'.join(bad) + '\nend\n')
+            for line, text in enumerate(bad, 2):
+                self.assertFalse(rows[line]['grammar']['complete'], text)
+                self.assertNotEqual(rows[line]['expression_coverage'], 'complete', text)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_grammar_inquiries(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'forms.f90')

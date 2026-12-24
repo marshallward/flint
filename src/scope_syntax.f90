@@ -5,6 +5,7 @@ module scope_syntax
     use syntax, only: statement
     use declarations, only: span, spelling, group_end
     use expansion, only: semantic_source
+    use control_syntax, only: control_header, read_control
     use symbols, only: same_name
     use attribute_objects, only: object_list, attribute_object, read_objects
     use flint_statements, only: stmt_allocatable, stmt_assignment, stmt_associate, stmt_asynchronous, stmt_bind, &
@@ -51,7 +52,7 @@ contains
                     shape = st(j)%decl%shape(k)
                     if (shape%first/=0) return
                 end do
-            case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer)
+            case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer, stmt_common)
                 objects = read_objects(v, st(j), j)
                 do while (objects%next(v, object))
                     if (object%shape%first == 0) cycle
@@ -235,38 +236,13 @@ contains
             c%opening=owner
             c%closing=st(owner)%closing
             c%name=construct_name(owner)
-            if (key=='elsewhere'.or.word(p+1)=='where') then
-                c%rule=1049
-                if (word(p+1)=='('.or.word(p+2)=='(') c%rule=1048
-            else if (st(s)%kind == stmt_branch) then
-                c%rule=merge(1138,1139,key=='elseif'.or.word(p+1)=='if')
-            else
-                select case(key)
-                case ('case')
-                    c%rule=1144
-                case ('rank')
-                    c%rule=1152
-                case default
-                    c%rule=1156
-                end select
-            end if
-            ! The optional name can itself be THEN, DEFAULT or WHERE.
-            q=p+1
-            if (key=='else'.and.(word(q)=='where'.or.word(q)=='if')) q=q+1
-            if (key=='class'.or.key=='type') q=q+1
-            if (word(q)=='default') q=q+1
-            if (word(q)=='(') then
-                q=group_end(v%text,v%lo,v%hi,q,b)+1
-                if (q==1) c%matches=.false.
-            end if
-            if (c%rule==1138) then
-                if (word(q)/='then') c%matches=.false.
-                q=q+1
-            end if
-            if (q<=b) then
-                if (q/=b.or.v%hash(b)==0) c%matches=.false.
-                c%end_name=b
-            end if
+            block
+                type(control_header) :: h
+                h = read_control(v,st(s)%kind,p,b)
+                c%rule = h%rule
+                c%matches = h%complete
+                c%end_name = h%end_name
+            end block
             call check_name(.false.)
             return
         case default

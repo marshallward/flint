@@ -1,32 +1,34 @@
 ! Top-level expression slots in a classified statement. All indices refer
 ! to the same semantic view as the statement, never to physical lexemes.
 module expression_regions
-    use declarations, only: span, spelling, keyword_length, group_end
+    use declarations, only: span, spelling, keyword_length
     use declarations, only: attr_dimension, attr_codimension, attr_rank, attr_bind
     use syntax, only: statement
     use expansion, only: semantic_source
+    use control_syntax, only: control_header, read_control, selector_spec, next_selector, loop_control, read_loop, &
+                             goto_spec, read_goto, stop_spec, read_stop, implied_do_spec, read_implied_do
     use concurrent_syntax, only: concurrent_header, read_concurrent
     use coarray_syntax, only: coshape_spec, read_coshape
     use array_specs, only: array_spec, read_array_spec
+    use token_syntax, only: find_separator => separator, closing
+    use action_syntax, only: call_spec, read_call, actual_arg, next_actual, assignment_spec, read_assignment, &
+                             allocation_list, allocation_item, read_allocation
+    use io_syntax, only: io_statement, io_control, read_io
+    use image_syntax, only: image_statement, image_operand, read_image
     use attribute_objects, only: object_list, attribute_object, read_objects
+    use specification_syntax, only: implicit_spec, next_implicit, data_set, next_set, data_constant, next_constant, &
+                                    equivalence_object, next_equivalence, next_storage_object
     use type_selectors, only: type_selector, read_selector
     use procedure_headers, only: header_spec, read_procedure_header, language_binding
-    use flint_roles, only: role_access, role_acquired_lock, role_action, role_advance, role_allocate, role_argument, &
-        role_assigned_label, role_association, role_asynchronous, role_bind_name, role_blank, role_callee, &
-        role_case_lower, role_case_upper, role_case_value, role_condition, role_convert, role_cosubscript, &
-        role_data_object, role_data_repeat, role_data_value, role_deallocate, role_decimal, role_delim, role_direct, &
-        role_encoding, role_errmsg, role_event_variable, role_exist, role_file, role_fmt, role_form, &
-        role_format, role_formatted, role_goto_index, role_id, role_image_set, role_initializer, role_input, &
-        role_inquiry_result, role_iolength, role_iomsg, role_iostat, role_kind, role_label_variable, role_leading_zero, &
-        role_length, role_lhs, role_lock_variable, role_loop_end, role_loop_start, role_loop_step, role_loop_variable, &
-        role_lower_bound, role_lower_cobound, role_mask, role_mold, role_name, role_named, role_new_index, &
-        role_newunit, role_nextrec, role_none, role_notify, role_notify_variable, role_nullify, role_number, &
-        role_opened, role_output, role_pad, role_parameter, role_pause_code, role_pending, role_pointer, role_pos, &
-        role_position, role_quiet, role_rank, role_read, role_readwrite, role_rec, role_recl, role_return_code, &
-        role_rhs, role_round, role_select_case, role_select_source, role_selector, role_sequential, role_sign, &
-        role_size, role_source, role_stat, role_status, role_stop_code, role_stream, role_target, role_team, &
-        role_team_association, role_team_number, role_team_variable, role_type_parameter, role_type_source, &
-        role_unformatted, role_unit, role_until_count, role_upper_bound, role_upper_cobound, role_wait_id, role_write
+    use flint_roles, only: role_argument, role_assigned_label, role_association, role_bind_name, role_callee, &
+        role_case_lower, role_case_upper, role_case_value, role_condition, role_cosubscript, role_data_object, &
+        role_data_repeat, role_data_value, role_goto_index, role_initializer, role_input, role_kind, &
+        role_label_variable, role_length, role_lhs, role_loop_end, role_loop_start, role_loop_step, &
+        role_loop_variable, role_lower_bound, role_lower_cobound, role_mask, role_none, role_notify, role_output, &
+        role_parameter, role_pause_code, role_pointer, role_quiet, role_rank, role_return_code, role_rhs, &
+        role_select_case, role_select_source, role_selector, role_stat, role_stop_code, role_target, role_team, &
+        role_team_association, role_team_number, role_type_parameter, role_type_source, role_upper_bound, &
+        role_upper_cobound
     use flint_statements, only: stmt_allocatable, stmt_arithmetic_if, stmt_assignment, stmt_associate, &
         stmt_asynchronous, stmt_bind, stmt_block, stmt_block_data, stmt_branch, stmt_change, stmt_close, &
         stmt_codimension, stmt_common, stmt_contains, stmt_contiguous, stmt_critical, stmt_data, stmt_declaration, &
@@ -48,8 +50,7 @@ module expression_regions
 
     ! These parser controls never describe an emitted expression. Positive
     ! list selectors are expression roles passed through to individual items.
-    integer, parameter :: list_implicit = -1, list_equivalence = -2, list_storage_object = -3
-    integer, parameter :: list_definition = -4, list_case = -5, list_io = -6, list_loop = -7
+    integer, parameter :: list_definition = -1, list_case = -2, list_loop = -3
 
     type expression_region
         type(span) :: tokens
@@ -57,10 +58,7 @@ module expression_regions
         integer :: associate_name=0
         integer :: implied_index=0, data_set=0
     end type
-    type, public :: implied_do_spec
-        type(span) :: tokens,integer_spec,objects
-        integer :: variable=0,parent=0
-    end type
+    public :: implied_do_spec
     type region_list
         type(expression_region), allocatable :: items(:)
         type(coshape_spec), allocatable :: coshapes(:)
@@ -108,13 +106,19 @@ contains
             call declaration_regions()
         case (stmt_data)
             call data_sets()
-        case (stmt_common)
-            call common_blocks()
         case (stmt_equivalence)
-            call list(p+1,last,list_equivalence)
+            call equivalences()
         case (stmt_implicit)
-            if (word(p+1)/='none') call list(p+1,last,list_implicit)
-        case (stmt_dimension, stmt_allocatable, stmt_target, stmt_pointer, stmt_codimension)
+            block
+                type(implicit_spec) :: spec
+                if (word(p+1) == 'none') return
+                q = p+1
+                do while (next_implicit(view, q, last, spec))
+                    call prefix(spec%type_spec%first, spec%type_spec%last)
+                end do
+                if (q /= 0) call incomplete()
+            end block
+        case (stmt_dimension, stmt_allocatable, stmt_target, stmt_pointer, stmt_codimension, stmt_common)
             block
                 type(object_list) :: objects
                 type(attribute_object) :: object
@@ -142,68 +146,24 @@ contains
             end if
         case (stmt_assignment)
             call assignment(p)
-        case (stmt_select)
-            q=p+1
-            if (word(p)=='select') q=q+1
-            if (word(q)=='('.and.finish(q)==last.and.(word(p)=='selectcase'.or.word(p+1)=='case')) then
-                call add(q+1,last-1,role_select_case)
-            else if (word(q)=='('.and.finish(q)==last) then
-                if (word(q+2)=='=>') then
-                    call list(q+1,last-1,role_association)
-                else
-                    call add(q+1,last-1,role_select_source)
-                end if
-            else
-                call incomplete()
-            end if
-        case (stmt_guard)
-            if (word(p)=='case'.and.word(p+1)=='(') then
-                call list(p+2,finish(p+1)-1,list_case)
-            else if (word(p)=='rank'.and.word(p+1)=='(') then
-                if (word(p+2)/='*') call add(p+2,finish(p+1)-1,role_rank)
-            else if ((word(p)=='type'.or.word(p)=='class').and.word(p+1)=='is') then
-                q=finish(p+2)
-                if (q==0) call incomplete()
-                if (q>p+3) call prefix(p+3,q-1)
-            else if (word(p+1)/='default') then
-                call incomplete()
-            end if
-        case (stmt_associate)
-            if (word(p+1)=='('.and.finish(p+1)==last) then
-                call list(p+2,last-1,role_association)
-            else
-                call incomplete()
-            end if
-        case (stmt_if, stmt_where)
-            call condition(p+1)
-        case (stmt_arithmetic_if)
-            call condition(p+1)
-            call labels(finish(p+1)+1,last,3)
+        case (stmt_select, stmt_guard, stmt_associate, stmt_if, stmt_where, stmt_branch, stmt_arithmetic_if)
+            call control_regions()
         case (stmt_forall, stmt_forall_stmt)
             call concurrent_regions()
-        case (stmt_branch)
-            q=p+1
-            if (word(q)=='if'.or.word(q)=='where') q=q+1
-            if (word(q)=='(') call condition(q)
         case (stmt_do)
-            q=p+1
-            if (q<=last) then
-                associate(label=>view%text(view%lo(q)+1:view%hi(q)))
-                    if (all(label>='0'.and.label<='9')) q=q+1
-                end associate
-            end if
-            if (word(q)==',') q=q+1
-            if (q>last) return
-            if (word(q+1)=='=') then
-                if (targets) call add(q,q,role_loop_variable)
-                call list(q+2,last,list_loop)
-            else if (word(q)=='while') then
-                call condition(q+1)
-            else if (word(q)=='concurrent') then
-                call concurrent_regions()
-            else
-                call incomplete()
-            end if
+            block
+                type(loop_control) :: loop
+                loop = read_loop(view,p,last)
+                if (.not. loop%complete) call incomplete()
+                if (loop%variable /= 0) then
+                    if (targets) call add(loop%variable,loop%variable,role_loop_variable)
+                    call list(loop%limits%first,last,list_loop)
+                else if (loop%condition%first /= 0) then
+                    call add(loop%condition%first,loop%condition%last,role_condition)
+                else if (loop%concurrent /= 0) then
+                    call concurrent_regions()
+                end if
+            end block
         case (stmt_subroutine, stmt_function, stmt_entry)
             block
                 type(header_spec) :: h
@@ -226,7 +186,7 @@ contains
         case default
             kind=item%kind
             if (item%action>0) then
-                call condition(p+1)
+                call control_regions()
                 p=item%action
                 if (item%action_kind == stmt_assignment) then
                     call assignment(p)
@@ -248,58 +208,12 @@ contains
             case (stmt_fail_image)
                 return
             case (stmt_call)
-                call actuals(p+1)
-            case (stmt_allocate, stmt_deallocate)
-                if (word(p+1)=='('.and.finish(p+1)==last) then
-                    q=p+2
-                    if (kind == stmt_allocate) then
-                        q=separator(q,last-1,'::')
-                        if (q==last) then
-                            q=p+2
-                        else if (q>0) then
-                            call prefix(p+2,q-1)
-                            q=q+1
-                        end if
-                    end if
-                    if (q > 0) call list(q, last-1, merge(role_allocate, role_deallocate, kind == stmt_allocate))
-                    if (q==0) call incomplete()
-                else
-                    call incomplete()
-                end if
-            case (stmt_print)
-                call formatted(role_output)
-            case (stmt_write, stmt_read)
-                q=finish(p+1)
-                if (q>0) then
-                    call list(p+2,q-1,list_io)
-                else if (kind == stmt_read) then
-                    call formatted(role_input)
-                else
-                    call incomplete()
-                end if
-                if (q > 0 .and. q < last) call list(q+1, last, merge(role_output, role_input, kind == stmt_write))
-            case (stmt_open, stmt_close, stmt_inquire, stmt_flush, stmt_wait, stmt_rewind, stmt_backspace, stmt_endfile)
-                q=p+1
-                if (word(p)=='end'.and.word(q)=='file') q=q+1
-                if (word(q)=='(') then
-                    q=finish(q)
-                    if (q==0) then
-                        call incomplete()
-                    else
-                        call list(p+2+merge(1,0,word(p)=='end'),q-1,list_io)
-                        if (q<last) then
-                            if (kind /= stmt_inquire .or. word(p+2) /= 'iolength') call incomplete()
-                            call list(q+1,last,role_output)
-                        end if
-                    end if
-                else if (kind == stmt_open .or. kind == stmt_close .or. kind == stmt_inquire .or. kind == stmt_wait) then
-                    call incomplete()
-                else
-                    call add(q,last,role_unit)
-                end if
-            case (stmt_nullify)
-                if (finish(p+1)/=last) call incomplete()
-                if (finish(p+1)==last) call list(p+2,last-1,role_nullify)
+                call call_regions()
+            case (stmt_allocate, stmt_deallocate, stmt_nullify)
+                call allocation_regions()
+            case (stmt_print, stmt_write, stmt_read, stmt_open, stmt_close, stmt_inquire, stmt_flush, &
+                  stmt_wait, stmt_rewind, stmt_backspace, stmt_endfile)
+                call io_regions()
             case (stmt_continue, stmt_cycle, stmt_exit)
                 return
             case (stmt_pause)
@@ -315,35 +229,22 @@ contains
                 if (p<last) call add(p+1,last,role_return_code)
             case (stmt_stop, stmt_error_stop)
                 if (kind == stmt_stop) result%image_control = p
-                q=p+1
-                if (word(p)=='error') q=q+1
-                call stop_regions(q)
+                block
+                    type(stop_spec) :: stop
+                    stop = read_stop(view,p,last)
+                    if (.not. stop%complete) call incomplete()
+                    if (stop%code%first /= 0) call add(stop%code%first,stop%code%last,role_stop_code)
+                    if (stop%quiet%first /= 0) call add(stop%quiet%first,stop%quiet%last,role_quiet)
+                end block
             case (stmt_goto)
-                q=p+1
-                if (word(p)=='go'.and.word(q)=='to') q=q+1
-                if (word(q)=='(') then
-                    call labels(q+1,finish(q)-1,0)
-                    q=finish(q)
-                    if (q==0) then
-                        call incomplete()
-                    else
-                        q=q+1
-                        if (word(q)==',') q=q+1
-                        call add(q,last,role_goto_index)
-                    end if
-                else if (q>last) then
-                    call incomplete()
-                else if (view%hash(q)/=0) then
-                    call add(q,q,role_assigned_label)
-                    if (q<last) then
-                        q=q+1
-                        if (word(q)==',') q=q+1
-                        if (finish(q)/=last) call incomplete()
-                        call labels(q+1,last-1,0)
-                    end if
-                else
-                    call labels(q,last,1)
-                end if
+                block
+                    type(goto_spec) :: jump
+                    jump = read_goto(view,p,last)
+                    if (.not. jump%complete) call incomplete()
+                    if (jump%variable /= 0) call add(jump%variable,jump%variable,role_assigned_label)
+                    if (jump%labels%first /= 0) call labels(jump%labels%first,jump%labels%last,0)
+                    if (jump%index%first /= 0) call add(jump%index%first,last,role_goto_index)
+                end block
             case default
                 call incomplete()
             end select
@@ -359,11 +260,7 @@ contains
 
         integer function finish(t) result(right)
             integer, intent(in) :: t
-            right=0
-            select case(word(t))
-            case ('(','[','(/')
-                right=group_end(view%text,view%lo,view%hi,t,last)
-            end select
+            right = closing(view, t, last)
         end function
 
         subroutine incomplete()
@@ -532,112 +429,20 @@ contains
         ! associations and keyword specifiers, even in a logical IF.
         subroutine control(control_kind)
             integer, intent(in) :: control_kind
-            integer :: role
-            integer :: t,r,left,right,required,n,flags,bit,arrow
-            logical :: named_end
+            type(image_statement) :: spec
+            type(image_operand) :: entry
             if (control_kind /= stmt_notify_wait) result%image_control = p
-            t=p+1
-            select case(word(p))
-            case ('sync','event','notify','change','form','end')
-                t=t+1
-            end select
-            named_end = control_kind == stmt_end_construct
-            required=1
-            select case(control_kind)
-            case (stmt_sync_all, stmt_sync_memory, stmt_critical, stmt_end_construct)
-                required=0
-                if (t>last) return
-                if (named_end.and.t==last) then
-                    if (view%hash(t)/=0) return
+            spec = read_image(view, control_kind, p, last)
+            do while (spec%next(view, entry))
+                if (entry%star) then
+                    result%all_images = entry%value%first
+                    cycle
                 end if
-            case (stmt_form_team)
-                required=2
-            end select
-            r=finish(t)
-            if (word(t)/='('.or.r==0) then
-                call incomplete()
-                return
-            end if
-            if (r/=last) then
-                if (.not.named_end.or.r/=last-1.or.view%hash(last)==0) call incomplete()
-            end if
-            n=0
-            flags=0
-            left=t+1
-            do while(left<r)
-                right=separator(left,r-1,',')-1
-                if (right<left) then
-                    call incomplete()
-                    return
-                end if
-                n=n+1
-                if (n<=required) then
-                    if (word(left+1)=='='.or.word(left+1)=='=>') then
-                        call incomplete()
-                        return
-                    end if
-                    select case(control_kind)
-                    case (stmt_sync_images)
-                        role = role_image_set
-                    case (stmt_change, stmt_sync_team)
-                        role = role_team
-                    case (stmt_form_team)
-                        role=merge(role_team_number, role_team_variable, n==1)
-                    case (stmt_lock, stmt_unlock)
-                        role = role_lock_variable
-                    case (stmt_event_post, stmt_event_wait)
-                        role = role_event_variable
-                    case (stmt_notify_wait)
-                        role = role_notify_variable
-                    end select
-                    if (word(left)=='*') then
-                        if (control_kind /= stmt_sync_images .or. right /= left) then
-                            call incomplete()
-                            return
-                        end if
-                        result%all_images=left
-                    else
-                        call add(left,right,role)
-                    end if
-                else if (control_kind == stmt_change .and. word(left+1) == '[' .and. flags == 0) then
-                    arrow=finish(left+1)+1
-                    if (view%hash(left)==0.or.arrow>=right.or.word(arrow)/='=>') then
-                        call incomplete()
-                        return
-                    end if
-                    call cobounds(left+1,arrow-1)
-                    call add(arrow+1,right,role_team_association)
-                    result%items(result%count)%associate_name=left
-                else
-                    bit=0
-                    select case(word(left))
-                    case ('stat')
-                        role = role_stat
-                        bit=1
-                    case ('errmsg')
-                        role = role_errmsg
-                        bit=2
-                    case ('acquired_lock')
-                        role = role_acquired_lock
-                        if (control_kind == stmt_lock) bit = 4
-                    case ('until_count')
-                        role = role_until_count
-                        if (control_kind == stmt_event_wait .or. control_kind == stmt_notify_wait) bit = 4
-                    case ('new_index')
-                        role = role_new_index
-                        if (control_kind == stmt_form_team) bit = 4
-                    end select
-                    if (bit==0.or.iand(flags,bit)/=0.or.word(left+1)/='='.or.left+2>right) then
-                        call incomplete()
-                        return
-                    end if
-                    flags=ior(flags,bit)
-                    call add(left+2,right,role)
-                end if
-                left=right+2
-                if (left==r) call incomplete()
+                if (entry%coshape%first /= 0) call cobounds(entry%coshape%first, entry%coshape%last)
+                call add(entry%value%first, entry%value%last, entry%role)
+                if (entry%role == role_team_association) result%items(result%count)%associate_name = entry%tokens%first
             end do
-            if (n<required) call incomplete()
+            if (.not. spec%complete()) call incomplete()
         end subroutine
 
         subroutine cobounds(a,b,allocating)
@@ -671,17 +476,42 @@ contains
             end associate
         end subroutine
 
-        subroutine stop_regions(start)
-            integer, intent(in) :: start
-            integer :: comma
-            comma=separator(start,last,',')
-            if (comma>start) call add(start,comma-1,role_stop_code)
-            if (comma>last) return
-            if (comma==0.or.word(comma+1)/='quiet'.or.word(comma+2)/='=') then
-                call incomplete()
-            else
-                call add(comma+3,last,role_quiet)
-            end if
+        subroutine control_regions()
+            type(control_header) :: h
+            type(selector_spec) :: selector
+            integer :: cursor
+            h = read_control(view,item%kind,p,last)
+            if (.not. h%complete) call incomplete()
+            if (h%contents%first == 0) return
+            associate (x => h%contents%first, y => h%contents%last)
+                select case (h%rule)
+                case (1103,1151,1155)
+                    cursor = x
+                    do while (next_selector(view,cursor,y,selector))
+                        if (item%kind == stmt_select .and. cursor /= 0) call incomplete()
+                        if (selector%name /= 0) then
+                            call add(selector%value%first,selector%value%last,role_association)
+                            result%items(result%count)%associate_name = selector%name
+                        else if (item%kind == stmt_select) then
+                            call add(selector%value%first,selector%value%last,role_select_source)
+                        else
+                            call incomplete()
+                        end if
+                    end do
+                    if (cursor /= 0) call incomplete()
+                case (1143)
+                    call add(x,y,role_select_case)
+                case (1144)
+                    call list(x,y,list_case)
+                case (1152)
+                    if (word(x) /= '*') call add(x,y,role_rank)
+                case (1156)
+                    call prefix(x,y)
+                case default
+                    call add(x,y,role_condition)
+                    if (item%kind == stmt_arithmetic_if) call labels(y+2,last,3)
+                end select
+            end associate
         end subroutine
 
         subroutine concurrent_regions()
@@ -704,99 +534,59 @@ contains
             if (item%action/=0) call assignment(item%action)
         end subroutine
 
-        subroutine condition(opening)
-            integer, intent(in) :: opening
-            call add(opening+1,finish(opening)-1,role_condition)
-        end subroutine
-
         subroutine assignment(start)
             integer, intent(in) :: start
-            integer :: t,r
-            t=start+1
-            do while(t<=last)
-                select case(word(t))
-                case ('=','=>')
-                    if (targets) then
-                        call add(start,t-1,merge(role_pointer, role_lhs, word(t)=='=>'))
-                    end if
-                    if (targets.and.word(t)=='=>') then
-                        call add(t+1,last,role_target)
-                    else
-                        call add(t+1,last,role_rhs)
-                    end if
-                    return
-                case ('(','[')
-                    r=finish(t)
-                    if (r==0) exit
-                    if (word(t)=='[') then
-                        if (.not.targets) call list(t+1,r-1,role_cosubscript)
-                    else if (r>t+1.and..not.targets) then
-                        call list(t+1,r-1,role_selector)
-                    end if
-                    t=r+1
-                case ('%')
-                    t=t+2
-                case default
-                    exit
-                end select
-            end do
-            call incomplete()
+            type(assignment_spec) :: spec
+            spec = read_assignment(view, start, last)
+            if (spec%lhs%first == 0) then
+                call incomplete()
+                return
+            end if
+            call designator_regions(spec%lhs, merge(role_pointer, role_lhs, spec%pointer))
+            call add(spec%rhs%first, last, merge(role_target, role_rhs, targets .and. spec%pointer))
         end subroutine
 
-        subroutine actuals(start)
-            integer, intent(in) :: start
-            integer :: t,r
-            t=start
-            do while(t<=last)
-                if (view%hash(t)==0) exit
-                t=t+1
-                if (t>last) then
-                    if (targets) call add(start,t-1,role_callee)
-                    return
+        subroutine designator_regions(tokens, role)
+            type(span), intent(in) :: tokens
+            integer, intent(in) :: role
+            integer :: t, r
+            if (targets) then
+                call add(tokens%first, tokens%last, role)
+                return
+            end if
+            t = tokens%first + 1
+            do while (t <= tokens%last)
+                r = finish(t)
+                if (r > t) then
+                    if (r > t+1) call list(t+1, r-1, merge(role_cosubscript, role_selector, word(t) == '['))
+                    t = r + 1
+                else
+                    t = t + 1
                 end if
-                if (word(t)=='(') then
-                    r=finish(t)
-                    if (r==last) then
-                        if (targets) call add(start,t-1,role_callee)
-                        if (r>t+1) call list(t+1,r-1,role_argument)
-                        return
-                    end if
-                    if (r==0) exit
-                    if (.not.targets) call list(t+1,r-1,role_selector)
-                    t=r+1
-                end if
-                if (word(t)=='[') then
-                    r=finish(t)
-                    if (r==0) exit
-                    if (.not.targets) call list(t+1,r-1,role_cosubscript)
-                    t=r+1
-                end if
-                if (word(t)/='%') exit
-                t=t+1
             end do
-            call incomplete()
         end subroutine
 
-        ! Return b+1 if absent, zero on an unbalanced group. Never split
-        ! inside a nested call, array constructor or character literal.
+        subroutine call_regions()
+            type(call_spec) :: spec
+            type(actual_arg) :: arg
+            integer :: cursor
+            spec = read_call(view, p, last)
+            if (spec%procedure_name == 0) then
+                call incomplete()
+                return
+            end if
+            call designator_regions(spec%designator, role_callee)
+            cursor = spec%arguments%first
+            do while (next_actual(view, cursor, spec%arguments%last, arg))
+                if (.not. arg%alternate) call add(arg%value%first, arg%value%last, role_argument)
+            end do
+            if (cursor /= 0) call incomplete()
+        end subroutine
+
         integer function separator(a,b,x) result(t)
             integer, intent(in) :: a,b
             character(*), intent(in) :: x
-            character(keyword_length) :: w
-            t=a
-            do while(t<=b)
-                w=word(t)
-                if (w==x.or.(x==':'.and.w=='::')) return
-                select case(w)
-                case ('(','[','(/')
-                    t=group_end(view%text,view%lo,view%hi,t,b)
-                    if (t==0) return
-                case (')',']','/)')
-                    t=0
-                    return
-                end select
-                t=t+1
-            end do
+            t = find_separator(view, a, b, x)
         end function
 
         ! Section triplets may omit any endpoint. A double colon can be
@@ -819,64 +609,28 @@ contains
             end do
         end subroutine
 
-        ! Only the last group of an allocate-object supplies its shape.
-        ! Earlier groups select components, e.g. pool(i)%data(lo:n).
-        subroutine allocation(a,b,role)
-            integer, intent(in) :: a,b
-            integer, intent(in) :: role
-            integer :: t,r
-            if (word(a+1)=='=') then
-                select case(word(a))
-                case ('stat')
-                    call add(a+2,b,role_stat)
-                case ('errmsg')
-                    call add(a+2,b,role_errmsg)
-                case ('source')
-                    call add(a+2,b,role_source)
-                case ('mold')
-                    call add(a+2,b,role_mold)
-                case default
-                    call incomplete()
-                end select
-                return
-            end if
-            t=a+1
-            do while(t<=b)
-                select case(word(t))
-                case ('%')
-                    t=t+2
-                case ('(')
-                    r=finish(t)
-                    if (r==0.or.r>b) exit
-                    if ((r==b.or.word(r+1)=='[').and.role == role_allocate) then
-                        call add(a,t-1,role)
-                        call bounds(t, r, allocation=.true.)
-                        if (r<b) call cobounds(r+1,b,.true.)
-                        return
-                    end if
-                    t=r+1
-                case ('[')
-                    if (role /= role_allocate) exit
-                    call add(a,t-1,role)
-                    call cobounds(t,b,.true.)
-                    return
-                case default
-                    exit
-                end select
+        subroutine allocation_regions()
+            type(allocation_list) :: objects
+            type(allocation_item) :: entry
+            objects = read_allocation(view, kind, p, last)
+            if (objects%type_spec%first /= 0) call prefix(objects%type_spec%first, objects%type_spec%last)
+            do while (objects%next(view, entry))
+                call add(entry%value%first, entry%value%last, entry%role)
+                if (entry%shape%first /= 0) call bounds(entry%shape%first, entry%shape%last, allocation=.true.)
+                if (entry%coshape%first /= 0) call cobounds(entry%coshape%first, entry%coshape%last, .true.)
             end do
-            if (t==b+1) then
-                call add(a,b,role)
-            else
-                call incomplete()
-            end if
+            if (.not. objects%complete()) call incomplete()
         end subroutine
 
-        subroutine formatted(role)
-            integer, intent(in) :: role
-            integer :: comma
-            comma=separator(p+1,last,',')
-            if (word(p+1)/='*') call add(p+1,comma-1,role_format)
-            if (comma>0.and.comma<=last) call list(comma+1,last,role)
+        subroutine io_regions()
+            type(io_statement) :: io
+            type(io_control) :: entry
+            io = read_io(view, kind, p, last)
+            do while (io%next(view, entry))
+                if (entry%expression) call add(entry%value%first, entry%value%last, entry%role)
+            end do
+            if (.not. io%complete()) call incomplete()
+            if (io%items%first /= 0) call list(io%items%first, io%items%last, io%transfer)
         end subroutine
 
         subroutine bounds(first, last, allocation)
@@ -898,163 +652,81 @@ contains
             end do
         end subroutine bounds
 
-        subroutine common_blocks()
-            integer :: t,r
-            t=p+1
-            do
-                if (word(t)=='//') then
-                    t=t+1
-                else if (word(t)=='/') then
-                    t=t+1
-                    if (word(t)/='/') t=t+1
-                    if (word(t)/='/') then
-                        call incomplete()
-                        return
-                    end if
-                    t=t+1
-                end if
-                if (t>last) exit
-                if (view%hash(t)==0) exit
-                t=t+1
-                if (word(t)=='(') then
-                    r=finish(t)
-                    if (r==0) exit
-                    call bounds(t, r)
-                    t=r+1
-                end if
-                if (t>last) return
-                if (word(t)/=','.and.word(t)/='/'.and.word(t)/='//') exit
-                if (word(t)==',') t=t+1
+        subroutine equivalences()
+            type(span) :: group
+            type(equivalence_object) :: entry
+            integer :: cursor, t, n, count
+            cursor = p+1
+            do while (next_equivalence(view, cursor, last, group))
+                t = group%first+1
+                count = 0
+                do while (next_storage_object(view, t, group%last-1, entry))
+                    count = count+1
+                    do n = 1, entry%count
+                        call list(entry%selectors(n)%first, entry%selectors(n)%last, role_selector)
+                    end do
+                end do
+                if (t /= 0 .or. count < 2) call incomplete()
             end do
-            call incomplete()
+            if (cursor /= 0) call incomplete()
         end subroutine
 
         subroutine data_sets()
-            integer :: a,opening,closing
-            a=p+1
-            do
-                opening=separator(a,last,'/')
-                if (opening<=a.or.opening>=last) then
-                    call incomplete()
-                    return
-                end if
-                closing=separator(opening+1,last,'/')
-                if (closing<=opening+1.or.closing>last) then
-                    call incomplete()
-                    return
-                end if
-                set_number=set_number+1
-                call list(a,opening-1,role_data_object)
-                call list(opening+1,closing-1,role_data_value)
-                if (closing==last) return
-                a=closing+1
-                if (word(a)==',') a=a+1
+            type(data_set) :: group
+            type(data_constant) :: constant
+            integer :: cursor, t
+            cursor = p+1
+            do while (next_set(view, cursor, last, group))
+                set_number = set_number+1
+                call list(group%objects%first, group%objects%last, role_data_object)
+                t = group%values%first
+                do while (next_constant(view, t, group%values%last, constant))
+                    associate (repeat => constant%repeat, value => constant%value)
+                        if (repeat%first /= 0) call add(repeat%first, repeat%last, role_data_repeat)
+                        call add(value%first, value%last, role_data_value)
+                    end associate
+                end do
+                if (t /= 0) call incomplete()
             end do
+            if (cursor /= 0) call incomplete()
         end subroutine
 
-        ! The control follows the objects. Find its equals at this level
-        ! only: a keyword actual or a nested implied DO has its own group.
         recursive subroutine object(a,b,role)
-            integer, intent(in) :: a,b
-            integer, intent(in) :: role
-            integer :: eq,comma,next,outer,id
+            integer, intent(in) :: a,b,role
+            logical :: complete
+            type(implied_do_spec) :: loop
             type(implied_do_spec), allocatable :: more(:)
-            if (word(a)=='('.and.finish(a)==b) then
-                eq=separator(a+1,b-1,'=')
-                if (eq<b) then
-                    if (depth>=64.or.eq<a+4.or.eq>=b-1) then
-                        call incomplete()
-                        return
-                    end if
-                    comma=a
-                    do
-                        next=separator(comma+1,eq-1,',')
-                        if (next==0.or.next>=eq) exit
-                        comma=next
-                    end do
-                    if (comma<=a+1.or.view%hash(eq-1)==0) then
-                        call incomplete()
-                        return
-                    end if
-                    if (comma/=eq-2) then
-                        if (role /= role_data_object.or.word(comma+1)/='integer'.or.word(eq-2)/='::') then
-                            call incomplete()
-                            return
-                        end if
-                        if (comma+4/=eq.and.finish(comma+2)/=eq-3) call incomplete()
-                    end if
-                    if (.not.allocated(result%loops)) allocate(result%loops(4))
-                    if (result%nloops==size(result%loops)) then
-                        allocate(more(2*result%nloops))
-                        more(:result%nloops)=result%loops
-                        call move_alloc(more,result%loops)
-                    end if
-                    id=result%nloops+1
-                    result%nloops=id
-                    result%loops(id)=implied_do_spec(tokens=span(a,b),objects=span(a+1,comma-1),variable=eq-1,parent=index_token)
-                    if (comma/=eq-2) result%loops(id)%integer_spec=span(comma+1,eq-3)
-                    outer=index_token
-                    index_token=eq-1
-                    depth=depth+1
-                    call list(a+1,comma-1,role)
-                    if (comma/=eq-2) call prefix(comma+1,eq-3)
-                    call add(eq-1,eq-1,role_loop_variable)
-                    call list(eq+1,b-1,list_loop)
-                    depth=depth-1
-                    index_token=outer
-                    return
-                end if
-            end if
-            call add(a,b,role)
-        end subroutine
-
-        ! Decode source keywords once. INQUIRE returns values through most
-        ! of its specifiers, while the same words on other statements supply
-        ! inputs. Keep the positional FORMAT and keyword FMT labels distinct.
-        subroutine io_control(left, right, position)
-            integer, intent(in) :: left, right, position
-            integer :: value, specifier
-
-            if (word(left+1) /= '=') then
-                if (position > 2) then
-                    call incomplete()
-                else if (word(left) /= '*') then
-                    call add(left, right, merge(role_unit, role_format, position == 1))
-                end if
+            call read_implied_do(view,span(a,b),role == role_data_object,loop,complete)
+            if (.not. complete) then
+                call incomplete()
                 return
             end if
-
-            value = left + 2
-            select case (word(left))
-            case ('err', 'end', 'eor', 'nml')
-                return  ! Statement labels and namelist group names.
-            case ('unit')
-                if (word(value) /= '*') call add(value, right, role_unit)
-            case ('fmt')
-                if (word(value) /= '*') call add(value, right, role_fmt)
-            case ('id')
-                call add(value, right, merge(role_wait_id, role_id, kind == stmt_wait .or. kind == stmt_inquire))
-            case ('iostat')
-                call add(value, right, role_iostat)
-            case ('iomsg')
-                call add(value, right, role_iomsg)
-            case ('newunit')
-                call add(value, right, role_newunit)
-            case ('iolength')
-                call add(value, right, role_iolength)
-            case ('file')
-                call add(value, right, role_file)
-            case default
-                specifier = io_specifier(word(left))
-                if (specifier == role_none) then
-                    call incomplete()
-                else if (kind == stmt_inquire) then
-                    call add(value, right, role_inquiry_result)
-                else
-                    call add(value, right, specifier)
-                end if
-            end select
-        end subroutine io_control
+            if (loop%variable == 0) then
+                call add(a,b,role)
+                return
+            end if
+            if (depth >= 64) then
+                call incomplete()
+                return
+            end if
+            if (.not. allocated(result%loops)) allocate(result%loops(4))
+            if (result%nloops == size(result%loops)) then
+                allocate(more(2*result%nloops))
+                more(:result%nloops) = result%loops
+                call move_alloc(more,result%loops)
+            end if
+            loop%parent = index_token
+            result%nloops = result%nloops+1
+            result%loops(result%nloops) = loop
+            index_token = loop%variable
+            depth = depth+1
+            call list(loop%objects%first,loop%objects%last,role)
+            if (loop%integer_spec%first /= 0) call prefix(loop%integer_spec%first,loop%integer_spec%last)
+            call add(loop%variable,loop%variable,role_loop_variable)
+            call list(loop%variable+2,b-1,list_loop)
+            depth = depth-1
+            index_token = loop%parent
+        end subroutine
 
         recursive subroutine list(a,b,role)
             integer, intent(in) :: a,b
@@ -1071,54 +743,12 @@ contains
                 end if
                 n=n+1
                 select case(role)
-                case (list_implicit)
-                    ! The last group contains letters, even in INTEGER
-                    ! (kind=4) (i-n). Only the earlier group is a selector.
-                    value=left+1
-                    if (word(left)=='double') value=value+1
-                    if (word(value)=='*') value=value+2
-                    colon=finish(value)
-                    if (colon>0.and.colon<right) then
-                        call prefix(left,colon)
-                        value=colon+1
-                    end if
-                    if (word(value)/='('.or.finish(value)/=right) call incomplete()
-                case (list_equivalence)
-                    if (word(left)=='('.and.finish(left)==right) then
-                        call list(left+1,right-1,list_storage_object)
-                    else
-                        call incomplete()
-                    end if
-                case (list_storage_object)
-                    if (view%hash(left)==0) call incomplete()
-                    value=left+1
-                    do while(value<=right)
-                        colon=finish(value)
-                        if (word(value)/='('.or.colon<=value.or.colon>right) then
-                            call incomplete()
-                            exit
-                        end if
-                        call list(value+1,colon-1,role_selector)
-                        value=colon+1
-                    end do
                 case (list_definition)
                     if (word(left+1)=='=') then
                         call add(left+2,right,role_initializer)
                     else if (left/=right) then
                         call incomplete()
                     end if
-                case (role_data_value)
-                    value=separator(left,right,'*')
-                    if (value>0.and.value<=right) then
-                        call add(left,value-1,role_data_repeat)
-                        call add(value+1,right,role)
-                    else
-                        call add(left,right,role)
-                    end if
-                case (role_nullify)
-                    call add(left,right,role)
-                case (role_allocate, role_deallocate)
-                    call allocation(left,right,role)
                 case (list_case)
                     colon=separator(left,right,':')
                     if (colon>right) then
@@ -1126,15 +756,6 @@ contains
                     else if (colon>0) then
                         if (colon>left) call add(left,colon-1,role_case_lower)
                         if (colon<right) call add(colon+1,right,role_case_upper)
-                    else
-                        call incomplete()
-                    end if
-                case (list_io)
-                    call io_control(left, right, n)
-                case (role_association)
-                    if (right>=left+2.and.view%hash(left)/=0.and.word(left+1)=='=>') then
-                        call add(left+2,right,role)
-                        result%items(result%count)%associate_name=left
                     else
                         call incomplete()
                     end if
@@ -1167,15 +788,11 @@ contains
                     else if (word(value)/='*'.and.word(value)/=':') then
                         call add(value,right,role)
                     end if
-                case (role_parameter, role_argument)
-                    if (left<right.and.word(left+1)=='=') then
-                        call add(left+2,right,role)
-                    else if (role == role_argument.and.word(left)=='*') then
-                        call labels(left+1,right,1)
-                    else if (role == role_parameter) then
-                        call incomplete()
+                case (role_parameter)
+                    if (left < right .and. word(left+1) == '=') then
+                        call add(left+2, right, role)
                     else
-                        call add(left,right,role)
+                        call incomplete()
                     end if
                 case (list_loop)
                     if (n>3) then
@@ -1195,82 +812,4 @@ contains
         end subroutine
     end subroutine
 
-    integer function io_specifier(keyword) result(specifier)
-        character(*), intent(in) :: keyword
-
-        select case (keyword)
-        case ('size')
-            specifier = role_size
-        case ('rec')
-            specifier = role_rec
-        case ('pos')
-            specifier = role_pos
-        case ('advance')
-            specifier = role_advance
-        case ('asynchronous')
-            specifier = role_asynchronous
-        case ('blank')
-            specifier = role_blank
-        case ('decimal')
-            specifier = role_decimal
-        case ('delim')
-            specifier = role_delim
-        case ('pad')
-            specifier = role_pad
-        case ('round')
-            specifier = role_round
-        case ('sign')
-            specifier = role_sign
-        case ('access')
-            specifier = role_access
-        case ('action')
-            specifier = role_action
-        case ('encoding')
-            specifier = role_encoding
-        case ('form')
-            specifier = role_form
-        case ('position')
-            specifier = role_position
-        case ('recl')
-            specifier = role_recl
-        case ('status')
-            specifier = role_status
-        case ('convert')
-            specifier = role_convert
-        case ('direct')
-            specifier = role_direct
-        case ('exist')
-            specifier = role_exist
-        case ('formatted')
-            specifier = role_formatted
-        case ('name')
-            specifier = role_name
-        case ('named')
-            specifier = role_named
-        case ('nextrec')
-            specifier = role_nextrec
-        case ('number')
-            specifier = role_number
-        case ('opened')
-            specifier = role_opened
-        case ('pending')
-            specifier = role_pending
-        case ('read')
-            specifier = role_read
-        case ('readwrite')
-            specifier = role_readwrite
-        case ('sequential')
-            specifier = role_sequential
-        case ('stream')
-            specifier = role_stream
-        case ('unformatted')
-            specifier = role_unformatted
-        case ('write')
-            specifier = role_write
-        case ('leading_zero')
-            specifier = role_leading_zero
-        case default
-            specifier = role_none
-        end select
-    end function io_specifier
 end module expression_regions

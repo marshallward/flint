@@ -8,6 +8,7 @@ module project_summary
     use syntax, only: statement, classify
     use declarations, only: spelling, group_end, span
     use attribute_objects, only: object_list, attribute_object, read_objects
+    use action_syntax, only: call_spec, read_call
     use array_specs, only: array_spec_rank
     use declarations, only: attr_unknown, attr_public, attr_private, attr_external, attr_intrinsic
     use symbols, only: declared_entity, declared_rank, type_specification, read_specification, &
@@ -19,7 +20,7 @@ module project_summary
     use project_model, only: site_call, site_designator, site_operand, site_import, site_extends, site_type, site_dispatch
     use flint_statements, only: stmt_block, stmt_call, stmt_contains, stmt_declaration, stmt_dimension, stmt_external, &
         stmt_final, stmt_format, stmt_generic, stmt_interface, stmt_intrinsic, stmt_label, stmt_private, &
-        stmt_procedure, stmt_public, stmt_use, stmt_import, stmt_allocatable, stmt_pointer, stmt_target
+        stmt_procedure, stmt_public, stmt_use, stmt_import, stmt_allocatable, stmt_pointer, stmt_target, stmt_common
     implicit none
     private
     public :: summarize, project_map, source_map
@@ -234,7 +235,7 @@ contains
                     call record_use(d, a, last, wildcards(p))
                 case (stmt_import)
                     call record_import(d, read_import(view, a, last))
-                case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer)
+                case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer, stmt_common)
                     call record_shapes(d)
                 case (stmt_declaration)
                     call declare(d)
@@ -622,7 +623,8 @@ contains
             type(unit_model), intent(inout) :: d
             integer, intent(in) :: left,right
             character(:), allocatable :: word, key
-            integer :: t,action
+            integer :: t,action,callee
+            type(call_spec) :: invocation
             logical :: terms,operand
             terms = .false.
             if (include_operands) terms = count(text(lo(left:right)+1) == '+') >= 2
@@ -632,20 +634,18 @@ contains
                 if (st(s)%action_kind == stmt_call) action = st(s)%action
             end if
             word = spelling(text, lo, hi, a)
-            if (relations .and. action > 0) then
-                t = action + 1
-                do while(t+2 <= right)
-                    if (token(t+1) /= '%') exit
-                    t = t + 2
-                end do
-                if (t > action + 1) call add_site(d, t, site_dispatch)
+            callee = 0
+            if (action > 0) then
+                invocation = read_call(view, action, right)
+                callee = invocation%procedure_name
+                if (relations .and. callee > action+1) call add_site(d, callee, site_dispatch)
             end if
             do t=left,right
                 if (hash(t) == 0) cycle
-                operand = t /= action + 1
+                operand = t /= callee
                 if (t < right) then
                     ! In CALL obj%method(...) the receiver is not the callee.
-                    if (t == action + 1 .and. token(t+1) /= '(') cycle
+                    if (action > 0 .and. t == action+1 .and. t /= callee .and. token(t+1) /= '(') cycle
                     operand = operand .and. token(t+1) /= '('
                 end if
                 if (operand .and. .not. terms) cycle
@@ -654,7 +654,7 @@ contains
                 if (keyword_group(t, key, word)) cycle
                 if (operand) then
                     call add_site(d, t, site_operand)
-                else if (t == action + 1) then
+                else if (t == callee) then
                     call add_site(d, t, site_call)
                 else
                     call add_site(d, t, site_designator)

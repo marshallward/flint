@@ -212,6 +212,42 @@ size it cannot establish, such as an implied DO. It does not evaluate
 bound values or processor kinds. Named vectors and array-valued function
 results are not yet distinguished from ordinary scalar bounds.
 
+Statement readers
+-----------------
+
+``idx%form`` and ``idx%regions`` use the same structural readers.
+The form describes written syntax, including keywords, labels and
+stars. Regions identify operands to parse as expressions. For example,
+in ``call pool(i)%work(x=f(1,2),*10)`` the designator spans
+``pool(i)%work`` and its value identifies ``work``. The first actual
+argument spans ``x=f(1,2)`` and its value spans ``f(1,2)``. The
+alternate return has a grammar part but no argument expression.
+
+The readers operate on inclusive spans in one semantic view:
+
+* ``action_syntax`` reads CALL, assignment, ALLOCATE, DEALLOCATE and
+  NULLIFY. In ``allocate(pool(i)%a(0:n),stat=s)``, the allocation
+  value is ``pool(i)%a``. Only the final group supplies bounds.
+* ``specification_syntax`` separates IMPLICIT type selectors from
+  letter ranges, DATA objects from values, and EQUIVALENCE sets from
+  their objects. ``attribute_objects`` recognizes COMMON block prefixes
+  and the shapes attached to individual names.
+* ``io_syntax`` separates controls from transfer items. For example,
+  ``write(*,fmt=fmt) x`` has two control parts and one output part.
+  Only ``fmt`` and ``x`` supply expressions.
+* ``image_syntax`` identifies positional operands, team associations
+  and status options. ``control_syntax`` reads loop controls, branches,
+  selectors, implied DOs, GO TO and STOP. ``concurrent_syntax`` owns
+  the contents of concurrent headers and locality clauses.
+
+For a single-line IF or WHERE, the form retains the action as a span.
+Region collection follows the classified action to its own reader.
+To inspect Flint's use of these readers from the repository root::
+
+    build/flint callers action_syntax::read_call src
+    build/flint callers control_syntax::read_control src
+    build/flint tag --grammar --access --json src/regions.f90
+
 Standalone array attributes
 ---------------------------
 
@@ -228,6 +264,10 @@ uses the separate shape in the same scope to recognize ``a(i,j)`` as
 an array reference. Inference gives ``a`` rank two and retains the
 name in ``real :: a`` as its declaration target. A coshape alone does
 not contribute to rank.
+
+An array specification in COMMON also contributes rank. In
+``common /cache/ a(2,3), b`` only ``a`` receives a shape. The block
+name is separate from the object list.
 
 USE and IMPORT
 --------------

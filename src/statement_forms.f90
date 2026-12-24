@@ -3,16 +3,36 @@
 module statement_forms
     use syntax, only: statement
     use expansion, only: semantic_source
-    use declarations, only: span, spelling, group_end
+    use declarations, only: span, spelling
     use procedure_headers, only: language_binding
     use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_generic, &
                                  use_rename, use_operator_rename, import_spec, read_import
     use declarations, only: attribute_kind, attr_abstract, attr_extends, attr_public, attr_private, attr_bind, &
                            attr_pass, attr_nopass, attr_deferred, attr_non_overridable, attr_intent, attr_rank
     use scope_syntax, only: construct_link, read_link
+    use control_syntax, only: control_header, read_control, selector_spec, next_selector, loop_control, read_loop, &
+                             goto_spec, read_goto, stop_spec, read_stop, implied_do_spec, read_implied_do
+    use concurrent_syntax, only: concurrent_header, read_concurrent
+    use flint_statements, only: stmt_do, stmt_forall_stmt, stmt_select, stmt_associate, stmt_guard, stmt_branch, &
+        stmt_if, stmt_if_stmt, stmt_where_stmt, stmt_stop, stmt_error_stop, stmt_return, stmt_goto
     use array_specs, only: array_spec, read_array_spec
     use coarray_syntax, only: coshape_spec, read_coshape
+    use token_syntax, only: find_separator => separator, closing, next_field
+    use action_syntax, only: call_spec, read_call, actual_arg, next_actual, assignment_spec, read_assignment, &
+                             allocation_list, allocation_item, read_allocation
+    use flint_statements, only: stmt_call, stmt_deallocate
+    use flint_roles, only: role_allocate, role_deallocate, role_nullify
+    use io_syntax, only: io_statement, io_control, read_io
+    use image_syntax, only: image_statement, image_operand, read_image
+    use flint_roles, only: role_label, role_input
+    use flint_statements, only: stmt_print, stmt_write, stmt_read, stmt_open, stmt_close, stmt_inquire, stmt_flush, &
+        stmt_wait, stmt_rewind, stmt_backspace, stmt_endfile, stmt_change, stmt_critical, stmt_end_construct, &
+        stmt_sync_all, stmt_sync_memory, stmt_sync_images, stmt_sync_team, stmt_form_team, stmt_lock, stmt_unlock, &
+        stmt_event_post, stmt_event_wait, stmt_notify_wait
     use attribute_objects, only: object_list, attribute_object, read_objects
+    use specification_syntax, only: implicit_spec, next_implicit, data_set, next_set, data_constant, next_constant, &
+                                    equivalence_object, next_equivalence, next_storage_object
+    use flint_statements, only: stmt_common, stmt_data, stmt_equivalence
     use flint_statements, only: stmt_allocatable, stmt_allocate, stmt_assignment, stmt_asynchronous, stmt_bind, &
         stmt_block_data, stmt_codimension, stmt_contains, stmt_contiguous, stmt_continue, stmt_declaration, &
         stmt_dimension, stmt_end, stmt_enum, stmt_enumeration, stmt_enumerator, stmt_external, stmt_fail_image, &
@@ -23,6 +43,8 @@ module statement_forms
     implicit none
     private
     public :: statement_form, syntax_part, read_form
+    integer, parameter :: names_only = 0, type_attributes = 1, binding_attributes = 2, definitions = 3, &
+        access_ids = 4, letters = 5, object_names = 6, none_specs = 7
     type syntax_part
         character(16) :: role=''
         integer :: rule=0
@@ -72,7 +94,7 @@ contains
                 if (j > b .and. kind /= stmt_enum) return
                 if (kind == stmt_enum .and. (j /= i + 5 .or. word(i+1) /= 'bind')) return
                 if (kind == stmt_enumeration .and. j /= i + 2) return
-                call list(i+1,j-1,'type_attr',728)
+                call list(i+1,j-1,'type_attr',728,type_attributes)
                 i=j
             else if (kind == stmt_enum) then
                 return
@@ -97,7 +119,7 @@ contains
             if (j>b.or.word(j+2)/='::') return
             if (word(j+1)/='kind'.and.word(j+1)/='len') return
             call add('parameter_attr',734,j+1,j+1)
-            call list(j+3,b,'parameter_decl',733)
+            call list(j+3,b,'parameter_decl',733,definitions)
         case (stmt_declaration)
             associate(d=>st(s)%decl)
                 f%rule=merge(737,801,in_type)
@@ -138,7 +160,7 @@ contains
             if (st(st(s)%parent)%kind == stmt_enumeration) f%rule = 768
             if (word(i)=='::') i=i+1
             if (f%rule==761) then
-                call list(i,b,'enumerator',762)
+                call list(i,b,'enumerator',762,definitions)
             else
                 call list(i,b,'name',0)
             end if
@@ -160,11 +182,11 @@ contains
                 if (word(i)==',') then
                     j=find(i+1,b,'::')
                     if (j>b) return
-                    call list(i+1,j-1,'binding_attr',752)
+                    call list(i+1,j-1,'binding_attr',752,binding_attributes)
                     i=j
                 end if
                 if (word(i)=='::') i=i+1
-                call list(i,b,'binding',rule)
+                call list(i,b,'binding',rule,definitions)
             else
                 f%rule=1506
                 if (word(a)=='module') i=i+1
@@ -204,7 +226,7 @@ contains
             end if
             if (i<=b) then
                 if (word(i)=='::') i=i+1
-                call list(i,b,'access_id',831)
+                call list(i,b,'access_id',831,access_ids)
             end if
         case (stmt_implicit)
             f%rule=866
@@ -212,11 +234,24 @@ contains
                 call add('none',0,i,i)
                 if (i<b) then
                     if (ending(i+1)/=b) return
-                    if (i+2<b) call list(i+2,b-1,'none_spec',869)
+                    if (i+2<b) call list(i+2,b-1,'none_spec',869,none_specs)
                 end if
             else
-                call list(i,b,'implicit_spec',867)
+                block
+                    type(implicit_spec) :: spec
+                    do while (next_implicit(v, i, b, spec))
+                        associate (t => spec%type_spec, ranges => spec%letters)
+                            call add('implicit_spec', 867, t%first, ranges%last+1, t%first, t%last)
+                            call list(ranges%first, ranges%last, 'letter', 868, letters)
+                        end associate
+                    end do
+                    if (i /= 0) ok = .false.
+                end block
             end if
+        case (stmt_data)
+            call data_parts()
+        case (stmt_equivalence)
+            call equivalence_parts()
         case (stmt_import)
             f%rule=870
             block
@@ -243,7 +278,7 @@ contains
                 if (j>b.or.j<=i) exit
                 i=j
             end do
-        case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer, stmt_codimension)
+        case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer, stmt_codimension, stmt_common)
             call attribute_parts()
         case (stmt_intent, stmt_bind, stmt_external, stmt_intrinsic, stmt_optional, stmt_asynchronous, stmt_contiguous, &
               stmt_protected, stmt_save, stmt_value, stmt_volatile, stmt_final)
@@ -279,42 +314,61 @@ contains
                 f%rule=753
             end select
             if (word(i)=='::') i=i+1
-            if (kind /= stmt_save .or. a /= b) call list(i, b, 'object', rule)
-        case (stmt_allocate)
-            f%rule=929
-            if (ending(i)/=b) return
-            j=find(i+1,b-1,'::')
-            if (j<b) then
-                call add('type_spec',0,i+1,j-1)
-                i=j
-            end if
-            call list(i+1,b-1,'allocation',933)
+            if (kind /= stmt_save .or. a /= b) call list(i, b, 'object', rule, object_names)
+        case (stmt_allocate, stmt_deallocate, stmt_nullify)
+            call allocation_parts()
+        case (stmt_print, stmt_write, stmt_read, stmt_open, stmt_close, stmt_inquire, stmt_flush, &
+              stmt_wait, stmt_rewind, stmt_backspace, stmt_endfile)
+            call io_parts()
+        case (stmt_change, stmt_critical, stmt_sync_all, stmt_sync_memory, stmt_sync_images, stmt_sync_team, &
+              stmt_form_team, stmt_lock, stmt_unlock, stmt_event_post, stmt_event_wait, stmt_notify_wait)
+            call image_parts()
+        case (stmt_end_construct)
+            if (f%rule == 1114) call image_parts()
+        case (stmt_do, stmt_forall, stmt_forall_stmt)
+            call loop_parts()
+        case (stmt_if, stmt_if_stmt, stmt_where, stmt_where_stmt, stmt_select, stmt_associate, stmt_branch, stmt_guard)
+            call control_parts()
+        case (stmt_stop, stmt_error_stop)
+            block
+                type(stop_spec) :: stop
+                stop = read_stop(v,a,b)
+                f%rule = merge(1162,1163,kind == stmt_stop)
+                ok = stop%complete
+                if (stop%code%first /= 0) call add('stop_code',1164,stop%code%first,stop%code%last)
+                if (stop%quiet%first /= 0) call add('quiet',0,stop%quiet%first,stop%quiet%last)
+            end block
+        case (stmt_goto)
+            block
+                type(goto_spec) :: jump
+                jump = read_goto(v,a,b)
+                if (jump%variable /= 0) return
+                f%rule = merge(1160,1159,jump%index%first /= 0)
+                ok = jump%complete
+                if (jump%labels%first /= 0) call add('labels',0,jump%labels%first,jump%labels%last)
+                if (jump%index%first /= 0) call add('goto_index',0,jump%index%first,b)
+            end block
+        case (stmt_return)
+            f%rule = 1545
+            if (a < b) call add('return_code',0,a+1,b)
+        case (stmt_call)
+            call call_parts()
         case (stmt_assignment)
-            j=find(a,b,'=>')
-            if (j<=b.and.j>a) then
-                f%rule=1034
-                k=a
-                do while(k<j)
-                    if (word(k)=='(') then
-                        r=ending(k)
-                        if (r==0) return
-                        if (r==j-1) exit
-                        k=r
-                    end if
-                    k=k+1
-                end do
-                call add('pointer_object',0,a,k-1)
-                if (k<j) call bounds(k,j-1,.true.)
-                call add('target',0,j+1,b)
-            else
-                f%rule=1033
-            end if
+            block
+                type(assignment_spec) :: spec
+                spec = read_assignment(v, a, b)
+                f%rule = merge(1034, 1033, spec%pointer)
+                if (spec%lhs%first == 0) return
+                if (spec%pointer) then
+                    k = spec%lhs%last
+                    if (spec%bounds%first /= 0) k = spec%bounds%first-1
+                    call add('pointer_object', 0, a, k)
+                    if (spec%bounds%first /= 0) call bounds(k+1, spec%lhs%last, .true.)
+                    call add('target', 0, spec%rhs%first, b)
+                end if
+            end block
             if (st(st(s)%parent)%kind == stmt_where) call add('where_assignment', 1046, a, b)
             if (st(st(s)%parent)%kind == stmt_forall) call add('forall_assign', 1054, a, b)
-        case (stmt_nullify)
-            f%rule=942
-            if (ending(i)/=b) return
-            call list(i+1,b-1,'pointer_object',943)
         case (stmt_sequence, stmt_contains, stmt_continue, stmt_fail_image)
             select case(kind)
             case (stmt_sequence)
@@ -353,26 +407,16 @@ contains
         end function
         integer function ending(n)
             integer, intent(in) :: n
-            ending=0
-            if (word(n)=='('.or.word(n)=='['.or.word(n)=='(/') ending=group_end(v%text,v%lo,v%hi,n,b)
+            ending = closing(v, n, b)
         end function
         integer function find(first,last,key) result(n)
             integer, intent(in) :: first,last
             character(*), intent(in) :: key
-            n=first
-            do while(n<=last)
-                if (word(n)==key) return
-                select case(word(n))
-                case ('(','[','(/')
-                    n=ending(n)
-                    if (n==0.or.n>last) then
-                        ok=.false.
-                        n=last+1
-                        return
-                    end if
-                end select
-                n=n+1
-            end do
+            n = find_separator(v, first, last, key)
+            if (n == 0) then
+                ok = .false.
+                n = last+1
+            end if
         end function
         subroutine add(role,id,first,last,x,y)
             character(*), intent(in) :: role
@@ -399,6 +443,245 @@ contains
                 end if
             end if
         end subroutine
+        subroutine loop_parts()
+            type(loop_control) :: loop
+            type(concurrent_header) :: header
+            type(span) :: field
+            integer :: cursor, count
+            if (kind == stmt_do) then
+                loop = read_loop(v,a,b)
+                f%rule = merge(1121,1122,loop%label /= 0)
+                if (loop%label /= 0) call add('label',0,loop%label,loop%label)
+                ok = loop%complete
+                if (loop%variable /= 0) then
+                    call add('do_variable',1124,loop%variable,loop%variable)
+                    cursor = loop%limits%first
+                    count = 0
+                    do while (next_field(v,cursor,b,field))
+                        count = count+1
+                        call add('limit',0,field%first,field%last)
+                    end do
+                    if (cursor /= 0 .or. count < 2 .or. count > 3) ok = .false.
+                end if
+                if (loop%condition%first /= 0) call add('condition',0,loop%condition%first,loop%condition%last)
+                if (loop%concurrent == 0) return
+            else
+                f%rule = merge(1052,1056,kind == stmt_forall)
+            end if
+            call read_concurrent(v,s,st(s),header)
+            ok = header%complete
+            if (ok) call add('header',1125,header%tokens%first,header%tokens%last)
+            if (kind == stmt_forall_stmt) call add('forall_assign',1054,st(s)%action,b)
+        end subroutine
+
+        subroutine control_parts()
+            type(control_header) :: h
+            type(selector_spec) :: selector
+            type(span) :: field
+            integer :: cursor
+            h = read_control(v,kind,a,b)
+            f%rule = h%rule
+            ok = h%complete
+            if (h%contents%first == 0) return
+            associate (x => h%contents%first, y => h%contents%last)
+                select case (h%rule)
+                case (1103,1151,1155)
+                    cursor = x
+                    do while (next_selector(v,cursor,y,selector))
+                        if (kind == stmt_associate .and. selector%name == 0) ok = .false.
+                        if (kind == stmt_select .and. cursor /= 0) ok = .false.
+                        associate (value => selector%value)
+                            if (kind == stmt_associate) then
+                                call add('association',1104,selector%name,value%last,value%first,value%last)
+                            else
+                                call add('selector',1105,value%first,value%last)
+                            end if
+                        end associate
+                    end do
+                    if (cursor /= 0) ok = .false.
+                case (1143)
+                    call add('case_expr',1146,x,y)
+                case (1144)
+                    cursor = x
+                    do while (next_field(v,cursor,y,field))
+                        call add('case_range',1148,field%first,field%last)
+                    end do
+                    if (cursor /= 0) ok = .false.
+                case (1152)
+                    call add('rank',0,x,y)
+                case (1156)
+                    call add('type_spec',0,x,y)
+                case (1042,1044,1048)
+                    call add('mask',1047,x,y)
+                case default
+                    call add('condition',0,x,y)
+                end select
+            end associate
+            if (st(s)%action > 0) call add('action',merge(1046,0,kind == stmt_where_stmt),st(s)%action,b)
+        end subroutine
+
+        recursive subroutine implied_parts(field, data, depth)
+            type(span), intent(in) :: field
+            logical, intent(in) :: data
+            integer, intent(in) :: depth
+            type(implied_do_spec) :: loop
+            type(span) :: child
+            logical :: complete
+            integer :: cursor
+            call read_implied_do(v,field,data,loop,complete)
+            if (.not. complete) ok = .false.
+            if (loop%variable == 0) return
+            if (depth >= 64) then
+                ok = .false.
+                return
+            end if
+            call add('implied_do',merge(843,1218,data),field%first,field%last,loop%variable,loop%variable)
+            cursor = loop%objects%first
+            do while (next_field(v,cursor,loop%objects%last,child))
+                call add('implied_object',merge(844,1219,data),child%first,child%last)
+                call implied_parts(child,data,depth+1)
+            end do
+            if (cursor /= 0) ok = .false.
+        end subroutine
+
+        subroutine io_parts()
+            type(io_statement) :: io
+            type(io_control) :: control
+            type(span) :: field
+            integer :: cursor
+            io = read_io(v, kind, a, b)
+            f%rule = io%rule
+            do while (io%next(v, control))
+                associate (x => control%tokens, value => control%value)
+                    call add('io_control', io%control_rule, x%first, x%last, value%first, value%last)
+                end associate
+            end do
+            if (.not. io%complete()) ok = .false.
+            cursor = io%items%first
+            do while (next_field(v, cursor, io%items%last, field))
+                call add(role_label(io%transfer), merge(1216,1217,io%transfer == role_input), field%first, field%last)
+                call implied_parts(field,.false.,0)
+            end do
+            if (cursor /= 0) ok = .false.
+        end subroutine
+
+        subroutine image_parts()
+            type(image_statement) :: spec
+            type(image_operand) :: entry
+            type(coshape_spec) :: co
+            spec = read_image(v, kind, a, b)
+            f%rule = spec%rule
+            do while (spec%next(v, entry))
+                if (entry%coshape%first /= 0) then
+                    call read_coshape(v, entry%coshape, co)
+                    if (.not. co%complete) ok = .false.
+                end if
+                associate (x => entry%tokens, value => entry%value)
+                    call add(role_label(entry%role), entry%rule, x%first, x%last, value%first, value%last)
+                end associate
+            end do
+            if (.not. spec%complete()) ok = .false.
+        end subroutine
+
+        subroutine data_parts()
+            type(data_set) :: group
+            type(data_constant) :: constant
+            type(span) :: field
+            integer :: cursor, t, start
+            f%rule = 840
+            cursor = a+1
+            do while (next_set(v, cursor, b, group))
+                call add('data_set', 841, group%objects%first, group%values%last+1)
+                t = group%objects%first
+                do while (next_field(v, t, group%objects%last, field))
+                    call add('data_object', 842, field%first, field%last)
+                    call implied_parts(field,.true.,0)
+                end do
+                if (t /= 0) ok = .false.
+                t = group%values%first
+                do while (next_constant(v, t, group%values%last, constant))
+                    start = constant%repeat%first
+                    if (start == 0) start = constant%value%first
+                    call add('data_value', 846, start, constant%value%last, constant%value%first, constant%value%last)
+                    if (constant%repeat%first /= 0) call add('data_repeat', 847, start, constant%repeat%last)
+                end do
+                if (t /= 0) ok = .false.
+            end do
+            if (cursor /= 0) ok = .false.
+        end subroutine
+
+        subroutine equivalence_parts()
+            type(span) :: group
+            type(equivalence_object) :: object
+            integer :: cursor, t, count
+            f%rule = 873
+            cursor = a+1
+            do while (next_equivalence(v, cursor, b, group))
+                call add('equivalence_set', 874, group%first, group%last)
+                t = group%first+1
+                count = 0
+                do while (next_storage_object(v, t, group%last-1, object))
+                    count = count+1
+                    call add('storage_object', 875, object%tokens%first, object%tokens%last)
+                end do
+                if (t /= 0 .or. count < 2) ok = .false.
+            end do
+            if (cursor /= 0) ok = .false.
+        end subroutine
+
+        subroutine call_parts()
+            type(call_spec) :: spec
+            type(actual_arg) :: arg
+            integer :: cursor
+            f%rule = 1521
+            spec = read_call(v, a, b)
+            if (spec%procedure_name == 0) then
+                ok = .false.
+                return
+            end if
+            call add('designator', 1522, a+1, spec%designator%last, spec%procedure_name, spec%procedure_name)
+            cursor = spec%arguments%first
+            do while (next_actual(v, cursor, spec%arguments%last, arg))
+                call add('actual_arg', 1523, arg%tokens%first, arg%tokens%last, arg%value%first, arg%value%last)
+                if (arg%alternate) call add('alt_return', 1525, arg%value%first, arg%value%last)
+            end do
+            if (cursor /= 0) ok = .false.
+        end subroutine
+
+        subroutine allocation_parts()
+            type(allocation_list) :: objects
+            type(allocation_item) :: entry
+            type(coshape_spec) :: co
+            objects = read_allocation(v, kind, a, b)
+            f%rule = objects%rule
+            if (objects%type_spec%first /= 0) call add('type_spec', 0, objects%type_spec%first, objects%type_spec%last)
+            do while (objects%next(v, entry))
+                associate (x => entry%tokens%first, y => entry%tokens%last, value => entry%value)
+                    select case (entry%role)
+                    case (role_allocate)
+                        call add('allocation', 933, x, y, value%first, value%last)
+                        if (entry%shape%first /= 0) call bounds(entry%shape%first, entry%shape%last, .false.)
+                        if (entry%coshape%first /= 0) then
+                            call read_coshape(v, entry%coshape, co, allocation=.true.)
+                            if (.not. co%complete) ok = .false.
+                            call add('allocate_coshape', 940, entry%coshape%first+1, y-1)
+                        end if
+                    case (role_deallocate)
+                        call add('allocate_object', 934, x, y)
+                    case (role_nullify)
+                        call add('pointer_object', 943, x, y)
+                    case default
+                        if (kind == stmt_allocate) then
+                            call add('alloc_opt', 930, x, y, value%first, y)
+                        else
+                            call add('dealloc_opt', 945, x, y, value%first, y)
+                        end if
+                    end select
+                end associate
+            end do
+            if (.not. objects%complete()) ok = .false.
+        end subroutine
+
         subroutine attribute_parts()
             type(object_list) :: objects
             type(attribute_object) :: object
@@ -409,6 +692,8 @@ contains
             objects = read_objects(v, st(s), s)
             f%rule = objects%rule
             do while (objects%next(v, object))
+                if (object%block_prefix%first /= 0) call add('common_block', 0, &
+                    object%block_prefix%first, object%block_prefix%last)
                 last = max(object%name, object%shape%last, object%coshape%last)
                 call add('object', objects%object_rule, object%name, last, object%name, object%name)
                 if (object%shape%first /= 0) then
@@ -478,12 +763,15 @@ contains
                 ok=.false.
             end select
         end subroutine
-        subroutine attribute(x, y, role, id, attr)
+        subroutine attribute(x, y, role, id, attr, context)
             integer, intent(in) :: x, y, id, attr
+            integer, optional, intent(in) :: context
             character(*), intent(in) :: role
-            integer :: rid
+            integer :: rid, mode
+            mode = names_only
+            if (present(context)) mode = context
             rid=id
-            if (role=='type_attr') then
+            if (mode == type_attributes) then
                 select case (attr)
                 case (attr_abstract, attr_extends)
                     if (kind /= stmt_type) ok = .false.
@@ -494,7 +782,7 @@ contains
                 case default
                     ok=.false.
                 end select
-            else if (role=='binding_attr') then
+            else if (mode == binding_attributes) then
                 select case (attr)
                 case (attr_public, attr_private, attr_pass, attr_nopass, attr_deferred, attr_non_overridable)
                 case default
@@ -555,21 +843,22 @@ contains
                 end associate
             end do
         end subroutine
-        recursive subroutine list(first,last,role,id)
+        subroutine list(first,last,role,id,context)
             integer, intent(in) :: first,last,id
+            integer, optional, intent(in) :: context
             character(*), intent(in) :: role
-            integer :: x,y,m,n
-            x=first
-            do
-                y=find(x,last,',')-1
-                if (y<x) then
-                    ok=.false.
-                    return
-                end if
-                select case(role)
-                case ('type_attr','binding_attr')
-                    call attribute(x, y, role, id, attribute_kind(word(x)))
-                case ('binding','parameter_decl','enumerator')
+            type(span) :: field
+            integer :: x,y,cursor,mode
+            mode = names_only
+            if (present(context)) mode = context
+            cursor = first
+            do while (next_field(v,cursor,last,field))
+                x = field%first
+                y = field%last
+                select case(mode)
+                case (type_attributes,binding_attributes)
+                    call attribute(x, y, role, id, attribute_kind(word(x)), mode)
+                case (definitions)
                     if (.not.name(x)) ok=.false.
                     if (y>x) then
                         if (id==0) ok=.false.
@@ -582,30 +871,18 @@ contains
                     else
                         call add(role,id,x,y)
                     end if
-                case ('access_id')
+                case (access_ids)
                     if (x<y) then
                         call generic(x,y)
                     else
                         if (.not.name(x)) ok=.false.
                         call add(role,id,x,y)
                     end if
-                case ('implicit_spec')
-                    m=x+1
-                    if (word(x)=='double') m=m+1
-                    if (word(m)=='*') m=m+2
-                    n=ending(m)
-                    if (n>0.and.n<y) m=n+1
-                    if (ending(m)/=y) then
-                        ok=.false.
-                        return
-                    end if
-                    call add(role,id,x,y,x,m-1)
-                    call list(m+1,y-1,'letter',868)
-                case ('letter')
+                case (letters)
                     if (x/=y.and.(x+2/=y.or.word(x+1)/='-')) ok=.false.
                     if (.not.name(x).or..not.name(y).or.len_trim(word(x))/=1.or.len_trim(word(y))/=1) ok=.false.
                     call add(role,id,x,y)
-                case ('object')
+                case (object_names)
                     if (word(x)=='/'.and.(id==860.or.id==836)) then
                         if (y/=x+2.or.word(y)/='/'.or..not.name(x+1)) ok=.false.
                         call add('common_block',id,x,y,x+1,x+1)
@@ -614,44 +891,13 @@ contains
                         if (x /= y) ok = .false.
                         call add(role,id,x,y,x,x)
                     end if
-                case ('allocation')
-                    if (.not.name(x)) ok=.false.
-                    if (word(x+1)=='=') then
-                        call add('alloc_opt',930,x,y,x+2,y)
-                    else
-                        call add(role,id,x,y)
-                        m=x+1
-                        do while(m<=y)
-                            if (word(m)=='(') then
-                                n=ending(m)
-                                if (n==0.or.n>y) then
-                                    ok=.false.
-                                    return
-                                end if
-                                if (n==y.or.word(n+1)=='[') call bounds(m,n,.false.)
-                                m=n+1
-                            else if (word(m)=='[') then
-                                if (ending(m)/=y) ok=.false.
-                                exit
-                            else if (word(m)=='%'.and.name(m+1)) then
-                                m=m+2
-                            else
-                                ok=.false.
-                                exit
-                            end if
-                        end do
-                    end if
-                case ('pointer_object')
-                    if (.not.name(x)) ok=.false.
-                    call add(role,id,x,y)
                 case default
                     if (.not.name(x).or.x/=y) ok=.false.
-                    if (role=='none_spec'.and.word(x)/='external'.and.word(x)/='type') ok=.false.
+                    if (mode == none_specs .and. word(x)/='external'.and.word(x)/='type') ok=.false.
                     call add(role,id,x,y)
                 end select
-                if (y==last) exit
-                x=y+2
             end do
+            if (cursor /= 0) ok = .false.
         end subroutine
     end subroutine
 end module

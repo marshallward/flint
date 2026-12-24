@@ -56,6 +56,7 @@ program test_frontend
     call check_roles()
     call check_declaration_facts()
     call check_declaration_parts()
+    call check_action_parts()
     call check_associations()
     call check_project()
     call check_linked_types()
@@ -71,6 +72,36 @@ program test_frontend
     call check_site_forms()
     call check_paste()
 contains
+    subroutine check_action_parts()
+        use statement_forms, only: statement_form, read_form
+        use flint_roles, only: role_argument, role_callee, role_allocate, role_stat
+        character(*), parameter :: code = 'subroutine run; call pool(i)%work(x=f(1,2),*10); '// &
+            'allocate(pool(i)%a(0:n),stat=s); 10 continue; end'
+        type(source_file) :: file
+        type(statement), allocatable :: st(:)
+        type(statement_form) :: form
+        type(region_list) :: regions
+        file%text = transfer(code,[' '])
+        call analyze_buffer('memory',options(),analysis_request(semantic=.true.),file,ok)
+        if (.not. ok) error stop 'Action input failed'
+        associate (v => file%index%view)
+            call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,st)
+            call read_form(v,st,2,form)
+            call collect_regions(v,2,st(2),regions,access=.true.)
+            if (.not. form%complete .or. form%count /= 4 .or. regions%count /= 2) error stop 'CALL parts'
+            if (any(regions%items(:2)%role /= [role_callee,role_argument])) error stop 'CALL roles'
+            if (form%parts(1)%value%first /= form%parts(1)%tokens%last) error stop 'Lost dispatch name'
+            if (form%parts(2)%value%first /= regions%items(2)%tokens%first .or. &
+                form%parts(2)%value%last /= regions%items(2)%tokens%last) error stop 'Keyword actual span'
+            call read_form(v,st,3,form)
+            call collect_regions(v,3,st(3),regions)
+            if (.not. form%complete .or. form%count /= 4 .or. regions%count /= 4) error stop 'ALLOCATE parts'
+            if (regions%items(1)%role /= role_allocate .or. regions%items(4)%role /= role_stat) error stop 'ALLOCATE roles'
+            if (form%parts(1)%value%last /= regions%items(1)%tokens%last .or. &
+                form%parts(2)%tokens%first /= regions%items(2)%tokens%first) error stop 'Receiver versus bounds'
+        end associate
+    end subroutine
+
     subroutine check_paste()
         character(*), parameter :: code='#define CAT(a,b) a ## b'//new_line(' ')//'integer :: CAT(my,Var)'
         type(source_file) :: file

@@ -69,9 +69,11 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 flint_lexical.f90 flint_statements.f90 \
                    syntax.f90 expansion.f90 \
                    expressions.f90 array_specs.f90 type_selectors.f90 procedure_headers.f90 association_syntax.f90 \
-                   attribute_objects.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
+                   flint_roles.f90 token_syntax.f90 action_syntax.f90 specification_syntax.f90 control_syntax.f90 \
+                   io_syntax.f90 image_syntax.f90 attribute_objects.f90 \
+                   symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
                    concurrent.f90 coarrays.f90 \
-                   formats.f90 flint_roles.f90 regions.f90 type_facts.f90 expression_bindings.f90 \
+                   formats.f90 regions.f90 type_facts.f90 expression_bindings.f90 \
                    intrinsic_types.f90 expression_types.f90 access.f90 scope_syntax.f90 statement_forms.f90 requirements.f90 \
                    project_names.f90 project_model.f90 project_summary.f90 project_link.f90 project_reader.f90 project.f90 \
                    inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
@@ -137,7 +139,17 @@ $(OUT)/array_specs.o: $(OUT)/expansion.o $(OUT)/declarations.o $(OUT)/expression
 $(OUT)/type_selectors.o: $(OUT)/expansion.o $(OUT)/declarations.o
 $(OUT)/procedure_headers.o: $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/declarations.o $(OUT)/flint_statements.o
 $(OUT)/association_syntax.o: $(OUT)/procedure_headers.o
-$(OUT)/attribute_objects.o: $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/declarations.o $(OUT)/flint_statements.o
+$(OUT)/attribute_objects.o: $(OUT)/syntax.o $(OUT)/token_syntax.o $(OUT)/flint_statements.o
+$(OUT)/token_syntax.o: $(OUT)/expansion.o $(OUT)/declarations.o
+$(OUT)/specification_syntax.o: $(OUT)/token_syntax.o
+$(OUT)/control_syntax.o: $(OUT)/token_syntax.o $(OUT)/flint_statements.o
+$(OUT)/scope_syntax.o $(OUT)/concurrent.o $(OUT)/flint_standards.o $(OUT)/regions.o: $(OUT)/control_syntax.o
+$(OUT)/statement_forms.o: $(OUT)/control_syntax.o $(OUT)/concurrent.o
+$(OUT)/regions.o $(OUT)/statement_forms.o: $(OUT)/specification_syntax.o
+$(OUT)/io_syntax.o $(OUT)/image_syntax.o: $(OUT)/token_syntax.o $(OUT)/flint_roles.o $(OUT)/flint_statements.o
+$(OUT)/regions.o $(OUT)/statement_forms.o: $(OUT)/io_syntax.o $(OUT)/image_syntax.o
+$(OUT)/action_syntax.o: $(OUT)/token_syntax.o $(OUT)/flint_statements.o $(OUT)/flint_roles.o
+$(OUT)/regions.o $(OUT)/statement_forms.o $(OUT)/project_summary.o: $(OUT)/action_syntax.o
 $(OUT)/symbols.o $(OUT)/scope_syntax.o $(OUT)/regions.o $(OUT)/statement_forms.o $(OUT)/project_summary.o: $(OUT)/attribute_objects.o
 $(OUT)/statement_forms.o: $(OUT)/coarrays.o
 $(OUT)/symbols.o $(OUT)/statement_forms.o $(OUT)/project_summary.o: $(OUT)/association_syntax.o

@@ -6,6 +6,7 @@ module concurrent_syntax
     use expansion, only: semantic_source
     use type_selectors, only: type_selector, read_selector
     use syntax, only: statement
+    use control_syntax, only: loop_control, read_loop
     use flint_statements, only: stmt_do, stmt_forall, stmt_forall_stmt
     implicit none
     private
@@ -32,18 +33,15 @@ contains
         type(statement), intent(in) :: item
         type(concurrent_header), intent(out) :: h
         type(type_selector) :: params
+        type(loop_control) :: loop
         integer :: p,last,r,a,b,n,i,t,limit,clauses
         p=item%code+1
         last=v%stmt(s+1)
         select case(item%kind)
         case (stmt_do)
-            if (p>last) return
-            associate(label=>v%text(v%lo(p)+1:v%hi(p)))
-                if (all(label>='0'.and.label<='9')) p=p+1
-            end associate
-            if (word(p)==',') p=p+1
-            if (word(p)/='concurrent'.or.word(p+1)/='(') return
-            p=p+1
+            loop = read_loop(v, item%code, last)
+            p = loop%concurrent
+            if (p == 0) return
         case (stmt_forall, stmt_forall_stmt)
             if (word(p)/='(') return
         case default
