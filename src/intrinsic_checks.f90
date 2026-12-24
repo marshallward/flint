@@ -8,7 +8,7 @@ module intrinsic_checks
     use expression_requirements, only: expression_requirement, require_integer, require_scalar, require_array
     use expression_requirements, only: require_logical, require_numeric, require_ordered
     use declared_types, only: is_assumed_rank
-    use type_facts, only: type_fact, reference_binding, kind_explicit
+    use type_facts, only: type_fact, reference_binding
     use declared_types, only: is_assumed_size, is_constant, attributes_known, is_pointer, is_target, is_optional, &
                               is_allocatable, is_dummy, is_procedure, is_assumed_type, is_unlimited, unknown, derived
     use semantic_views, only: semantic_source
@@ -98,9 +98,9 @@ contains
             end if
         case(associated_check)
             answer=check_arguments(pointer_args,args%value,tree,facts,bindings)
-            if (args%value(2)/=0) call check_target(answer,a,args%value(2),tree,facts,bindings)
             ! A declaration cannot establish that association status is defined.
             call answer%uncertain(pointer_status)
+            if (args%value(2)/=0) call check_target(answer,a,args%value(2),tree,facts,bindings)
         case(kind_check)
             if (iand(bindings(a)%attributes,ior(is_assumed_type,is_procedure))/=0.and. &
                 tree%nodes(a)%kind==name_node) call answer%reject(intrinsic_type)
@@ -209,19 +209,8 @@ contains
             if (x%category==unknown.or.y%category==unknown) return
             if (x%category/=y%category) call answer%reject(target_type)
             if (x%category==derived.or.y%category==derived) return
-            if (x%kind_form/=kind_explicit.or.y%kind_form/=kind_explicit) return
-            ! Compare only decimal selectors. Symbolic selectors may be aliases.
-            if (verify(trim(x%kind),'0123456789')/=0.or.verify(trim(y%kind),'0123456789')/=0) return
-            if (significant(x%kind)/=significant(y%kind)) call answer%reject(target_kind)
+            call answer%matching_kind(x,y,target_kind)
         end associate
     end subroutine
 
-    pure function significant(digits) result(value)
-        character(*), intent(in) :: digits
-        character(len(digits)) :: value
-        integer :: first
-        first=verify(digits,'0')
-        value=''
-        if (first>0) value=digits(first:)
-    end function
 end module

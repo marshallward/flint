@@ -2,7 +2,8 @@
 ! source-name lookup or particular argument ordering is needed here.
 module argument_checks
     use iso_fortran_env, only: int8, int16
-    use type_facts, only: type_fact, reference_binding, arguments_valid, arguments_invalid, arguments_unknown
+    use type_facts, only: type_fact, reference_binding, arguments_valid, arguments_invalid, arguments_unknown, &
+                          kind_explicit, kind_unknown, same_kind
     use expressions, only: expression_tree, name_node, literal_node, group_node, component_node, positive, negative, &
                            reference_node, array_node, complex_node
     use expressions, only: type_spec_node, logical_not, power, multiply, divide, add, subtract, concat, &
@@ -17,7 +18,7 @@ module argument_checks
                                        require_any, require_array
     implicit none
     private
-    public :: argument_check, dummy_requirement, literal_axis, operand, check_arguments
+    public :: argument_check, dummy_requirement, literal_axis, operand, check_arguments, signed_literal
     type dummy_requirement
         type(expression_requirement) :: expected
         ! Reason codes are supplied by the signature. A zero availability
@@ -34,6 +35,7 @@ module argument_checks
         procedure :: reject
         procedure :: uncertain
         procedure :: conformable
+        procedure :: matching_kind
     end type
 contains
     ! The caller associates actuals and checks required slots first.
@@ -229,15 +231,37 @@ contains
         end subroutine
     end subroutine
 
-    ! Only the relation to a possible rank matters. Saturating at 16
-    ! avoids host integer overflow even for very long literal spellings.
-    logical function literal_axis(v,tree,j,axis) result(known)
+    ! Different symbolic selectors can denote the same kind. Only
+    ! distinct decimal values prove a conflict without a target model.
+    subroutine matching_kind(self,x,y,reason)
+        class(argument_check), intent(inout) :: self
+        type(type_fact), intent(in) :: x,y
+        integer, intent(in) :: reason
+        if (x%kind_form/=kind_unknown.and.same_kind(x,y)) return
+        if (x%kind_form==kind_explicit.and.y%kind_form==kind_explicit.and. &
+            verify(trim(x%kind),'0123456789')==0.and.verify(trim(y%kind),'0123456789')==0) then
+            if (significant(x%kind)/=significant(y%kind)) call self%reject(reason)
+        else
+            call self%uncertain(reason)
+        end if
+    contains
+        pure function significant(digits) result(value)
+            character(*), intent(in) :: digits
+            character(len(digits)) :: value
+            integer :: first
+            first=verify(digits,'0')
+            value=''
+            if (first>0) value=digits(first:)
+        end function
+    end subroutine
+
+    logical function signed_literal(v,tree,j,form,sign) result(known)
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
         integer, intent(in) :: j
-        integer, intent(out) :: axis
-        type(lexical_form) :: form
-        integer :: i,t,sign,offset
+        integer, intent(out) :: sign
+        type(lexical_form), intent(out) :: form
+        integer :: i
         known=.false.
         sign=1
         i=j
@@ -254,7 +278,21 @@ contains
             i=tree%nodes(i)%child
         end do
         call describe_atom(v%text,v%lo,v%hi,tree%nodes(i)%first,tree%nodes(i)%last,form)
-        if (form%rule/=integer_rule.or.form%constraint/=0) return
+        known=form%constraint==0
+    end function
+
+    ! Only the relation to a possible rank matters. Saturating at 16
+    ! avoids host integer overflow even for very long literal spellings.
+    logical function literal_axis(v,tree,j,axis) result(known)
+        type(semantic_source), intent(in) :: v
+        type(expression_tree), intent(in) :: tree
+        integer, intent(in) :: j
+        integer, intent(out) :: axis
+        type(lexical_form) :: form
+        integer :: t,sign,offset
+        known=.false.
+        if (.not.signed_literal(v,tree,j,form,sign)) return
+        if (form%rule/=integer_rule) return
         offset=v%lo(form%body%token)
         axis=0
         do t=offset+form%body%first,offset+form%body%last
