@@ -2,7 +2,7 @@
 ! processor kind nor a character length needs to be evaluated here.
 module type_selectors
     use declarations, only: span, spelling, group_end, keyword_length
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     implicit none
     private
     public :: type_selector, read_selector

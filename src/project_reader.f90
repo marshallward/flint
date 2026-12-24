@@ -2,9 +2,9 @@
 ! prevent a token from another view being interpreted as a local reference.
 module project_reader
     use bulk_scanner, only: lower
-    use preprocessing, only: snapshot_id
-    use expansion, only: semantic_source
-    use symbols, only: binding_map, binding_result, unbound, data_binding, procedure_binding, &
+    use macro_records, only: snapshot_id
+    use semantic_views, only: semantic_source
+    use binding_maps, only: binding_map, binding_result, unbound, data_binding, procedure_binding, &
                        intrinsic_binding, ambiguous_binding, type_binding, opaque_binding
     use project_model, only: project_file, project_unit, unit_model, linked_type, visible
     use project_link, only: collect_project, lookup_cache, resolve

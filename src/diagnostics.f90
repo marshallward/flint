@@ -4,7 +4,7 @@ module format_diagnostics
     use iso_fortran_env, only: int64,int8
     use bulk_scanner, only: code_token
     use formatting, only: policy, indentation, addition
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use expression_bindings, only: association_at
     use expression_types, only: association_table, collect_associations, whole, floating, derived
     use syntax, only: statement, classify

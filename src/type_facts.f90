@@ -1,7 +1,8 @@
 ! Node-indexed results shared by binding, inference and access analysis.
 module type_facts
-    use symbols, only: unknown, unbound
-    use expansion, only: semantic_source
+    use declared_types, only: unknown
+    use binding_maps, only: unbound
+    use semantic_views, only: semantic_source
     use bulk_scanner, only: fold_span
     implicit none
     private

@@ -4,11 +4,77 @@ module format_config
     use iso_fortran_env, only: error_unit
     use preprocessing, only: read_source
     use paths, only: canonical, lower, exclusions, filter
+    use cli_help, only: argument, usage
+    use conditions, only: identifier
     use formatting
     implicit none
     private
-    public :: configure
+    public :: configure, format_option
 contains
+    logical function format_option(option,first,n,style,config_file) result(handled)
+        integer, intent(inout) :: first
+        integer, intent(in) :: n
+        type(policy), intent(inout) :: style
+        character(:), allocatable, intent(inout) :: config_file
+        character(*), intent(in) :: option
+        character(:), allocatable :: key,item
+        integer :: pos
+        handled = .true.
+        pos = index(option,'=')
+        key = option
+        if (pos > 0) key = option(:pos-1)
+        select case (key)
+        case ('--only','--skip','--exclude-function','--config','--explain')
+            if (pos > 0) then
+                item = option(pos+1:)
+            else
+                first = first+1
+                if (first > n) call usage('format')
+                item = argument(first)
+            end if
+            select case (key)
+            case ('--explain')
+                select case(item)
+                include 'explanations.inc'
+                case default
+                    write(error_unit,'(a)') 'Unknown rule: '//item//'. Use --list-rules to see available rules.'
+                    call exit_status(2)
+                end select
+                stop
+            case ('--config')
+                config_file=item
+            case ('--only')
+                call select_rules(item,style%only)
+            case ('--skip')
+                call select_rules(item,style%skip)
+            case ('--exclude-function')
+                if (len(item) == 0 .or. identifier(item) /= len(item)) call usage('format')
+                if (.not. allocated(style%excluded)) style%excluded = ','
+                style%excluded = style%excluded//lower(item)//','
+            end select
+            return
+        end select
+        select case (option)
+        case ('--list-rules')
+            do pos = 1,size(rules)
+                print '(a)',trim(rules(pos))
+            end do
+            stop
+        case ('--diff')
+            style%diff = .true.
+        case ('--write')
+            style%write_file = .true.
+        case ('--strict','--no-strict')
+            style%strict_set=.true.
+            style%strict = option == '--strict'
+        case ('--do-controls','--no-do-controls')
+            style%controls_set=.true.
+            style%controls = option == '--do-controls'
+        case default
+            handled = .false.
+        end select
+    end function
+
     subroutine configure(opts,explicit,cli)
         type(policy), intent(inout) :: opts
         character(:), allocatable, intent(in) :: explicit

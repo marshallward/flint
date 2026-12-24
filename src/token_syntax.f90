@@ -1,6 +1,6 @@
 ! Bounded operations on inclusive semantic-token ranges.
 module token_syntax
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use declarations, only: span, keyword_length, spelling, group_end
     implicit none
     private

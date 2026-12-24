@@ -133,6 +133,34 @@ For binding alone, declare ``integer, allocatable :: kinds(:)`` and use
 ``kinds(i)`` equals the preliminary ``bindings(i)%kind``. If you later
 need inference, bind the same tree into full records first.
 
+Where the frontend reads source
+-------------------------------
+
+Use ``flint_semantics`` for the inquiries below. The following internal
+modules identify where to change a reader or trace a result:
+
+* ``macro_records`` stores definition history and include checkpoints.
+  ``macro_definitions`` indexes that history and compiles replacement
+  bodies on demand. ``expansion`` writes the resulting tokens into a
+  ``semantic_source``. Its storage and occurrence inquiries live in
+  ``semantic_views``, so readers can work without an expansion workspace.
+* ``program_units`` pairs scanner events. ``statement_heads`` recognizes
+  labels, construct names and actions. ``syntax`` combines those results
+  with declarations to classify statements and track scopes.
+* ``statement_forms`` and ``execution_forms`` use ``form_model`` to record
+  ordered grammar parts. ``declaration_regions`` and ``expression_regions``
+  collect expression spans in ``region_model``. Both paths use the same
+  construct readers. For example, ``control_syntax`` finds an implied DO
+  variable once per inquiry; the form reports its token and each enclosed
+  expression records that token as its ``implied_index``.
+* ``declared_types`` reads declaration facts, ``symbols`` indexes visible
+  names and ``binding_maps`` projects occurrence bindings onto physical
+  source ranges.
+
+To inspect both descriptions of a statement in Flint's own source::
+
+    build/flint tag --grammar --access --json src/declaration_regions.f90
+
 Statement forms and scope parts
 -------------------------------
 

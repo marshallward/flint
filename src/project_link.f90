@@ -5,7 +5,7 @@ module project_link
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: lower, bucket
     use syntax, only: intrinsic_name
-    use symbols, only: binding_result, unbound, data_binding, procedure_binding, intrinsic_binding, &
+    use binding_maps, only: binding_result, unbound, data_binding, procedure_binding, intrinsic_binding, &
                        indirect_binding, ambiguous_binding, type_binding, opaque_binding
     use project_names, only: names
     use project_model, only: project_file, project_unit, unit_model, call_ref, visible

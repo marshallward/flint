@@ -2,8 +2,9 @@
 ! its units and their spellings. A project_unit borrows a unit_model and
 ! stores the bindings specific to one link.
 module project_model
-    use preprocessing, only: snapshot_id
-    use symbols, only: binding_result, type_binding, unknown
+    use macro_records, only: snapshot_id
+    use binding_maps, only: binding_result, type_binding
+    use declared_types, only: unknown
     use project_names, only: names, name_index
     implicit none
     private

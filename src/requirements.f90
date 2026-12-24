@@ -3,10 +3,10 @@
 ! status, definability, pointer association or generic resolution.
 module expression_requirements
     use type_facts, only: type_fact
-    use symbols, only: unknown,whole,boolean,string_type,floating,cmplx_type
+    use declared_types, only: unknown,whole,boolean,string_type,floating,cmplx_type
     use syntax, only: statement
     use declarations, only: spelling
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use expression_regions, only: expression_region
     use flint_roles, only: role_access, role_acquired_lock, role_action, role_advance, role_allocate, &
         role_asynchronous, role_bind_name, role_blank, role_case_lower, role_case_upper, role_case_value, &

@@ -1,0 +1,233 @@
+! Local declaration identities and type, rank and role inquiries.
+module declared_types
+    use array_specs, only: array_spec_rank
+    use type_selectors, only: type_selector, read_selector
+    use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
+    use declarations, only: span, spelling
+    use bulk_scanner, only: folded_code
+    use syntax, only: statement
+    use semantic_views, only: semantic_source
+    use flint_statements, only: stmt_type, stmt_function, stmt_subroutine
+    implicit none
+    private
+    public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
+    public :: argument_lists, function_header
+    public :: entity_ref, declared_entity, same_name
+    public :: declaration_facts, facts_for, declared_shape, declared_rank, type_specification, read_specification
+    integer, parameter, public :: unknown=0, whole=1, floating=2, cmplx_type=3, boolean=4, string_type=5, derived=6
+    public :: numeric_type, integer_type, real_type, prefix_result
+    integer, parameter :: integer_type=-1,real_type=-2
+    integer, parameter :: object_role=1, parameter_role=2, component_role=3, dummy_role=4, procedure_role=5
+
+    ! References belong to one token stream. A zero statement is a miss;
+    ! entity is the one-based declarator, or zero for a type definition.
+    type entity_ref
+        integer :: scope=0, statement=0, entity=0, name=0
+        logical :: callable=.false.
+        type(span) :: separate_shape
+    end type
+    integer, parameter :: prefix_result=-2
+    ! Borrow token spans from the same view as the entity_ref. The selector
+    ! may be an expression; its meaning belongs to the declaring scope.
+    type type_specification
+        integer :: category=unknown, type_name=0
+        type(span) :: selector
+        logical :: default_kind=.false., double_precision=.false.
+    end type
+    type declaration_facts
+        type(type_specification) :: spec
+        type(span) :: shape
+        integer :: rank=-1
+    end type
+contains
+    pure integer function intrinsic_category(spec) result(category)
+        character(*), intent(in) :: spec
+        select case(spec)
+        case ('integer')
+            category=whole
+        case ('real','double','doubleprecision')
+            category=floating
+        case ('complex','doublecomplex')
+            category=cmplx_type
+        case ('logical')
+            category=boolean
+        case ('character')
+            category=string_type
+        case default
+            category=unknown
+        end select
+    end function
+
+    pure integer function numeric_type(spec) result(ty)
+        character(*), intent(in) :: spec
+        select case(intrinsic_category(spec))
+        case (whole)
+            ty=integer_type
+        case (floating)
+            ty=real_type
+        case default
+            ty=0
+        end select
+    end function
+
+    function read_specification(v,a,b) result(spec)
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: a,b
+        type(type_specification) :: spec
+        character(16) :: word
+        type(type_selector) :: params
+        word=spelling(v%text,v%lo,v%hi,a)
+        if (word=='type'.or.word=='class') then
+            if (b<a+3) return
+            if (v%hash(a+2)==0) return
+            spec%category=derived
+            spec%type_name=a+2
+            return
+        end if
+        spec%category=intrinsic_category(word)
+        if (spec%category==unknown) return
+        if (word=='double'.or.word=='doubleprecision'.or.word=='doublecomplex') then
+            spec%double_precision=.true.
+        else if (a==b) then
+            spec%default_kind=.true.
+        else if (spelling(v%text,v%lo,v%hi,a+1)=='(') then
+            params = read_selector(v, a, b)
+            if (.not. params%complete) return
+            spec%selector = params%kind
+            spec%default_kind = params%kind%first == 0
+        else if (spec%category == string_type) then
+            ! CHARACTER*len supplies only a length.
+            spec%default_kind = .true.
+        end if
+    end function
+
+    ! An omitted RESULT clause makes the function name the result name.
+    subroutine function_header(v,item,s,result_name,spec,elemental)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: item
+        integer, intent(in) :: s
+        integer, intent(out) :: result_name
+        type(type_specification), intent(out) :: spec
+        logical, intent(out) :: elemental
+        type(header_spec) :: h
+
+        call read_procedure_header(v, item, s, h)
+        result_name = h%name
+        if (h%result_name /= 0) result_name = h%result_name
+        elemental = h%elemental
+        if (h%result_type%first /= 0) spec = read_specification(v, h%result_type%first, h%result_type%last)
+    end subroutine
+
+    ! Binding only needs the presence of array syntax, even for assumed
+    ! rank. Avoid reading the type or counting dimensions on that path.
+    function declared_shape(items, ref, rank_unknown) result(shape)
+        type(statement), intent(in) :: items(0:)
+        type(entity_ref), intent(in) :: ref
+        logical, optional, intent(out) :: rank_unknown
+        type(span) :: shape
+        if (present(rank_unknown)) rank_unknown=.false.
+        if (ref%entity > 0) shape = items(ref%statement)%decl%shape(ref%entity, rank_unknown)
+        if (shape%first == 0) shape = ref%separate_shape
+    end function
+
+    function facts_for(v,items,ref) result(f)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        type(entity_ref), intent(in) :: ref
+        type(declaration_facts) :: f
+        integer :: t
+        logical :: elemental
+        if (ref%entity == prefix_result) then
+            call function_header(v, items(ref%scope), ref%scope, t, f%spec, elemental)
+        else if (ref%entity > 0) then
+            associate (s => items(ref%statement)%decl%spec)
+                f%spec = read_specification(v, s%first, s%last)
+            end associate
+        end if
+        f%rank=declared_rank(v,items,ref,f%shape)
+    end function
+
+    integer function declared_rank(v,items,ref,bounds) result(rank)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        type(entity_ref), intent(in) :: ref
+        type(span), optional, intent(out) :: bounds
+        type(span) :: shape
+        logical :: rank_unknown
+        rank=-1
+        if (ref%callable) return
+        if (ref%entity <= 0 .and. ref%entity /= prefix_result .and. ref%separate_shape%first == 0) return
+        shape = declared_shape(items, ref, rank_unknown)
+        if (present(bounds)) bounds=shape
+        if (rank_unknown) return
+        if (shape%first == 0) then
+            rank = 0
+        else
+            rank = array_spec_rank(v, shape)
+        end if
+    end function
+
+    pure logical function same_name(text,lo,hi,hash,a,b) result(equal)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:),a,b
+        integer :: k
+        equal=.false.
+        if (hash(a)/=hash(b).or.hi(a)-lo(a)/=hi(b)-lo(b)) return
+        do k=1,hi(a)-lo(a)
+            if (folded_code(text(lo(a)+k))/=folded_code(text(lo(b)+k))) return
+        end do
+        equal=.true.
+    end function
+
+    pure function declared_entity(items,s,j) result(ref)
+        type(statement), intent(in) :: items(0:)
+        integer, intent(in) :: s,j
+        type(entity_ref) :: ref
+        associate(decl=>items(s)%decl)
+            ref=entity_ref(items(s)%scope,s,j,decl%entities(j)%tokens%first,decl%is_procedure)
+        end associate
+    end function
+
+    ! Index by scope, including slot zero and headerless main programs.
+    subroutine argument_lists(text,lo,hi,stmt,items,args)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: lo(:),hi(:),stmt(:)
+        type(statement), intent(in) :: items(0:)
+        type(span), allocatable, intent(out) :: args(:)
+        integer :: s
+        type(span) :: group
+        allocate(args(0:ubound(items,1)))
+        do s=1,size(stmt)-1
+            if (items(s)%kind /= stmt_function .and. items(s)%kind /= stmt_subroutine) cycle
+            if (items(s)%name == 0) cycle
+            group = dummy_arguments(text, lo, hi, items(s)%name+1, stmt(s+1))
+            if (group%last > group%first + 1) args(s) = span(group%first+1, group%last-1)
+        end do
+    end subroutine
+
+    ! A procedure can itself be a dummy or a component. Its callability
+    ! remains available independently through decl%is_procedure.
+    integer function entity_role(text,lo,hi,hash,items,args,ref) result(role)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:)
+        type(entity_ref), intent(in) :: ref
+        type(statement), intent(in) :: items(0:)
+        type(span), intent(in) :: args(0:)
+        integer :: a
+        associate(owner=>items(ref%scope), decl=>items(ref%statement)%decl, list=>args(ref%scope))
+            if (owner%kind == stmt_type) then
+                role=component_role
+            else if (decl%is_parameter) then
+                role=parameter_role
+            else
+                role=merge(procedure_role,object_role,ref%callable)
+                if (list%first==0) return
+                do a=list%first,list%last
+                    if (.not.same_name(text,lo,hi,hash,a,ref%name)) cycle
+                    role=dummy_role
+                    return
+                end do
+            end if
+        end associate
+    end function
+end module declared_types

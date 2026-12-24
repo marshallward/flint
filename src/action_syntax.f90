@@ -1,7 +1,7 @@
 ! Designators shared by CALL, assignment and allocation. A final group
 ! can be actual arguments, bounds or subscripts depending on context.
 module action_syntax
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use declarations, only: span
     use token_syntax, only: token_word, closing, separator, next_field
     use flint_statements, only: stmt_allocate, stmt_deallocate, stmt_nullify

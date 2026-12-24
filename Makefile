@@ -66,21 +66,24 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 	mkdir -p $(OUT)/shared
 	$(FC) -O3 $(RECURSIVE_FLAG) -fPIC -shared $(call module_dir,$(OUT)/shared) $< -o $@
 
-FRONTEND_SOURCES = bulk.f90 conditions.f90 preprocess.f90 declarations.f90 flint_lexical.f90 flint_statements.f90 \
-                   syntax.f90 expansion.f90 \
+FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 directive_text.f90 preprocess.f90 \
+                   declarations.f90 flint_lexical.f90 flint_statements.f90 program_units.f90 statement_heads.f90 \
+                   syntax.f90 semantic_views.f90 macro_definitions.f90 expansion.f90 \
                    expressions.f90 array_specs.f90 type_selectors.f90 procedure_headers.f90 association_syntax.f90 \
                    flint_roles.f90 token_syntax.f90 action_syntax.f90 specification_syntax.f90 control_syntax.f90 \
                    io_syntax.f90 image_syntax.f90 attribute_objects.f90 \
-                   symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
+                   declared_types.f90 binding_maps.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
                    concurrent.f90 coarrays.f90 \
-                   formats.f90 regions.f90 type_facts.f90 expression_bindings.f90 \
-                   intrinsic_types.f90 expression_types.f90 access.f90 scope_syntax.f90 statement_forms.f90 requirements.f90 \
+                   formats.f90 region_model.f90 declaration_regions.f90 regions.f90 type_facts.f90 expression_bindings.f90 \
+                   intrinsic_types.f90 expression_types.f90 access.f90 scope_syntax.f90 form_model.f90 \
+                   execution_forms.f90 statement_forms.f90 requirements.f90 \
                    project_names.f90 project_model.f90 project_summary.f90 project_link.f90 project_reader.f90 project.f90 \
                    inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
                    termination.f90 format.f90 diagnostics.f90 line_checks.f90 documentation.f90 \
                    flint_analysis.f90 flint_semantics.f90 flint_standards.f90 graphs.f90 flint_project.f90 flint_macros.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
-CLI_SOURCES = paths.f90 tag.f90 doc_checks.f90 index_output.f90 rst.f90 format_output.f90 \
+CLI_SOURCES = paths.f90 json_output.f90 grammar_output.f90 source_output.f90 cli_help.f90 \
+              tag_reports.f90 tag.f90 doc_checks.f90 index_output.f90 rst.f90 format_output.f90 \
               config.f90 navigation.f90 macros.f90 cli.f90 main.f90
 CLI_OBJECTS = $(addprefix $(OUT)/,$(CLI_SOURCES:.f90=.o))
 # paths.c and paths.f90 both contribute to the executable.
@@ -124,83 +127,99 @@ $(OUT)/%.o: src/%.f90 Makefile
 $(OUT)/bulk.o: src/states.inc
 $(OUT)/paths.o $(OUT)/graphs.o $(OUT)/format.o $(OUT)/config.o $(OUT)/rst.o: $(OUT)/termination.o
 $(OUT)/conditions.o: $(OUT)/bulk.o
-$(OUT)/preprocess.o: $(OUT)/bulk.o $(OUT)/conditions.o
-$(OUT)/expansion.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/conditions.o $(OUT)/syntax.o
+$(OUT)/macro_records.o: $(OUT)/conditions.o
+$(OUT)/source_input.o $(OUT)/directive_text.o: $(OUT)/bulk.o
+$(OUT)/preprocess.o: $(OUT)/macro_records.o $(OUT)/source_input.o $(OUT)/directive_text.o
+$(OUT)/semantic_views.o: $(OUT)/program_units.o $(OUT)/macro_records.o
+$(OUT)/macro_definitions.o: $(OUT)/semantic_views.o
+$(OUT)/expansion.o: $(OUT)/macro_definitions.o
 $(OUT)/continuations.o: $(OUT)/bulk.o
 $(OUT)/fixed.o: $(OUT)/bulk.o $(OUT)/continuations.o $(OUT)/preprocess.o
 $(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/continuations.o $(OUT)/fixed.o
 $(OUT)/flint_lexical.o: $(OUT)/bulk.o $(OUT)/declarations.o
-$(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/statistics.o $(OUT)/expansion.o $(OUT)/conditions.o $(OUT)/flint_lexical.o
+$(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/statistics.o $(OUT)/semantic_views.o $(OUT)/conditions.o $(OUT)/flint_lexical.o
 $(OUT)/flint_analysis.o: $(OUT)/inclusion.o $(OUT)/diagnostics.o $(OUT)/line_checks.o $(OUT)/documentation.o
 $(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/regions.o $(OUT)/access.o $(OUT)/expression_types.o $(OUT)/formats.o
 $(OUT)/flint_semantics.o: $(OUT)/array_specs.o $(OUT)/statement_forms.o $(OUT)/requirements.o
 $(OUT)/requirements.o: $(OUT)/regions.o $(OUT)/type_facts.o
-$(OUT)/array_specs.o: $(OUT)/expansion.o $(OUT)/declarations.o $(OUT)/expressions.o
-$(OUT)/type_selectors.o: $(OUT)/expansion.o $(OUT)/declarations.o
-$(OUT)/procedure_headers.o: $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/declarations.o $(OUT)/flint_statements.o
+$(OUT)/array_specs.o: $(OUT)/semantic_views.o $(OUT)/declarations.o $(OUT)/expressions.o
+$(OUT)/type_selectors.o: $(OUT)/semantic_views.o $(OUT)/declarations.o
+$(OUT)/procedure_headers.o: $(OUT)/syntax.o $(OUT)/semantic_views.o $(OUT)/declarations.o $(OUT)/flint_statements.o
 $(OUT)/association_syntax.o: $(OUT)/procedure_headers.o
 $(OUT)/attribute_objects.o: $(OUT)/syntax.o $(OUT)/token_syntax.o $(OUT)/flint_statements.o
-$(OUT)/token_syntax.o: $(OUT)/expansion.o $(OUT)/declarations.o
+$(OUT)/token_syntax.o: $(OUT)/semantic_views.o $(OUT)/declarations.o
 $(OUT)/specification_syntax.o: $(OUT)/token_syntax.o
 $(OUT)/control_syntax.o: $(OUT)/token_syntax.o $(OUT)/flint_statements.o
 $(OUT)/scope_syntax.o $(OUT)/concurrent.o $(OUT)/flint_standards.o $(OUT)/regions.o: $(OUT)/control_syntax.o
-$(OUT)/statement_forms.o: $(OUT)/control_syntax.o $(OUT)/concurrent.o
+$(OUT)/form_model.o: $(OUT)/scope_syntax.o $(OUT)/control_syntax.o
+$(OUT)/execution_forms.o: $(OUT)/form_model.o $(OUT)/concurrent.o $(OUT)/array_specs.o $(OUT)/coarrays.o
+$(OUT)/statement_forms.o: $(OUT)/execution_forms.o
 $(OUT)/regions.o $(OUT)/statement_forms.o: $(OUT)/specification_syntax.o
 $(OUT)/io_syntax.o $(OUT)/image_syntax.o: $(OUT)/token_syntax.o $(OUT)/flint_roles.o $(OUT)/flint_statements.o
-$(OUT)/regions.o $(OUT)/statement_forms.o: $(OUT)/io_syntax.o $(OUT)/image_syntax.o
+$(OUT)/regions.o $(OUT)/execution_forms.o: $(OUT)/io_syntax.o $(OUT)/image_syntax.o
 $(OUT)/action_syntax.o: $(OUT)/token_syntax.o $(OUT)/flint_statements.o $(OUT)/flint_roles.o
-$(OUT)/regions.o $(OUT)/statement_forms.o $(OUT)/project_summary.o: $(OUT)/action_syntax.o
+$(OUT)/regions.o $(OUT)/execution_forms.o $(OUT)/project_summary.o: $(OUT)/action_syntax.o
 $(OUT)/symbols.o $(OUT)/scope_syntax.o $(OUT)/regions.o $(OUT)/statement_forms.o $(OUT)/project_summary.o: $(OUT)/attribute_objects.o
 $(OUT)/statement_forms.o: $(OUT)/coarrays.o
 $(OUT)/symbols.o $(OUT)/statement_forms.o $(OUT)/project_summary.o: $(OUT)/association_syntax.o
-$(OUT)/symbols.o $(OUT)/regions.o $(OUT)/flint_semantics.o $(OUT)/statement_forms.o: $(OUT)/procedure_headers.o
-$(OUT)/symbols.o $(OUT)/regions.o $(OUT)/concurrent.o: $(OUT)/type_selectors.o
-$(OUT)/scope_syntax.o: $(OUT)/symbols.o
+$(OUT)/declaration_regions.o $(OUT)/flint_semantics.o $(OUT)/statement_forms.o: $(OUT)/procedure_headers.o
+$(OUT)/declaration_regions.o $(OUT)/concurrent.o: $(OUT)/type_selectors.o
+$(OUT)/scope_syntax.o: $(OUT)/declared_types.o
 $(OUT)/statement_forms.o: $(OUT)/scope_syntax.o $(OUT)/array_specs.o
 $(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/graphs.o
 $(OUT)/flint_macros.o: $(OUT)/project.o
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
-$(OUT)/syntax.o: src/intrinsics.inc $(OUT)/declarations.o $(OUT)/flint_statements.o
-$(OUT)/symbols.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/preprocess.o $(OUT)/array_specs.o
+$(OUT)/program_units.o: $(OUT)/declarations.o
+$(OUT)/statement_heads.o: $(OUT)/declarations.o $(OUT)/flint_statements.o
+$(OUT)/syntax.o: src/intrinsics.inc $(OUT)/program_units.o $(OUT)/statement_heads.o
+$(OUT)/binding_maps.o: $(OUT)/semantic_views.o
+$(OUT)/declared_types.o: $(OUT)/procedure_headers.o $(OUT)/type_selectors.o $(OUT)/array_specs.o
+$(OUT)/symbols.o: $(OUT)/declared_types.o $(OUT)/binding_maps.o
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
 $(OUT)/index_output.o: $(OUT)/flint_source.o
-$(OUT)/concurrent.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o
-$(OUT)/coarrays.o: $(OUT)/declarations.o $(OUT)/expansion.o
-$(OUT)/formats.o: $(OUT)/declarations.o $(OUT)/expansion.o
-$(OUT)/regions.o: $(OUT)/flint_roles.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/concurrent.o $(OUT)/coarrays.o
-$(OUT)/regions.o: $(OUT)/array_specs.o
-$(OUT)/expressions.o: $(OUT)/declarations.o $(OUT)/expansion.o $(OUT)/flint_lexical.o
+$(OUT)/concurrent.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/semantic_views.o
+$(OUT)/coarrays.o: $(OUT)/declarations.o $(OUT)/semantic_views.o
+$(OUT)/formats.o: $(OUT)/declarations.o $(OUT)/semantic_views.o
+$(OUT)/region_model.o: $(OUT)/flint_roles.o $(OUT)/control_syntax.o $(OUT)/array_specs.o $(OUT)/coarrays.o
+$(OUT)/declaration_regions.o: $(OUT)/region_model.o
+$(OUT)/regions.o: $(OUT)/declaration_regions.o $(OUT)/concurrent.o
+$(OUT)/expressions.o: $(OUT)/declarations.o $(OUT)/semantic_views.o $(OUT)/flint_lexical.o
 $(OUT)/expression_bindings.o: $(OUT)/expressions.o $(OUT)/regions.o $(OUT)/symbols.o $(OUT)/type_facts.o
-$(OUT)/type_facts.o: $(OUT)/symbols.o $(OUT)/bulk.o $(OUT)/expansion.o
+$(OUT)/type_facts.o: $(OUT)/declared_types.o $(OUT)/binding_maps.o
 $(OUT)/intrinsic_types.o: $(OUT)/type_facts.o $(OUT)/expressions.o $(OUT)/project.o
 $(OUT)/expression_types.o: $(OUT)/intrinsic_types.o $(OUT)/expression_bindings.o $(OUT)/bulk.o $(OUT)/symbols.o \
                            $(OUT)/declarations.o $(OUT)/project.o
 $(OUT)/access.o: $(OUT)/flint_roles.o $(OUT)/expressions.o $(OUT)/type_facts.o
 $(OUT)/flint_standards.o: $(OUT)/flint_semantics.o
-$(OUT)/tag.o: $(OUT)/flint_semantics.o $(OUT)/flint_standards.o
-$(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o \
+$(OUT)/json_output.o: $(OUT)/declarations.o
+$(OUT)/grammar_output.o: $(OUT)/flint_semantics.o $(OUT)/json_output.o
+$(OUT)/source_output.o: $(OUT)/flint_source.o $(OUT)/json_output.o
+$(OUT)/tag_reports.o: $(OUT)/json_output.o $(OUT)/flint_standards.o $(OUT)/flint_semantics.o
+$(OUT)/tag.o: $(OUT)/grammar_output.o $(OUT)/tag_reports.o
+$(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/semantic_views.o \
                         $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o $(OUT)/frontend.o $(OUT)/project.o
 $(OUT)/doc_checks.o: $(OUT)/paths.o $(OUT)/documentation.o
 $(OUT)/project_names.o: $(OUT)/bulk.o $(OUT)/preprocess.o
-$(OUT)/project_model.o: $(OUT)/project_names.o $(OUT)/symbols.o
-$(OUT)/project_summary.o: $(OUT)/project_model.o $(OUT)/frontend.o
+$(OUT)/project_model.o: $(OUT)/project_names.o $(OUT)/declared_types.o $(OUT)/binding_maps.o
+$(OUT)/project_summary.o: $(OUT)/project_model.o $(OUT)/frontend.o $(OUT)/symbols.o
 $(OUT)/project_link.o: $(OUT)/project_model.o
 $(OUT)/project_reader.o: $(OUT)/project_link.o
 $(OUT)/project.o: $(OUT)/project_summary.o $(OUT)/project_reader.o
 $(OUT)/inclusion.o: $(OUT)/project.o $(OUT)/frontend.o $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/preprocess.o
-$(OUT)/navigation.o: $(OUT)/flint_project.o $(OUT)/tag.o $(OUT)/paths.o
-$(OUT)/macros.o: $(OUT)/flint_macros.o $(OUT)/tag.o
+$(OUT)/navigation.o: $(OUT)/flint_project.o $(OUT)/json_output.o $(OUT)/paths.o
+$(OUT)/macros.o: $(OUT)/flint_macros.o $(OUT)/json_output.o
 $(OUT)/rst.o: src/markup.inc $(OUT)/documentation.o $(OUT)/project.o $(OUT)/graphs.o $(OUT)/paths.o
 $(OUT)/format.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/frontend.o $(OUT)/syntax.o $(OUT)/symbols.o $(OUT)/edits.o \
                  $(OUT)/expansion.o
 $(OUT)/diff.o: $(OUT)/edits.o
 $(OUT)/format_output.o: $(OUT)/edits.o $(OUT)/diff.o $(OUT)/format.o
 $(OUT)/line_checks.o: $(OUT)/bulk.o $(OUT)/format.o $(OUT)/edits.o
-$(OUT)/config.o: src/toml.inc $(OUT)/preprocess.o $(OUT)/paths.o $(OUT)/format.o
-$(OUT)/diagnostics.o: $(OUT)/format.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o \
+$(OUT)/config.o: src/toml.inc $(OUT)/explanations.inc $(OUT)/cli_help.o $(OUT)/preprocess.o $(OUT)/paths.o $(OUT)/format.o
+$(OUT)/diagnostics.o: $(OUT)/format.o $(OUT)/semantic_views.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o \
                       $(OUT)/expression_types.o
-$(OUT)/cli.o: src/completion.inc src/help.inc $(OUT)/version.inc $(OUT)/explanations.inc \
+$(OUT)/cli_help.o: src/completion.inc src/help.inc $(OUT)/format.o $(OUT)/flint_standards.o $(OUT)/termination.o
+$(OUT)/cli.o: $(OUT)/version.inc \
               $(filter-out $(OUT)/main.o $(OUT)/cli.o,$(CLI_OBJECTS)) $(OUT)/frontend.o $(OUT)/flint_source.o
 $(OUT)/main.o: $(OUT)/cli.o
 

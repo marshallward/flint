@@ -2,7 +2,7 @@
 ! works in the original view and uses next_field's cursor convention.
 module specification_syntax
     use declarations, only: span
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use token_syntax, only: next_field, closing, separator, token_word
     implicit none
     private

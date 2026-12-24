@@ -2,7 +2,7 @@
 ! POINTER, TARGET and COMMON statements. Bounds stay in their original view.
 module attribute_objects
     use declarations, only: span, spelling, group_end
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use syntax, only: statement
     use flint_statements, only: stmt_allocatable, stmt_codimension, stmt_dimension, stmt_pointer, stmt_target, stmt_common
     use token_syntax, only: token_word

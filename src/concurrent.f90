@@ -3,7 +3,7 @@
 ! reader and preserve locality names separately from value expressions.
 module concurrent_syntax
     use declarations, only: span, spelling, keyword_length, group_end
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use type_selectors, only: type_selector, read_selector
     use syntax, only: statement
     use control_syntax, only: loop_control, read_loop

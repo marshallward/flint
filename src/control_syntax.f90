@@ -1,6 +1,6 @@
 ! Statement headers independent of construct matching and expression parsing.
 module control_syntax
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use declarations, only: span
     use token_syntax, only: token_word, closing, separator, next_field
     use flint_statements, only: stmt_associate, stmt_select, stmt_branch, stmt_guard, stmt_if, stmt_if_stmt, &

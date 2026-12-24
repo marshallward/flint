@@ -2,7 +2,7 @@
 ! does not evaluate selectors or require type facts or project lookup.
 module expression_bindings
     use declarations, only: span
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use expressions, only: expression_tree, reference_node, coindexed_node, component_node, literal_node, name_node
     use expression_regions, only: region_list, collect_regions
     use concurrent_syntax, only: concurrent_header, read_concurrent

@@ -2,7 +2,7 @@ module navigation
     use iso_fortran_env, only: error_unit
     use paths, only: selection, exclusions
     use flint_project, only: project_index, project_visitor, string, options
-    use tagging, only: quoted
+    use json_output, only: quoted
     implicit none
     private
     public :: navigate

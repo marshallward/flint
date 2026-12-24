@@ -3,20 +3,22 @@ module flint_cli
     use termination, only: exit_status
     use iso_fortran_env, only: error_unit, output_unit, int64
     use bulk_scanner, only: fixed_form
-    use flint_source, only: input_file => source_file, source_fragment, name_search, name_match, source_outline, outline_entry
-    use preprocessing, only: options, string, validate_macro, header_cache
+    use flint_source, only: input_file => source_file, source_fragment, name_search, name_match
+    use preprocessing, only: options, validate_macro, header_cache
     use flint_source, only: index_file, metrics
     use flint_analysis, only: analysis_file, analysis_set, analysis_request, format_plan, format_request, document
     use conditions, only: identifier
-    use paths, is_source_file => source_file
-    use tagging, only: tag_source, tag_options, quoted, list_features, tag_expanded
-    use flint_standards, only: catalog
+    use paths, only: files, nfiles, collect, lower, exclusions, selection, filter, open_output, &
+                     doc_discovery, source_directories
+    use tagging, only: tag_source, tag_options, list_features, tag_expanded
+    use cli_help, only: argument, candidates, usage
+    use source_output, only: show_match, show_outline
     use doc_checks, only: check_docs
     use rst, only: generate, doc_options
     use graphs, only: graph_options
-    use formatting, only: policy, rules, select_rules, addition
+    use formatting, only: policy, addition
     use format_output, only: finish_spacing
-    use format_config, only: configure
+    use format_config, only: configure, format_option
     use omp_lib, only: omp_set_num_threads, omp_get_max_threads, omp_get_num_procs
     use index_output, only: report_index
     use navigation, only: navigate
@@ -74,12 +76,12 @@ subroutine run_cli()
 
     n = command_argument_count()
     directory_input=.false.
-    if (n==0) call usage(output_unit)
+    if (n==0) call usage(command,output_unit)
     if (n>0) then
         if (argument(1)=='completion') then
-            if (n<3) call usage()
-            if (argument(2)/='--') call usage()
-            call candidates()
+            if (n<3) call usage(command)
+            if (argument(2)/='--') call usage(command)
+            call candidates(n)
             stop
         end if
     end if
@@ -115,11 +117,11 @@ subroutine run_cli()
                     value=arg(k+1:)
                     arg=arg(:k-1)
                 else
-                    if (first==n) call usage()
+                    if (first==n) call usage(command)
                     first=first+1
                     value=argument(first)
                 end if
-                if (len(value)==0) call usage()
+                if (len(value)==0) call usage(command)
             end select
         end if
         if (modern) then
@@ -131,25 +133,25 @@ subroutine run_cli()
             end if
         end if
         if (formatting_mode) then
-            if (format_option(arg)) then
+            if (format_option(arg,first,n,style,config_file)) then
                 first = first+1
                 cycle
             end if
         end if
         if (arg == 'docs') then
             command='docs'
-            if (first==n) call usage(output_unit)
+            if (first==n) call usage(command,output_unit)
             first=first+1
             select case(argument(first))
             case ('-h','--help')
-                call usage(output_unit)
+                call usage(command,output_unit)
             case ('generate')
                 arg='gendoc'
             case ('check')
                 arg='check-docs'
             case default
                 write(error_unit,'(a)') 'flint docs: expected generate or check'
-                call usage()
+                call usage(command)
             end select
         end if
         select case (arg)
@@ -162,7 +164,7 @@ subroutine run_cli()
             doc_discovery=generating
             config%enabled=.true.
         case ('--arguments','--strict')
-            if (.not.checking.and..not.(show_tags.and.arg=='--strict')) call usage()
+            if (.not.checking.and..not.(show_tags.and.arg=='--strict')) call usage(command)
             if (arg=='--arguments') arguments=.true.
             if (arg=='--strict') strict=.true.
         case ('--include')
@@ -172,45 +174,45 @@ subroutine run_cli()
         case ('--exclude')
             call omit%add(value)
         case ('--defer-include')
-            if (.not.checking) call usage()
+            if (.not.checking) call usage(command)
             call deferred%add(value)
         case ('--jobs','-j')
-            if (.not.generating.or.verify(value,'0123456789')/=0) call usage()
+            if (.not.generating.or.verify(value,'0123456789')/=0) call usage(command)
             read(value,*,iostat=status) jobs
-            if (status/=0) call usage()
-            if (jobs<1) call usage()
+            if (status/=0) call usage(command)
+            if (jobs<1) call usage(command)
         case ('--link-format')
-            if (.not.generating.or.value/='html') call usage()
+            if (.not.generating.or.value/='html') call usage(command)
             graph%html=.true.
         case ('--index')
-            if (.not.generating.or.index(value,'/')/=0.or.len(value)<=4) call usage()
-            if (value(len(value)-3:)/='.rst') call usage()
+            if (.not.generating.or.index(value,'/')/=0.or.len(value)<=4) call usage(command)
+            if (value(len(value)-3:)/='.rst') call usage(command)
             output%index_file=value
         case ('--index-title')
-            if (.not.generating) call usage()
+            if (.not.generating) call usage(command)
             output%title=value
         case ('--reports')
-            if (.not.generating) call usage()
+            if (.not.generating) call usage(command)
             output%reports=value
         case ('-o','--output')
-            if (.not.generating) call usage()
+            if (.not.generating) call usage(command)
             destination=value
         case ('--include-private')
-            if (.not.generating) call usage()
+            if (.not.generating) call usage(command)
             graph%include_private=.true.
         case ('--graph-depth','--depth')
-            if (arg=='--graph-depth'.and..not.generating) call usage()
-            if (arg=='--depth'.and.(.not.navigating.or.command=='uses')) call usage()
-            if (len(value)==0.or.verify(value,'0123456789')/=0) call usage()
+            if (arg=='--graph-depth'.and..not.generating) call usage(command)
+            if (arg=='--depth'.and.(.not.navigating.or.command=='uses')) call usage(command)
+            if (len(value)==0.or.verify(value,'0123456789')/=0) call usage(command)
             read(value,*,iostat=status) graph%depth
-            if (status/=0) call usage()
-            if (navigating.and.graph%depth<1) call usage()
+            if (status/=0) call usage(command)
+            if (navigating.and.graph%depth<1) call usage(command)
         case ('--call-graphs')
-            if (.not.generating) call usage()
-            if (value/='dot'.and.value/='d2') call usage()
+            if (.not.generating) call usage(command)
+            if (value/='dot'.and.value/='d2') call usage(command)
             graph%format=value
         case ('--markup')
-            if (.not.generating) call usage()
+            if (.not.generating) call usage(command)
             markup=value
             select case(markup)
             case ('plain','rst','doxygen')
@@ -230,11 +232,11 @@ subroutine run_cli()
             command=arg
             navigating=.true.
             modern=.true.
-            if (first==n) call usage()
+            if (first==n) call usage(command)
             first=first+1
             query=lower(argument(first))
-            if (query=='--help'.or.query=='-h') call usage(output_unit)
-            if (len(query)==0.or.index(query,'-')==1) call usage()
+            if (query=='--help'.or.query=='-h') call usage(command,output_unit)
+            if (len(query)==0.or.index(query,'-')==1) call usage(command)
         case ('macros')
             command=arg
             inventory=.true.
@@ -252,10 +254,10 @@ subroutine run_cli()
         case ('find','--find')
             if (modern .or. show_units .or. show_lexemes .or. len(query) > 0) exit
             if (arg=='find') command='find'
-            if (first == n) call usage()
+            if (first == n) call usage(command)
             select case(argument(first+1))
             case ('--help','-h')
-                call usage(output_unit)
+                call usage(command,output_unit)
             end select
             modern = arg == 'find'
             first = first+1
@@ -269,16 +271,16 @@ subroutine run_cli()
             if (show_tags.and.arg=='--ascii') then
                 tags%ascii=.true.
             else
-                if (command/='outline'.and..not.(navigating.and.command/='uses'.and.arg=='--ascii')) call usage()
+                if (command/='outline'.and..not.(navigating.and.command/='uses'.and.arg=='--ascii')) call usage(command)
                 if (arg == '--flat') flat = .true.
                 if (arg == '--ascii') ascii = .true.
             end if
-            if (flat .and. ascii) call usage()
+            if (flat .and. ascii) call usage(command)
         case ('--extended')
-            if (command /= 'index') call usage()
+            if (command /= 'index') call usage(command)
             extended = .true.
         case ('--features','--list-features','--std','--enable-feature','--disable-feature')
-            if (.not.show_tags) call usage()
+            if (.not.show_tags) call usage(command)
             tags%features=.true.
             valid=.true.
             select case(arg)
@@ -296,15 +298,15 @@ subroutine run_cli()
                 call exit_status(2)
             end if
         case ('--grammar')
-            if (.not.show_tags) call usage()
+            if (.not.show_tags) call usage(command)
             tags%grammar=.true.
             json=.true.
         case ('--expanded')
-            if (.not.show_tags) call usage()
+            if (.not.show_tags) call usage(command)
             config%enabled=.true.
             tags%expanded=.true.
         case ('--expressions','--tree','--types','--access','--dependencies','--unresolved')
-            if (.not.show_tags) call usage()
+            if (.not.show_tags) call usage(command)
             tags%expressions=.true.
             if (arg/='--expressions') tags%trees=.true.
             if (arg=='--dependencies'.or.arg=='--unresolved') tags%dependencies=.true.
@@ -312,33 +314,33 @@ subroutine run_cli()
             if (arg=='--access'.or.tags%dependencies) tags%access=.true.
             if (arg=='--types'.or.tags%access) tags%types=.true.
         case ('--compact')
-            if (.not.show_tags) call usage()
+            if (.not.show_tags) call usage(command)
             tags%compact=.true.
         case ('-L','--lines')
-            if (.not.show_tags.or.tags%first/=0) call usage()
+            if (.not.show_tags.or.tags%first/=0) call usage(command)
             k=scan(value,':-')
             if (k==0) k=len(value)+1
-            if (k==1.or.verify(value(:k-1),'0123456789')/=0) call usage()
+            if (k==1.or.verify(value(:k-1),'0123456789')/=0) call usage(command)
             read(value(:k-1),*,iostat=status) tags%first
-            if (status/=0) call usage()
-            if (tags%first<1) call usage()
+            if (status/=0) call usage(command)
+            if (tags%first<1) call usage(command)
             tags%last=tags%first
             if (k<=len(value)) then
-                if (k==len(value).or.verify(value(k+1:),'0123456789')/=0) call usage()
+                if (k==len(value).or.verify(value(k+1:),'0123456789')/=0) call usage(command)
                 read(value(k+1:),*,iostat=status) tags%last
-                if (status/=0) call usage()
-                if (tags%last<tags%first) call usage()
+                if (status/=0) call usage(command)
+                if (tags%last<tags%first) call usage(command)
             end if
         case ('--json')
-            if (command/='index'.and..not.show_tags.and.command/='find'.and..not.navigating.and..not.inventory) call usage()
+            if (command/='index'.and..not.show_tags.and.command/='find'.and..not.navigating.and..not.inventory) call usage(command)
             json = .true.
         case ('-C','--context')
-            if (command/='find'.or.first==n) call usage()
+            if (command/='find'.or.first==n) call usage(command)
             first = first+1
             value = argument(first)
-            if (len(value) == 0 .or. verify(value,'0123456789') /= 0) call usage()
+            if (len(value) == 0 .or. verify(value,'0123456789') /= 0) call usage(command)
             read(value,*,iostat=status) context
-            if (status /= 0) call usage()
+            if (status /= 0) call usage(command)
         case ('--cpp')
             config%enabled = .true.
         case ('--cpp-mode')
@@ -347,70 +349,70 @@ subroutine run_cli()
                 config%cpp_mode=value
                 config%enabled=.true.
             case default
-                call usage()
+                call usage(command)
             end select
         case ('--fixed-form','--free-form')
             config%form=arg(3:index(arg,'-form')-1)
         case ('--fixed-line-length')
-            if (verify(value,'0123456789')/=0) call usage()
+            if (verify(value,'0123456789')/=0) call usage(command)
             read(value,*,iostat=status) config%fixed_length
-            if (status/=0) call usage()
-            if (config%fixed_length/=0.and.(config%fixed_length<7.or.config%fixed_length>4096)) call usage()
+            if (status/=0) call usage(command)
+            if (config%fixed_length/=0.and.(config%fixed_length<7.or.config%fixed_length>4096)) call usage(command)
         case ('--standard','--no-standard')
             config%standard=arg=='--standard'
         case ('--')
             first = first+1
             exit
         case ('--help','-h')
-            call usage(output_unit)
+            call usage(command,output_unit)
         case ('--version')
             print '(a)', 'flint '//version
             stop
         case default
             if (index(arg,'-') /= 1) exit
-            if (len(arg) < 2) call usage()
+            if (len(arg) < 2) call usage(command)
             config%enabled = .true.
             value = arg(3:)
             if (len(value) == 0) then
                 first = first+1
-                if (first > n) call usage()
+                if (first > n) call usage(command)
                 value = argument(first)
             end if
-            if (len(value) == 0) call usage()
+            if (len(value) == 0) call usage(command)
             k = identifier(value)
             select case (arg(:2))
             case ('-I')
                 config%ndirs = config%ndirs+1
                 config%dirs(config%ndirs)%value = value
             case ('-D')
-                if (k == 0) call usage()
+                if (k == 0) call usage(command)
                 if (k == len(value)) then
                     call config%initial%define(value,'1')
                 else
-                    if (value(k+1:k+1) /= '=') call usage()
+                    if (value(k+1:k+1) /= '=') call usage(command)
                     call config%initial%define(value(:k),' '//value(k+2:))
                 end if
             case ('-U')
-                if (k /= len(value)) call usage()
+                if (k /= len(value)) call usage(command)
                 call config%initial%undefine(value)
             case default
-                call usage()
+                call usage(command)
             end select
         end select
         first = first+1
     end do
-    if (json .and. context > 0) call usage()
-    if (tags%features.and.tags%expressions) call usage()
-    if (tags%expanded.and.(tags%features.or.tags%expressions)) call usage()
-    if (tags%grammar.and.(tags%features.or.tags%expanded.or.tags%dependencies)) call usage()
-    if (show_tags.and.strict.and.(.not.tags%features.or.tags%list_features)) call usage()
+    if (json .and. context > 0) call usage(command)
+    if (tags%features.and.tags%expressions) call usage(command)
+    if (tags%expanded.and.(tags%features.or.tags%expressions)) call usage(command)
+    if (tags%grammar.and.(tags%features.or.tags%expanded.or.tags%dependencies)) call usage(command)
+    if (show_tags.and.strict.and.(.not.tags%features.or.tags%list_features)) call usage(command)
     if (tags%list_features) then
-        if (paths_given.or.first<=n.or.tags%first/=0.or.tags%inventory) call usage()
+        if (paths_given.or.first<=n.or.tags%first/=0.or.tags%inventory) call usage(command)
         call list_features(json,tags%profile)
         return
     end if
-    if ((tags%compact.or.tags%ascii).and..not.tags%trees) call usage()
-    if (inventory.and.config%enabled) call usage()
+    if ((tags%compact.or.tags%ascii).and..not.tags%trees) call usage(command)
+    if (inventory.and.config%enabled) call usage(command)
     if (config%standard) then
         do i=1,config%initial%used
             call validate_macro('<command line>',1,config%initial%items(i)%replacement,valid)
@@ -419,14 +421,14 @@ subroutine run_cli()
     end if
     if (generating.and..not.allocated(destination)) then
         write(error_unit,'(a)') 'flint docs generate: specify an output directory with -o DIR'
-        call usage()
+        call usage(command)
     end if
     if (first > n .and. .not. paths_given) then
         if (formatting_mode) then
             write(error_unit,'(a)') 'flint format: provide a file or directory, or use --list-rules'
             call exit_status(2)
         end if
-        if (.not. modern) call usage()
+        if (.not. modern) call usage(command)
         call select_source('.')
     end if
     do i = first, n
@@ -480,7 +482,7 @@ subroutine run_cli()
         stop
     end if
     if (checking.or.generating) then
-        call source_directories()
+        call source_directories(config,generating)
         if (nfiles==0.or.failed) then
             write(error_unit,'(a)') 'flint: unable to select Fortran sources'
             call exit_status(2)
@@ -572,7 +574,6 @@ subroutine run_cli()
         ' statements, ', sum(results%units), ' unit headers'
     if (len(query) > 0) print '(i0,a)', sum(results%matches), ' matches'
 contains
-    include 'completion.inc'
 
     subroutine select_source(path)
         character(*), intent(in) :: path
@@ -584,171 +585,6 @@ contains
             call collect(path,failed)
         end if
     end subroutine
-
-    ! Match documentation projects' include search order: explicit -I paths
-    ! first, then selected directories (including header-only directories
-    ! for gendoc). Only free-form sources enter the parallel parser.
-    subroutine source_directories()
-        type(string), allocatable :: dirs(:)
-        character(:), allocatable :: dir
-        integer :: j,h,pos,kept
-        allocate(dirs(config%ndirs+nfiles))
-        dirs(:config%ndirs)=config%dirs(:config%ndirs)
-        sources: do j=1,nfiles
-            pos=index(files(j)%value,'/',back=.true.)
-            dir='.'
-            if (pos>0) dir=files(j)%value(:max(1,pos-1))
-            do h=1,config%ndirs
-                if (dirs(h)%value==dir) cycle sources
-            end do
-            config%ndirs=config%ndirs+1
-            dirs(config%ndirs)%value=dir
-        end do sources
-        call move_alloc(dirs,config%dirs)
-        if (.not.generating) return
-        kept=0
-        do j=1,nfiles
-            if (.not.is_source_file(files(j)%value)) cycle
-            kept=kept+1
-            if (kept/=j) call move_alloc(files(j)%value,files(kept)%value)
-        end do
-        nfiles=kept
-    end subroutine
-
-    logical function format_option(option) result(handled)
-        character(*), intent(in) :: option
-        character(:), allocatable :: key,item
-        integer :: pos
-        handled = .true.
-        pos = index(option,'=')
-        key = option
-        if (pos > 0) key = option(:pos-1)
-        select case (key)
-        case ('--only','--skip','--exclude-function','--config','--explain')
-            if (pos > 0) then
-                item = option(pos+1:)
-            else
-                first = first+1
-                if (first > n) call usage()
-                item = argument(first)
-            end if
-            select case (key)
-            case ('--explain')
-                select case(item)
-                include 'explanations.inc'
-                case default
-                    write(error_unit,'(a)') 'Unknown rule: '//item//'. Use --list-rules to see available rules.'
-                    call exit_status(2)
-                end select
-                stop
-            case ('--config')
-                config_file=item
-            case ('--only')
-                call select_rules(item,style%only)
-            case ('--skip')
-                call select_rules(item,style%skip)
-            case ('--exclude-function')
-                if (len(item) == 0 .or. identifier(item) /= len(item)) call usage()
-                if (.not. allocated(style%excluded)) style%excluded = ','
-                style%excluded = style%excluded//lower(item)//','
-            end select
-            return
-        end select
-        select case (option)
-        case ('--list-rules')
-            do pos = 1,size(rules)
-                print '(a)',trim(rules(pos))
-            end do
-            stop
-        case ('--diff')
-            style%diff = .true.
-        case ('--write')
-            style%write_file = .true.
-        case ('--strict','--no-strict')
-            style%strict_set=.true.
-            style%strict = option == '--strict'
-        case ('--do-controls','--no-do-controls')
-            style%controls_set=.true.
-            style%controls = option == '--do-controls'
-        case default
-            handled = .false.
-        end select
-    end function
-
-    subroutine find_help(out)
-        integer, intent(in) :: out
-        write(out,'(a)') 'Usage: flint find NAME [OPTIONS] [PATH...]', '', &
-            'Find whole identifiers or component chains in Fortran source.', &
-            'Directories are searched recursively. PATH defaults to ".".', '', &
-            'Examples:', &
-            '  flint find temperature src/', &
-            '  flint find GV%ke -C 2 src/', &
-            '  flint find GV%ke -DDEBUG -I include --json src/', '', &
-            'Matching ignores case, comments and strings. GV%ke also matches', &
-            'gv % KE and chains split across continuation lines. Names match', &
-            'by spelling, even when they refer to different declarations.', '', &
-            'Output:', &
-            '  -C, --context N   Show N lines before and after each match', &
-            '  --json            One JSON object per match, without context', '', &
-            'Source selection:', &
-            '  --exclude PATH    Skip a file or directory (repeatable)', &
-            '  --cpp             Search active branches only (default: all branches)', &
-            '  -DNAME[=VALUE]    Define a macro and enable --cpp', &
-            '  -UNAME            Undefine a macro and enable --cpp', &
-            '  -I, --include DIR Search for headers in DIR and enable --cpp', &
-            '  --no-standard     Allow Q exponents (--standard is the default)', '', &
-            'Exit status: 0 = match, 1 = no matches, 2 = error.'
-    end subroutine
-
-    include 'help.inc'
-
-    subroutine show_match(path,input,hit,next_line,shown)
-        character(*), intent(in) :: path
-        type(input_file), intent(in) :: input
-        type(name_match), intent(in) :: hit
-        integer, intent(in) :: next_line
-        integer, intent(inout) :: shown
-        integer :: line,column,number,last,span(2),right
-        character(:), allocatable :: text
-        character(*), parameter :: red = achar(27)//'[1;31m', reset = achar(27)//'[0m'
-
-        line=hit%line()
-        column=hit%column()
-        if (.not.modern) then
-            print '(a,i0,a,i0,2a)',path//':',line,':',column,': ',hit%text()
-            return
-        else if (json) then
-            print '(3a,i0,a,i0,3a)', '{"path":',quoted(path),',"line":',line,',"column":',column, &
-                ',"name":"',hit%spelling(),'"}'
-            return
-        end if
-        ! Never print the next hit as context. Multiple hits on one
-        ! line each retain their own column and highlighted occurrence.
-        last=line+min(context,max(0,next_line-line-1))
-        do number=min(line,max(line-context,shown+1)),last
-            text=input%line_text(number)
-            if (number /= line) then
-                print '(a,i0,2a)',path//'-',number,'- ',text
-            else if (color) then
-                span=hit%offsets()
-                right=min(len(text),column-1+span(2)-span(1))
-                print '(a,i0,a,i0,6a)',path//':',line,':',column,': ', &
-                    text(:column-1),red,text(column:right),reset,text(right+1:)
-            else
-                print '(a,i0,a,i0,2a)',path//':',line,':',column,': ',text
-            end if
-            shown = number
-        end do
-    end subroutine
-
-    function argument(k) result(value)
-        integer, intent(in) :: k
-        character(:), allocatable :: value
-        integer :: length
-        call get_command_argument(k, length=length)
-        allocate(character(length) :: value)
-        call get_command_argument(k, value=value)
-    end function
 
     ! Keep allocatable worker state local to the call. ifx 2026.0 crashes
     ! privatizing these nested components in an OpenMP loop's BLOCK.
@@ -812,18 +648,20 @@ contains
         info%statements=input%statement_count()
         info%units=input%unit_header_count()
         if (show_units) then
-            call show_outline(info%path,input)
+            call show_outline(info%path,input,flat.or..not.modern,ascii,printed_tree)
             return
         else if (.not.show_lexemes) then
             if (len(query)==0) return
             shown=0
             call search%start(input)
             do while(search%next(hit))
-                if (info%matches>0) call show_match(info%path,input,pending,hit%line(),shown)
+                if (info%matches>0) &
+                    call show_match(info%path,input,pending,hit%line(),shown,modern,json,color,context)
                 pending=hit
                 info%matches=info%matches+1
             end do
-            if (info%matches>0) call show_match(info%path,input,pending,input%line_count()+1,shown)
+            if (info%matches>0) &
+                    call show_match(info%path,input,pending,input%line_count()+1,shown,modern,json,color,context)
             return
         end if
         do j=1,input%fragment_count()
@@ -877,70 +715,5 @@ contains
         end if
     end subroutine
 
-    subroutine show_outline(path,input)
-        character(*), intent(in) :: path
-        type(input_file), target, intent(in) :: input
-        type(source_outline) :: tree
-        type(outline_entry) :: node,ancestor
-        integer :: p,width,pos
-        character(16) :: number
-        character(:), allocatable :: branch, elbow, bar, prefix, label, name
-
-        call input%outline(tree,units_only=flat.or..not.modern)
-        if (tree%count()==0) return
-        if (flat.or..not.modern) then
-            do pos=1,tree%count()
-                node=tree%entry(pos)
-                if (node%is_implicit()) then
-                    label='program (unnamed)'
-                else
-                    label=node%text()
-                end if
-                print '(a,i0,a,i0,2a)',path//':',node%line(),':',node%column(),': ',label
-            end do
-            return
-        end if
-        node=tree%entry(tree%count())
-        write(number,'(i0)') node%line()
-        width = len_trim(number)
-        branch = '├── '
-        elbow = '└── '
-        bar = '│   '
-        if (ascii) then
-            branch = '|-- '
-            elbow = '`-- '
-            bar = '|   '
-        end if
-        if (printed_tree) print '(a)', ''
-        print '(a)', path
-        printed_tree = .true.
-        do pos=1,tree%count()
-            node=tree%entry(pos)
-            p=node%parent()
-            prefix = ''
-            if (p > 0) prefix = merge(elbow,branch,node%is_last_child())
-            do while (p > 0)
-                ancestor=tree%entry(p)
-                p=ancestor%parent()
-                if (p==0) exit
-                if (ancestor%is_last_child()) then
-                    prefix = '    '//prefix
-                else
-                    prefix = bar//prefix
-                end if
-            end do
-            if (node%is_implicit()) then
-                label='program (unnamed)'
-            else if (node%is_abstract()) then
-                label = 'abstract interface'
-            else
-                label=trim(node%kind())
-                name=node%name()
-                if (len(name)>0) label=label//' '//name
-            end if
-            write(number,'(i0)') node%line()
-            print '(4a)', adjustr(number(:width)), '  ', prefix, label
-        end do
-    end subroutine
 end subroutine run_cli
 end module flint_cli

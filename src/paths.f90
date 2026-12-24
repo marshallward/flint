@@ -1,12 +1,12 @@
 module paths
     use termination, only: exit_status
     use iso_c_binding
-    use preprocessing, only: string
+    use preprocessing, only: string, options
     use bulk_scanner, only: lower, fixed_form
     use inclusion, only: include_policy
     implicit none
     private
-    public :: files, nfiles, collect, lower, canonical
+    public :: source_directories, files, nfiles, collect, lower, canonical
     public :: exclusions, filter, open_output, source_file, doc_discovery
     logical :: doc_discovery=.false.
     type exclusion
@@ -194,6 +194,39 @@ contains
         end if
         nfiles = nfiles+1
         files(nfiles)%value = path
+    end subroutine
+
+
+    ! Match documentation projects' include search order: explicit -I paths
+    ! first, then selected directories (including header-only directories
+    ! for gendoc). Only free-form sources enter the parallel parser.
+    subroutine source_directories(config,generating)
+        type(options), intent(inout) :: config
+        logical, intent(in) :: generating
+        type(string), allocatable :: dirs(:)
+        character(:), allocatable :: dir
+        integer :: j,h,pos,kept
+        allocate(dirs(config%ndirs+nfiles))
+        dirs(:config%ndirs)=config%dirs(:config%ndirs)
+        sources: do j=1,nfiles
+            pos=index(files(j)%value,'/',back=.true.)
+            dir='.'
+            if (pos>0) dir=files(j)%value(:max(1,pos-1))
+            do h=1,config%ndirs
+                if (dirs(h)%value==dir) cycle sources
+            end do
+            config%ndirs=config%ndirs+1
+            dirs(config%ndirs)%value=dir
+        end do sources
+        call move_alloc(dirs,config%dirs)
+        if (.not.generating) return
+        kept=0
+        do j=1,nfiles
+            if (.not.source_file(files(j)%value)) cycle
+            kept=kept+1
+            if (kept/=j) call move_alloc(files(j)%value,files(kept)%value)
+        end do
+        nfiles=kept
     end subroutine
 
 end module

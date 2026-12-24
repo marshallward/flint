@@ -7,7 +7,7 @@ module flint_source
     use frontend, only: file_data => source_file, analysis_request, analyze_file, analyze_buffer, logical_tokens, token_view
     use preprocessing, only: options, string
     use conditions, only: identifier
-    use expansion, only: name_hash
+    use semantic_views, only: name_hash
     use syntax, only: classify, statement
     use index_statistics, only: metrics, measure
     use flint_statements, only: stmt_block, stmt_interface, stmt_label

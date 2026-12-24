@@ -3,7 +3,7 @@
 ! the grammar even when there is no expression to evaluate.
 module io_syntax
     use declarations, only: span
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use token_syntax, only: token_word, closing, separator, next_field
     use flint_statements, only: stmt_open, stmt_close, stmt_read, stmt_write, stmt_print, stmt_wait, &
         stmt_backspace, stmt_endfile, stmt_rewind, stmt_flush, stmt_inquire

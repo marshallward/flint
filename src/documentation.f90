@@ -5,7 +5,7 @@ module documentation
     use bulk_scanner, only: comment, newline, inactive_bit
     use preprocessing, only: macro_history
     use project, only: project_file, project_map, source_map, unit_model, summarize, visible
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use bulk_scanner, only: lower
     use syntax, only: statement
     use symbols, only: entity_role, component_role, parameter_role, dummy_role, procedure_role

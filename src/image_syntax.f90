@@ -1,7 +1,7 @@
 ! Image control and NOTIFY WAIT: positional operands precede options.
 module image_syntax
     use declarations, only: span
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use token_syntax, only: token_word, closing, next_field
     use flint_statements, only: stmt_change, stmt_critical, stmt_end_construct, stmt_sync_all, stmt_sync_memory, &
         stmt_sync_images, stmt_sync_team, stmt_form_team, stmt_lock, stmt_unlock, stmt_event_post, stmt_event_wait, &

@@ -4,7 +4,7 @@ module formatting
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
     use symbols, only: local_names, binding_result, binding_map, unbound, opaque_binding, projected
-    use expansion, only: occurrence_set
+    use semantic_views, only: occurrence_set
     use syntax, only: intrinsic_name, unit_cursor, statement_head, classify_head
     use frontend, only: source_index, token_view, analysis_tokens
     use source_edits, only: edit_batch

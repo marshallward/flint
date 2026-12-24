@@ -7,7 +7,7 @@ module flint_semantics
     use flint_source, only: line_map
     use syntax, only: statement, classify
     use procedure_headers, only: header_spec, read_procedure_header, name_list
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use declarations, only: span, token_word=>spelling, group_end, attr_allocatable
     use project, only: project_lookup
     use expression_regions, only: expression_region, region_list, collect_regions, implied_do_spec

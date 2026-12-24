@@ -1,4 +1,5 @@
-subroutine usage(unit)
+subroutine usage(command,unit)
+    character(*), intent(in) :: command
     integer, optional, intent(in) :: unit
     integer :: out
     out=error_unit

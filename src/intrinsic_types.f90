@@ -5,7 +5,7 @@ module intrinsic_types
     use symbols, only: local_names, unknown, whole, floating, cmplx_type, boolean, string_type, derived
     use syntax, only: statement
     use declarations, only: spelling
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use project, only: project_lookup, name_set => names
     implicit none
     private

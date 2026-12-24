@@ -1,7 +1,7 @@
 ! A written dimension is not necessarily one axis: a single pair of
 ! vector bounds can specify several axes (F2023 R818, R821 and R933).
 module array_specs
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use declarations, only: span, spelling, group_end
     use expressions, only: expression_tree, read_expression, array_node, group_node, type_spec_node, &
                            literal_node, positive, negative

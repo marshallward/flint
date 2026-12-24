@@ -1,7 +1,7 @@
 ! Inventory physical CPP directives, including branches a single build skips.
 module macro_inventory
     use flint_macros, only: macro_index, macro_visitor, string
-    use tagging, only: quoted
+    use json_output, only: quoted
     implicit none
     private
     public :: report_macros

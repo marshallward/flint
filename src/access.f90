@@ -4,8 +4,8 @@ module expression_access
     use expressions, only: expression_tree, component_node, reference_node, keyword_node, type_spec_node, name_node, &
         defined_unary, defined_binary, coindexed_node, image_node, stat_node, notify_node
     use type_facts, only: reference_binding, type_fact
-    use symbols, only: data_binding, procedure_binding, intrinsic_binding, unknown, derived
-    use symbols, only: complex_part_binding, type_parameter_binding
+    use binding_maps, only: data_binding, procedure_binding, intrinsic_binding, complex_part_binding, type_parameter_binding
+    use declared_types, only: unknown, derived
     use flint_roles, only: role_access, role_acquired_lock, role_action, role_advance, role_allocate, role_argument, &
         role_assigned_label, role_association, role_asynchronous, role_bind_name, role_blank, role_callee, &
         role_case_lower, role_case_upper, role_case_value, role_condition, role_convert, role_cosubscript, &

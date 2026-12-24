@@ -3299,7 +3299,13 @@ end program
             self.assertEqual(roles(6), ['data_object','kind','loop_variable','loop_start','loop_end',
                                         'loop_variable','loop_start','loop_end','data_repeat','data_value',
                                         'data_object','data_value'])
-            self.assertEqual(result[6]['expressions'][-1]['data_set'],2)
+            data = rows('--grammar', '--access')[6]
+            outer, inner = [part['value'][0] for part in data['grammar']['parts']
+                            if part['role'] == 'implied_do']
+            # The declaration reader emits the kind selector inside the inner loop.
+            self.assertEqual([e.get('implied_index') for e in data['expressions']],
+                             [inner]*5 + [outer]*3 + [None]*4)
+            self.assertEqual([e['data_set'] for e in data['expressions']], [1]*10 + [2]*2)
             self.assertTrue(result[7]['header']['candidate'])
             self.assertEqual(result[7]['header']['rule'],1547)
             for line in (8,9):

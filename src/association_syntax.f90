@@ -2,7 +2,7 @@
 ! to the host. All positions are in the caller's semantic token view.
 module association_syntax
     use declarations, only: span, spelling, group_end
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use procedure_headers, only: name_list, header_spec, read_procedure_header
     use syntax, only: statement
     implicit none

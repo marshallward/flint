@@ -4,7 +4,7 @@ module flint_analysis
     use frontend, only: source_file, analysis_request, analyze_file, analyze_buffer, logical_tokens, token_view
     use preprocessing, only: options, header_cache
     use inclusion, only: compose_includes, include_policy, primary_map
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use documentation, only: document, doc_issue, extract
     use project, only: project_file, project_unit, unit_model, project_lookup, project_map
     use project, only: summarize, collect_project, file_bindings

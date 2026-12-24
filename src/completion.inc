@@ -2,7 +2,8 @@
 ! prefix (possibly empty). Never dispatch or scan a partially typed command.
 ! One candidate per line. File and directory completion stays with the
 ! shell, which knows how to quote paths and continue through directories.
-subroutine candidates()
+subroutine candidates(n)
+    integer, intent(in) :: n
     character(:), allocatable :: cmd,cur,prev,prefix,options
     integer :: j,pos
     cur=argument(n)

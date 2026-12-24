@@ -1,16 +1,18 @@
 module tagging
     use iso_fortran_env, only: output_unit
-    use syntax, only: statement, classify
+    use syntax, only: statement
     use flint_semantics, only: semantic_index, analysis_file, dependency_cursor
-    use flint_semantics, only: coshape_spec, format_spec, header_spec
-    use flint_semantics, only: statement_form, scope_parts, array_spec, expression_requirement
+    use flint_semantics, only: coshape_spec, expression_requirement
+    use json_output, only: quoted
+    use grammar_output, only: show_grammar, show_shape, show_format, show_header
     use flint_lexical, only: lexical_form, spelling_part
-    use flint_standards, only: language_profile, feature_list, collect_features, catalog, feature
+    use tag_reports, only: tag_options, tag_expanded, list_features, report_feature
+    use grammar_output, only: show_coshapes, show_control
+    use flint_standards, only: feature_list, collect_features
     use frontend, only: token_view
     use declarations, only: span
-    use expansion, only: semantic_source
-    use inclusion, only: primary_map, compose_includes, include_policy, source_locations
-    use preprocessing, only: options
+    use semantic_views, only: semantic_source
+    use inclusion, only: primary_map
     use project, only: project_lookup
     use expression_regions, only: region_list
     use expressions, only: expression_tree, node_label, name_node, literal_node, &
@@ -29,129 +31,7 @@ module tagging
     implicit none
     private
     public :: tag_source, tag_options, quoted, list_features, tag_expanded
-    type, extends(include_policy) :: all_headers
-    contains
-        procedure :: owned => include_all
-    end type
-    type tag_options
-        type(language_profile) :: profile
-        logical :: features=.false.,inventory=.false.,list_features=.false.
-        logical :: access=.false.
-        logical :: expanded=.false.,grammar=.false.
-        logical :: dependencies=.false.,unresolved=.false.
-        logical :: expressions=.false., trees=.false., compact=.false., ascii=.false., types=.false.
-        integer :: first=0,last=huge(0)
-    end type
 contains
-    logical function include_all(self,name)
-        class(all_headers), intent(in) :: self
-        character(*), intent(in) :: name
-        include_all=.true.
-    end function
-
-    ! A composed view has its own occurrence numbering. Display the
-    ! origin of each statement, never a synthetic byte range for edits.
-    subroutine tag_expanded(json,settings,path,file,config,ok)
-        logical, intent(in) :: json
-        type(tag_options), intent(in) :: settings
-        character(*), intent(in) :: path
-        type(analysis_file), target, intent(inout) :: file
-        type(options), intent(in) :: config
-        logical, intent(out) :: ok
-        type(all_headers) :: policy
-        type(source_locations) :: locations
-        type(semantic_source), pointer :: v
-        type(statement), allocatable :: items(:)
-        character(:), allocatable :: origin,word
-        integer :: s,t,a,b,line
-        call compose_includes(path,file%source,config,policy,file%joined,ok,locations)
-        if (.not.ok) return
-        v=>file%source%index%view
-        if (allocated(file%joined%stmt)) v=>file%joined
-        call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,items)
-        do s=1,size(v%stmt)-1
-            a=v%stmt(s)+1
-            b=v%stmt(s+1)
-            if (a>b) cycle
-            call locations%locate(v%source_lo(a),origin,line)
-            if (line<settings%first.or.line>settings%last) cycle
-            if (json) then
-                write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"driver":'//quoted(path)//',"path":'//quoted(origin)// &
-                    ',"line":',line,',"statement":',s,',"kind":"'//trim(stmt_label(items(s)%kind))//'","tokens":['
-            else
-                write(output_unit,'(a,i0,a)',advance='no') origin//':',line,':'
-            end if
-            do t=a,b
-                word=transfer(v%text(v%lo(t)+1:v%hi(t)),repeat(' ',v%hi(t)-v%lo(t)))
-                if (json) then
-                    if (t>a) write(output_unit,'(a)',advance='no') ','
-                    write(output_unit,'(a)',advance='no') quoted(word)
-                else
-                    write(output_unit,'(a)',advance='no') ' '//word
-                end if
-            end do
-            if (json) write(output_unit,'(a)',advance='no') ']}'
-            write(output_unit,'()')
-        end do
-    end subroutine
-
-    subroutine list_features(json,profile)
-        logical, intent(in) :: json
-        type(language_profile), intent(in) :: profile
-        integer :: id
-        do id=1,size(catalog)
-            if (json) write(output_unit,'(a)',advance='no') '{'
-            call report_feature(json,profile,id)
-        end do
-    end subroutine
-
-    subroutine report_feature(json,profile,id)
-        logical, intent(in) :: json
-        type(language_profile), intent(in) :: profile
-        integer, intent(in) :: id
-        type(feature) :: f
-        logical :: allowed
-        character(16) :: status
-        f=catalog(id)
-        allowed=profile%permits(id)
-        status=profile%status(id)
-        if (json) then
-            write(output_unit,'(a,i0)',advance='no') '"feature":"'//trim(f%name)// &
-                '","status":"'//trim(status)//'","introduced":',f%introduced
-            if (f%obsolescent/=0) write(output_unit,'(a,i0)',advance='no') ',"obsolescent":',f%obsolescent
-            if (f%deleted/=0) write(output_unit,'(a,i0)',advance='no') ',"deleted":',f%deleted
-            write(output_unit,'(a)') ',"allowed":'//trim(merge('true ','false',allowed))//'}'
-        else
-            write(output_unit,'(a,i0)',advance='no') trim(f%name)//' ('//trim(status)//'; introduced ',f%introduced
-            if (f%obsolescent/=0) write(output_unit,'(a,i0)',advance='no') ', obsolescent ',f%obsolescent
-            if (f%deleted/=0) write(output_unit,'(a,i0)',advance='no') ', deleted ',f%deleted
-            print '(a)',trim(merge('): allowed ','): disabled',allowed))
-        end if
-    end subroutine
-
-    function quoted(path) result(value)
-        character(*), intent(in) :: path
-        character(:), allocatable :: value
-        integer :: j, pos
-        allocate(character(6*len(path)+2) :: value)
-        value(1:1) = '"'
-        pos = 2
-        do j = 1,len(path)
-            select case (path(j:j))
-            case ('"',achar(92))
-                value(pos:pos+1) = achar(92)//path(j:j)
-                pos = pos+2
-            case (achar(0):achar(31))
-                write(value(pos:pos+5),'(a,z4.4)') achar(92)//'u',iachar(path(j:j))
-                pos = pos+6
-            case default
-                value(pos:pos) = path(j:j)
-                pos = pos+1
-            end select
-        end do
-        value = value(:pos-1)//'"'
-    end function
-
     subroutine tag_source(json,options,path,file,lookup,issues)
         logical, intent(in) :: json
         type(tag_options), intent(in) :: options
@@ -394,43 +274,6 @@ contains
             word=transfer(context%text(context%lo(t)+1:context%hi(t)),word)
         end function
 
-        subroutine show_coshapes()
-            integer :: i,j
-            write(output_unit,'(a)',advance='no') ',"coshapes":['
-            do i=1,regions%ncoshapes
-                if (i>1) write(output_unit,'(a)',advance='no') ','
-                associate(c=>regions%coshapes(i))
-                    write(output_unit,'(a,i0,a,i0)',advance='no') '{"first":',c%tokens%first,',"last":',c%tokens%last
-                    if (.not.c%complete) then
-                        write(output_unit,'(a)',advance='no') ',"complete":false}'
-                        cycle
-                    end if
-                    write(output_unit,'(a,i0,a)',advance='no') ',"complete":true,"corank":',c%corank, &
-                        ',"deferred":'//trim(merge('true ','false',c%deferred))//',"bounds":['
-                    do j=1,c%corank
-                        if (j>1) write(output_unit,'(a)',advance='no') ','
-                        associate(d=>c%bounds(j))
-                            write(output_unit,'(a,i0)',advance='no') '{"dimension":',j
-                            if (d%colon/=0) write(output_unit,'(a,i0)',advance='no') ',"colon":',d%colon
-                            if (d%star/=0) write(output_unit,'(a,i0)',advance='no') ',"star":',d%star
-                            if (d%lower%first/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') &
-                                ',"lower":[',d%lower%first,',',d%lower%last,']'
-                            if (d%upper%first/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') &
-                                ',"upper":[',d%upper%first,',',d%upper%last,']'
-                            write(output_unit,'(a)',advance='no') '}'
-                        end associate
-                    end do
-                    write(output_unit,'(a)',advance='no') ']}'
-                end associate
-            end do
-            write(output_unit,'(a)',advance='no') ']'
-        end subroutine
-
-        subroutine show_control()
-            if (regions%image_control/=0) write(output_unit,'(a,i0)',advance='no') ',"image_control_token":',regions%image_control
-            if (regions%all_images/=0) write(output_unit,'(a,i0)',advance='no') ',"all_images_token":',regions%all_images
-        end subroutine
-
         subroutine show_regions(silent)
             logical, optional, intent(in) :: silent
             integer :: k,t,a
@@ -441,8 +284,8 @@ contains
                 if (.not.present(silent)) call show_dependencies()
                 return
             end if
-            if (json.and.regions%ncoshapes>0) call show_coshapes()
-            if (json) call show_control()
+            if (json.and.regions%ncoshapes>0) call show_coshapes(regions)
+            if (json) call show_control(regions)
             if (json) write(output_unit,'(a)',advance='no') &
                 ',"expression_coverage":"'//trim(regions%coverage)//'","expressions":['
             do k=1,regions%count
@@ -534,7 +377,7 @@ contains
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"path":'//json_path//',"statement":',s,',"line":',line, &
                     ',"kind":"'//trim(stmt_label(items(s)%kind))//'","expression_coverage":"'//trim(regions%coverage)//'"'
                 if (.not.uses%parsed) write(output_unit,'(a)',advance='no') ',"parse_incomplete":true'
-                call show_control()
+                call show_control(regions)
                 write(output_unit,'(a)',advance='no') ',"accesses":['
             else
                 if (uses%count==0.and..not.gap) return
@@ -845,12 +688,6 @@ contains
             if (owner/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') ',"project_object":[',owner,',',slot,']'
         end subroutine
 
-        subroutine number(key,n)
-            character(*), intent(in) :: key
-            integer, intent(in) :: n
-            if (n/=0) write(output_unit,'(a,i0)',advance='no') ',"'//key//'":',n
-        end subroutine
-
         subroutine show_requirement(k)
             integer, intent(in) :: k
             type(expression_requirement) :: e
@@ -867,156 +704,6 @@ contains
             write(output_unit,'(a)',advance='no') '}'
         end subroutine
 
-        subroutine show_grammar()
-            type(statement_form) :: f
-            integer :: k
-            call idx%form(s,f)
-            if (f%rule/=0.or.f%link%opening/=0) then
-                write(output_unit,'(a)',advance='no') ',"grammar":{"parts":['
-                do k=1,f%count
-                    if (k>1) write(output_unit,'(a)',advance='no') ','
-                    associate(part=>f%parts(k))
-                        write(output_unit,'(a)',advance='no') '{"role":"'//trim(part%role)//'"'
-                        call number('rule',part%rule)
-                        call field('tokens',part%tokens)
-                        call field('value',part%value)
-                        write(output_unit,'(a)',advance='no') '}'
-                    end associate
-                end do
-                write(output_unit,'(a)',advance='no') ']'
-                if (f%rule/=0) write(output_unit,'(a)',advance='no') ',"complete":'//trim(merge('true ','false',f%complete))
-                call number('rule',f%rule)
-                call number('opening',original_scope(f%link%opening))
-                call number('closing',f%link%closing)
-                call number('name_token',f%link%name)
-                call number('end_name_token',f%link%end_name)
-                call number('target',f%link%target)
-                if (.not.f%link%matches) write(output_unit,'(a)',advance='no') ',"matches":false'
-                write(output_unit,'(a)',advance='no') '}'
-            end if
-            if (main==s.and.items(s)%opens) then
-                call show_parts(items(s)%scope,'implicit_program_parts')
-            else if (main==s) then
-                call show_parts(items(s)%scope,'scope_parts')
-            end if
-            call show_parts(s,'scope_parts')
-        end subroutine
-
-        subroutine show_parts(opening,key)
-            integer, intent(in) :: opening
-            character(*), intent(in) :: key
-            type(scope_parts) :: layout
-            if (items(opening)%closing==0) return
-            call idx%parts(opening,layout)
-            if (layout%opening==0) return
-            write(output_unit,'(a)',advance='no') ',"'//key//'":{"complete":'//trim(merge('true ','false',layout%complete))
-            if (layout%ambiguous) write(output_unit,'(a)',advance='no') ',"ambiguous":true'
-            call field('specification',layout%specification)
-            call field('implicit_part',layout%implicit_part)
-            call field('execution',layout%execution)
-            call field('subprograms',layout%subprograms)
-            call field('components',layout%components)
-            call field('bindings',layout%bindings)
-            call field('interfaces',layout%interfaces)
-            call number('contains_token',layout%contains_token)
-            call number('subprogram_rule',layout%subprogram_rule)
-            write(output_unit,'(a)',advance='no') '}'
-        end subroutine
-
-        integer function original_scope(n)
-            integer, intent(in) :: n
-            original_scope=n
-            if (n>=size(stmt)) original_scope=-main
-        end function
-
-        subroutine show_shape(k)
-            integer, intent(in) :: k
-            type(array_spec) :: spec
-            integer :: j
-            call idx%shape(s,k,spec)
-            if (spec%tokens%first==0) return
-            write(output_unit,'(a)',advance='no') ',"shape":{"complete":'//trim(merge('true ','false',spec%complete))
-            call field('tokens',spec%tokens)
-            call number('rule',spec%rule)
-            call number('vector_rule',spec%vector_rule)
-            write(output_unit,'(a)',advance='no') ',"dimensions":['
-            if (spec%complete) then
-                do j=1,size(spec%dims)
-                    if (j>1) write(output_unit,'(a)',advance='no') ','
-                    associate(d=>spec%dims(j))
-                        write(output_unit,'(a,i0)',advance='no') '{"rule":',d%rule
-                        call field('lower',d%lower)
-                        call field('upper',d%upper)
-                        call number('colon',d%colon)
-                        call number('star',d%star)
-                        write(output_unit,'(a)',advance='no') '}'
-                    end associate
-                end do
-            end if
-            write(output_unit,'(a)',advance='no') ']}'
-        end subroutine
-
-        subroutine show_header()
-            type(header_spec) :: h
-            call idx%header(s,h)
-            if (h%rule==0) return
-            write(output_unit,'(a,i0,a)',advance='no') ',"header":{"rule":',h%rule, &
-                ',"complete":'//trim(merge('true ','false',h%complete))
-            if (h%candidate) write(output_unit,'(a)',advance='no') ',"candidate":true'
-            if (h%elemental) write(output_unit,'(a)',advance='no') ',"elemental":true'
-            if (h%name/=0) write(output_unit,'(a,i0)',advance='no') ',"name_token":',h%name
-            if (h%result_name/=0) write(output_unit,'(a,i0)',advance='no') ',"result_token":',h%result_name
-            if (h%ancestor/=0) write(output_unit,'(a,i0)',advance='no') ',"ancestor_token":',h%ancestor
-            if (h%parent/=0) write(output_unit,'(a,i0)',advance='no') ',"parent_token":',h%parent
-            call field('prefix',h%prefix)
-            call field('result_type',h%result_type)
-            call field('arguments',h%arguments)
-            call field('binding',h%binding)
-            call field('bind_name',h%bind_name)
-            call field('generic',h%generic)
-            call field('body',h%body)
-            write(output_unit,'(a)',advance='no') '}'
-        end subroutine
-
-        subroutine show_format()
-            type(format_spec) :: f
-            integer :: k
-            call idx%format(s,f)
-            write(output_unit,'(a)',advance='no') ',"format":{"complete":'//trim(merge('true ','false',f%complete))
-            if (.not.f%complete) then
-                write(output_unit,'(a,i0,a)',advance='no') ',"error":',f%error,'}'
-                return
-            end if
-            write(output_unit,'(a,i0,a)',advance='no') ',"text":'//quoted(f%text)//',"first_token":',f%first_token,',"starts":['
-            do k=1,size(f%starts)
-                if (k>1) write(output_unit,'(a)',advance='no') ','
-                write(output_unit,'(i0)',advance='no') f%starts(k)
-            end do
-            write(output_unit,'(a)',advance='no') '],"items":['
-            do k=1,f%count
-                if (k>1) write(output_unit,'(a)',advance='no') ','
-                associate(d=>f%items(k))
-                    write(output_unit,'(a,i0,a,i0,a,i0,a,i0,a)',advance='no') '{"code":"'//trim(d%code)// &
-                        '","rule":',d%rule,',"parent":',d%parent,',"chars":[',d%chars%first,',',d%chars%last,']'
-                    call field('repeat',d%repeat)
-                    call field('width',d%width)
-                    call field('digits',d%digits)
-                    call field('exponent',d%exponent)
-                    call field('parameter',d%parameter)
-                    call field('string',d%string)
-                    call field('values',d%values)
-                    write(output_unit,'(a)',advance='no') '}'
-                end associate
-            end do
-            write(output_unit,'(a)',advance='no') ']}'
-        end subroutine
-
-        subroutine field(key,r)
-            character(*), intent(in) :: key
-            type(span), intent(in) :: r
-            if (r%first/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') ',"'//key//'":[',r%first,',',r%last,']'
-        end subroutine
-
         subroutine record()
             integer :: t,k,start
             associate(item => items(s))
@@ -1029,12 +716,12 @@ contains
                     ',"tag":"'//item%tag//'","kind":"'//trim(stmt_label(item%kind))//'","span":'
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') '[',lo(first),',',hi(last),']'
                 if (item%parent/=item%scope) write(output_unit,'(a,i0)',advance='no') ',"construct":',item%parent
-                if (item%kind == stmt_format) call show_format()
-                if (options%grammar) call show_grammar()
+                if (item%kind == stmt_format) call show_format(idx,s)
+                if (options%grammar) call show_grammar(idx,s,main,size(stmt))
                 select case(item%kind)
                 case (stmt_program, stmt_module, stmt_submodule, stmt_interface, stmt_procedure, stmt_function, &
                       stmt_subroutine, stmt_entry, stmt_assignment)
-                    call show_header()
+                    call show_header(idx,s)
                 end select
                 if (item%action>0) then
                     write(output_unit,'(a,i0)',advance='no') ',"action":"'//trim(stmt_label(item%action_kind))// &
@@ -1081,7 +768,7 @@ contains
                         write(output_unit,'(a)',advance='no') '{"name":'//quoted(token(t))//',"span":'
                         call offsets(d%entities(k)%tokens)
                         if (options%access) call entity_identity(k)
-                        if (options%grammar) call show_shape(k)
+                        if (options%grammar) call show_shape(idx,s,k)
                         if (d%entities(k)%initialization%first > 0) then
                             write(output_unit,'(a)',advance='no') ',"initialization":'
                             call offsets(d%entities(k)%initialization)

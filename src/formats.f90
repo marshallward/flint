@@ -3,7 +3,7 @@
 module format_syntax
     use bulk_scanner, only: lower
     use declarations, only: span
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     implicit none
     private
     public :: format_spec, format_item, read_format

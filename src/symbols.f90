@@ -1,16 +1,19 @@
-! Entity roles depend on the declaring scope as well as the declaration.
+! Scope-local name indexing, association visibility and lookup.
 module symbols
-    use array_specs, only: array_spec_rank
+    use declared_types, only: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role, &
+        argument_lists, function_header, entity_ref, declared_entity, same_name, prefix_result, declaration_facts, &
+        facts_for, declared_shape, declared_rank, type_specification, read_specification, numeric_type, integer_type, &
+        real_type, unknown, whole, floating, cmplx_type, boolean, string_type, derived
+    use binding_maps, only: binding_result, binding_map, unbound, data_binding, procedure_binding, intrinsic_binding, &
+        indirect_binding, type_binding, ambiguous_binding, opaque_binding, complex_part_binding, type_parameter_binding, &
+        projected, uncovered, unresolved, conflicting, nonprojectable
     use attribute_objects, only: object_list, attribute_object, read_objects
-    use type_selectors, only: type_selector, read_selector
-    use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
     use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, &
                                  import_spec, read_import, isolated_interface, restricts_host, import_none
-    use bulk_scanner, only: folded_code, fold_span
-    use declarations, only: span, spelling, group_end, declared_names, attr_intrinsic
+    use bulk_scanner, only: fold_span
+    use declarations, only: spelling, group_end, declared_names, attr_intrinsic
     use syntax, only: statement
-    use expansion, only: occurrence_set, semantic_source, name_hash
-    use preprocessing, only: snapshot_id, initial_snapshot
+    use semantic_views, only: semantic_source, name_hash
     use flint_statements, only: stmt_assignment, stmt_common, stmt_dimension, stmt_external, stmt_function, &
         stmt_interface, stmt_intrinsic, stmt_subroutine, stmt_type, stmt_use, stmt_import, &
         stmt_target, stmt_allocatable, stmt_pointer
@@ -20,59 +23,14 @@ module symbols
     public :: argument_lists, function_header
     public :: local_names, entity_ref, declared_entity, same_name
     public :: declaration_facts, facts_for, declared_shape, declared_rank, type_specification, read_specification
-    integer, parameter, public :: unknown=0, whole=1, floating=2, cmplx_type=3, boolean=4, string_type=5, derived=6
+    public :: unknown, whole, floating, cmplx_type, boolean, string_type, derived
+    public :: complex_part_binding, type_parameter_binding, projected, uncovered, unresolved, conflicting, nonprojectable
     public :: binding_result, binding_map, unbound, data_binding, procedure_binding, intrinsic_binding, &
               indirect_binding, type_binding, ambiguous_binding, opaque_binding, numeric_type, integer_type, real_type
-    integer, parameter :: unbound=0, data_binding=1, procedure_binding=2, intrinsic_binding=3, &
-                          indirect_binding=4, type_binding=5, ambiguous_binding=6, opaque_binding=7
-    integer, parameter, public :: complex_part_binding=8, type_parameter_binding=9
-    integer, parameter :: integer_type=-1,real_type=-2
-    integer, parameter, public :: projected=1, uncovered=2, unresolved=3, conflicting=4, nonprojectable=5
-    ! Identity is relative to one analysis: local scope and declarator
-    ! for streaming queries, linked unit and object slot for project queries.
-    type binding_result
-        integer :: kind=unbound,owner=0,entity=0,numeric=0,declaration=0
-    contains
-        procedure :: callable
-    end type
-    type binding_map
-        ! Only candidate occurrences need a result. Zero means local lookup.
-        type(snapshot_id) :: snapshot=initial_snapshot
-        ! A successful projection can have zero sites. Only a default
-        ! (local-only) map is independent of the semantic snapshot.
-        logical :: linked=.false.
-        integer, allocatable :: slot(:)
-        type(binding_result), allocatable :: answers(:)
-    contains
-        procedure :: valid_for
-        procedure :: at
-        procedure :: project_binding
-    end type
-    integer, parameter :: object_role=1, parameter_role=2, component_role=3, dummy_role=4, procedure_role=5
-
-    ! References belong to one token stream. A zero statement is a miss;
-    ! entity is the one-based declarator, or zero for a type definition.
-    type entity_ref
-        integer :: scope=0, statement=0, entity=0, name=0
-        logical :: callable=.false.
-        type(span) :: separate_shape
-    end type
     ! Special entries have no ordinary declarator index. Prefix results
     ! are data objects; the function itself is a separate scoped name.
-    integer, parameter :: imported_name=-1, prefix_result=-2, attribute_name=-3, function_name=-4
+    integer, parameter :: imported_name=-1, attribute_name=-3, function_name=-4
     integer, parameter :: hides_intrinsic=-5, explicit_intrinsic=-6
-    ! Borrow token spans from the same view as the entity_ref. The selector
-    ! may be an expression; its meaning belongs to the declaring scope.
-    type type_specification
-        integer :: category=unknown, type_name=0
-        type(span) :: selector
-        logical :: default_kind=.false., double_precision=.false.
-    end type
-    type declaration_facts
-        type(type_specification) :: spec
-        type(span) :: shape
-        integer :: rank=-1
-    end type
     type binding
         type(entity_ref) :: ref
         integer :: next
@@ -105,193 +63,6 @@ module symbols
         procedure, private :: add
     end type
 contains
-    pure logical function valid_for(self,view)
-        class(binding_map), intent(in) :: self
-        type(semantic_source), intent(in) :: view
-        valid_for=.not.self%linked
-        if (self%linked) valid_for=allocated(view%stmt).and.self%snapshot%matches(view%snapshot)
-    end function
-
-    pure subroutine at(self,t,answer,covered)
-        class(binding_map), intent(in) :: self
-        integer, intent(in) :: t
-        type(binding_result), intent(out) :: answer
-        logical, intent(out) :: covered
-        covered=.false.
-        if (.not.allocated(self%slot)) return
-        if (t<1.or.t>size(self%slot)) return
-        if (self%slot(t)==0) return
-        covered=.true.
-        answer=self%answers(self%slot(t))
-    end subroutine
-
-    ! No local guess here: a repeated argument must have the same known
-    ! binding at every use. Never publish a partial answer on failure.
-    pure subroutine project_binding(self,hits,answer,status)
-        class(binding_map), intent(in) :: self
-        type(occurrence_set), intent(in) :: hits
-        type(binding_result), intent(out) :: answer
-        integer, intent(out) :: status
-        type(binding_result) :: first,current
-        integer :: i
-        logical :: covered
-        status=nonprojectable
-        if (.not.self%linked.or.hits%opaque.or..not.self%snapshot%matches(hits%snapshot)) return
-        if (.not.allocated(hits%tokens)) return
-        if (size(hits%tokens)==0) return
-        status=projected
-        do i=1,size(hits%tokens)
-            call self%at(hits%tokens(i),current,covered)
-            if (.not.covered) then
-                status=uncovered
-                return
-            end if
-            select case(current%kind)
-            case (unbound,ambiguous_binding,opaque_binding)
-                status=unresolved
-            case default
-                if (first%kind==unbound) then
-                    first=current
-                else if (current%kind/=first%kind.or.current%owner/=first%owner.or.current%entity/=first%entity) then
-                    if (status==projected) status=conflicting
-                end if
-            end select
-        end do
-        if (status==projected) answer=first
-    end subroutine
-
-    pure logical function callable(self)
-        class(binding_result), intent(in) :: self
-        callable=self%kind==procedure_binding.or.self%kind==intrinsic_binding.or.self%kind==indirect_binding
-    end function
-
-    pure integer function intrinsic_category(spec) result(category)
-        character(*), intent(in) :: spec
-        select case(spec)
-        case ('integer')
-            category=whole
-        case ('real','double','doubleprecision')
-            category=floating
-        case ('complex','doublecomplex')
-            category=cmplx_type
-        case ('logical')
-            category=boolean
-        case ('character')
-            category=string_type
-        case default
-            category=unknown
-        end select
-    end function
-
-    pure integer function numeric_type(spec) result(ty)
-        character(*), intent(in) :: spec
-        select case(intrinsic_category(spec))
-        case (whole)
-            ty=integer_type
-        case (floating)
-            ty=real_type
-        case default
-            ty=0
-        end select
-    end function
-
-    function read_specification(v,a,b) result(spec)
-        type(semantic_source), intent(in) :: v
-        integer, intent(in) :: a,b
-        type(type_specification) :: spec
-        character(16) :: word
-        type(type_selector) :: params
-        word=spelling(v%text,v%lo,v%hi,a)
-        if (word=='type'.or.word=='class') then
-            if (b<a+3) return
-            if (v%hash(a+2)==0) return
-            spec%category=derived
-            spec%type_name=a+2
-            return
-        end if
-        spec%category=intrinsic_category(word)
-        if (spec%category==unknown) return
-        if (word=='double'.or.word=='doubleprecision'.or.word=='doublecomplex') then
-            spec%double_precision=.true.
-        else if (a==b) then
-            spec%default_kind=.true.
-        else if (spelling(v%text,v%lo,v%hi,a+1)=='(') then
-            params = read_selector(v, a, b)
-            if (.not. params%complete) return
-            spec%selector = params%kind
-            spec%default_kind = params%kind%first == 0
-        else if (spec%category == string_type) then
-            ! CHARACTER*len supplies only a length.
-            spec%default_kind = .true.
-        end if
-    end function
-
-    ! An omitted RESULT clause makes the function name the result name.
-    subroutine function_header(v,item,s,result_name,spec,elemental)
-        type(semantic_source), intent(in) :: v
-        type(statement), intent(in) :: item
-        integer, intent(in) :: s
-        integer, intent(out) :: result_name
-        type(type_specification), intent(out) :: spec
-        logical, intent(out) :: elemental
-        type(header_spec) :: h
-
-        call read_procedure_header(v, item, s, h)
-        result_name = h%name
-        if (h%result_name /= 0) result_name = h%result_name
-        elemental = h%elemental
-        if (h%result_type%first /= 0) spec = read_specification(v, h%result_type%first, h%result_type%last)
-    end subroutine
-
-    ! Binding only needs the presence of array syntax, even for assumed
-    ! rank. Avoid reading the type or counting dimensions on that path.
-    function declared_shape(items, ref, rank_unknown) result(shape)
-        type(statement), intent(in) :: items(0:)
-        type(entity_ref), intent(in) :: ref
-        logical, optional, intent(out) :: rank_unknown
-        type(span) :: shape
-        if (present(rank_unknown)) rank_unknown=.false.
-        if (ref%entity > 0) shape = items(ref%statement)%decl%shape(ref%entity, rank_unknown)
-        if (shape%first == 0) shape = ref%separate_shape
-    end function
-
-    function facts_for(v,items,ref) result(f)
-        type(semantic_source), intent(in) :: v
-        type(statement), intent(in) :: items(0:)
-        type(entity_ref), intent(in) :: ref
-        type(declaration_facts) :: f
-        integer :: t
-        logical :: elemental
-        if (ref%entity == prefix_result) then
-            call function_header(v, items(ref%scope), ref%scope, t, f%spec, elemental)
-        else if (ref%entity > 0) then
-            associate (s => items(ref%statement)%decl%spec)
-                f%spec = read_specification(v, s%first, s%last)
-            end associate
-        end if
-        f%rank=declared_rank(v,items,ref,f%shape)
-    end function
-
-    integer function declared_rank(v,items,ref,bounds) result(rank)
-        type(semantic_source), intent(in) :: v
-        type(statement), intent(in) :: items(0:)
-        type(entity_ref), intent(in) :: ref
-        type(span), optional, intent(out) :: bounds
-        type(span) :: shape
-        logical :: rank_unknown
-        rank=-1
-        if (ref%callable) return
-        if (ref%entity <= 0 .and. ref%entity /= prefix_result .and. ref%separate_shape%first == 0) return
-        shape = declared_shape(items, ref, rank_unknown)
-        if (present(bounds)) bounds=shape
-        if (rank_unknown) return
-        if (shape%first == 0) then
-            rank = 0
-        else
-            rank = array_spec_rank(v, shape)
-        end if
-    end function
-
     function lookup(self,text,lo,hi,hash,t,owner,host,linked) result(answer)
         class(local_names), intent(in) :: self
         character, intent(in) :: text(:)
@@ -309,27 +80,6 @@ contains
         if (local%statement==0) return
         answer=binding_result(merge(procedure_binding,data_binding,local%callable),local%scope,local%name, &
                               declaration=local%statement)
-    end function
-
-    pure logical function same_name(text,lo,hi,hash,a,b) result(equal)
-        character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),a,b
-        integer :: k
-        equal=.false.
-        if (hash(a)/=hash(b).or.hi(a)-lo(a)/=hi(b)-lo(b)) return
-        do k=1,hi(a)-lo(a)
-            if (folded_code(text(lo(a)+k))/=folded_code(text(lo(b)+k))) return
-        end do
-        equal=.true.
-    end function
-
-    pure function declared_entity(items,s,j) result(ref)
-        type(statement), intent(in) :: items(0:)
-        integer, intent(in) :: s,j
-        type(entity_ref) :: ref
-        associate(decl=>items(s)%decl)
-            ref=entity_ref(items(s)%scope,s,j,decl%entities(j)%tokens%first,decl%is_procedure)
-        end associate
     end function
 
     subroutine init(self,n)
@@ -756,46 +506,4 @@ contains
         end do
     end function
 
-    ! Index by scope, including slot zero and headerless main programs.
-    subroutine argument_lists(text,lo,hi,stmt,items,args)
-        character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),stmt(:)
-        type(statement), intent(in) :: items(0:)
-        type(span), allocatable, intent(out) :: args(:)
-        integer :: s
-        type(span) :: group
-        allocate(args(0:ubound(items,1)))
-        do s=1,size(stmt)-1
-            if (items(s)%kind /= stmt_function .and. items(s)%kind /= stmt_subroutine) cycle
-            if (items(s)%name == 0) cycle
-            group = dummy_arguments(text, lo, hi, items(s)%name+1, stmt(s+1))
-            if (group%last > group%first + 1) args(s) = span(group%first+1, group%last-1)
-        end do
-    end subroutine
-
-    ! A procedure can itself be a dummy or a component. Its callability
-    ! remains available independently through decl%is_procedure.
-    integer function entity_role(text,lo,hi,hash,items,args,ref) result(role)
-        character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:)
-        type(entity_ref), intent(in) :: ref
-        type(statement), intent(in) :: items(0:)
-        type(span), intent(in) :: args(0:)
-        integer :: a
-        associate(owner=>items(ref%scope), decl=>items(ref%statement)%decl, list=>args(ref%scope))
-            if (owner%kind == stmt_type) then
-                role=component_role
-            else if (decl%is_parameter) then
-                role=parameter_role
-            else
-                role=merge(procedure_role,object_role,ref%callable)
-                if (list%first==0) return
-                do a=list%first,list%last
-                    if (.not.same_name(text,lo,hi,hash,a,ref%name)) cycle
-                    role=dummy_role
-                    return
-                end do
-            end if
-        end associate
-    end function
-end module
+end module symbols

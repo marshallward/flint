@@ -1,7 +1,7 @@
 ! Structural inquiries over semantic tokens. Bounds stay symbolic.
 module coarray_syntax
     use declarations, only: span, spelling, group_end
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     implicit none
     private
     public :: coshape_spec, cobound, read_coshape

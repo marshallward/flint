@@ -9,7 +9,7 @@ module expression_types
     use symbols, only: data_binding, intrinsic_binding, procedure_binding
     use symbols, only: complex_part_binding, type_parameter_binding
     use expression_bindings, only: association_name, association_at, collect_association_names
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     use project, only: project_lookup, linked_type
     use declarations, only: spelling, span
     use syntax, only: statement

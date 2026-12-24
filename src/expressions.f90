@@ -4,7 +4,7 @@ module expressions
     use flint_lexical, only: lexical_form, describe_atom, defined_operator, name_rule, integer_rule, real_rule, &
                              character_rule, logical_rule, binary_rule, octal_rule, hex_rule
     use declarations, only: span, spelling
-    use expansion, only: semantic_source
+    use semantic_views, only: semantic_source
     implicit none
     private
     public :: expression_tree, expression_node, read_expression, node_label
