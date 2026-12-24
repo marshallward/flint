@@ -11,14 +11,18 @@ module argument_checks
     use array_specs, only: literal_extents
     use declared_types, only: same_name
     use binding_maps, only: data_binding, intrinsic_binding
-    use flint_lexical, only: lexical_form, describe_atom, integer_rule
+    use flint_lexical, only: lexical_form, describe_atom, integer_rule, real_rule
     use semantic_views, only: semantic_source
     use declared_types, only: attributes_known, is_constant, is_pointer, is_allocatable, is_optional, is_assumed_rank
     use expression_requirements, only: expression_requirement, requirement_unknown, requirement_conflict, &
                                        require_any, require_array
     implicit none
     private
-    public :: argument_check, dummy_requirement, literal_axis, operand, check_arguments, signed_literal
+    public :: argument_check, dummy_requirement, literal_axis, operand, check_arguments, literal_number, number_evidence
+    type literal_number
+        logical :: known=.false.,zero=.false.,negative=.false.,fraction=.false.,exponent=.false.
+        integer :: units=0
+    end type
     type dummy_requirement
         type(expression_requirement) :: expected
         ! Reason codes are supplied by the signature. A zero availability
@@ -279,6 +283,35 @@ contains
         end do
         call describe_atom(v%text,v%lo,v%hi,tree%nodes(i)%first,tree%nodes(i)%last,form)
         known=form%constraint==0
+    end function
+
+    ! Inspect decimal digits without converting to host real. Units
+    ! saturate at two: only comparisons against zero and one are needed.
+    function number_evidence(v,tree,a) result(n)
+        type(semantic_source), intent(in) :: v
+        type(expression_tree), intent(in) :: tree
+        integer, intent(in) :: a
+        type(literal_number) :: n
+        type(lexical_form) :: form
+        integer :: sign,t,offset
+        logical :: point
+        if (.not.signed_literal(v,tree,a,form,sign)) return
+        if (form%rule/=real_rule.and.form%rule/=integer_rule) return
+        point=.false.
+        offset=v%lo(form%body%token)
+        do t=offset+form%body%first,offset+form%body%last
+            if (v%text(t)=='.') then
+                point=.true.
+            else if (point) then
+                if (v%text(t)/='0') n%fraction=.true.
+            else
+                n%units=min(2,10*n%units+iachar(v%text(t))-iachar('0'))
+            end if
+        end do
+        n%zero=n%units==0.and..not.n%fraction
+        n%negative=sign<0.and..not.n%zero
+        n%exponent=form%exponent%token/=0
+        n%known=.true.
     end function
 
     ! Only the relation to a possible rank matters. Saturating at 16

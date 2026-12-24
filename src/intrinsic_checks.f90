@@ -5,8 +5,7 @@ module intrinsic_checks
                                  unit_check, real_unit_check, positive_check, gamma_check
     use expression_requirements, only: require_real, require_complex, require_real_complex
     use declared_types, only: cmplx_type
-    use argument_checks, only: signed_literal
-    use flint_lexical, only: lexical_form, integer_rule, real_rule
+    use argument_checks, only: literal_number, number_evidence
     use intrinsic_catalog, only: size_check, present_check, allocated_check, associated_check, kind_check, rank_check, shape_check
     use intrinsic_catalog, only: lbound_check, ubound_check, logical_check, count_check, numeric_check, ordered_check
     use intrinsic_arguments, only: argument_map, matched
@@ -205,54 +204,33 @@ contains
         end subroutine
     end function
 
-    ! Inspect digits without converting the literal to a host real.
-    ! The exponent and kind suffix are separate lexical parts.
     subroutine check_domain(answer,check,v,tree,a)
         type(argument_check), intent(inout) :: answer
         integer, intent(in) :: check,a
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
-        type(lexical_form) :: form
-        integer :: sign,t,offset,units
-        logical :: point,fraction,zero
-        if (.not.signed_literal(v,tree,a,form,sign)) then
+        type(literal_number) :: n
+        n=number_evidence(v,tree,a)
+        if (.not.n%known) then
             call answer%uncertain(value_domain)
             return
         end if
-        if (form%rule/=real_rule.and.form%rule/=integer_rule) then
-            call answer%uncertain(value_domain)
-            return
-        end if
-        point=.false.
-        fraction=.false.
-        units=0
-        offset=v%lo(form%body%token)
-        do t=offset+form%body%first,offset+form%body%last
-            if (v%text(t)=='.') then
-                point=.true.
-            else if (point) then
-                if (v%text(t)/='0') fraction=.true.
-            else
-                units=min(2,10*units+iachar(v%text(t))-iachar('0'))
-            end if
-        end do
-        zero=units==0.and..not.fraction
         select case(check)
         case(sqrt_check)
-            if (sign<0.and..not.zero) call answer%reject(value_domain)
+            if (n%negative) call answer%reject(value_domain)
         case(log_check,positive_check)
-            if (sign<0.or.zero) call answer%reject(value_domain)
+            if (n%negative.or.n%zero) call answer%reject(value_domain)
         case(unit_check,real_unit_check)
-            if (form%exponent%token/=0.and..not.zero) then
+            if (n%exponent.and..not.n%zero) then
                 call answer%uncertain(value_domain)
-            else if (units>1.or.(units==1.and.fraction)) then
+            else if (n%units>1.or.(n%units==1.and.n%fraction)) then
                 call answer%reject(value_domain)
             end if
         case(gamma_check)
-            if (zero) then
+            if (n%zero) then
                 call answer%reject(value_domain)
-            else if (sign<0) then
-                if (form%exponent%token/=0.or.fraction) then
+            else if (n%negative) then
+                if (n%exponent.or.n%fraction) then
                     call answer%uncertain(value_domain)
                 else
                     call answer%reject(value_domain)
