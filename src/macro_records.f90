@@ -52,7 +52,7 @@ module macro_records
         ! (the capture itself for a leaf); local_offset is in its parent.
         integer :: first_child,local_offset
         character(:), allocatable :: path
-        character, allocatable :: text(:), mask(:)
+        character, allocatable :: text(:), mask(:), selected(:)
         type(macro_timeline) :: timeline
     end type
     type, extends(macro_table) :: macro_history

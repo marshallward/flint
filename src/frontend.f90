@@ -5,6 +5,7 @@ module frontend
     use iso_fortran_env, only: int8, error_unit
     use bulk_scanner, only: scan_file, index_lexemes, outline, fixed_form
     use fixed_source, only: scan_fixed
+    use source_selection, only: select_source, restore_gaps
     use continuations, only: joined_tokens, reconstruct
     use preprocessing, only: options, read_source, preprocess, validate_extensions, macro_history, macro_table, macro_timeline
     use expansion, only: semantic_source, expand_source, expansion_workspace
@@ -112,7 +113,7 @@ contains
         type(analysis_request), intent(in) :: request
         type(source_file), intent(inout) :: source
         logical, intent(out) :: ok
-        character, allocatable :: mask(:)
+        character, allocatable :: mask(:),selected(:)
         logical :: semantic
         ! A failed refresh must not expose old tables over new bytes.
         call clear_analysis(source%index,source%history)
@@ -120,23 +121,27 @@ contains
         if (config%enabled) then
             allocate(mask(size(source%text)))
             if (semantic) then
-                call preprocess(config,path,source%text,ok,mask,source%history,request%capture_headers)
+                call preprocess(config,path,source%text,ok,mask,source%history,request%capture_headers,selected)
             else
-                call preprocess(config,path,source%text,ok,mask)
+                call preprocess(config,path,source%text,ok,mask,selected=selected)
             end if
             if (.not.ok) then
                 call clear_analysis(source%index,source%history)
                 return
             end if
+        else if (config%openmp) then
+            call select_source(path,source%text,.false.,.true.,fixed_form(path,config%form),selected,ok)
+            if (.not.ok) return
         end if
         source%history%fixed=fixed_form(path,config%form)
         source%history%fixed_length=config%fixed_length
+        if (config%openmp) call source%history%inputs%add_string('openmp')
         if (semantic) then
             call index_buffer(path,source%text,source%index,ok,config%standard,request%physical_units,mask,source%history, &
-                              fixed=source%history%fixed,fixed_length=config%fixed_length)
+                              fixed=source%history%fixed,fixed_length=config%fixed_length,selected=selected)
         else
             call index_buffer(path,source%text,source%index,ok,config%standard,request%physical_units,mask, &
-                              fixed=source%history%fixed,fixed_length=config%fixed_length)
+                              fixed=source%history%fixed,fixed_length=config%fixed_length,selected=selected)
         end if
         if (.not.ok) call clear_analysis(source%index,source%history)
     end subroutine
@@ -151,7 +156,9 @@ contains
     ! A captured include already has its own bytes, active mask and macro
     ! environment. Index those directly, without rereading or preprocessing.
     ! Supplying a macro table (even an empty one) requests a semantic view.
-    subroutine index_buffer(path,text,idx,ok,standard,physical_units,mask,macros,timeline,workspace,fixed,fixed_length)
+    subroutine index_buffer(path,text,idx,ok,standard,physical_units,mask,macros,timeline,workspace,fixed,fixed_length,selected)
+        character, contiguous, optional, target, intent(in) :: selected(:)
+        character, contiguous, pointer :: input(:)
         logical, optional, intent(in) :: fixed
         integer, optional, intent(in) :: fixed_length
         character(*), intent(in) :: path
@@ -171,6 +178,8 @@ contains
 
         ok=.false.
         m=size(text)
+        input=>text
+        if (present(selected)) input=>selected
         allocate(idx%ends(2*m+1),idx%kinds(2*m+1))
         idx%fixed=fixed_form(path)
         if (present(fixed)) idx%fixed=fixed
@@ -182,7 +191,7 @@ contains
                 return
             end if
             allocate(idx%lo(m),idx%hi(m),idx%stmt(m+1),idx%hash(m))
-            call scan_fixed(path,text,mask,standard,width,idx%ends,idx%kinds,idx%lo,idx%hi,idx%hash,idx%stmt,idx%joined,counts,ok)
+            call scan_fixed(path,input,mask,standard,width,idx%ends,idx%kinds,idx%lo,idx%hi,idx%hash,idx%stmt,idx%joined,counts,ok)
             if (.not.ok) return
             k=counts(4)
             if (standard.and..not.present(mask)) then
@@ -192,22 +201,23 @@ contains
             allocate(events(counts(2)),idx%candidate(counts(2)))
             continued=.false.
         else
-            k=scan_file(text,idx%ends,.true.,mask,idx%kinds)
+            k=scan_file(input,idx%ends,.true.,mask,idx%kinds)
             if (k<0) then
                 write(error_unit,'(a,i0)') path//': scanner error at byte ', -k
                 return
             end if
             if (standard) then
-                call validate_extensions(path,text,idx%ends(:k),idx%kinds(:k),.not.present(mask),ok)
+                call validate_extensions(path,input,idx%ends(:k),idx%kinds(:k),.not.present(mask),ok,physical=text)
                 if (.not.ok) return
             end if
             allocate(idx%lo(k),idx%hi(k),idx%stmt(k+1),idx%hash(k),events(k),idx%candidate(k))
-            call index_lexemes(text,idx%lo,idx%hi,idx%stmt,idx%hash,events,idx%candidate, &
+            call index_lexemes(input,idx%lo,idx%hi,idx%stmt,idx%hash,events,idx%candidate, &
                                idx%ends(:k),idx%kinds(:k),counts,continued,unmarked)
         end if
         idx%tokens=counts(1)
         idx%statements=counts(2)
-        idx%lexemes=counts(4)
+        if (present(selected)) call restore_gaps(text,selected,idx%ends,idx%kinds,k)
+        idx%lexemes=k
         if (continued) then
             call reconstruct(text,idx%lo,idx%hi,idx%hash,idx%stmt(:idx%statements+1),idx%joined,ok,unmarked)
             if (.not.ok) then

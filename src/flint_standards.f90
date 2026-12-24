@@ -5,7 +5,8 @@ module flint_standards
     use flint_lexical, only: lexical_form, describe_atom, name_rule
     use flint_semantics, only: semantic_index, concurrent_header, region_list, format_spec
     use flint_semantics, only: fmt_h, fmt_unlimited, fmt_ex, fmt_at, fmt_lz, fmt_lzs, fmt_lzp
-    use expressions, only: expression_tree, read_expression, conditional_node
+    use expressions, only: expression_tree, read_expression, conditional_node, positive, negative
+    use expressions, only: power, multiply, divide, add_op => add, subtract
     use expressions, only: image_node, stat_node, team_node, team_number_node, notify_node, multiple_node, multiple_triplet_node
     use declarations, only: spelling
     use flint_roles, only: role_argument, role_loop_variable, role_quiet
@@ -50,7 +51,8 @@ module flint_standards
         feature('image-team-number',2018),feature('image-notify',2023),feature('multiple-subscript',2023), &
         feature('coarray-spec',2008),feature('allocate-coarray',2008), &
         feature('format-h',1966,1990,1995),feature('unlimited-format',2008),feature('format-ex',2018), &
-        feature('format-at',2023),feature('format-leading-zero',2023),feature('typed-data-index',2018)]
+        feature('format-at',2023),feature('format-leading-zero',2023),feature('typed-data-index',2018), &
+        feature('consecutive-operators',0)]
 
     type language_profile
         private
@@ -108,6 +110,7 @@ contains
         type(feature) :: f
         f=catalog(id)
         label='standard'
+        if (f%introduced==0) label='extension'
         if (self%year<f%introduced) label='not-introduced'
         if (f%obsolescent/=0.and.self%year>=f%obsolescent) label='obsolescent'
         if (f%deleted/=0.and.self%year>=f%deleted) label='deleted'
@@ -119,7 +122,7 @@ contains
         if (self%override(id)/=0) then
             permits=self%override(id)>0
         else
-            permits=self%year>=catalog(id)%introduced.and. &
+            permits=catalog(id)%introduced/=0.and.self%year>=catalog(id)%introduced.and. &
                 (catalog(id)%deleted==0.or.self%year<catalog(id)%deleted)
         end if
     end function
@@ -267,6 +270,9 @@ contains
             do i=item%code,last
                 if (v%hi(i)-v%lo(i)/=1) cycle
                 if (index('?[@',v%text(v%hi(i)))/=0) exit
+                if (i>item%code.and.index('+-',v%text(v%hi(i)))/=0) then
+                    if (index('+-*/',v%text(v%hi(i-1)))/=0) exit
+                end if
             end do
             if (i > last .and. kind /= stmt_stop .and. kind /= stmt_error_stop .and. kind /= stmt_data) return
             call idx%regions(s,regions,access=.true.)
@@ -289,6 +295,15 @@ contains
                     do q=1,tree%count
                         associate(node=>tree%nodes(q))
                             select case(node%kind)
+                            case (positive,negative)
+                                if (node%parent==0) cycle
+                                associate(parent=>tree%nodes(node%parent))
+                                    if (parent%token+1/=node%token) cycle
+                                    select case(parent%kind)
+                                    case (positive,negative,power,multiply,divide,add_op,subtract)
+                                        call add('consecutive-operators',node%token)
+                                    end select
+                                end associate
                             case (conditional_node)
                                 call add('conditional',node%token)
                             case (image_node)

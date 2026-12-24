@@ -68,7 +68,7 @@ $(LIB): src/bulk.f90 src/states.inc Makefile
 	mkdir -p $(OUT)/shared
 	$(FC) -O3 $(RECURSIVE_FLAG) -fPIC -shared $(call module_dir,$(OUT)/shared) $< -o $@
 
-FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 directive_text.f90 preprocess.f90 \
+FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 directive_text.f90 source_selection.f90 preprocess.f90 \
                    declarations.f90 flint_lexical.f90 flint_statements.f90 program_units.f90 statement_heads.f90 \
                    intrinsic_catalog.f90 syntax.f90 semantic_views.f90 macro_definitions.f90 expansion.f90 \
                    expressions.f90 array_specs.f90 type_selectors.f90 procedure_headers.f90 intrinsic_modules.f90 association_syntax.f90 \
@@ -132,8 +132,9 @@ $(OUT)/bulk.o: src/states.inc
 $(OUT)/paths.o $(OUT)/graphs.o $(OUT)/format.o $(OUT)/config.o $(OUT)/rst.o: $(OUT)/termination.o
 $(OUT)/conditions.o: $(OUT)/bulk.o
 $(OUT)/macro_records.o: $(OUT)/conditions.o
-$(OUT)/source_input.o $(OUT)/directive_text.o: $(OUT)/bulk.o
-$(OUT)/preprocess.o: $(OUT)/macro_records.o $(OUT)/source_input.o $(OUT)/directive_text.o
+$(OUT)/source_input.o $(OUT)/source_selection.o: $(OUT)/bulk.o
+$(OUT)/directive_text.o: $(OUT)/bulk.o $(OUT)/source_selection.o
+$(OUT)/preprocess.o: $(OUT)/macro_records.o $(OUT)/source_input.o $(OUT)/directive_text.o $(OUT)/source_selection.o
 $(OUT)/semantic_views.o: $(OUT)/program_units.o $(OUT)/macro_records.o
 $(OUT)/macro_definitions.o: $(OUT)/semantic_views.o
 $(OUT)/expansion.o: $(OUT)/macro_definitions.o

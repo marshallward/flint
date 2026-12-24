@@ -6,6 +6,7 @@ module preprocessing
     use macro_records, only: snapshot_id, initial_snapshot, macro_table, macro_timeline, macro_history, included_source
     use macro_records, only: cpp_mode_label
     use source_input, only: header_cache, read_source, load_header
+    use source_selection, only: select_source, line_breaks
     use directive_text, only: clean, validate_macro, validate_extensions
     implicit none
     private
@@ -25,19 +26,22 @@ module preprocessing
         type(environment) :: initial
         type(string), allocatable :: dirs(:)
         integer :: ndirs = 0
-        logical :: enabled = .false., standard=.true.
+        logical :: enabled = .false., standard=.true., openmp=.false.
     end type
     type branch
         logical :: parent, taken, otherwise
     end type
 contains
-    subroutine preprocess(config, path, text, ok, mask, history, capture_headers)
+    subroutine preprocess(config, path, text, ok, mask, history, capture_headers, selected)
         type(options), intent(in) :: config
         character(*), intent(in) :: path
         character, contiguous, intent(in) :: text(:)
         character, intent(out) :: mask(:)
         type(macro_history), optional, intent(out) :: history
         logical, optional, intent(in) :: capture_headers
+        character, allocatable, optional, intent(out) :: selected(:)
+        character, allocatable :: input(:)
+        logical :: fixed
         logical, intent(out) :: ok
         type(environment) :: env
         integer :: i, mode
@@ -62,15 +66,21 @@ contains
             end do
         end if
         if (present(history).and.present(capture_headers)) history%capture_headers=capture_headers
-        call process(config, env, path, text, 0, fixed_form(path,config%form), ok, mask, history)
+        fixed=fixed_form(path,config%form)
+        call select_source(path,text,.true.,config%openmp,fixed,input,ok)
+        if (.not.ok) return
+        call process(config,env,path,text,0,fixed,ok,mask,history,selected=input)
+        if (present(selected)) call move_alloc(input,selected)
     end subroutine
 
-    recursive subroutine process(config, env, path, text, level, fixed, ok, mask, history, local)
+    recursive subroutine process(config, env, path, original, level, fixed, ok, mask, history, local, selected)
         logical, intent(in) :: fixed
         type(options), intent(in) :: config
         type(environment), intent(inout) :: env
         character(*), intent(in) :: path
-        character, contiguous, intent(in) :: text(:)
+        character, contiguous, target, intent(in) :: original(:)
+        character, contiguous, target, optional, intent(in) :: selected(:)
+        character, contiguous, pointer :: text(:)
         character, optional, intent(inout) :: mask(:)
         type(macro_history), optional, intent(inout) :: history
         type(macro_timeline), optional, intent(inout) :: local
@@ -81,6 +91,8 @@ contains
         logical :: active, yes, changed
         character(:), allocatable :: line, key, arg
 
+        text=>original
+        if (present(selected)) text=>selected
         ok = .true.
         depth = 0
         active = .true.
@@ -99,6 +111,7 @@ contains
                 last = last+1
             end do
             next_line = last+1
+            if (present(selected)) number=number+line_breaks(original(first:last-1))
             if (last < size(text)) then
                 if (text(last) == achar(13) .and. text(last+1) == achar(10)) next_line = next_line+1
             end if
@@ -142,6 +155,7 @@ contains
                     last=last+1
                 end do
                 line=line(:len(line)-1)//transfer(text(first:last-1),repeat(' ',last-first))
+                if (present(selected)) number=number+line_breaks(original(first:last-1))
                 first=last+1
                 if (last<size(text)) then
                     if (text(last)==achar(13).and.text(last+1)==achar(10)) first=first+1
@@ -270,7 +284,9 @@ contains
         type(macro_history), optional, intent(inout) :: history
         type(included_source), allocatable :: more(:)
         type(macro_timeline) :: local
-        character, allocatable :: header(:),mask(:)
+        character, allocatable, target :: header(:),selected(:)
+        character, contiguous, pointer :: input(:)
+        character, allocatable :: mask(:)
         integer, allocatable :: ends(:)
         integer(int8), allocatable :: kinds(:)
         logical :: validate
@@ -303,11 +319,15 @@ contains
                 call history%inputs%add_string(candidate)
                 call history%inputs%add_bytes(header)
             end if
+            call select_source(candidate,header,.true.,config%openmp,fixed,selected,ok)
+            if (.not.ok) return
+            input=>header
+            if (allocated(selected)) input=>selected
             ! Fixed-form headers are checked by their own scanner when
             ! indexed. A free-form scan would mistake comments for code.
             validate=config%standard.and..not.fixed.and.any(header=='q'.or.header=='Q')
             if (.not.capture.and..not.validate) then
-                call process(config,env,candidate,header,level+1,fixed,ok,history=history)
+                call process(config,env,candidate,header,level+1,fixed,ok,history=history,selected=selected)
                 return
             end if
             ! Documentation may inspect declarations in headers separately.
@@ -316,15 +336,15 @@ contains
             mask=achar(0)
             if (capture) then
                 first_child=history%included+1
-                call process(config,env,candidate,header,level+1,fixed,ok,mask,history,local)
+                call process(config,env,candidate,header,level+1,fixed,ok,mask,history,local,selected)
             else
-                call process(config,env,candidate,header,level+1,fixed,ok,mask,history)
+                call process(config,env,candidate,header,level+1,fixed,ok,mask,history,selected=selected)
             end if
             if (.not.ok) return
             if (validate) then
                 allocate(ends(2*size(header)+1),kinds(2*size(header)+1))
-                n=scan_file(header,ends,.true.,mask,kinds)
-                if (n>0) call validate_extensions(candidate,header,ends(:n),kinds(:n),.false.,ok)
+                n=scan_file(input,ends,.true.,mask,kinds)
+                if (n>0) call validate_extensions(candidate,input,ends(:n),kinds(:n),.false.,ok,physical=header)
                 if (.not.ok) return
             end if
             if (.not.capture) return
@@ -345,6 +365,7 @@ contains
                 item%timeline%used=local%used
                 call move_alloc(local%points,item%timeline%points)
                 call move_alloc(header,item%text)
+                call move_alloc(selected,item%selected)
                 call move_alloc(mask,item%mask)
             end associate
             return

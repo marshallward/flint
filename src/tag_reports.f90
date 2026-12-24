@@ -100,13 +100,14 @@ contains
         allowed=profile%permits(id)
         status=profile%status(id)
         if (json) then
-            write(output_unit,'(a,i0)',advance='no') '"feature":"'//trim(f%name)// &
-                '","status":"'//trim(status)//'","introduced":',f%introduced
+            write(output_unit,'(a)',advance='no') '"feature":"'//trim(f%name)//'","status":"'//trim(status)//'"'
+            if (f%introduced/=0) write(output_unit,'(a,i0)',advance='no') ',"introduced":',f%introduced
             if (f%obsolescent/=0) write(output_unit,'(a,i0)',advance='no') ',"obsolescent":',f%obsolescent
             if (f%deleted/=0) write(output_unit,'(a,i0)',advance='no') ',"deleted":',f%deleted
             write(output_unit,'(a)') ',"allowed":'//trim(merge('true ','false',allowed))//'}'
         else
-            write(output_unit,'(a,i0)',advance='no') trim(f%name)//' ('//trim(status)//'; introduced ',f%introduced
+            write(output_unit,'(a)',advance='no') trim(f%name)//' ('//trim(status)
+            if (f%introduced/=0) write(output_unit,'(a,i0)',advance='no') '; introduced ',f%introduced
             if (f%obsolescent/=0) write(output_unit,'(a,i0)',advance='no') ', obsolescent ',f%obsolescent
             if (f%deleted/=0) write(output_unit,'(a,i0)',advance='no') ', deleted ',f%deleted
             print '(a)',trim(merge('): allowed ','): disabled',allowed))

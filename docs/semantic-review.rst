@@ -681,6 +681,13 @@ targets and other sites and would change the denominator.
   search path. Each directory is a separate project in the main tables.
 * Flint: ``src`` with the same CLI used for the other projects.
 
+The tables below retain the historical inputs. The current
+`corpus command <cli.rst#native-corpus-comparison>`_ separates LFortran
+fixed-form groups, restores the two previously excluded fixed-form
+programs, enables conditional OpenMP source in the free-form group
+and drops experimental template and walrus tests. Compare like inputs
+when measuring changes in parser coverage.
+
 Recognition and parsing
 ~~~~~~~~~~~~~~~~~~~~~~~
 

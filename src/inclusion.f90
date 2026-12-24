@@ -6,6 +6,7 @@ module inclusion
     use bulk_scanner, only: matches_key, outline, inactive_bit, newline
     use syntax, only: collect_units
     use preprocessing, only: options, macro_table, read_source
+    use source_selection, only: select_source
     use expansion, only: semantic_source, expansion_workspace
     use frontend, only: source_file, source_index, index_buffer
     use project, only: project_file, summarize
@@ -315,7 +316,7 @@ contains
                 call joined%snapshot%add_integer(h)
                 call index_buffer(a%path,a%text,idx,ok,source%index%fixed.and.config%standard,.false., &
                                   a%mask,source%history,a%timeline,scratch, &
-                                  source%index%fixed,config%fixed_length)
+                                  source%index%fixed,config%fixed_length,a%selected)
                 if (.not.ok) return
                 base=physical
                 call add_origin(a%path,idx,size(a%text))
@@ -329,7 +330,7 @@ contains
             type(source_index) :: idx
             type(macro_table) :: empty
             character(:), allocatable :: name
-            character, allocatable :: bytes(:)
+            character, allocatable :: bytes(:),selected(:)
             integer :: k,base
             logical :: exists
             do k=0,config%ndirs
@@ -350,8 +351,10 @@ contains
                 if (.not.ok) return
                 ! Fortran INCLUDE is processed after CPP, without inheriting
                 ! the surrounding macro environment.
+                call select_source(name,bytes,.false.,config%openmp,source%index%fixed,selected,ok)
+                if (.not.ok) return
                 call index_buffer(name,bytes,idx,ok,config%standard,.false.,macros=empty, &
-                                  fixed=source%index%fixed,fixed_length=config%fixed_length)
+                                  fixed=source%index%fixed,fixed_length=config%fixed_length,selected=selected)
                 if (.not.ok) return
                 call joined%snapshot%add_string(name)
                 call joined%snapshot%add_bytes(bytes)

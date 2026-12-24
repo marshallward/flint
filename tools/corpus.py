@@ -4,12 +4,40 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import os
+import re
 import shutil
 from statistics import median
 import subprocess
 import sys
 import tempfile
 import time
+
+
+def lfortran_cases(root):
+    """Use the integration suite's source forms, including fixed .f90 files."""
+    manifest = (root / 'CMakeLists.txt').read_text()
+    groups = defaultdict(set)
+    excluded = set(root.glob('template_*.[fF]90'))
+    excluded.update(p for p in root.glob('infer_walrus_*.[fF]90') if not p.stem.endswith('_oracle'))
+    for name, args in re.findall(r'RUN\(NAME\s+(\w+)\b([^)]*)\)', manifest):
+        flags = args.split()
+        if '--fixed-form' not in flags:
+            continue
+        width = next((s.split('=')[1] for s in flags if s.startswith('--fixed-line-length=')), '72')
+        key = ('0' if width == 'none' else width, '--cpp' in flags)
+        groups[key].add(root / (name + '.f90'))
+        groups[key].update(root / f for f in re.findall(r'\b[\w./-]+\.[fF]90\b', args))
+    for files in groups.values():
+        excluded.update(files)
+    free = ['--no-standard', '--openmp']
+    for path in sorted(excluded):
+        free.extend(['--exclude', path])
+    yield 'lfortran', [*free, root]
+    for (width, cpp), files in sorted(groups.items()):
+        flags = ['--no-standard', '--fixed-form', '--fixed-line-length', width]
+        if cpp:
+            flags.append('--cpp')
+        yield f'lfortran/fixed-{width}' + ('-cpp' if cpp else ''), [*flags, *sorted(files)]
 
 
 def prepare(source, work, *, quiet=False):
@@ -159,8 +187,6 @@ def main():
         'mom6': ['-Isamples/mom6/src/framework', '-Isamples/mom6/config_src/memory/dynamic_symmetric',
                  '--exclude', 'samples/mom6/src/parameterizations/CVmix', 'samples/mom6/src'],
         'lapack': ['samples/lapack/SRC'],
-        'lfortran': ['--no-standard', '--exclude', 'samples/integration_tests/lapack_02.f90',
-                     '--exclude', 'samples/integration_tests/fixed_form_empty_01.f90', 'samples/integration_tests'],
     }
     def run(name, flags, root=None):
         if args.semantic:
@@ -168,11 +194,15 @@ def main():
         else:
             survey(args.cli, name, flags, args.runs)
 
-    defaults = [*cases, 'stdlib']
+    defaults = [*cases, 'lfortran', 'stdlib']
     cases['flint'] = ['src']
     if args.semantic:
         defaults.append('flint')
     for name in args.corpus or defaults:
+        if name == 'lfortran':
+            for group, flags in lfortran_cases(Path('samples/integration_tests')):
+                run(group, flags)
+            continue
         if name != 'stdlib':
             run(name, cases[name])
             continue

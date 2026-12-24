@@ -230,7 +230,7 @@ contains
             return
         end if
         if ((cli%tags%compact.or.cli%tags%ascii).and..not.cli%tags%trees) call usage(command)
-        if (cli%action==cmd_macros.and.cli%config%enabled) call usage(command)
+        if (cli%action==cmd_macros.and.(cli%config%enabled.or.cli%config%openmp)) call usage(command)
         if (cli%config%standard) then
             do i=1,cli%config%initial%used
                 call validate_macro('<command line>',1,cli%config%initial%items(i)%replacement,valid)
@@ -402,6 +402,8 @@ contains
             select case (arg)
             case ('--cpp')
                 cli%config%enabled = .true.
+            case ('--openmp')
+                cli%config%openmp = .true.
             case ('--cpp-mode')
                 if (.not.any(cpp_mode_label==value)) call usage(command)
                 cli%config%cpp_mode=value

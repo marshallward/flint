@@ -224,9 +224,10 @@ contains
             ! A sign applies to an entire multiplicative term. A defined
             ! unary operator applies to a primary, even before power.
             if (op==add.or.op==subtract) then
-                if (minimum>8) return
+                ! Extension after a binary arithmetic operator: follow
+                ! GNU grouping, retaining powers inside the signed operand.
                 pos=pos+1
-                right=expression(9,depth+1)
+                right=expression(max(9,minimum),depth+1)
                 if (right==0) return
                 left=combine(merge(positive,negative,op==add),start,0,right)
             else if (word(pos)=='.not.') then

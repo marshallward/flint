@@ -8,13 +8,120 @@ from pathlib import Path
 import unittest
 
 from bulk import compiler
-from corpus import semantic_counts
+from corpus import lfortran_cases, semantic_counts
 from fast import Project
 from generate_states import HERE, write_states
 from flint.tools.gendoc import generate_docs
 
 
 class SourceIndexTests(unittest.TestCase):
+    def test_lfortran_source_forms(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'CMakeLists.txt').write_text('''RUN(NAME free EXTRA_ARGS --fixed-form=false)
+RUN(NAME legacy EXTRA_ARGS --fixed-form EXTRAFILES other.f90 stub.c)
+RUN(NAME wide EXTRA_ARGS
+    --fixed-form --fixed-line-length=132)
+RUN(NAME unlimited EXTRA_ARGS --cpp --fixed-form --fixed-line-length=none)
+''')
+            for name in ('template_one', 'infer_walrus_loop', 'infer_walrus_loop_oracle'):
+                (root / (name + '.f90')).touch()
+            cases = dict(lfortran_cases(root))
+            free = cases['lfortran']
+            self.assertNotIn(root / 'free.f90', free)
+            self.assertNotIn(root / 'infer_walrus_loop_oracle.f90', free)
+            for name in ('template_one', 'infer_walrus_loop', 'legacy', 'other', 'wide', 'unlimited'):
+                self.assertIn(root / (name + '.f90'), free)
+            self.assertEqual(cases['lfortran/fixed-72'][-2:], [root / 'legacy.f90', root / 'other.f90'])
+            self.assertIn('132', cases['lfortran/fixed-132'])
+            self.assertIn('--cpp', cases['lfortran/fixed-0-cpp'])
+            self.assertIn('0', cases['lfortran/fixed-0-cpp'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_cpp_block_comments(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'comments.F90')
+            for eol in (b'\n', b'\r\n', b'\r'):
+                data = eol.join([b'#define N 4', b'x = N /* quote " and !', b'#error hidden',
+                                 b'*/ + /* **/ 2', b's = "/*" // \'*/\' ! /*', b'#if 0',
+                                 b'ignored=1/*disabled*/', b'#endif', b'y = 3/**/+4'])
+                path.write_bytes(data)
+                cmd = [cli, 'tag', '--tree', '--json', '--cpp', path]
+                rows = list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+                self.assertEqual([r['line'] for r in rows], [2, 5, 9])
+                self.assertEqual([r['expressions'][0]['tokens'] for r in rows],
+                                 [['4', '+', '2'], ['"/*"', '//', "'*/'"], ['3', '+', '4']])
+                self.assertEqual(data[slice(*rows[-1]['span'])], b'y = 3/**/+4')
+                fragments = {}
+                cursor = 0
+                for line in subprocess.check_output([cli, 'lexemes', '--cpp', path], text=True).splitlines():
+                    _, start, end, kind = line.rsplit(':', 3)
+                    self.assertEqual(int(start), cursor)
+                    fragments[data[cursor:int(end)]] = kind.strip()
+                    cursor = int(end)
+                self.assertEqual(cursor, len(data))
+                self.assertEqual(fragments[b'#error hidden'], 'comment')
+                self.assertEqual(fragments[b'/*disabled*/'], 'comment inactive')
+                self.assertEqual(fragments[eol], 'newline')
+                self.assertEqual(path.read_bytes(), data)
+                for invalid in (b'#if 1/0', b'z=1.0Q2'):
+                    path.write_bytes(data + eol + invalid)
+                    result = subprocess.run(cmd, capture_output=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(b':10:', result.stderr)
+            path.write_text('x=1 /* missing end\n')
+            self.assertEqual(subprocess.run([cli, 'index', path], capture_output=True).returncode, 0)
+            result = subprocess.run(cmd, capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b':1: unterminated CPP block comment', result.stderr)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_openmp_conditional_source(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'conditional.F90')
+            path.write_text('!$omp parallel\n  !$ x = 1 + &\n  !$ 2\n!$omp end parallel\n')
+            cmd = [cli, 'tag', '--tree', '--compact', path]
+            self.assertEqual(subprocess.check_output(cmd), b'')
+            self.assertIn(b'add(1, 2)', subprocess.check_output([*cmd, '--openmp']))
+            path.write_text("x=1+&\n!$ 2\ns='ab&\n!$&cd'\n!$ t='ef&\n&gh'\n!$omp barrier\n")
+            result = subprocess.check_output([*cmd, '--openmp'], text=True)
+            self.assertEqual([s.split('rhs: ')[1] for s in result.splitlines()],
+                             ['add(1, 2)', "'abcd'", "'efgh'"])
+            path.write_text('c$    integer n\n!$    n=1\n*$   &+2\nc$omp parallel\n')
+            self.assertIn(b'add(1, 2)', subprocess.check_output([*cmd, '--openmp', '--fixed-form']))
+            path.write_text('#define N 3\n#include "body.inc"\n#if 0\n!$ x=0\n#endif\n')
+            (path.parent / 'body.inc').write_text('!$ x = N /* hidden */ + 1\n')
+            out = subprocess.check_output([cli, 'tag', '--expanded', '--json', '--cpp', '--openmp', path])
+            row, = map(json.loads, out.splitlines())
+            self.assertEqual(row['tokens'], ['x', '=', '3', '+', '1'])
+            path.write_bytes(b'!$ x=1 /* keep\r\n    */ + 2\r\n#if 0\r\n!$ x=skip\r\n#endif\r\n')
+            result = subprocess.run([cli, 'format', '--openmp', '--cpp', '--write', path], capture_output=True)
+            self.assertIn(result.returncode, (0, 1))
+            self.assertEqual(path.read_bytes(), b'!$ x = 1 /* keep\r\n    */ + 2\r\n#if 0\r\n!$ x=skip\r\n#endif\r\n')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_consecutive_operators(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'signs.f90')
+            data = b'x=a - -1.0\ny=6./-2.*3.\nz=2.**-2.**2\nx=a-(-1.)\ny=-a*b\nz=a < -b\nx=a + +b\n'
+            path.write_bytes(data)
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', path]
+            trees = subprocess.check_output([*cmd, '--tree', '--compact'], text=True)
+            self.assertIn('sub(a, neg(1.0))', trees)
+            self.assertIn('mul(div(6., neg(2.)), 3.)', trees)
+            self.assertIn('pow(2., neg(pow(2., 2)))', trees)
+            self.assertIn('neg(mul(a, b))', trees)
+            check = [*cmd, '--json', '--std=f2023', '--strict']
+            result = subprocess.run(check, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            findings = list(map(json.loads, result.stdout.splitlines()))
+            self.assertEqual([f['line'] for f in findings], [1, 2, 3, 7])
+            self.assertEqual([data[slice(*f['span'])] for f in findings], [b'-', b'-', b'-', b'+'])
+            self.assertTrue(all(f['status'] == 'extension' and not f['allowed'] for f in findings))
+            self.assertEqual(subprocess.check_output([*check, '--enable-feature=consecutive-operators']), b'')
+
     def test_semantic_coverage_counts(self):
         # A nested reference counts toward binding coverage, but only the
         # expression root contributes to category and rank coverage.
@@ -1946,7 +2053,7 @@ print *, Z'gg', B'', 'abc'(1), 'abc'(::2), 'abc'(1:,2:), (.true.,1)
                              tree.translate(str.maketrans('├│└─', '||`-')))
             self.assertEqual(tag('--tree', '-L', '5'),
                              f'{path}:4: z = N + &\n  &x\n  rhs\n  └── add\n      ├── 3\n      └── x\n')
-            self.assertIn('rhs [unsupported] a ** - b', tag('--tree', '-L', '6'))
+            self.assertIn('rhs: pow(a, neg(b))', tag('--tree', '--compact', '-L', '6'))
             self.assertEqual(tag('--tree', '-L', '8'), '')
             self.assertEqual(tag('-L', '3'), 'E│ x = a(N) + (b*c)\nE│ y = 2\n')
             for mode in ([], ['--expressions'], ['--tree']):
@@ -3721,7 +3828,7 @@ end
     def test_expression_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'tree.f90')
-            path.write_text('x=a**-b\nx=a<b<c\nx=f(a,)\nx=a b\nx=' + '('*150 + 'x' + ')'*150 +
+            path.write_text('x=a**-*\nx=a<b<c\nx=f(a,)\nx=a b\nx=' + '('*150 + 'x' + ')'*150 +
                             '\nx=' + '+'.join(['a']*2000) + '\nx=1\n')
             cmd = [os.environ['FLINT_NATIVE'], 'tag', '--tree', '--json', path]
             regions = [json.loads(line)['expressions'][0] for line in subprocess.check_output(cmd).splitlines()]

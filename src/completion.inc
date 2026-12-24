@@ -96,7 +96,7 @@ subroutine candidates(n)
             return
         end if
         options='-h --help --version --standard --no-standard --fixed-form --free-form --exclude --include --cpp -I -D -U'
-        options=options//' --fixed-line-length --cpp-mode'
+        options=options//' --fixed-line-length --cpp-mode --openmp'
         select case(cmd)
         case ('format')
             options=options//' --config --only --skip --list-rules --explain --diff --write --strict --no-strict'// &

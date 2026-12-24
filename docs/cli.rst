@@ -299,6 +299,26 @@ and ``-I`` options, including for capitalized suffixes. Examples::
     flint lexemes --fixed-line-length=132 solver.for
     flint find residual --free-form generated.f
 
+``--openmp`` activates conditional Fortran source independently of CPP.
+In free form, Flint treats a leading ``!$`` followed by whitespace or a
+continuation ampersand as two spaces. In fixed form, the sentinels are
+``!$``, ``c$``, ``C$`` and ``*$`` in columns 1–2. The remaining columns
+keep their positions. Ordinary and conditional lines can continue one
+another, including inside a character literal::
+
+    !$ integer :: n
+    !$ n = 1 + &
+    !$     2
+    s = 'ab&
+    !$&cd'
+
+Without the option, conditional lines are comments. Use the mixed
+literal example only with conditional compilation enabled. Flint leaves
+``!$omp`` directives as comments in both modes. The option neither
+defines ``_OPENMP`` nor enables CPP; pass ``-D_OPENMP=202111`` separately
+if the selected build uses that macro value. Native callers set
+``config%openmp=.true.``.
+
 In fixed form, columns 1–5 hold the label. A nonblank other than zero
 in column 6 continues a statement, even across comments and blank lines.
 The statement field ends at column 72. ``--fixed-line-length N`` accepts
@@ -444,6 +464,20 @@ truth for display and formatting edits. ``index`` and ``outline`` use
 logical tokens before macro expansion. In the semantic view, a name split
 as ``VA&`` and ``&L`` does not invoke a macro named ``VAL``. Object macros
 on the individual fragments can contribute to a continued identifier.
+
+With CPP enabled, ``/* ... */`` is whitespace in ordinary source and
+headers. A block can span lines, including lines that look like directives.
+The original comment bytes and line endings remain available through
+``lexemes``. Fortran strings, ``!`` comments and the ``//`` concatenation
+operator retain their ordinary meaning::
+
+    x = 1 /* intermediate
+             note */ + 2
+    s = '/*' // '*/'
+
+Blocks do not nest. An unterminated block is a preprocessing error.
+All three modes below use whitespace for block comments; they do not
+implement traditional CPP token joining through ``/**/``.
 
 Template macros and included statements
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1300,6 +1334,15 @@ Run ``make benchmark-corpus`` with local checkouts at ``samples/mom6``,
 
     make benchmark-corpus CORPUS_FLAGS="--corpus mom6 --corpus lapack --runs 5"
     make benchmark-corpus CORPUS_FLAGS="--corpus stdlib --stdlib /path/to/generated/stdlib"
+
+For LFortran the script reads ``RUN`` entries in the integration suite's
+``CMakeLists.txt`` as data. It runs free-form sources with ``--openmp``
+and reports fixed-form groups separately by line length (0 means
+unlimited) and explicit CPP selection. This includes fixed-form ``.f90``
+files and their auxiliary sources. The free-form group leaves CPP off:
+the fixtures require different definitions and preprocessor capabilities.
+Experimental ``template_*`` and ``infer_walrus_*`` tests are excluded;
+ordinary Fortran ``*_oracle`` counterparts of the latter remain.
 
 By default the script copies stdlib inputs to a temporary directory
 and runs its rank-4 generator with the selected Python interpreter.

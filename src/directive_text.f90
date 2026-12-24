@@ -2,13 +2,15 @@
 module directive_text
     use iso_fortran_env, only: error_unit, int8
     use bulk_scanner, only: scan_file, code_token, directive
+    use source_selection, only: line_breaks
     implicit none
     private
     public :: clean, validate_macro, validate_extensions
 contains
     ! Policy is separate from scanning. Negative ends mark continued string
     ! fragments, which may look like numbers but are still literal text.
-    recursive subroutine validate_extensions(path,text,ends,kinds,raw,ok,origin,directives_only)
+    recursive subroutine validate_extensions(path,text,ends,kinds,raw,ok,origin,directives_only,physical)
+        character, optional, intent(in) :: physical(:)
         logical, optional, intent(in) :: directives_only
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
@@ -94,6 +96,7 @@ contains
                     numeric=.false.
                     exit
                 case ('q','Q')
+                    if (present(physical)) number=1+line_breaks(physical(:start-1))
                     write(error_unit,'(a,i0,a,*(a))') path//':',number, &
                         ': Q exponent is a nonstandard Fortran extension: ',text(start:b)
                     ok=.false.
@@ -129,7 +132,11 @@ contains
         i = 1
         do while (i <= len(line))
             if (quote /= ' ') then
-                if (line(i:i) == quote) quote = ' '
+                if (line(i:i) == achar(92)) then
+                    i=i+1
+                else if (line(i:i) == quote) then
+                    quote = ' '
+                end if
             else if (line(i:i) == '"' .or. line(i:i) == "'") then
                 quote = line(i:i)
             else if (line(i:i) == achar(9) .or. line(i:i) == achar(13)) then

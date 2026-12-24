@@ -184,6 +184,7 @@ subroutine usage(command,unit)
             'With preprocessing enabled, inactive fragments are marked and retained.'
     end select
     if (command/=''.and.command/='macros') write(out,'(a)') '', &
+        '  --openmp        Activate OpenMP conditional source lines (not directives).', &
         '  --fixed-form    Use fixed form (default for .f, .for, .ftn, .f77).', &
         '  --fixed-line-length N   Last significant column (default 72; 0 for unlimited).', &
         '  --free-form     Use free form (default for other files).'

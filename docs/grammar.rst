@@ -746,11 +746,25 @@ of option order relative to the edition; the last override for the same
 name wins.
 
 ``status`` describes the edition: ``not-introduced``, ``standard``,
-``obsolescent`` or ``deleted``. ``allowed`` includes project overrides.
+``obsolescent``, ``deleted`` or ``extension``. ``allowed`` includes project overrides.
 Obsolescent features remain standard and are permitted by default.
 For the example above, Fortran 2018 permits DO CONCURRENT and SHARED
 but disallows REDUCE. Enabling ``reduce-locality`` leaves its introduction
 date and historical status unchanged.
+
+``consecutive-operators`` marks a unary sign immediately following an
+arithmetic operator, as in ``a - -1.0`` or ``a**-b``. The reported span
+identifies the sign. This extension has no introduction year (zero in
+the native catalog, omitted in JSON). Every edition disables it by
+default. ``flint tag --std=f2023 --strict file.f90`` reports it and
+returns status 1; ``--enable-feature=consecutive-operators`` permits it
+without changing the tree or its extension status.
+
+When a sign follows multiplication, division or exponentiation, Flint
+uses GNU Fortran grouping. For example, ``6./-2.*3.`` groups as
+``(6./(-2.))*3.``; Intel ifx 2026.3 groups it as ``6./(-(2.*3.))``.
+Parenthesize signed operands for portable meaning. Ordinary leading
+signs still apply to the entire multiplicative term.
 
 In native clients, import ``language_profile``, ``catalog``,
 ``feature_list`` and ``collect_features`` from ``flint_standards``.
