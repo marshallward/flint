@@ -52,7 +52,7 @@ module project_model
     integer, parameter :: default_kind = -1, double_kind = -2
     type object_type
         integer :: category = unknown, rank = -1, kind = 0, site = 0
-        integer :: name_token = 0
+        integer :: name_token = 0, initializer=0
         integer(int16) :: attributes = 0
     end type
 

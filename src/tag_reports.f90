@@ -1,5 +1,6 @@
 ! Expanded source listings and language profile reports.
 module tag_reports
+    use flint_processor, only: processor_model, gfortran_model
     use iso_fortran_env, only: output_unit
     use syntax, only: statement, classify
     use flint_semantics, only: analysis_file
@@ -18,6 +19,8 @@ module tag_reports
         procedure :: owned => include_all
     end type
     type tag_options
+        type(processor_model) :: processor=gfortran_model
+        logical :: show_kinds=.false.
         type(language_profile) :: profile
         logical :: features=.false.,inventory=.false.,list_features=.false.
         logical :: access=.false.

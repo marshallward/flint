@@ -1,5 +1,7 @@
 ! Node-indexed results shared by binding, inference and access analysis.
 module type_facts
+    use flint_processor, only: processor_model, decimal_kind
+    use declared_types, only: whole, floating, cmplx_type, boolean, string_type
     use iso_fortran_env, only: int8, int16
     use intrinsic_modules, only: parameter_name
     use declared_types, only: unknown
@@ -39,11 +41,12 @@ module type_facts
         ! of the spelling in the byte beside the 63-character selector.
         integer(int8) :: kind_form=kind_unknown
         ! Never dereference a project identity as a local statement/token.
-        integer :: project_definition=0, kind_owner=0
+        integer :: project_definition=0, kind_owner=0, kind_value=0
     contains
         procedure :: set_kind
         procedure :: set_selector
         procedure :: copy_kind
+        procedure :: resolve_kind
     end type
 contains
     function module_parameter(self) result(name)
@@ -57,6 +60,7 @@ contains
         class(type_fact), intent(inout) :: self
         integer(int8), intent(in) :: form
         self%kind_owner = 0
+        self%kind_value = 0
         self%kind_form = form
         select case(form)
         case (kind_default)
@@ -80,6 +84,7 @@ contains
         self%kind_form = kind_explicit
         self%kind = key
         self%kind_owner = owner
+        self%kind_value = 0
     end subroutine
 
     pure subroutine copy_kind(self, other)
@@ -88,6 +93,29 @@ contains
         self%kind_form = other%kind_form
         self%kind = other%kind
         self%kind_owner = other%kind_owner
+        self%kind_value = other%kind_value
+    end subroutine
+
+    subroutine resolve_kind(self,model)
+        class(type_fact), intent(inout) :: self
+        type(processor_model), intent(in) :: model
+        select case(self%kind_form)
+        case(kind_default)
+            select case(self%category)
+            case(whole)
+                self%kind_value=model%integer_kind
+            case(floating,cmplx_type)
+                self%kind_value=model%real_kind
+            case(boolean)
+                self%kind_value=model%logical_kind
+            case(string_type)
+                self%kind_value=model%character_kind
+            end select
+        case(kind_double)
+            self%kind_value=model%double_kind
+        case(kind_explicit)
+            if (self%kind_value==0) self%kind_value=decimal_kind(self%kind)
+        end select
     end subroutine
 
     pure logical function same_kind(a,b)

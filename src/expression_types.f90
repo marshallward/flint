@@ -71,7 +71,7 @@ contains
             end if
             if (.not.associated(sig)) return
             if (.not.allocated(sig%dummy)) return
-            match=applicable(sig,v,tree,base,facts,candidates(i),lookup)
+            match=applicable(sig,v,tree,base,facts,candidates(i),names%processor,lookup)
             if (match%status==arguments_invalid) cycle
             level=merge(2,1,sig%elemental)
             possible(level)=possible(level)+1
@@ -261,6 +261,18 @@ contains
                     if (arguments_only) return
                 end if
                 call evaluate(i)
+                associate(f=>facts(i))
+                    if (f%kind_value==0.and.f%kind_form/=kind_unknown) then
+                        call f%resolve_kind(names%processor)
+                        if (f%kind_owner/=0.and.f%kind_value==0) then
+                            if (present(lookup)) then
+                                call lookup%resolve_selector(v,names%processor,f)
+                            else
+                                call names%resolve_selector(v,st,f)
+                            end if
+                        end if
+                    end if
+                end associate
                 p=tree%nodes(i)%parent
                 if (p==0) return
                 if (tree%nodes(p)%kind==component_node) call append_part(p,i)
@@ -588,7 +600,7 @@ contains
                 end if
                 if (associated(sig)) then
                     if (allocated(sig%dummy)) then
-                        call check_specific(sig,v,tree,base,facts,bindings,checked,binding%project_function,lookup)
+                        call check_specific(sig,v,tree,base,facts,bindings,checked,binding%project_function,names%processor,lookup)
                         binding%argument_status=checked%status
                         binding%argument_reason=checked%reason
                     end if
@@ -620,7 +632,7 @@ contains
             associate(proc=>procedures(id))
                 call match_arguments(forms(proc%form),v,tree,base,args,facts)
                 if (present(bindings).and.proc%check/=no_check) then
-                    checked=check_intrinsic(proc%check,args,v,tree,facts,bindings,base)
+                    checked=check_intrinsic(proc%check,args,v,tree,facts,bindings,base,names%processor%real_kind)
                     bindings(call_node)%argument_status=checked%status
                     bindings(call_node)%argument_reason=checked%reason
                     ! 10.1.12: the kind of a typed variable or literal is
@@ -674,7 +686,7 @@ contains
                 case (power,multiply,divide,add,subtract,concat,eq,ne,lt,le,gt,ge, &
                       logical_and,logical_or,equivalent,inequivalent)
                     b=tree%nodes(a)%next
-                    f=binary_result(node%kind,facts(a),facts(b))
+                    f=binary_result(node%kind,facts(a),facts(b),names%processor)
                 end select
                 if (node%kind/=name_node.and.node%kind/=control_node) f%index_token=0
                 if (node%kind/=name_node) f%associate_token=0

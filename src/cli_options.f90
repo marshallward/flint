@@ -1,5 +1,6 @@
 ! Parse command words and select inputs before allocating analysis workspaces.
 module command_line
+    use flint_processor, only: processor_model, gfortran_model
     use iso_fortran_env, only: output_unit, error_unit
     use iso_c_binding, only: c_int
     use termination, only: exit_status
@@ -49,7 +50,7 @@ contains
     subroutine parse_cli(cli,failed)
         type(cli_options), intent(out) :: cli
         logical, intent(out) :: failed
-        logical :: paths_given, valid
+        logical :: paths_given, valid, integer8,real8,double8,profile_set
         ! Legacy flags select an action but retain the top-level help.
         character(16) :: command
         character(:), allocatable :: arg, value
@@ -57,6 +58,10 @@ contains
         include 'version.inc'
 
         command = ''
+        integer8=.false.
+        real8=.false.
+        double8=.false.
+        profile_set=.false.
         n = command_argument_count()
         if (n==0) call usage(command,output_unit)
         if (n>0) then
@@ -221,6 +226,17 @@ contains
             first = first+1
         end do
         if (cli%json .and. cli%context > 0) call usage(command)
+        if (double8.and..not.real8) call usage(command)
+        associate(model=>cli%tags%processor)
+            if (integer8) then
+                model%integer_kind=8
+                model%logical_kind=8
+            end if
+            if (real8) then
+                model%real_kind=8
+                model%double_kind=merge(8,16,double8)
+            end if
+        end associate
         if (cli%tags%features.and.cli%tags%expressions) call usage(command)
         if (cli%tags%expanded.and.(cli%tags%features.or.cli%tags%expressions)) call usage(command)
         if (cli%tags%grammar.and.(cli%tags%features.or.cli%tags%expanded.or.cli%tags%dependencies)) call usage(command)
@@ -265,6 +281,7 @@ contains
                 select case(arg(:k-1))
                 case ('--fixed-line-length','--markup','--call-graphs','--graph-depth','--depth','--link-format','--index', &
                       '--index-title','--std','--enable-feature','--disable-feature','--cpp-mode', &
+                      '--processor','--processor-file', &
                       '--reports','--jobs','-j','--defer-include','--exclude','--include','--output','-o','-L','--lines')
                     if (k<=len(arg)) then
                         value=arg(k+1:)
@@ -342,9 +359,42 @@ contains
         end function documentation_option
 
         logical function tag_option() result(handled)
+            character(:), allocatable :: message
             handled = cli%action==cmd_tag
             if (.not.handled) return
             select case (arg)
+            case ('--processor','--processor-file')
+                if (profile_set) call usage(command)
+                profile_set=.true.
+                if (arg=='--processor-file') then
+                    call cli%tags%processor%load(value,valid,message)
+                    if (.not.valid) then
+                        write(error_unit,'(a)') 'flint tag: '//message
+                        call exit_status(2)
+                    end if
+                else
+                    select case(value)
+                    case('standard')
+                        cli%tags%processor=processor_model()
+                    case('gfortran')
+                        cli%tags%processor=gfortran_model
+                    case default
+                        write(error_unit,'(a)') 'flint tag: unknown processor: '//value
+                        call exit_status(2)
+                    end select
+                end if
+            case ('-fdefault-integer-8','--default-integer-8')
+                integer8=.true.
+            case ('-fdefault-real-8','--default-real-8')
+                real8=.true.
+            case ('-fdefault-double-8','--default-double-8')
+                double8=.true.
+            case ('--kind-values')
+                cli%tags%show_kinds=.true.
+                cli%tags%expressions=.true.
+                cli%tags%trees=.true.
+                cli%tags%types=.true.
+                cli%json=.true.
             case ('--features','--list-features','--std','--enable-feature','--disable-feature')
                 cli%tags%features=.true.
                 valid=.true.

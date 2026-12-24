@@ -165,6 +165,10 @@ subroutine usage(command,unit)
             '  --tree         Show source statements and expression trees (experimental).', &
             '                 Implies --expressions. Unsupported regions keep their tokens.', &
             '  --types        Annotate --tree with inferred types, kinds and ranks.', &
+            '  --kind-values  Include resolved kind numbers in typed JSON.', &
+            '  --processor NAME  Kind assumptions: gfortran (default) or standard.', &
+            '  --processor-file FILE  Load target kinds from a processor probe.', &
+            '  -fdefault-integer-8, -fdefault-real-8, -fdefault-double-8  Override defaults.', &
             '  --access       Show assignment targets and name accesses with --types.', &
             '                 Directories and multiple files resolve imported objects.', &
             '  --dependencies Show direct assignment dependencies and statement accesses.', &

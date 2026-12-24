@@ -58,6 +58,8 @@ subroutine candidates(n)
         cur=cur(pos+1:)
     end if
     select case(prev)
+    case ('--processor')
+        call suggest(cur,prefix,'gfortran standard')
     case ('--cpp-mode')
         call suggest(cur,prefix,'default traditional paste')
     case ('--fixed-line-length')
@@ -84,7 +86,7 @@ subroutine candidates(n)
         call suggest(cur,prefix,'html')
     case ('--include','-I','--output','-o','--reports')
         print '(a)',':dirs'
-    case ('--config','--exclude','--defer-include')
+    case ('--config','--exclude','--defer-include','--processor-file')
         print '(a)',':files'
     case ('-L','--lines','-D','-U','-C','--context','--jobs','-j','--depth','--graph-depth', &
           '--index','--index-title','--exclude-function')
@@ -115,6 +117,7 @@ subroutine candidates(n)
             options=options//' --extended --json'
         case ('tag')
             options=options//' --features --list-features --std --enable-feature --disable-feature --strict'
+            options=options//' --processor --processor-file --kind-values -fdefault-integer-8 -fdefault-real-8 -fdefault-double-8'
             options=options//' --json --grammar --expanded --expressions --tree --types --access --dependencies --unresolved'// &
                 ' --compact --ascii -L --lines'
         case ('check-docs')

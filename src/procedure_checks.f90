@@ -1,6 +1,7 @@
 ! Check an already resolved explicit interface. Association and type/rank
 ! applicability do not depend on the result declaration or runtime values.
 module procedure_checks
+    use flint_processor, only: processor_model
     use procedure_interfaces, only: procedure_interface, intent_in, intent_out, intent_inout
     use procedure_interfaces, only: dummy_characteristics
     use array_specs, only: element_count, literal_bound
@@ -34,7 +35,8 @@ module procedure_checks
 contains
     ! Generic resolution compares type, kind and rank. Do not reject
     ! candidates based on definability, values, extents or availability.
-    function applicable(sig,v,tree,base,facts,provider,lookup) result(answer)
+    function applicable(sig,v,tree,base,facts,provider,model,lookup) result(answer)
+        type(processor_model), intent(in) :: model
         integer, intent(in) :: provider
         type(project_lookup), optional, intent(inout) :: lookup
         type(procedure_interface), intent(in) :: sig
@@ -60,7 +62,7 @@ contains
                     call answer%uncertain(procedure_dummy)
                     cycle
                 end if
-                call compare_type(answer,d,sig%names(i),facts(j),v,provider,lookup)
+                call compare_type(answer,d,sig%names(i),facts(j),v,provider,model,lookup)
                 if (iand(d%attributes,is_assumed_rank)/=0.or.sig%elemental) cycle
                 if (d%declared%rank<0.or.facts(j)%rank<0) then
                     call answer%uncertain(rank_unknown)
@@ -71,7 +73,8 @@ contains
         end do
     end function
 
-    subroutine compare_type(answer,d,name,actual,v,provider,lookup)
+    subroutine compare_type(answer,d,name,actual,v,provider,model,lookup)
+        type(processor_model), intent(in) :: model
         type(semantic_source), intent(in) :: v
         integer, intent(in) :: provider
         type(project_lookup), optional, intent(inout) :: lookup
@@ -79,6 +82,7 @@ contains
         type(dummy_characteristics), intent(in) :: d
         character(*), intent(in) :: name
         type(type_fact), intent(in) :: actual
+        type(type_fact) :: resolved
         associate(expected=>d%declared)
             if (iand(d%attributes,ior(is_unlimited,is_assumed_type))/=0) then
                 if (actual%category==unknown) call answer%uncertain(actual_unknown)
@@ -95,14 +99,20 @@ contains
                 call compare_derived(expected)
             else if ((actual%kind_form==kind_default.and.expected%kind_form==kind_double).or. &
                      (actual%kind_form==kind_double.and.expected%kind_form==kind_default)) then
-                call answer%reject(kind_mismatch)
+                if (model%real_kind==0.or.model%real_kind/=model%double_kind) call answer%reject(kind_mismatch)
             else
                 if (present(lookup).and.expected%kind_form==kind_explicit.and.actual%kind_form==kind_explicit) then
                     if (actual%kind_owner/=0.and.index('0123456789',expected%kind(:1))==0) then
                         if (lookup%same_parameter(v,provider,expected%kind,actual)) return
                     end if
                 end if
-                call answer%matching_kind(expected,actual,kind_mismatch,kind_unknown)
+                resolved=expected
+                if (present(lookup)) then
+                    call resolved%resolve_kind(model)
+                    if (resolved%kind_form==kind_explicit.and.resolved%kind_value==0) &
+                        call lookup%resolve_selector(v,model,resolved,provider)
+                end if
+                call answer%matching_kind(resolved,actual,kind_mismatch,kind_unknown)
             end if
         end associate
     contains
@@ -129,7 +139,8 @@ contains
         end subroutine
     end subroutine
 
-    subroutine check_specific(sig,v,tree,base,facts,bindings,answer,provider,lookup)
+    subroutine check_specific(sig,v,tree,base,facts,bindings,answer,provider,model,lookup)
+        type(processor_model), intent(in) :: model
         integer, intent(in) :: provider
         type(project_lookup), optional, intent(inout) :: lookup
         type(procedure_interface), intent(in) :: sig
@@ -161,7 +172,7 @@ contains
                         call answer%uncertain(procedure_dummy)
                         cycle
                     end if
-                    call compare_type(answer,d,sig%names(i),actual,v,provider,lookup)
+                    call compare_type(answer,d,sig%names(i),actual,v,provider,model,lookup)
                     if (tree%nodes(k)%kind==literal_node.and.actual%rank==0.and.actual%category==unknown) &
                         call answer%reject(type_mismatch)
                     if (sig%elemental) then

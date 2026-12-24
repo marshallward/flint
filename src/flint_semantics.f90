@@ -1,6 +1,7 @@
 ! Statement numbers and regions refer to the primary file. Tree nodes
 ! refer to the composed context when project-owned includes participate.
 module flint_semantics
+    use flint_processor, only: processor_model, gfortran_model
     use procedure_interfaces, only: procedure_interface, dummy_characteristics, intent_unspecified, intent_in, &
                                    intent_out, intent_inout
     use procedure_checks, only: check_specific
@@ -56,6 +57,7 @@ module flint_semantics
     private
     public :: semantic_index, analysis_file, region_list, expression_tree, type_fact, reference_binding, statement_access
     public :: procedure_interface, dummy_characteristics
+    public :: processor_model, gfortran_model
     public :: intent_unspecified, intent_in, intent_out, intent_inout
     public :: is_optional, is_pointer, is_allocatable, is_assumed_rank, is_assumed_size, &
               is_procedure, is_assumed_type, is_unlimited
@@ -158,7 +160,8 @@ contains
         self%typed=.false.
     end subroutine
 
-    subroutine build(self,file,trees,types,lookup)
+    subroutine build(self,file,trees,types,lookup,processor)
+        type(processor_model), optional, intent(in) :: processor
         class(semantic_index), target, intent(out) :: self
         type(analysis_file), target, intent(in) :: file
         logical, optional, intent(in) :: trees,types
@@ -183,12 +186,13 @@ contains
             end associate
             self%scopes=>self%combined
         end if
-        call prepare_names(self)
+        call prepare_names(self,processor)
     end subroutine
 
     ! Continue from capture_declarations after project linking, while the
     ! same primary source and classification are still alive.
-    subroutine resolve_declarations(self,lookup)
+    subroutine resolve_declarations(self,lookup,processor)
+        type(processor_model), optional, intent(in) :: processor
         class(semantic_index), intent(inout) :: self
         type(project_lookup), target, intent(inout) :: lookup
         if (.not.associated(self%file)) error stop 'flint_semantics: no declaration index'
@@ -196,13 +200,14 @@ contains
         self%lookup=>lookup
         self%trees=.true.
         self%typed=.true.
-        call prepare_names(self)
+        call prepare_names(self,processor)
     end subroutine
 
-    subroutine prepare_names(self)
+    subroutine prepare_names(self,processor)
+        type(processor_model), optional, intent(in) :: processor
         class(semantic_index), intent(inout) :: self
         call self%names%build(self%scopes, self%context%hash, self%context, binding_only=.not. self%typed, &
-                              linked=associated(self%lookup))
+                              linked=associated(self%lookup),processor=processor)
         if (self%typed) then
             call collect_associations(self%context, self%scopes, self%names, self%aliases, self%lookup)
         else
@@ -622,7 +627,7 @@ contains
             sig=>self%signature(binding)
             if (.not.associated(sig)) return
             if (.not.allocated(sig%dummy)) return
-            call check_specific(sig,v,tree,base,facts,refs,checked,binding%project_subroutine,self%lookup)
+            call check_specific(sig,v,tree,base,facts,refs,checked,binding%project_subroutine,self%names%processor,self%lookup)
             binding%argument_status=checked%status
             binding%argument_reason=checked%reason
         end associate

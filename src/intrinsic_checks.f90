@@ -97,7 +97,8 @@ module intrinsic_checks
         dummy_requirement(expression_requirement(category=require_ordered,rank=require_array), &
                           ordered_array,array_unknown,availability=availability),dimension_arg,optional_mask]
 contains
-    function check_intrinsic(check,args,v,tree,facts,bindings,base) result(answer)
+    function check_intrinsic(check,args,v,tree,facts,bindings,base,real_kind) result(answer)
+        integer, intent(in) :: real_kind
         integer, intent(in) :: check,base
         type(argument_map), intent(in) :: args
         type(semantic_source), intent(in) :: v
@@ -214,6 +215,8 @@ contains
         ! scalar expansion: a KIND selector never contributes a dimension.
         subroutine check_elemental()
             integer :: b
+            type(dummy_requirement) :: required_real
+            type(type_fact) :: default_type
             type(literal_number) :: x,y
             b=0
             select case(check)
@@ -239,7 +242,9 @@ contains
                 answer=check_arguments([arithmetic_arg,arithmetic_arg],args%value,tree,facts,bindings)
                 b=args%value(2)
             case(dprod_check)
-                answer=check_arguments([default_arg,default_arg],args%value,tree,facts,bindings)
+                required_real=default_arg
+                if (real_kind>0) required_real%expected%default_kind=.false.
+                answer=check_arguments([required_real,required_real],args%value,tree,facts,bindings)
                 b=args%value(2)
             case(scale_check)
                 answer=check_arguments([real_arg,integer_arg],args%value,tree,facts,bindings)
@@ -273,7 +278,13 @@ contains
                 if (facts(a)%category/=unknown.and.facts(b)%category/=unknown.and. &
                     facts(a)%category/=facts(b)%category) call answer%reject(type_mismatch)
             case(dprod_check)
-                if (facts(a)%kind_form==kind_double.or.facts(b)%kind_form==kind_double) call answer%reject(default_real)
+                if (real_kind>0) then
+                    default_type%kind_value=real_kind
+                    call answer%matching_kind(default_type,facts(a),default_real)
+                    call answer%matching_kind(default_type,facts(b),default_real)
+                else if (facts(a)%kind_form==kind_double.or.facts(b)%kind_form==kind_double) then
+                    call answer%reject(default_real)
+                end if
             end select
             call answer%conformable(v,tree,facts,bindings,a,b,shape_mismatch,shape_unknown)
             select case(check)

@@ -1,6 +1,7 @@
 ! Map one selected semantic view into the linked project. Snapshot checks
 ! prevent a token from another view being interpreted as a local reference.
 module project_reader
+    use flint_processor, only: processor_model, decimal_kind
     use procedure_interfaces, only: procedure_interface
     use flint_statements, only: stmt_function, stmt_type, stmt_interface
     use bulk_scanner, only: lower, bucket
@@ -47,6 +48,7 @@ module project_reader
         procedure :: specific_procedure
         procedure :: signature
         procedure :: same_parameter
+        procedure :: resolve_selector
         procedure :: dummy_definition
         procedure :: guard_definition
         procedure :: allows_intrinsic
@@ -316,13 +318,49 @@ contains
         origin=actual%kind_owner
         if (origin<0) origin=self%scope_owner(v,-1-origin)
         if (origin<=1.or.provider<=1) return
-        if (.not.allocated(self%kinds)) allocate(self%kinds(256))
-        expected=parameter_at(provider,trim(key))
+        expected=parameter_at(self,provider,trim(key))
         if (expected%slot==0) return
-        observed=parameter_at(origin,trim(actual%kind))
+        observed=parameter_at(self,origin,trim(actual%kind))
         equal=expected%owner==observed%owner.and.expected%slot==observed%slot
-    contains
-        function parameter_at(scope,name) result(item)
+    end function
+
+    ! Follow only scalar integer PARAMETER aliases. Keep resolution
+    ! independent of the selected profile so one link can serve many.
+    subroutine resolve_selector(self,v,model,f,provider)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        type(processor_model), intent(in) :: model
+        type(type_fact), intent(inout) :: f
+        integer, optional, intent(in) :: provider
+        integer :: scope,i,k
+        character(63) :: key
+        type(kind_lookup) :: item
+        scope=f%kind_owner
+        if (scope<0) scope=self%scope_owner(v,-1-scope)
+        if (present(provider)) scope=provider
+        if (scope<=1.or..not.model%active()) return
+        key=f%kind
+        do i=1,32
+            item=parameter_at(self,scope,trim(key))
+            if (item%slot==0) return
+            if (item%owner==0) then
+                f%kind_value=model%parameter_value(item%slot)
+                return
+            end if
+            scope=item%owner
+            associate(types=>self%entries(scope)%unit%types)
+                k=types%objects(item%slot)%initializer
+                if (k==0) return
+                if (len(types%selectors%list(k)%value)>len(key)) return
+                key=lower(types%selectors%list(k)%value)
+            end associate
+            f%kind_value=decimal_kind(key)
+            if (f%kind_value>0) return
+        end do
+    end subroutine
+
+        function parameter_at(self,scope,name) result(item)
+            class(project_lookup), intent(inout) :: self
             integer, intent(in) :: scope
             character(*), intent(in) :: name
             type(kind_lookup) :: item
@@ -330,6 +368,7 @@ contains
             character(:), allocatable :: via,remote
             integer :: h
             logical :: incomplete
+            if (.not.allocated(self%kinds)) allocate(self%kinds(256))
             h=1+modulo(ieor(scope,bucket(name,size(self%kinds))),size(self%kinds))
             item=self%kinds(h)
             if (item%scope==scope.and.item%name==name) return
@@ -349,7 +388,6 @@ contains
             end if
             self%kinds(h)=item
         end function
-    end function
 
     ! Resolve only a visible specific. An explicit result object belongs
     ! to the provider, and its slot never identifies the procedure itself.

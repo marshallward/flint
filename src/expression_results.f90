@@ -1,6 +1,7 @@
 ! Result characteristics computed from child facts. These rules never
 ! look up declarations or change the syntax tree or reference bindings.
 module expression_results
+    use flint_processor, only: processor_model
     use expressions, only: expression_tree, type_spec_node, control_node, absent_node, triplet_node, name_node, &
         power, multiply, divide, add, subtract, concat, eq, ne, lt, le, gt, ge, logical_and, logical_or, &
         equivalent, inequivalent
@@ -146,11 +147,12 @@ contains
         if (count>0.and.count==facts(base)%rank) f%rank=rank
     end function
 
-    function binary_result(op,a,b) result(f)
+    function binary_result(op,a,b,model) result(f)
+        type(processor_model), optional, intent(in) :: model
         integer, intent(in) :: op
         type(type_fact), intent(in) :: a,b
         type(type_fact) :: f
-        integer :: x,y
+        integer :: x,y,wider
         x=a%category
         y=b%category
         if (x==unknown.or.y==unknown.or.x==derived.or.y==derived) return
@@ -162,6 +164,14 @@ contains
                 call f%copy_kind(a)
             else if (x==whole.and.y/=whole) then
                 call f%copy_kind(b)
+            else if (x==whole.and.y==whole.and.a%kind_value>0.and.b%kind_value>0) then
+                wider=0
+                if (present(model)) wider=model%wider_integer(a%kind_value,b%kind_value)
+                if (wider==a%kind_value) then
+                    call f%copy_kind(a)
+                else if (wider==b%kind_value) then
+                    call f%copy_kind(b)
+                end if
             end if
         case (eq,ne,lt,le,gt,ge)
             if (x==boolean.or.y==boolean) return

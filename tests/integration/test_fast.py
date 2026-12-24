@@ -2291,7 +2291,7 @@ logical :: m
 integer :: i
 ''' + ''.join(f'print *, {call}\n' for call, *_ in cases) + 'end\n')
             for source in (path, path.parent):
-                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', source]
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', '--processor=standard', source]
                 trees = [e['tree'] for row in map(json.loads, subprocess.check_output(cmd).splitlines())
                          if row['kind'] == 'print' for e in row['expressions']]
                 self.assertEqual(len(trees), len(cases))
@@ -2719,6 +2719,51 @@ end
                     self.assertEqual([n.get('argument_status') for n in nodes], ['valid', 'valid', 'valid', 'invalid'])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_processor_kinds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'target.f90')
+            path.write_text('''program demo
+use iso_fortran_env
+use iso_c_binding, only: ci=>c_int
+integer, parameter :: ilp=int32
+integer(ilp) :: n
+print *, 1, .true., 2., 3.d0, 'x', n, n-1, 1_int32, 1_ci
+call take(n-1)
+call dbl(1.)
+contains
+subroutine take(i)
+integer(ilp) :: i
+end subroutine
+subroutine dbl(r)
+double precision :: r
+end subroutine
+end program
+''')
+            cli = [os.environ['FLINT_NATIVE'], 'tag', '--kind-values']
+            config = Path(tmp, 'target.toml')
+            config.write_text('# partial target\ndefault_integer = 7\nint32 = 7\nc_int = 3\n')
+            for source in (path, path.parent):
+                def check(flags, expected, statuses):
+                    rows = list(map(json.loads, subprocess.check_output(cli + flags + [source]).splitlines()))
+                    types = [t['nodes'][t['root']-1]['type'] for r in rows if r['kind'] == 'print'
+                             for t in (e['tree'] for e in r['expressions'])]
+                    self.assertEqual(types[5]['kind'], 'ilp')
+                    self.assertEqual([t.get('kind_value') for t in types], expected)
+                    self.assertEqual([r['argument_status'] for r in rows if r['kind'] == 'call'], statuses)
+                check([], [4, 4, 4, 8, 1, 4, 4, 4, 4], ['valid', 'invalid'])
+                check(['--processor=standard'], [None]*9, ['unknown', 'invalid'])
+                check(['-fdefault-integer-8', '-fdefault-real-8', '--processor', 'gfortran'],
+                      [8, 8, 8, 16, 1, 4, 8, 4, 4], ['invalid', 'invalid'])
+                check(['-fdefault-double-8', '-fdefault-real-8'],
+                      [4, 4, 8, 8, 1, 4, 4, 4, 4], ['valid', 'valid'])
+                check(['--processor-file', config], [7, None, None, None, None, 7, 7, 7, 3], ['valid', 'invalid'])
+            for text in ('', 'bad=4', 'int32=0', 'int32=4\nint32=8', 'int32=4x'):
+                config.write_text(text)
+                result = subprocess.run(cli + ['--processor-file', config, path], capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b'target.toml', result.stderr)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_linked_dummy_kinds(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2771,8 +2816,12 @@ block
 end block
 end program
 ''')
-            out = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', root])
-            rows = list(map(json.loads, out.splitlines()))
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', root]
+            default = list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+            self.assertEqual([r.get('argument_status') for r in default
+                              if r['kind'] == 'call' and Path(r['path']).name == 'client.f90'],
+                             ['valid']*4 + ['invalid'])
+            rows = list(map(json.loads, subprocess.check_output(cmd + ['--processor=standard']).splitlines()))
             calls = [r for r in rows if r['kind'] == 'call' and Path(r['path']).name == 'client.f90']
             child = [r for r in rows if r['kind'] == 'call' and Path(r['path']).name == 'child.f90']
             self.assertEqual([r.get('argument_status') for r in child], ['valid', 'valid'])
@@ -3019,7 +3068,7 @@ end program
                 self.assertEqual(results(source, provider), expected + [('procedure', 'character', 'default', 0)])
                 self.assertIn((None, 'integer', 'default', 0), results(source, provider, 'rhs'))
             self.assertEqual(results(root, client), expected + [
-                ('procedure', 'real', 'wp', 0), ('unresolved', 'unknown', None, None),
+                ('procedure', 'real', 'wp', 0), ('procedure', 'real', 'wp', 1),
                 (None, 'integer', 'default', 0), ('data', 'integer', 'default', 0)])
             self.assertEqual(results(client, client)[0], ('unresolved', 'unknown', None, None))
 

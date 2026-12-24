@@ -45,7 +45,7 @@ contains
         type(semantic_index), target :: idx
         type(token_view) :: v
         call file%tokens(v)
-        call idx%build(file,options%trees,options%types,lookup)
+        call idx%build(file,options%trees,options%types,lookup,options%processor)
         call render(json,options,path,file%source%text,v%source_lo,v%source_hi,v%stmt,file%source%index%view, &
                     file%joined,file%mapping,lookup,idx,issues)
     end subroutine
@@ -537,6 +537,8 @@ contains
                     if (f%type_name==0.and.f%project_definition/=0) write(output_unit,'(a)',advance='no') &
                         ',"name":'//quoted(lookup%type_name(f%project_definition))
                     if (f%kind_form/=kind_unknown) write(output_unit,'(a)',advance='no') ',"kind":'//quoted(trim(f%kind))
+                    if (options%show_kinds.and.f%kind_value>0) write(output_unit,'(a,i0)',advance='no') &
+                        ',"kind_value":',f%kind_value
                     if (f%rank>=0) write(output_unit,'(a,i0)',advance='no') ',"rank":',f%rank
                     write(output_unit,'(a)',advance='no') '}'
                 else

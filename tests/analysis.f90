@@ -151,7 +151,7 @@ program test_analysis
     call procedure_stages()
 contains
     subroutine procedure_stages()
-        use flint_semantics, only: arguments_valid, arguments_invalid, arguments_unchecked, procedure_interface
+        use flint_semantics, only: arguments_valid, arguments_invalid, arguments_unchecked, procedure_interface, gfortran_model
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
         type(reference_binding), allocatable :: bindings(:)
@@ -167,6 +167,7 @@ contains
         if (bindings(tree%root)%argument_status/=arguments_unchecked) error stop 'Premature procedure check'
         call idx%infer(2,regions%items(1),tree,facts,bindings)
         if (bindings(tree%root)%argument_status/=arguments_invalid) error stop 'Wrong actual type'
+        if (facts(tree%root)%kind_value/=0) error stop 'Unexpected native processor assumption'
         sig=>idx%signature(bindings(tree%root))
         if (.not.associated(sig)) error stop 'Missing function signature'
         if (size(sig%dummy)/=1.or.sig%names(1)/='x') error stop 'Function dummy'
@@ -175,6 +176,10 @@ contains
         sig=>idx%signature(callee)
         if (.not.associated(sig)) error stop 'Missing subroutine signature'
         if (sig%names(1)/='a') error stop 'Subroutine dummy'
+        call idx%build(file,types=.true.,processor=gfortran_model)
+        call idx%regions(2,regions)
+        call idx%expression(2,regions%items(1),tree,facts,bindings)
+        if (facts(tree%root)%kind_value/=4) error stop 'Missing configured integer kind'
     end subroutine
 
     subroutine inquiry_stages()

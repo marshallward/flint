@@ -1,7 +1,8 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
+    use flint_processor, only: processor_model, decimal_kind
     use procedure_interfaces, only: procedure_interface, read_interface
-    use type_facts, only: kind_explicit
+    use type_facts, only: kind_explicit, type_fact, selector
     use header_syntax, only: header_spec, read_header
     use flint_statements, only: stmt_procedure, stmt_intent
     use declared_types, only: is_input
@@ -49,6 +50,7 @@ module symbols
     ! buckets. Parent links are indexed by scope, never by nesting depth.
     type local_names
         private
+        type(processor_model), public :: processor
         integer, allocatable :: head(:), parent(:)
         ! USE statements are never scopes, so one array can hold both
         ! the head at each scope and the previous USE at each statement.
@@ -75,6 +77,7 @@ module symbols
         procedure :: local_specific
         procedure :: signature
         procedure :: kind_origin
+        procedure :: resolve_selector
         procedure :: lookup
         procedure, private :: add
     end type
@@ -216,12 +219,13 @@ contains
         visible = .false.
     end function host_token
 
-    subroutine build(self,items,hash,imports,binding_only,linked)
+    subroutine build(self,items,hash,imports,binding_only,linked,processor)
         class(local_names), intent(out) :: self
         type(statement), intent(in) :: items(0:)
         integer, intent(in) :: hash(:)
         type(semantic_source), optional, intent(in) :: imports
         logical, optional, intent(in) :: binding_only,linked
+        type(processor_model), optional, intent(in) :: processor
         integer :: s,j,last,p,a,b,role
         integer :: first_attribute
         type(entity_ref) :: declared
@@ -235,6 +239,7 @@ contains
         if (present(binding_only)) full = full .and. .not. binding_only
         first_attribute = 0
         call self%init(ubound(items,1))
+        if (present(processor)) self%processor=processor
         do s=1,ubound(items,1)
             self%parent(s)=items(s)%scope
             if (allocated(items(s)%decl)) then
@@ -347,6 +352,8 @@ contains
                 do p=1,size(self%interfaces(j)%dummy)
                     associate(f=>self%interfaces(j)%dummy(p)%declared)
                         if (f%kind_form==kind_explicit) f%kind_owner=self%kind_origin(imports,s,f%kind)
+                        call f%resolve_kind(self%processor)
+                        if (f%kind_owner<0) call self%resolve_selector(imports,items,f)
                         if (f%type_name/=0) then
                             declared=self%find(imports%text,imports%lo,imports%hi,hash,f%type_name,s,.true.,derived=.true.)
                             f%definition=declared%statement
@@ -480,7 +487,8 @@ contains
 
     ! Without a project, consult only direct standard USEs. A local
     ! nonintrinsic module takes precedence unless INTRINSIC was written.
-    integer function module_parameter(self,v,items,t,scope,opening) result(id)
+    integer function module_parameter(self,v,items,t,scope,opening,selector_name) result(id)
+        character(*), optional, intent(in) :: selector_name
         class(local_names), intent(in) :: self
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: items(0:)
@@ -489,14 +497,22 @@ contains
         type(use_spec) :: spec
         type(use_item) :: item
         type(entity_ref) :: ref
-        integer :: p,s,j,remote,candidate
+        integer :: p,s,j,remote,candidate,origin
+        character(63) :: local
         logical :: named,explicit
         character(16) :: provider
         character(32) :: key
         id=0
         opening=0
         if (.not.self%standard_use) return
-        ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.,procedures=.true.)
+        if (present(selector_name)) then
+            local=selector_name
+            origin=self%kind_origin(v,scope,local,ref)
+        else
+            local=selector(v,v%lo(t),v%hi(t))
+            if (local=='') return
+            ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.,procedures=.true.)
+        end if
         p=scope
         do
             named=ref%scope==p.and.ref%name/=0
@@ -510,17 +526,17 @@ contains
                 s=self%local_use(s)
                 ! ONLY entries already have a local name in the scope index.
                 if (spec%only/=0.and..not.named) cycle
-                remote=merge(t,0,spec%wildcard())
+                remote=merge(-1,0,spec%wildcard())
                 explicit=.false.
                 j=spec%list%first
                 do while(next_use_item(v,spec,j,item))
                     if (item%kind/=use_name.and.item%kind/=use_rename) cycle
-                    if (same_name(v%text,v%lo,v%hi,v%hash,t,item%local%first)) then
+                    if (local==selector(v,v%lo(item%local%first),v%hi(item%local%first))) then
                         remote=item%remote%first
                         explicit=.true.
                         exit
                     end if
-                    if (same_name(v%text,v%lo,v%hi,v%hash,t,item%remote%first)) remote=0
+                    if (local==selector(v,v%lo(item%remote%first),v%hi(item%remote%first))) remote=0
                 end do
                 if (remote==0) cycle
                 provider=spelling(v%text,v%lo,v%hi,spec%module_token)
@@ -529,7 +545,9 @@ contains
                     if (self%local_c.and.provider=='iso_c_binding') provider=''
                 end if
                 candidate=0
-                if (spec%standard.and.v%hi(remote)-v%lo(remote)<=len(key)) then
+                if (remote<0) then
+                    if (spec%standard) candidate=parameter_id(provider,local)
+                else if (spec%standard.and.v%hi(remote)-v%lo(remote)<=len(key)) then
                     call fold_span(v%text,v%lo(remote),v%hi(remote),key)
                     candidate=parameter_id(provider,key)
                 end if
@@ -543,7 +561,9 @@ contains
                 id=candidate
             end do
             if (id/=0.or.p==0.or.named) return
-            if (.not.host_token(self,p,v%text,v%lo,v%hi,v%hash,t)) return
+            if (allocated(self%host)) then
+                if (.not.host_visible(self,p,v%text,v%lo,v%hi,local)) return
+            end if
             p=self%parent(p)
         end do
     end function
@@ -713,7 +733,8 @@ contains
 
     ! Match both selector tokens and literal suffixes (part of a token).
     ! Negative scopes cannot collide with positive linked unit IDs.
-    integer function kind_origin(self,v,scope,key) result(origin)
+    integer function kind_origin(self,v,scope,key,found) result(origin)
+        type(entity_ref), optional, intent(out) :: found
         class(local_names), intent(in) :: self
         type(semantic_source), intent(in) :: v
         integer, intent(in) :: scope
@@ -732,7 +753,10 @@ contains
                     t=ref%name
                     if (ref%scope==p.and.v%hash(t)==h.and.v%hi(t)-v%lo(t)==len_trim(key)) then
                         call fold_span(v%text,v%lo(t),v%hi(t),candidate)
-                        if (candidate==key) return
+                        if (candidate==key) then
+                            if (present(found)) found=ref
+                            return
+                        end if
                     end if
                 end associate
                 j=self%entries(j)%next
@@ -750,5 +774,39 @@ contains
             p=self%parent(p)
         end do
     end function
+
+    subroutine resolve_selector(self,v,items,f)
+        class(local_names), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        type(type_fact), intent(inout) :: f
+        character(63) :: key
+        type(entity_ref) :: ref
+        integer :: p,i,origin,t,id,opening
+        type(declaration_facts) :: info
+        if (.not.self%processor%active()) return
+        p=-1-f%kind_owner
+        key=f%kind
+        t=0
+        do i=1,32
+            origin=self%kind_origin(v,p,key,ref)
+            if (ref%statement==0) then
+                id=self%module_parameter(v,items,t,p,opening,key)
+                f%kind_value=self%processor%parameter_value(id)
+                return
+            end if
+            if (ref%entity<=0.or.iand(ref%attributes,is_constant)==0) return
+            info=facts_for(v,items,ref)
+            if (info%rank/=0.or.info%spec%category/=whole) return
+            associate(init=>items(ref%statement)%decl%entities(ref%entity)%initialization)
+                if (init%first==0.or.init%last/=init%first+1) return
+                t=init%last
+            end associate
+            key=selector(v,v%lo(t),v%hi(t))
+            f%kind_value=decimal_kind(key)
+            if (f%kind_value>0.or.v%hash(t)==0) return
+            p=ref%scope
+        end do
+    end subroutine
 
 end module symbols

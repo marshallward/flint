@@ -967,12 +967,48 @@ the outer ``x``. Even an unknown selector hides the outer name.
 the body with ``-L`` preserves these links.
 
 ``real`` means default real; ``real(wp)`` preserves a simple kind selector
-without evaluating it. ``real(?)`` means the kind is unknown. ``rank=1``
+even when its value is known. ``real(?)`` means the kind is unknown. ``rank=1``
 denotes a vector, ``rank=?`` an unknown rank. Scalars omit the rank.
 ``unknown`` means the category could not be established.
 Two parameters called ``wp`` in different local scopes can have different
 values. For example, adding a host ``real(wp)`` variable to
 ``real(1,wp)`` inside a block that redeclares ``wp`` gives ``real(?)``.
+
+``tag --types`` assumes common GNU Fortran kind values by default.
+Use ``--processor=standard`` to disable target assumptions. The language
+edition (``--std``) is independent. ``--kind-values`` implies
+``--types --json`` and adds a numeric ``kind_value`` to each type where
+known, keeping the symbolic ``kind``. For example::
+
+    flint tag --kind-values src/
+    flint tag --types --processor=standard src/
+    flint tag --kind-values -fdefault-integer-8 -fdefault-real-8 src/
+
+``--processor=gfortran`` sets integer, logical and real to 4, double
+precision to 8 and character to 1. ``-fdefault-integer-8`` changes
+integer and logical to 8. ``-fdefault-real-8`` sets real to 8 and
+double precision to 16; add ``-fdefault-double-8`` to keep double
+precision at 8. Overrides apply after the profile, regardless of order.
+For example, with ``integer(int32) :: n`` and ``int32`` imported from
+``iso_fortran_env``, ``n-1`` has kind 4 under the GNU profile and kind
+8 with ``-fdefault-integer-8``. This can change generic selection and
+whether a procedure call reports ``kind_mismatch``.
+
+To capture a different target, compile the probe with the application's
+compiler and flags and run it on the target::
+
+    gfortran -fdefault-real-8 tools/processor_probe.f90 -o probe
+    ./probe > target.toml
+    flint tag --kind-values --processor-file=target.toml src/
+
+The file replaces the profile. It accepts one lowercase key and positive
+decimal value per line (``default_integer = 4``), blank lines and ``#``
+comments. See the probe for the full key list. Missing values stay
+unknown. Flint never runs a compiler or probe itself. Only the GNU
+profile assumes that larger integer kind numbers have greater range.
+The probe records kind numbers, so mixed-width arithmetic can remain
+unknown with a file. General constant expressions, including
+``selected_real_kind(...)``, are still unresolved.
 
 ``--types`` recognizes the intrinsic inquiries ``present``, ``associated``
 and ``allocated``. Their references report ``reference[intrinsic] : logical``
@@ -990,7 +1026,7 @@ whether its association status is defined at the call.
 ``kind`` and ``rank`` return scalar default integers. ``shape`` returns
 an integer vector even for a scalar source. A simple explicit KIND is
 preserved symbolically. For example, ``shape(x,kind=ik)`` returns
-``integer(ik) rank=1``. Flint does not evaluate ``ik``.
+``integer(ik) rank=1``.
 
 ``num_images`` and ``image_index`` return scalar default integers.
 ``lbound``, ``ubound``, ``lcobound`` and ``ucobound`` return integer vectors, or scalars with

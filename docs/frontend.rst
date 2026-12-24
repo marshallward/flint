@@ -441,6 +441,27 @@ re-exports to the same parameter declaration on both sides of a call.
 Two distinct parameters may have equal values, so distinct declarations
 alone cannot establish a mismatch.
 
+The native API defaults to ``processor_model()`` with no target
+assumptions. Pass ``processor=gfortran_model`` to ``idx%build`` or
+``idx%resolve_declarations`` for the CLI defaults. Both names are
+exported by ``flint_semantics``. To supply a custom model::
+
+    type(processor_model) :: target
+    character(:), allocatable :: message
+    logical :: loaded
+
+    call target%load('target.toml',loaded,message)
+    if (.not.loaded) error stop message
+    call idx%build(file,types=.true.,processor=target)
+
+The index copies the model. A failed load leaves the previous model
+intact. ``facts(i)%kind_value`` is zero when unresolved. Explicit
+positive numbers can be known even without a profile. With a profile
+Flint also follows simple scalar integer PARAMETER aliases to decimal
+literals and supported intrinsic module constants. ``kind`` and
+``kind_owner`` retain their symbolic meaning. Linked summaries remain
+independent of the model; inspect inferred facts for target values.
+
 Check each call separately. In ``size(1)+1`` the invalid argument
 belongs to the inner reference. Both the reference and the addition
 can still have scalar integer results in ``facts``. The status describes

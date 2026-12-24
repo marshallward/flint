@@ -3,7 +3,7 @@
 module project_summary
     use procedure_interfaces, only: read_interface
     use flint_statements, only: stmt_subroutine
-    use declared_types, only: attributes_known
+    use declared_types, only: attributes_known, whole
     use flint_statements, only: stmt_function, stmt_program, stmt_submodule, stmt_type
     use bulk_scanner, only: lower
     use preprocessing, only: macro_history
@@ -589,6 +589,13 @@ contains
                     if (typed .and. main_file) info%name_token = decl%entities(h)%tokens%first
                     if (typed) then
                         info%rank = declared_rank(view, st, declared_entity(st, s, h), attributes=info%attributes)
+                        info%initializer=0
+                        if (decl%is_parameter.and.info%category==whole.and.info%rank==0) then
+                            associate(init=>decl%entities(h)%initialization)
+                                if (init%first>0.and.init%last==init%first+1) &
+                                    call store_selector(d%types%selectors,init%last,init%last,info%initializer)
+                            end associate
+                        end if
                         ! Separate attribute statements need not be in this summary.
                         info%attributes = ior(spec%attributes,iand(info%attributes,not(attributes_known)))
                     end if

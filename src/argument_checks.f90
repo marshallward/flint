@@ -267,6 +267,10 @@ contains
         type(type_fact), intent(in) :: x,y
         integer, intent(in) :: reason
         integer, optional, intent(in) :: missing
+        if (x%kind_value>0.and.y%kind_value>0) then
+            if (x%kind_value/=y%kind_value) call self%reject(reason)
+            return
+        end if
         if (x%kind_form/=kind_unknown.and.same_kind(x,y)) return
         if (x%kind_form==kind_explicit.and.y%kind_form==kind_explicit.and. &
             verify(trim(x%kind),'0123456789')==0.and.verify(trim(y%kind),'0123456789')==0) then
