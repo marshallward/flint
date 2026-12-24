@@ -1005,6 +1005,9 @@ an occurrence by its file and semantic ``token`` in this view. When
 known, ``declaration_token`` identifies a local declaration in the same
 file. ``project_object`` is a pair of integers (unit, object slot) for
 joining uses across a single project run, including USE renames.
+``module_parameter`` gives the qualified name of an intrinsic module
+constant, for example ``iso_fortran_env::output_unit``. Such a constant
+has no source declaration token or project object.
 ``project_function`` identifies a resolved function in that link.
 These numbers can change on the next run. An included declaration may
 have no primary-file token.
@@ -1199,6 +1202,31 @@ source to enable project lookup. An explicit ``intrinsic`` declaration
 or a rename excluding the original spelling can disambiguate a call.
 Standard modules such as ``iso_c_binding`` are assumed intrinsic when
 no project definition is found and ``non_intrinsic`` is absent.
+
+Flint recognizes the integer named constants in ``iso_fortran_env``
+and ``iso_c_binding`` (Fortran 2023 sections 16.10.2 and 18.2.2).
+For example, save this as ``units.f90``::
+
+    program units
+        use, intrinsic :: iso_fortran_env, only: out => output_unit, integer_kinds
+        use iso_c_binding, only: c_double, c_null_char
+        write(out, *) integer_kinds, c_double, c_null_char
+    end program
+
+Run ``build/flint tag --access --json units.f90``. The name ``out``
+refers to ``iso_fortran_env::output_unit``. Both ``out`` and ``c_double``
+are scalar default integers. ``integer_kinds`` is a rank-one default
+integer array. The character constants in table 18.1, including
+``c_null_char``, are scalar characters; their kind depends on whether
+the processor supports ``c_char``. Values and array sizes stay symbolic.
+This support does not cover C pointer constants, derived types, module
+procedures or the IEEE modules.
+
+Direct imports work in a single file. Select a directory or multiple
+files to follow re-exports. ``use, intrinsic`` always selects the
+intrinsic module, even with a same-named module in the project.
+``use, non_intrinsic`` requires a project provider. A function prefix
+selector follows the procedure body's USE and IMPORT rules.
 
 With the defining module selected, ``--types`` also follows data
 components through imported types. For example, in ``g%box%values(2)``,

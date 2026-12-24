@@ -1,6 +1,7 @@
 ! USE (R1409) imports from a module. IMPORT (R870) controls access
 ! to the host. All positions are in the caller's semantic token view.
 module association_syntax
+    use intrinsic_modules, only: unspecified_module, intrinsic_module, nonintrinsic_module
     use declarations, only: span, spelling, group_end
     use semantic_views, only: semantic_source
     use procedure_headers, only: name_list, header_spec, read_procedure_header
@@ -14,7 +15,8 @@ module association_syntax
 
     type use_spec
         integer :: nature = 0, module_token = 0, only = 0
-        logical :: intrinsic = .false., standard = .false.
+        integer :: preference = unspecified_module
+        logical :: standard = .false.
         type(span) :: list
     contains
         procedure :: wildcard
@@ -58,7 +60,7 @@ contains
 
     logical function wildcard(self)
         class(use_spec), intent(in) :: self
-        wildcard = self%module_token /= 0 .and. self%only == 0 .and. .not. self%intrinsic
+        wildcard = self%module_token /= 0 .and. self%only == 0
     end function wildcard
 
     ! Reading the head alone suffices for sizing the project use tables.
@@ -76,8 +78,9 @@ contains
             spec%nature = t + 1
             select case (spelling(v%text, v%lo, v%hi, t+1))
             case ('intrinsic')
-                spec%intrinsic = .true.
+                spec%preference = intrinsic_module
             case ('non_intrinsic')
+                spec%preference = nonintrinsic_module
             case default
                 return
             end select
@@ -87,7 +90,7 @@ contains
         if (t > last) return
         if (v%hash(t) == 0) return
         module_token = t
-        if (spec%nature == 0) then
+        if (spec%preference /= nonintrinsic_module) then
             select case (spelling(v%text, v%lo, v%hi, t))
             case ('iso_c_binding', 'iso_fortran_env', 'ieee_arithmetic', 'ieee_exceptions', 'ieee_features')
                 spec%standard = .true.

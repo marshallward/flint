@@ -1,5 +1,6 @@
 ! Node-indexed results shared by binding, inference and access analysis.
 module type_facts
+    use intrinsic_modules, only: parameter_name
     use declared_types, only: unknown
     use binding_maps, only: unbound
     use semantic_views, only: semantic_source
@@ -11,8 +12,11 @@ module type_facts
     ! in this link. Neither is the result variable's declaration.
     type reference_binding
         integer :: kind=unbound, local_function=0, project_function=0
+        ! A positive slot with no source owner identifies a module parameter.
         integer :: declaration_token=0, object_owner=0, object_slot=0
         integer :: project_subroutine=0
+    contains
+        procedure :: module_parameter
     end type
     type type_fact
         integer :: category=unknown, rank=-1
@@ -24,6 +28,13 @@ module type_facts
         integer :: project_definition=0, kind_owner=0
     end type
 contains
+    function module_parameter(self) result(name)
+        class(reference_binding), intent(in) :: self
+        character(48) :: name
+        name=''
+        if (self%object_owner==0) name=parameter_name(self%object_slot)
+    end function
+
     logical function same_kind(a,b)
         type(type_fact), intent(in) :: a,b
         same_kind=a%kind==b%kind.and.a%kind_owner==b%kind_owner

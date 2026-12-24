@@ -28,7 +28,7 @@ module flint_semantics
     use expression_access, only: classify_access, statement_access, writer_table, access_label, reason_label, dependency_kind
     use expression_access, only: image_token
     use flint_roles, only: role_argument, role_callee
-    use flint_statements, only: stmt_assignment, stmt_format
+    use flint_statements, only: stmt_assignment, stmt_format, stmt_function, stmt_subroutine
     implicit none
     private
     public :: semantic_index, analysis_file, region_list, expression_tree, type_fact, reference_binding, statement_access
@@ -158,7 +158,8 @@ contains
 
     subroutine prepare_names(self)
         class(semantic_index), intent(inout) :: self
-        call self%names%build(self%scopes, self%context%hash, self%context, binding_only=.not. self%typed)
+        call self%names%build(self%scopes, self%context%hash, self%context, binding_only=.not. self%typed, &
+                              linked=associated(self%lookup))
         if (self%typed) then
             call collect_associations(self%context, self%scopes, self%names, self%aliases, self%lookup)
         else
@@ -424,6 +425,12 @@ contains
         current = s
         if (allocated(self%combined)) call self%translate(s, current, shift)
         scope = self%scopes(current)%scope
+        ! A prefix selector can use names imported inside this procedure.
+        ! In an interface body the body's IMPORT rules also apply here.
+        select case(self%scopes(current)%kind)
+        case (stmt_function, stmt_subroutine)
+            scope = current
+        end select
     end function expression_scope
 
     ! The tree is read-only after parsing. Bind initializes a parallel

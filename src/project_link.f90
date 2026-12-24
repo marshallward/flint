@@ -5,6 +5,7 @@ module project_link
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: lower, bucket
     use syntax, only: intrinsic_name
+    use intrinsic_modules, only: parameter_id, intrinsic_module, nonintrinsic_module
     use binding_maps, only: binding_result, unbound, data_binding, procedure_binding, intrinsic_binding, &
                        indirect_binding, ambiguous_binding, type_binding, opaque_binding
     use project_names, only: names
@@ -187,9 +188,7 @@ contains
                 if (items%n < 16) cycle
                 allocate(idx%head(2*items%n+1), idx%next(items%n), source=0)
                 do j=items%n,1,-1
-                    associate(item => items%list(j)%value)
-                        slot = bucket(item(:index(item, ':')-1), size(idx%head))
-                    end associate
+                    slot = bucket(items%list(j)%local, size(idx%head))
                     idx%next(j) = idx%head(slot)
                     idx%head(slot) = j
                 end do
@@ -542,7 +541,7 @@ contains
         integer, optional, intent(inout) :: import_scope
         logical, optional, intent(inout) :: incomplete
         type(binding_result) :: imported
-        integer :: item_id, provider, first_colon, last_colon, wildcards, next
+        integer :: item_id, provider, preference, parameter, wildcards, next
         character(:), allocatable :: module_name, via, remote_name
         logical :: partial
 
@@ -564,22 +563,32 @@ contains
                         next = cache%imports(scope)%next(item_id)
                         if (next == 0) next = d%imports%n + 1
                     end if
-                    associate(item => d%imports%list(item_id)%value)
-                        first_colon = index(item, ':')
-                        if (item(:first_colon-1) /= name) cycle
-                        last_colon = index(item, ':', back=.true.)
-                        module_name = item(first_colon+1:last_colon-1)
-                        symbol = item(last_colon+1:)
+                    associate(item => d%imports%list(item_id))
+                        if (item%local /= name) cycle
+                        module_name = item%module_name
+                        symbol = item%remote
+                        preference = item%preference
                     end associate
                 else
                     associate(use_stmt => d%uses(item_id-d%imports%n))
                         if (use_stmt%excluded%has(name)) cycle
                         module_name = use_stmt%module_name
+                        preference = use_stmt%preference
                     end associate
                     symbol = name
                 end if
-                provider = cache%modules%locate(module_name)
+                provider = 0
+                if (preference /= intrinsic_module) provider = cache%modules%locate(module_name)
                 if (provider == 0) then
+                    if (preference /= nonintrinsic_module) then
+                        parameter = parameter_id(module_name, symbol)
+                        if (parameter /= 0) then
+                            ! No source unit or editable declaration for an intrinsic parameter.
+                            call accept(binding_result(data_binding, entity=parameter))
+                            if (answer%kind == ambiguous_binding) return
+                            cycle
+                        end if
+                    end if
                     if (item_id > d%imports%n) then
                         if (d%uses(item_id-d%imports%n)%standard) cycle
                         if (present(incomplete)) incomplete = .true.
@@ -618,17 +627,21 @@ contains
                     if (.not. cache%typing .or. item_id > d%imports%n) cycle
                     imported = binding_result(opaque_binding)
                 end if
-                if (present(import_scope)) import_scope = scope
-                if (answer%kind /= unbound) then
-                    if (answer%kind /= imported%kind .or. answer%owner /= imported%owner .or. &
-                        answer%entity /= imported%entity) then
-                        answer = binding_result(ambiguous_binding)
-                        return
-                    end if
-                end if
-                answer = imported
+                call accept(imported)
+                if (answer%kind == ambiguous_binding) return
             end do
         end associate
+    contains
+        subroutine accept(candidate)
+            type(binding_result), intent(in) :: candidate
+            if (present(import_scope)) import_scope = scope
+            if (answer%kind == unbound) then
+                answer = candidate
+            else if (answer%kind /= candidate%kind .or. answer%owner /= candidate%owner .or. &
+                     answer%entity /= candidate%entity) then
+                answer = binding_result(ambiguous_binding)
+            end if
+        end subroutine
     end subroutine resolve_imports
 
     function external_binding(entries, name, called) result(answer)

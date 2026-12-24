@@ -6,7 +6,7 @@ module project_reader
     use semantic_views, only: semantic_source
     use binding_maps, only: binding_map, binding_result, unbound, data_binding, procedure_binding, &
                        intrinsic_binding, ambiguous_binding, type_binding, opaque_binding
-    use project_model, only: project_file, project_unit, unit_model, linked_type, visible
+    use project_model, only: project_file, project_unit, unit_model, linked_type, visible, parameter_type
     use project_link, only: collect_project, lookup_cache, resolve
     implicit none
     private
@@ -212,16 +212,23 @@ contains
         character(:), allocatable :: source,symbol
         character(v%hi(t)-v%lo(t)) :: name
         integer :: idx,via
+        logical :: incomplete
         opening = 0
         owner = 0
         slot = 0
         idx = self%scope_owner(v, scope)
         if (idx == 0) return
         name = transfer(v%text(v%lo(t)+1:v%hi(t)), name)
-        answer = resolve(self%entries, self%cache, idx, lower(name), source, symbol, import_scope=via)
+        answer = resolve(self%entries, self%cache, idx, lower(name), source, symbol, import_scope=via, incomplete=incomplete)
         if (via == 0) return
         opening = self%entries(via)%unit%opening
         if (answer%kind /= data_binding) return
+        if (answer%owner == 0) then
+            if (incomplete) return
+            slot = answer%entity
+            info = parameter_type(slot)
+            return
+        end if
         owner = answer%owner
         slot = answer%entity
         info = self%entries(owner)%type_of(answer%entity)

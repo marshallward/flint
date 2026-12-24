@@ -2326,6 +2326,100 @@ end module
                     self.assertEqual('reference[intrinsic] : integer(size' in tags(source), implicit)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_intrinsic_module_parameters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            client = root / 'client.f90'
+
+            def outputs(source, role='output'):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', source]
+                rows = map(json.loads, subprocess.check_output(cmd).splitlines())
+                result = []
+                for row in rows:
+                    if row['path'] != str(client):
+                        continue
+                    for expr in row['expressions']:
+                        if expr['role'] == role:
+                            tree = expr['tree']
+                            result.append(tree['nodes'][tree['root'] - 1]['type'])
+                return result
+
+            scalar = dict(category='integer', kind='default', rank=0)
+            vector = dict(scalar, rank=1)
+            real = dict(scalar, category='real')
+            unknown = dict(category='unknown')
+            client.write_text('''program test
+use, intrinsic :: iso_fortran_env, out => output_unit
+use iso_c_binding, only: ck => C_DOUBLE, c_char, c_null_char
+print *, out, output_unit, int64, integer_kinds, integer_kinds(1), ck, c_char, c_int
+print *, stat_unlocked_failed_image, c_null_char
+block
+real :: int64
+print *, int64, out
+end block
+end program
+''')
+            for source in (client, root):
+                self.assertEqual(outputs(source), [scalar, unknown, scalar, vector, scalar, scalar,
+                                                   scalar, unknown, scalar, dict(category='character', rank=0),
+                                                   real, scalar])
+            client.write_text('''module headers
+use iso_c_binding, only: c_int
+interface
+integer(c_int) function visible()
+import c_int
+end function
+integer(c_int) function hidden()
+end function
+integer(word) function direct()
+use iso_fortran_env, only: word => int64
+end function
+end interface
+end module
+''')
+            for source in (client, root):
+                self.assertEqual(outputs(source, 'kind'), [scalar, unknown, scalar])
+            client.write_text('''program test
+use, non_intrinsic :: iso_fortran_env, only: int64
+use, intrinsic :: iso_fortran_env, only: alias => int64
+use iso_fortran_env, only: plain => int64
+print *, int64, alias, plain
+end program
+''')
+            for source in (client, root):
+                self.assertEqual(outputs(source), [unknown, scalar, scalar])
+            provider = root / 'provider.f90'
+            provider.write_text('module iso_fortran_env\nreal :: int64\nend module\n')
+            self.assertEqual(outputs(root), [real, scalar, real])
+            provider.write_text('''module api
+use, intrinsic :: iso_fortran_env, only: word => int64, hidden => int32
+private
+public :: word
+end module
+''')
+            client.write_text('''program test
+use api, only: word, hidden
+use iso_fortran_env, only: word => int64, x => int32
+use iso_c_binding, only: x => c_int
+print *, word, hidden, x
+end program
+''')
+            self.assertEqual(outputs(root), [scalar, unknown, unknown])
+            self.assertEqual(outputs(client), [unknown, unknown, unknown])
+            client.write_text('''program test
+use iso_fortran_env, only: unit => output_unit
+print *, unit
+end program
+''')
+            for source in (client, root):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--access', '--json', source]
+                rows = map(json.loads, subprocess.check_output(cmd).splitlines())
+                node = next(row['expressions'][0]['tree']['nodes'][0] for row in rows if row['kind'] == 'print')
+                self.assertEqual(node['module_parameter'], 'iso_fortran_env::output_unit')
+                self.assertNotIn('declaration_token', node)
+                self.assertNotIn('project_object', node)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_intrinsic_scope_barriers(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'scope.f90')

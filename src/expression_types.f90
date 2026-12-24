@@ -10,7 +10,7 @@ module expression_types
     use symbols, only: complex_part_binding, type_parameter_binding
     use expression_bindings, only: association_name, association_at, collect_association_names
     use semantic_views, only: semantic_source
-    use project, only: project_lookup, linked_type
+    use project, only: project_lookup, linked_type, parameter_type
     use declarations, only: spelling, span
     use syntax, only: statement
     use symbols, only: local_names, entity_ref, same_name, declaration_facts, facts_for, &
@@ -283,8 +283,15 @@ contains
             integer :: k,opening,owner,slot
             ref=names%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.)
             opening=0
-            if (present(lookup).and.(ref%scope/=scope.or.ref%statement==0)) &
-                call lookup%imported_object(v,scope,t,opening,owner,info,slot)
+            if (ref%scope/=scope.or.ref%statement==0) then
+                if (present(lookup)) then
+                    call lookup%imported_object(v,scope,t,opening,owner,info,slot)
+                else
+                    owner=0
+                    slot=names%module_parameter(v,st,t,scope,opening)
+                    info=parameter_type(slot)
+                end if
+            end if
             if (present(aliases)) then
                 if (aliases%count>0) then
                     k=association_at(v,t,scope,names,aliases%names(:aliases%count))
@@ -310,7 +317,7 @@ contains
                 return
             end if
             ! Even an unresolved explicit import hides a host declaration.
-            if (owner==0) return
+            if (owner==0.and.info%category==unknown) return
             if (present(bindings).and.present(part)) then
                 bindings(part)%kind=data_binding
                 bindings(part)%object_owner=owner

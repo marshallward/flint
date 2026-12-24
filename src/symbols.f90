@@ -1,5 +1,6 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
+    use intrinsic_modules, only: intrinsic_module, parameter_id
     use declared_types, only: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role, &
         argument_lists, function_header, entity_ref, declared_entity, same_name, prefix_result, declaration_facts, &
         facts_for, declared_shape, declared_rank, type_specification, read_specification, numeric_type, integer_type, &
@@ -15,7 +16,7 @@ module symbols
     use syntax, only: statement
     use semantic_views, only: semantic_source, name_hash
     use flint_statements, only: stmt_assignment, stmt_common, stmt_dimension, stmt_external, stmt_function, &
-        stmt_interface, stmt_intrinsic, stmt_subroutine, stmt_type, stmt_use, stmt_import, &
+        stmt_interface, stmt_intrinsic, stmt_subroutine, stmt_type, stmt_use, stmt_import, stmt_module, &
         stmt_target, stmt_allocatable, stmt_pointer
     implicit none
     private
@@ -44,6 +45,8 @@ module symbols
         ! USE statements are never scopes, so one array can hold both
         ! the head at each scope and the previous USE at each statement.
         integer, allocatable :: wildcard(:)
+        integer, allocatable :: local_use(:)
+        logical :: standard_use=.false., local_env=.false., local_c=.false.
         ! Zero allows the host, -1 excludes it, positive values link
         ! imported name tokens in entries, separate from local buckets.
         integer, allocatable :: host(:)
@@ -57,6 +60,7 @@ module symbols
         procedure :: build
         procedure :: find
         procedure :: allows_intrinsic
+        procedure :: module_parameter
         procedure :: local_function
         procedure :: kind_origin
         procedure :: lookup
@@ -200,19 +204,21 @@ contains
         visible = .false.
     end function host_token
 
-    subroutine build(self,items,hash,imports,binding_only)
+    subroutine build(self,items,hash,imports,binding_only,linked)
         class(local_names), intent(out) :: self
         type(statement), intent(in) :: items(0:)
         integer, intent(in) :: hash(:)
         type(semantic_source), optional, intent(in) :: imports
-        logical, optional, intent(in) :: binding_only
+        logical, optional, intent(in) :: binding_only,linked
         integer :: s,j,last,p,a,b,role
         integer :: first_attribute
-        logical :: elemental, full
+        logical :: elemental, full, direct
         type(use_spec) :: use_stmt
         type(use_item) :: item
         type(type_specification) :: spec
         full = present(imports)
+        direct = .true.
+        if (present(linked)) direct = .not.linked
         if (present(binding_only)) full = full .and. .not. binding_only
         first_attribute = 0
         call self%init(ubound(items,1))
@@ -231,6 +237,13 @@ contains
             else if (full .and. items(s)%kind == stmt_use) then
                 last=imports%stmt(s+1)
                 use_stmt = read_use(imports, items(s)%code, last)
+                if (direct.and.use_stmt%module_token/=0) then
+                    if (.not.allocated(self%local_use)) allocate(self%local_use(0:ubound(items,1)),source=0)
+                    self%standard_use=self%standard_use.or.use_stmt%standard
+                    p=items(s)%scope
+                    self%local_use(s)=self%local_use(p)
+                    self%local_use(p)=s
+                end if
                 if (use_stmt%wildcard() .and. .not. use_stmt%standard) then
                     if (.not.allocated(self%wildcard)) allocate(self%wildcard(0:ubound(items,1)),source=0)
                     p=items(s)%scope
@@ -252,6 +265,14 @@ contains
                 last=imports%stmt(s+1)
                 if (a>last) cycle
                 select case(items(s)%kind)
+                case (stmt_module)
+                    if (.not.direct.or.items(s)%name==0) cycle
+                    select case(spelling(imports%text,imports%lo,imports%hi,items(s)%name))
+                    case ('iso_fortran_env')
+                        self%local_env=.true.
+                    case ('iso_c_binding')
+                        self%local_c=.true.
+                    end select
                 case (stmt_import)
                     call record_import(self, p, read_import(imports, a, last))
                 case (stmt_assignment)
@@ -375,6 +396,76 @@ contains
             end do
             if (.not.host.or.p==0) return
             if (.not. host_token(self, p, text, lo, hi, hash, t)) return
+            p=self%parent(p)
+        end do
+    end function
+
+    ! Without a project, consult only direct standard USEs. A local
+    ! nonintrinsic module takes precedence unless INTRINSIC was written.
+    integer function module_parameter(self,v,items,t,scope,opening) result(id)
+        class(local_names), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        integer, intent(in) :: t,scope
+        integer, intent(out) :: opening
+        type(use_spec) :: spec
+        type(use_item) :: item
+        type(entity_ref) :: ref
+        integer :: p,s,j,remote,candidate
+        logical :: named,explicit
+        character(16) :: provider
+        character(32) :: key
+        id=0
+        opening=0
+        if (.not.self%standard_use) return
+        ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.,procedures=.true.)
+        p=scope
+        do
+            named=ref%scope==p.and.ref%name/=0
+            if (named.and.ref%entity/=imported_name) return
+            if (allocated(self%wildcard)) then
+                if (self%wildcard(p)/=0) return
+            end if
+            s=self%local_use(p)
+            do while(s/=0)
+                spec=read_use(v,items(s)%code,v%stmt(s+1))
+                s=self%local_use(s)
+                ! ONLY entries already have a local name in the scope index.
+                if (spec%only/=0.and..not.named) cycle
+                remote=merge(t,0,spec%wildcard())
+                explicit=.false.
+                j=spec%list%first
+                do while(next_use_item(v,spec,j,item))
+                    if (item%kind/=use_name.and.item%kind/=use_rename) cycle
+                    if (same_name(v%text,v%lo,v%hi,v%hash,t,item%local%first)) then
+                        remote=item%remote%first
+                        explicit=.true.
+                        exit
+                    end if
+                    if (same_name(v%text,v%lo,v%hi,v%hash,t,item%remote%first)) remote=0
+                end do
+                if (remote==0) cycle
+                provider=spelling(v%text,v%lo,v%hi,spec%module_token)
+                if (spec%preference/=intrinsic_module) then
+                    if (self%local_env.and.provider=='iso_fortran_env') provider=''
+                    if (self%local_c.and.provider=='iso_c_binding') provider=''
+                end if
+                candidate=0
+                if (spec%standard.and.v%hi(remote)-v%lo(remote)<=len(key)) then
+                    call fold_span(v%text,v%lo(remote),v%hi(remote),key)
+                    candidate=parameter_id(provider,key)
+                end if
+                if (candidate==0.and..not.explicit) cycle
+                opening=p
+                ! An opaque explicit import can conflict with a known one.
+                if (candidate==0.or.(id/=0.and.id/=candidate)) then
+                    id=0
+                    return
+                end if
+                id=candidate
+            end do
+            if (id/=0.or.p==0.or.named) return
+            if (.not.host_token(self,p,v%text,v%lo,v%hi,v%hash,t)) return
             p=self%parent(p)
         end do
     end function

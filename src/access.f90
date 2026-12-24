@@ -124,7 +124,7 @@ contains
             end if
             j=access_part(tree,i)
             associate(b=>bindings(j),f=>facts(i))
-                known=b%declaration_token/=0.or.b%object_owner/=0.or.b%local_function/=0.or. &
+                known=b%declaration_token/=0.or.b%object_slot/=0.or.b%local_function/=0.or. &
                       b%project_function/=0.or.b%project_subroutine/=0.or.b%kind==intrinsic_binding.or. &
                       f%associate_token/=0.or.f%index_token/=0
                 reason=0

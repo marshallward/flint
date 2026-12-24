@@ -357,6 +357,8 @@ contains
             if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"declaration_token":',t
             if (b%object_owner/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') &
                 ',"project_object":[',b%object_owner,',',b%object_slot,']'
+            if (b%object_owner==0.and.b%object_slot>0) write(output_unit,'(a)',advance='no') &
+                ',"module_parameter":'//quoted(trim(b%module_parameter()))
             if (b%project_function/=0) write(output_unit,'(a,i0)',advance='no') ',"project_function":',b%project_function
             if (b%project_subroutine/=0) write(output_unit,'(a,i0)',advance='no') ',"project_subroutine":',b%project_subroutine
             if (b%local_function/=0) then

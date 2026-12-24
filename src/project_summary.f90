@@ -290,8 +290,9 @@ contains
         ! have synthetic scope IDs beyond the physical statement table.
         subroutine prepare_units(complete)
             logical, intent(out) :: complete
-            integer :: i, scope, implicit_mains, n
+            integer :: i, scope, implicit_mains, n, cursor
             type(use_spec) :: spec
+            type(use_item) :: item
 
             complete = .false.
             allocate(owner(0:ubound(st, 1)), source=0)
@@ -311,18 +312,28 @@ contains
                 end if
             end do
             allocate(file%units(0:n))
-            ! Size each scope's unrestricted imports once. Appending with an
+            ! Size each scope's imports once. Appending with an
             ! array constructor repeatedly deep-copies nested exclusion lists.
             allocate(wildcards(0:n), source=0)
             do i=1,size(stmt)-1
                 if (st(i)%kind /= stmt_use) cycle
                 spec = read_use(view, st(i)%code, stmt(i+1))
-                if (.not. spec%wildcard()) cycle
+                if (spec%module_token == 0) cycle
                 scope = owner(st(i)%scope)
-                wildcards(scope) = wildcards(scope) + 1
+                if (spec%wildcard()) wildcards(scope) = wildcards(scope) + 1
+                cursor = spec%list%first
+                associate(imports => file%units(scope)%imports)
+                    do while (next_use_item(view, spec, cursor, item))
+                        if (item%kind == use_name .or. item%kind == use_rename) imports%n = imports%n + 1
+                    end do
+                end associate
             end do
             do scope=0,n
                 if (wildcards(scope) > 0) allocate(file%units(scope)%uses(wildcards(scope)))
+                associate(imports => file%units(scope)%imports)
+                    if (imports%n > 0) allocate(imports%list(imports%n))
+                    imports%n = 0
+                end associate
             end do
             wildcards = 0
             do i=1,implicit_mains
@@ -432,12 +443,13 @@ contains
             character(:), allocatable :: module_name, local_name, remote_name
 
             spec = read_use(view, first, finish)
-            if (spec%module_token == 0 .or. spec%intrinsic) return
+            if (spec%module_token == 0) return
             module_name = lower(token(spec%module_token))
             unrestricted = spec%wildcard()
             if (unrestricted) then
                 count_used = count_used + 1
                 d%uses(count_used)%module_name = module_name
+                d%uses(count_used)%preference = spec%preference
                 d%uses(count_used)%standard = spec%standard
             end if
             cursor = spec%list%first
@@ -446,7 +458,13 @@ contains
                 local_name = lower(token(item%local%first))
                 remote_name = lower(token(item%remote%first))
                 if (relations) call add_site(d, item%local%first, site_import)
-                call d%imports%add(local_name//':'//module_name//':'//remote_name)
+                d%imports%n = d%imports%n + 1
+                associate(entry => d%imports%list(d%imports%n))
+                    entry%local = local_name
+                    entry%module_name = module_name
+                    entry%remote = remote_name
+                    entry%preference = spec%preference
+                end associate
                 if (unrestricted) call d%uses(count_used)%excluded%add(remote_name)
             end do
         end subroutine record_use

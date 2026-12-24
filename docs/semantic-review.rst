@@ -1,8 +1,9 @@
 Native frontend review: where expression types come from
 ========================================================
 
-For the latest counts and priorities, see `Coverage after the frontend
-refactor`_. The original review starts at ``fdf6947``. The experimental
+For the latest counts see `Intrinsic module parameters`_ and the
+`coverage after the frontend refactor`_ baseline. The original review
+starts at ``fdf6947``. The experimental
 type pass now handles ASSOCIATE shadowing
 as described in `Expression trees <cli.rst#expression-trees>`_.
 
@@ -816,3 +817,33 @@ unknown bare roots are spelled ``FATAL``, ``WARNING`` or ``NOTE``.
 ``MOM_error_handler.F90:9`` imports these from ``MOM_error_infra``
 outside the surveyed tree. Guessing from the spelling would obscure
 which declarations the project actually supplies.
+
+Intrinsic module parameters
+---------------------------
+
+Compared with ``8ee9867``, the same external projects gave the following
+counts after resolving intrinsic module parameters and applying procedure
+scope to header expressions. Statement extraction and parse totals were
+unchanged. Run ``python tools/corpus.py --semantic`` as above.
+
+.. csv-table::
+   :header: Project, Unknown before, Unknown after, Known category after
+
+   MOM6, 7305, 7092, 97.05%
+   LAPACK, 4516, 4508, 98.94%
+   LFortran, 36368, 32646, 88.78%
+   stdlib/src, 23550, 18655, 96.41%
+   stdlib/test, 17524, 17246, 75.10%
+   stdlib/example, 1210, 1165, 73.79%
+
+The catalog covers 36 integer constants from ``iso_fortran_env`` and
+29 integer and eight character constants from ``iso_c_binding``. Each
+has an identity independent of its local spelling. For example, inspect
+the result selector of ``is_terminal`` in Flint itself::
+
+    build/flint tag --access --json -L 38 src/cli_options.f90
+
+The interface body imports ``c_int`` from its host. The prefix selector
+reports ``iso_c_binding::c_int``, a scalar default integer. No numerical
+kind value is required. Intrinsic procedure signatures remain the next
+priority; the catalog does not describe procedure results.

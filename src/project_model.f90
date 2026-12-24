@@ -4,12 +4,13 @@
 module project_model
     use macro_records, only: snapshot_id
     use binding_maps, only: binding_result, type_binding
-    use declared_types, only: unknown
+    use declared_types, only: unknown, whole, string_type
+    use intrinsic_modules, only: parameter_rank, character_parameter
     use project_names, only: names, name_index
     implicit none
     private
     public :: project_file, unit_model, project_unit, call_ref, linked_type, visible
-    public :: call_site, object_info, object_type, default_kind, double_kind
+    public :: call_site, object_info, object_type, default_kind, double_kind, parameter_type
 
     ! Form describes the written occurrence before resolution. In particular,
     ! a designator followed by parentheses may turn out to be an array.
@@ -23,7 +24,18 @@ module project_model
     type use_edge
         character(:), allocatable :: module_name
         type(names) :: excluded
+        integer :: preference
         logical :: standard = .false.
+    end type
+
+    type named_import
+        character(:), allocatable :: local, module_name, remote
+        integer :: preference
+    end type
+
+    type import_list
+        type(named_import), allocatable :: list(:)
+        integer :: n = 0
     end type
 
     type object_info
@@ -62,7 +74,8 @@ module project_model
         character(16) :: kind
         integer :: parent = 0,opening = 0
         logical :: abstract = .false., default_public = .true., body = .false.
-        type(names) :: args, exports, hidden, specifics, imports
+        type(names) :: args, exports, hidden, specifics
+        type(import_list) :: imports
         ! Absent permits all host names. An allocated empty set permits none.
         type(names), allocatable :: host_names
         type(use_edge), allocatable :: uses(:)
@@ -102,6 +115,19 @@ module project_model
         procedure :: type_of
     end type
 contains
+    function parameter_type(id) result(info)
+        integer, intent(in) :: id
+        type(linked_type) :: info
+        if (id <= 0) return
+        ! Table 18.1 characters use default kind when C_CHAR is negative.
+        ! Without a target, only the category and rank are unconditional.
+        if (character_parameter(id)) then
+            info = linked_type(string_type, 0)
+        else
+            info = linked_type(whole, parameter_rank(id), default_kind=.true.)
+        end if
+    end function
+
     logical function visible(unit,key)
         type(unit_model), intent(in) :: unit
         character(*), intent(in) :: key

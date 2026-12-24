@@ -660,10 +660,11 @@ contains
         do i=1,size(files)
             if (files(i)%units(1)%imports%n /= 2) error stop 'Generic syntax introduced an ordinary name'
             associate(outer=>files(i)%units(1)%uses,inner=>files(i)%units(2)%uses)
-                if (size(outer)/=2.or.size(inner)/=1) error stop 'Wrong wildcard scope or count'
-                if (outer(1)%module_name/='a'.or.outer(2)%module_name/='c'.or.inner(1)%module_name/='e') &
+                if (size(outer)/=3.or.size(inner)/=1) error stop 'Wrong wildcard scope or count'
+                if (outer(1)%module_name/='iso_fortran_env') error stop 'Lost intrinsic module'
+                if (outer(2)%module_name/='a'.or.outer(3)%module_name/='c'.or.inner(1)%module_name/='e') &
                     error stop 'Wrong wildcard order'
-                if (.not.outer(1)%excluded%has('remote').or.outer(2)%excluded%has('remote').or. &
+                if (.not.outer(2)%excluded%has('remote').or.outer(3)%excluded%has('remote').or. &
                     .not.inner(1)%excluded%has('remote')) error stop 'Lost or leaked USE rename'
             end associate
         end do

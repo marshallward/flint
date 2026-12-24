@@ -92,6 +92,13 @@ after a successful parse and the corresponding stage. A zero root means
 there is no tree to analyze. ``idx%expression`` runs the same sequence
 and requests data links automatically when access arrays are supplied.
 
+After inference, ``bindings(i)%module_parameter()`` returns the qualified
+name of a recognized intrinsic module constant or a blank string. For
+an array reference use the reference node's binding. The name survives
+USE renaming and project re-exports. No declaration token is synthesized.
+The type of a kind parameter such as ``real64`` is default integer;
+``real(real64)`` retains its written selector.
+
 Stage ownership and lifetime
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
