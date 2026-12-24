@@ -68,6 +68,8 @@ analysis results for a new codebase.
 Maintenance
 ===========
 
+* `Semantic completeness review <semantic-completeness.rst>`_: standard
+  procedures, intrinsic modules and remaining semantic checks.
 * `Native frontend review <semantic-review.rst>`_: expression types,
   project bindings and scope.
 * `Releasing Flint <releasing.rst>`_: tag the source, verify the builds

@@ -1,7 +1,9 @@
 Native frontend review: where expression types come from
 ========================================================
 
-For the latest counts see `Intrinsic module parameters`_ and the
+For the clause-by-clause inventory see the
+`semantic completeness review <semantic-completeness.rst>`_.
+For corpus counts see `Intrinsic module parameters`_ and the
 `coverage after the frontend refactor`_ baseline. The original review
 starts at ``fdf6947``. The experimental
 type pass now handles ASSOCIATE shadowing

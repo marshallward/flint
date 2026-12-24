@@ -1,0 +1,244 @@
+Semantic completeness review
+============================
+
+Baseline: ``6ad24ff``, reviewed against the `Fortran 2023 working draft
+J3/24-007 <https://j3-fortran.org/doc/year/24/24-007.pdf>`_. Start with
+`the entity inventory <intrinsics.csv>`_ for clauses 16–18. It covers
+217 standard generic procedures, 79 specific-function entries and 202
+entities defined in the five intrinsic modules. The 498 rows count
+language requirements; several rows share a spelling.
+
+The biggest gap is between identifying a possible intrinsic and knowing
+which procedure a reference denotes. Of 186 standard generic functions,
+167 appear in Flint's callable list. Only 18 received an intrinsic
+binding in the expression probes, and 17 supplied a result category.
+For example, ``len('abc')`` parses and ``len`` is listed, yet the
+reference remains unresolved. ``null(mold=p)`` binds but its result
+stays unknown even with ``integer, pointer :: p``.
+
+The `corpus review <semantic-review.rst>`_ measures how frequently
+Flint supplies an answer on particular sources. A common scalar name
+can contribute thousands of known roots there and just one entry here.
+Neither measure establishes the correctness of an answer.
+
+Reproducing the review
+----------------------
+
+From the repository root::
+
+    make -j8 cli
+    python tools/semantic_review.py
+    python tools/semantic_review.py --details > review.txt
+
+The default check also runs under ``make check-integration``. It uses
+the checked-in CSV, ``src/intrinsics.inc``, the native executable and
+the integration test names. It requires no compiler for the fixtures,
+sample checkouts, PDF or network access.
+
+Each run passes 540 sites through ``tag --access --json`` four ways:
+a single file and a linked directory, each with unrestricted intrinsic
+USE and with explicit ONLY renames. Operators use explicit generic
+designators in the ONLY pass. Each input includes:
+
+* 286 function references and 48 CALL sites, covering the alternatives
+  in the procedure headings. The counts include module procedures.
+* 79 calls with the argument kinds from tables 16.2 and 16.3.
+* 113 constant references, 12 uses of objects declared with module
+  types, and two comparisons of IEEE rounding modes.
+
+The sweep checks extraction and parsing. Most unimplemented signatures
+use placeholder names for required arguments. The probes do not enumerate
+all optional combinations, validate a whole program or prove that a
+processor supplies an optional facility. The tool also checks specific
+positive results: category, kind and rank for 17 generic controls, and
+identity and available type facts for 73 constants. It checks the sets
+of bound and typed functions against the inventory, so new answers prompt
+review. ``--details`` adds each source site and five invalid controls.
+
+Reading the inventory
+---------------------
+
+* ``reference`` identifies a specification or table in J3/24-007.
+  ``provider`` is the defining module or ``intrinsic`` for clause 16
+  generics and specifics. A module procedure requires association with
+  its module. A bare spelling cannot supply that association.
+* ``entity`` gives the class. ``arguments`` records dummy names in
+  order, brackets for optional arguments and ``|`` for alternate forms.
+  For specific names it gives the argument type and kind, with the
+  corresponding generic or conversion in ``result``.
+* ``result`` summarizes the main dependency. ``kind?`` denotes an
+  optional KIND selector. For elemental procedures, "same as first"
+  refers to the element characteristics; conformable nonscalar actuals
+  determine rank. A reduction without DIM is scalar; with DIM it removes
+  one dimension. A location inquiry such as MAXLOC has its own rule.
+  The sketches omit detailed dummy constraints and value semantics.
+* ``callable_list`` checks exact spelling against ``src/intrinsics.inc``.
+  ``listed`` also occurs for some module names and extensions. The
+  parser recognizes ordinary reference syntax independently of this list.
+* ``binding`` records dedicated entity recognition observable after
+  inference. ``partial`` means that the generic can receive an intrinsic
+  binding. ``parameter`` means the qualified module identity was recovered.
+  These observations do not measure standalone ``%bind``.
+* ``inference`` distinguishes partial result rules from verified
+  ``category-kind-rank`` for default integer parameters. Character
+  constants have category and rank, with kind left open. ``n/a`` applies
+  to entities without a function or value result.
+* ``validation`` credits argument checks that gate inference. ``partial``
+  can mean only arity and keyword checks. No row claims full constraint
+  checking. ``open`` in any column means that the review found no
+  dedicated implementation for that responsibility. For example, a
+  syntactically derived object can have a type spelling even when the
+  module type's identity is open.
+* ``evidence`` points to a focused test in ``tests/integration/test_fast.py``
+  or the parameter probe. Empty cells have no positive regression evidence
+  assigned here. A successful syntax probe alone does not fill this column.
+
+Clause 16: procedures and intrinsic modules
+-------------------------------------------
+
+**16.1–16.2, classification and argument association.** There are three
+separate decisions in today's code:
+
+1. ``intrinsic_name`` in ``syntax.f90``
+   consults a generated spelling list. ``project_link`` also uses that
+   list for external resolution. Of 217 generics, 196 are listed:
+   167 functions and 29 subroutines. The omissions include ``rank``,
+   ``reduce``, ``get_team``, ``split`` and ``tokenize``.
+2. ``expression_bindings.f90`` considers local declarations, array
+   shapes and linked bindings. The typed expression pass separately
+   calls ``resolve_intrinsic`` in ``intrinsic_types.f90``. Its 18-name
+   selection precedes the checks for shadowing and association.
+   ``spelling`` in ``declarations.f90`` uses a 16-character keyword buffer and
+   returns blank for longer names. Eight standard generics exceed that
+   length, including ``selected_real_kind`` and ``get_command_argument``.
+3. ``intrinsic_result`` matches up to three dummy slots. MAX and MIN
+   have a separate variadic matcher. An alternative such as
+   ``sum(array,mask)`` versus ``sum(array,dim,mask)`` needs actual
+   characteristics as well as position and keyword. The current slots
+   cannot express all the standard signatures.
+
+**16.3–16.6, models and subroutines.** Numeric and bit models impose
+constraints on types and kinds; target values such as precision and bit
+width may remain symbolic. The inventory includes 11 atomic and five
+collective subroutines. CALL syntax exposes arguments, but the access
+pass does not implement their individual effects. For example,
+``atomic_ref(value,atom)`` reads ATOM and defines VALUE, whereas
+``atomic_define(atom,value)`` defines ATOM. ``co_sum`` also depends on
+RESULT_IMAGE. Runtime synchronization and the actual image set are
+outside a static source descriptor.
+
+**16.7–16.9, generics and specifics.** The specific tables have 57
+unrestricted and 22 restricted entries. Of 34 listed spellings, 32
+also name generics. Only ``alog`` and ``float`` add distinct spellings
+to that list. A successful ``abs(0.5)`` probe cannot establish that
+ABS can be passed as a specific procedure. Check actual procedures,
+procedure pointer targets, initial targets and explicit interfaces
+against the restrictions in 16.8. Preserve the conversions for AMAX0,
+AMIN0, MAX1 and MIN1.
+
+The current generic rules have different limits:
+
+.. csv-table::
+   :header: Family, Evidence, Remaining checks
+
+   "PRESENT, ALLOCATED, ASSOCIATED", "Scalar default logical", "Optional dummy, allocatable, pointer and target eligibility"
+   "ABS, SQRT", "Numeric category and elemental rank", "Permitted kinds and operand constraints"
+   "INT, REAL", "Symbolic KIND and complex component kind", "BOZ and enumeration forms, valid kind expressions"
+   "ANY", "Logical kind and DIM rank reduction", "DIM range and mask eligibility"
+   "MIN, MAX", "Variadic keywords and scalar expansion", "Extent conformance, equal kinds and character length"
+   "TRIM, SIZE", "Character kind or scalar integer", "Length, array eligibility, DIM and KIND constraints"
+   "LCOBOUND, UCOBOUND", "Vector or scalar with DIM", "Corank, DIM range and coarray eligibility"
+   "THIS_IMAGE, NUM_IMAGES, IMAGE_INDEX", "Selected team and coarray forms", "Team identity, cosubscript shape and overload constraints"
+   NULL, "Binding only", "MOLD characteristics, then permitted contextual sources in table 16.5"
+
+All five invalid controls still receive categories at this revision:
+``size(1)`` gives integer; ``allocated(1)``, ``associated(1)``,
+``present(1)`` and ``any([.true.],dim=2)`` give logical. Keep separate
+answers for an invalid actual, missing evidence and a known result
+characteristic. Consumers authorizing source edits need that distinction.
+
+**16.10, module inventory.** Counts use the defining provider. An entity
+re-exported from another module retains its identity.
+
+.. csv-table::
+   :header: Module, Constants, Types, Functions, Subroutines, Operators, Verified constants
+
+   ISO_FORTRAN_ENV, 36, 4, 2, 0, 0, 36
+   ISO_C_BINDING, 39, 2, 5, 3, 0, 37
+   IEEE_ARITHMETIC, 19, 2, 51, 4, 2, 0
+   IEEE_EXCEPTIONS, 7, 3, 2, 8, 0, 0
+   IEEE_FEATURES, 12, 1, 0, 0, 0, 0
+
+``intrinsic_modules.f90`` identifies 65 integer parameters and eight
+C characters. The four kind arrays have rank one. The probe checks
+the qualified name after renaming; ``test_intrinsic_module_parameters``
+also covers re-exports, conflicting imports and module nature.
+``compiler_options()`` and ``compiler_version()`` have scalar default
+character results, with lengths supplied by the processor. Neither
+requires executing the compiler to describe those facts.
+
+Clause 17: IEEE arithmetic
+--------------------------
+
+* **17.1–17.2:** IEEE_ARITHMETIC makes the public entities of
+  IEEE_EXCEPTIONS accessible. Test the same flag imported through both
+  paths, including renames and ONLY exclusions. The two comparison
+  operators apply to pairs of class values or pairs of rounding modes.
+  The availability of IEEE modules and feature constants is processor
+  dependent. Do not infer availability from the host running Flint.
+* **17.3–17.9:** Exceptions, modes, status, rounding, exceptional values
+  and halting have observable effects. A descriptor can distinguish a
+  query from a change to floating-point state without simulating either.
+* **17.10–17.12:** All 65 procedure specifications have inventory rows.
+  Use the individual headings for alternatives, such as the optional
+  ROUND argument to IEEE_RINT. No module-specific signature was resolved.
+  Start with ``ieee_is_nan(x)`` (elemental default logical) and
+  ``ieee_class(x)`` (elemental IEEE_CLASS_TYPE), then compare their
+  results with ``ieee_value(x,class)`` and the stateful subroutines.
+
+Clause 18: C interoperability
+-----------------------------
+
+* **18.1–18.3:** ``type(c_ptr)`` can be recorded as a derived type
+  spelling. C_PTR and C_FUNPTR still need distinct provider identities,
+  including through aliases. C_NULL_PTR and C_NULL_FUNPTR depend on
+  those identities. C_SIZEOF gives a scalar ``integer(c_size_t)``;
+  C_ASSOCIATED accepts matching pointer families. C_F_POINTER needs
+  SHAPE and LOWER association and a definition effect on FPTR. The
+  draft also specifies C_F_STRPOINTER and F_C_STRING. Neither appears
+  in the callable list.
+* **18.4–18.8:** C descriptors, the C header, CFI functions, formal
+  parameter restrictions and lifetimes are outside the Fortran module
+  count. Record Fortran-side rank, contiguity, allocation, pointer and
+  lifetime requirements. C layout, host addresses and runtime descriptor
+  contents require additional evidence.
+* **18.9–18.10:** ``procedure_headers.f90`` reads language binding,
+  ``regions.f90`` emits binding-name expressions and ``declarations.f90``
+  recognizes the BIND attribute. This leaves interoperability of data
+  and procedures, binding-label collisions, argument passing, exceptions
+  and asynchronous lifetime restrictions to check separately.
+
+Order of work
+-------------
+
+1. Establish one provider-aware identity for ordinary generics, specific
+   names and module entities. Preserve full identifiers and distinguish
+   extensions. Check standalone binding, linked binding and inference
+   on the same references, including missing providers and shadowing.
+2. Separate argument association and constraint evidence from result
+   inference. Use the five invalid controls and NULL with and without
+   MOLD as acceptance cases. Add DIM, MASK and KIND alternatives before
+   expanding reductions. Record effects for non-input arguments.
+3. Add module type identities and re-export paths. Use C_PTR versus
+   C_FUNPTR and IEEE flags shared between modules as counterexamples
+   to spelling-only matching.
+4. Extend the inventory beyond this pass. Start with scope and association
+   (14, 19) and procedure characteristics (15), then types and attributes
+   (7–8), designators and expressions (9–10), execution and I/O (11–13).
+   Cross-reference concepts and source form (4–6) with the existing
+   `grammar inventory <grammar.rst>`_. These areas have no comparable
+   semantic row count yet.
+
+When a row changes, add a focused positive test and a conflicting or
+incomplete case, update the evidence and repeat the review. Run the
+corpus survey separately to measure the practical impact.

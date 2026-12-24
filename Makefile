@@ -293,6 +293,7 @@ check-integration: $(CLI) $(LIB) $(OUT)/index_case
 	    FLINT_SCAN_LIBRARY=$(abspath $(LIB)) $(PYTHON) tests/integration/test_fast.py
 	$(PYTHON) tools/bulk.py tests/fixtures --check
 	$(PYTHON) tools/project.py tests/fixtures --verify --verify-cli $(CLI)
+	$(PYTHON) tools/semantic_review.py --cli $(CLI)
 
 mom6-docs: $(CLI)
 	$(PYTHON) tools/verify_docs.py $(CLI) $(MOM6)
