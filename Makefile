@@ -202,7 +202,8 @@ $(OUT)/intrinsic_arguments.o: $(OUT)/intrinsic_catalog.o $(OUT)/argument_associa
 $(OUT)/expression_results.o: $(OUT)/type_facts.o $(OUT)/expressions.o
 $(OUT)/intrinsic_types.o: $(OUT)/expression_results.o $(OUT)/intrinsic_arguments.o $(OUT)/symbols.o
 $(OUT)/argument_checks.o: $(OUT)/requirements.o $(OUT)/expressions.o
-$(OUT)/procedure_checks.o: $(OUT)/procedure_interfaces.o $(OUT)/argument_association.o $(OUT)/argument_checks.o $(OUT)/argument_reasons.o
+$(OUT)/procedure_checks.o: $(OUT)/procedure_interfaces.o $(OUT)/argument_association.o $(OUT)/argument_checks.o \
+                           $(OUT)/argument_reasons.o $(OUT)/project_reader.o
 $(OUT)/intrinsic_checks.o: $(OUT)/intrinsic_arguments.o $(OUT)/argument_checks.o $(OUT)/argument_reasons.o
 $(OUT)/expression_types.o: $(OUT)/procedure_checks.o
 $(OUT)/expression_types.o: $(OUT)/intrinsic_types.o $(OUT)/intrinsic_checks.o $(OUT)/expression_bindings.o $(OUT)/bulk.o $(OUT)/symbols.o \

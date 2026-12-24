@@ -56,7 +56,7 @@ contains
         integer, intent(in) :: base,candidates(:)
         type(type_fact), intent(in) :: facts(:)
         type(local_names), target, intent(in) :: names
-        type(project_lookup), optional, intent(in) :: lookup
+        type(project_lookup), optional, intent(inout) :: lookup
         type(procedure_interface), pointer :: sig
         type(argument_check) :: match
         integer :: i,level,possible(2),selected(2)
@@ -71,7 +71,7 @@ contains
             end if
             if (.not.associated(sig)) return
             if (.not.allocated(sig%dummy)) return
-            match=applicable(sig,v,tree,base,facts)
+            match=applicable(sig,v,tree,base,facts,candidates(i),lookup)
             if (match%status==arguments_invalid) cycle
             level=merge(2,1,sig%elemental)
             possible(level)=possible(level)+1
@@ -570,7 +570,7 @@ contains
                 end if
                 if (associated(sig)) then
                     if (allocated(sig%dummy)) then
-                        call check_specific(sig,v,tree,base,facts,bindings,checked)
+                        call check_specific(sig,v,tree,base,facts,bindings,checked,binding%project_function,lookup)
                         binding%argument_status=checked%status
                         binding%argument_reason=checked%reason
                     end if

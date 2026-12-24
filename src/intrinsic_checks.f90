@@ -196,7 +196,7 @@ contains
                 associate(f=>facts(k))
                     if (category==unknown) category=f%category
                     if (f%category/=unknown.and.f%category/=category) call answer%reject(type_mismatch)
-                    if (kind_source/=0) call answer%matching_kind(facts(kind_source),f,kind_mismatch)
+                    if (kind_source/=0) call answer%matching_kind(facts(kind_source),f,kind_mismatch,kind_unknown)
                     if (kind_source==0.or.(f%kind_form==kind_explicit.and.verify(trim(f%kind),'0123456789')==0)) &
                         kind_source=k
                     if (f%rank<0) call answer%uncertain(shape_unknown)
@@ -278,7 +278,7 @@ contains
             call answer%conformable(v,tree,facts,bindings,a,b,shape_mismatch,shape_unknown)
             select case(check)
             case(dim_check,remainder_check,atan_check,angle_check,hypot_check)
-                call answer%matching_kind(facts(a),facts(b),kind_mismatch)
+                call answer%matching_kind(facts(a),facts(b),kind_mismatch,kind_unknown)
             end select
             select case(check)
             case(remainder_check,nearest_check)

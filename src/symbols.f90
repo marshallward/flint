@@ -740,6 +740,9 @@ contains
             if (allocated(self%wildcard)) then
                 if (self%wildcard(p)/=0) return
             end if
+            ! The outermost source unit can still inherit a selector
+            ! from a submodule ancestor in a different project file.
+            if (self%parent(p)==0) return
             p=self%parent(p)
         end do
     end function

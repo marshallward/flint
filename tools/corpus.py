@@ -88,14 +88,23 @@ def semantic_counts(records):
     files = set()
     counts = defaultdict(Counter)
     examples = {}
+
+    def arguments(site, family):
+        status = site.get('argument_status')
+        if not status:
+            return
+        counts[family + '_arguments' if family else 'argument_status'][status] += 1
+        if 'argument_reason' in site:
+            prefix = family or 'argument'
+            reason = site['argument_reason']
+            counts[prefix + '_reasons'][reason] += 1
+            counts[prefix + '_' + status + '_reasons'][reason] += 1
+
     for row in records:
         files.add(row['path'])
         coverage = row['expression_coverage']
         counts['statements'][coverage] += 1
-        if 'argument_status' in row:
-            counts['subroutine_arguments'][row['argument_status']] += 1
-        if 'argument_reason' in row:
-            counts['subroutine_reasons'][row['argument_reason']] += 1
+        arguments(row, 'subroutine')
         if coverage != 'complete':
             counts[coverage + '_statements'][row['kind']] += 1
         for expr in row['expressions']:
@@ -113,16 +122,7 @@ def semantic_counts(records):
             for node in nodes:
                 if node['kind'] == 'reference':
                     counts['references'][node['binding']] += 1
-                    if node['binding'] == 'procedure':
-                        if 'argument_status' in node:
-                            counts['function_arguments'][node['argument_status']] += 1
-                        if 'argument_reason' in node:
-                            counts['function_reasons'][node['argument_reason']] += 1
-                    else:
-                        if 'argument_status' in node:
-                            counts['argument_status'][node['argument_status']] += 1
-                        if 'argument_reason' in node:
-                            counts['argument_reasons'][node['argument_reason']] += 1
+                    arguments(node, 'function' if node['binding'] == 'procedure' else '')
             fact = root.get('type', {})
             category = fact.get('category', 'absent')
             counts['categories'][category] += 1

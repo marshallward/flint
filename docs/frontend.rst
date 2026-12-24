@@ -414,6 +414,22 @@ Use ``argument_status_label(status)`` and
 ``argument_reason_label(bindings(i)%argument_reason)`` for display.
 Reason zero gives an empty label. A known contradiction takes precedence
 over missing information; only the first contradiction is recorded.
+When the status is unknown, the reason identifies the first missing
+fact. Further checks on the same call may also lack evidence.
+
+For explicit interfaces, ``actual_unknown`` and ``dummy_unknown`` refer
+to the types of the supplied expression and declared argument respectively.
+``derived_compatibility`` and ``procedure_dummy`` identify compatibility
+checks on derived types and dummy procedures. ``sequence_association``
+means Flint could not establish whether an actual supplies the sequence
+of elements required by an explicit-shape or assumed-size dummy.
+
+``kind_unknown`` indicates insufficient evidence about a kind, while
+``kind_mismatch`` records a contradiction. For a linked procedure, Flint
+can follow a named kind through host association, USE renames and
+re-exports to the same parameter declaration on both sides of a call.
+Two distinct parameters may have equal values, so distinct declarations
+alone cannot establish a mismatch.
 
 Check each call separately. In ``size(1)+1`` the invalid argument
 belongs to the inner reference. Both the reference and the addition

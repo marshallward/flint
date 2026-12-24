@@ -3,7 +3,9 @@
 module project_reader
     use procedure_interfaces, only: procedure_interface
     use flint_statements, only: stmt_function, stmt_type, stmt_interface
-    use bulk_scanner, only: lower
+    use bulk_scanner, only: lower, bucket
+    use type_facts, only: type_fact
+    use declared_types, only: is_constant
     use macro_records, only: snapshot_id
     use semantic_views, only: semantic_source
     use binding_maps, only: binding_map, binding_result, unbound, data_binding, procedure_binding, &
@@ -16,6 +18,13 @@ module project_reader
     private
     public :: project_lookup, file_bindings
 
+    ! Scoped spellings repeat across dummies, literals and declarations.
+    ! Keep the cache private to one link, including unsuccessful queries.
+    type kind_lookup
+        integer :: scope=0, owner=0, slot=0
+        character(63) :: name=''
+    end type
+
     ! One serial reader borrows the summaries and reuses the linker's
     ! export cache. Only the active view needs a statement-to-unit map.
     type project_lookup
@@ -24,6 +33,7 @@ module project_reader
         type(lookup_cache), allocatable :: cache
         integer, allocatable :: base(:),owner(:),definitions(:)
         type(snapshot_id) :: snapshot
+        type(kind_lookup), allocatable :: kinds(:)
     contains
         procedure, private :: scope_owner
         procedure, private :: lookup_name
@@ -36,6 +46,7 @@ module project_reader
         procedure :: specific_result
         procedure :: specific_procedure
         procedure :: signature
+        procedure :: same_parameter
         procedure :: allows_intrinsic
         procedure :: declared_definition
         procedure :: component
@@ -258,6 +269,56 @@ contains
         slot = answer%entity
         info = self%entries(owner)%type_of(answer%entity)
     end subroutine
+
+    ! A dummy's selector belongs to the provider. An actual's selector
+    ! originates in a local scope (negative) or a linked unit (positive).
+    ! Equal spellings alone cannot establish identity across these views.
+    logical function same_parameter(self,v,provider,key,actual) result(equal)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: provider
+        character(*), intent(in) :: key
+        type(type_fact), intent(in) :: actual
+        integer :: origin
+        type(kind_lookup) :: expected,observed
+        equal=.false.
+        origin=actual%kind_owner
+        if (origin<0) origin=self%scope_owner(v,-1-origin)
+        if (origin<=1.or.provider<=1) return
+        if (.not.allocated(self%kinds)) allocate(self%kinds(256))
+        expected=parameter_at(provider,trim(key))
+        if (expected%slot==0) return
+        observed=parameter_at(origin,trim(actual%kind))
+        equal=expected%owner==observed%owner.and.expected%slot==observed%slot
+    contains
+        function parameter_at(scope,name) result(item)
+            integer, intent(in) :: scope
+            character(*), intent(in) :: name
+            type(kind_lookup) :: item
+            type(binding_result) :: answer
+            character(:), allocatable :: via,remote
+            integer :: h
+            logical :: incomplete
+            h=1+modulo(ieor(scope,bucket(name,size(self%kinds))),size(self%kinds))
+            item=self%kinds(h)
+            if (item%scope==scope.and.item%name==name) return
+            item=kind_lookup(scope=scope,name=name)
+            answer=resolve(self%entries,self%cache,scope,name,site_operand,via,remote,incomplete=incomplete)
+            if (.not.incomplete.and.answer%kind==data_binding.and.answer%entity>0) then
+                if (answer%owner==0) then
+                    item%slot=answer%entity
+                else
+                    associate(info=>self%entries(answer%owner)%type_of(answer%entity))
+                        if (iand(info%attributes,is_constant)/=0) then
+                            item%owner=answer%owner
+                            item%slot=answer%entity
+                        end if
+                    end associate
+                end if
+            end if
+            self%kinds(h)=item
+        end function
+    end function
 
     ! Resolve only a visible specific. An explicit result object belongs
     ! to the provider, and its slot never identifies the procedure itself.

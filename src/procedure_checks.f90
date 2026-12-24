@@ -5,9 +5,11 @@ module procedure_checks
     use argument_association, only: associate_actuals, matched
     use argument_checks, only: argument_check, operand, dummy_requirement
     use expression_requirements, only: expression_requirement
-    use argument_reasons, only: association, dummy_unknown, type_mismatch, kind_mismatch, rank_mismatch, &
+    use argument_reasons, only: association, dummy_unknown, type_mismatch, kind_mismatch, kind_unknown, rank_mismatch, &
         shape_mismatch, shape_unknown, definable_required, sequence_association, pointer_required, allocatable_required
-    use type_facts, only: type_fact, reference_binding, kind_default, kind_double
+    use type_facts, only: type_fact, reference_binding, kind_default, kind_double, kind_explicit
+    use project_reader, only: project_lookup
+    use argument_reasons, only: actual_unknown, derived_compatibility, procedure_dummy, rank_unknown
     use declared_types, only: unknown, derived, string_type, is_assumed_rank, is_optional, is_constant, &
         is_procedure, is_allocatable, is_pointer, is_target, is_assumed_size, is_input
     use semantic_views, only: semantic_source
@@ -23,7 +25,9 @@ module procedure_checks
 contains
     ! Generic resolution compares type, kind and rank. Do not reject
     ! candidates based on definability, values, extents or availability.
-    function applicable(sig,v,tree,base,facts) result(answer)
+    function applicable(sig,v,tree,base,facts,provider,lookup) result(answer)
+        integer, intent(in) :: provider
+        type(project_lookup), optional, intent(inout) :: lookup
         type(procedure_interface), intent(in) :: sig
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
@@ -44,13 +48,13 @@ contains
                     cycle
                 end if
                 if (iand(d%attributes,is_procedure)/=0) then
-                    call answer%uncertain(dummy_unknown)
+                    call answer%uncertain(procedure_dummy)
                     cycle
                 end if
-                call compare_type(answer,d%declared,facts(j))
+                call compare_type(answer,d%declared,facts(j),v,provider,lookup)
                 if (iand(d%attributes,is_assumed_rank)/=0.or.sig%elemental) cycle
                 if (d%declared%rank<0.or.facts(j)%rank<0) then
-                    call answer%uncertain(dummy_unknown)
+                    call answer%uncertain(rank_unknown)
                 else if (d%declared%rank/=facts(j)%rank) then
                     call answer%reject(rank_mismatch)
                 end if
@@ -58,24 +62,36 @@ contains
         end do
     end function
 
-    subroutine compare_type(answer,expected,actual)
+    subroutine compare_type(answer,expected,actual,v,provider,lookup)
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: provider
+        type(project_lookup), optional, intent(inout) :: lookup
         type(argument_check), intent(inout) :: answer
         type(type_fact), intent(in) :: expected,actual
-        if (actual%category==unknown.or.expected%category==unknown) then
+        if (expected%category==unknown) then
             call answer%uncertain(dummy_unknown)
+        else if (actual%category==unknown) then
+            call answer%uncertain(actual_unknown)
         else if (actual%category/=expected%category) then
             call answer%reject(type_mismatch)
         else if (actual%category==derived) then
-            call answer%uncertain(dummy_unknown)
+            call answer%uncertain(derived_compatibility)
         else if ((actual%kind_form==kind_default.and.expected%kind_form==kind_double).or. &
                  (actual%kind_form==kind_double.and.expected%kind_form==kind_default)) then
             call answer%reject(kind_mismatch)
         else
-            call answer%matching_kind(expected,actual,kind_mismatch)
+            if (present(lookup).and.expected%kind_form==kind_explicit.and.actual%kind_form==kind_explicit) then
+                if (actual%kind_owner/=0.and.index('0123456789',expected%kind(:1))==0) then
+                    if (lookup%same_parameter(v,provider,expected%kind,actual)) return
+                end if
+            end if
+            call answer%matching_kind(expected,actual,kind_mismatch,kind_unknown)
         end if
     end subroutine
 
-    subroutine check_specific(sig,v,tree,base,facts,bindings,answer)
+    subroutine check_specific(sig,v,tree,base,facts,bindings,answer,provider,lookup)
+        integer, intent(in) :: provider
+        type(project_lookup), optional, intent(inout) :: lookup
         type(procedure_interface), intent(in) :: sig
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
@@ -102,10 +118,10 @@ contains
                 k=operand(tree,j)
                 associate(actual=>facts(j),flags=>bindings(k)%attributes)
                     if (iand(d%attributes,is_procedure)/=0) then
-                        call answer%uncertain(dummy_unknown)
+                        call answer%uncertain(procedure_dummy)
                         cycle
                     end if
-                    call compare_type(answer,expected,actual)
+                    call compare_type(answer,expected,actual,v,provider,lookup)
                     if (tree%nodes(k)%kind==literal_node.and.actual%rank==0.and.actual%category==unknown) &
                         call answer%reject(type_mismatch)
                     if (sig%elemental) then
@@ -116,7 +132,7 @@ contains
                         end if
                     else if (iand(d%attributes,is_assumed_rank)==0) then
                         if (actual%rank<0.or.expected%rank<0) then
-                            call answer%uncertain(dummy_unknown)
+                            call answer%uncertain(rank_unknown)
                         else if (expected%rank>0.and..not.d%assumed_shape.and. &
                                  iand(d%attributes,ior(is_pointer,is_allocatable))==0) then
                             ! Explicit shape and assumed size admit sequence

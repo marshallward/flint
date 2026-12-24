@@ -252,14 +252,17 @@ contains
 
     ! Different symbolic selectors can denote the same kind. Only
     ! distinct decimal values prove a conflict without a target model.
-    subroutine matching_kind(self,x,y,reason)
+    subroutine matching_kind(self,x,y,reason,missing)
         class(argument_check), intent(inout) :: self
         type(type_fact), intent(in) :: x,y
         integer, intent(in) :: reason
+        integer, optional, intent(in) :: missing
         if (x%kind_form/=kind_unknown.and.same_kind(x,y)) return
         if (x%kind_form==kind_explicit.and.y%kind_form==kind_explicit.and. &
             verify(trim(x%kind),'0123456789')==0.and.verify(trim(y%kind),'0123456789')==0) then
             if (significant(x%kind)/=significant(y%kind)) call self%reject(reason)
+        else if (present(missing)) then
+            call self%uncertain(missing)
         else
             call self%uncertain(reason)
         end if

@@ -622,7 +622,7 @@ contains
             sig=>self%signature(binding)
             if (.not.associated(sig)) return
             if (.not.allocated(sig%dummy)) return
-            call check_specific(sig,v,tree,base,facts,refs,checked)
+            call check_specific(sig,v,tree,base,facts,refs,checked,binding%project_subroutine,self%lookup)
             binding%argument_status=checked%status
             binding%argument_reason=checked%reason
         end associate

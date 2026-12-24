@@ -1072,6 +1072,10 @@ After selection Flint also checks simple elemental shape constraints,
 pointer and allocatable requirements and some INTENT(OUT) and
 INTENT(INOUT) restrictions. It leaves general sequence association,
 derived type compatibility and symbolic kind equality conservative.
+For example, an actual declared ``real(rk)`` can match a ``real(wp)``
+dummy if ``rk`` is a USE rename of the same ``wp`` parameter. When
+Flint cannot establish the relationship, expect ``unknown`` with
+``kind_unknown``. A missing status means the call was unchecked.
 
 Type inference does not check general conformance or resolve inherited
 components, dynamic dispatch, generic operators, indirect calls,

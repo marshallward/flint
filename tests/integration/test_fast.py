@@ -2543,6 +2543,72 @@ end program
             self.assertIn('reference[intrinsic] : logical(1) rank=1', text)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_linked_dummy_kinds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'provider.f90').write_text('''module kinds
+integer, parameter :: wp=8, other=8
+end module
+module provider
+use kinds, only: precision=>wp
+interface choose
+  module procedure use_real, use_int
+end interface
+contains
+integer function use_real(x)
+real(precision) :: x
+end function
+real function use_int(x)
+integer :: x
+end function
+subroutine take(x)
+real(precision) :: x
+end subroutine
+end module
+module relay
+use kinds, only: rk=>wp
+end module
+''')
+            (root / 'child.f90').write_text('''submodule(provider) child
+contains
+subroutine run
+real(precision) :: z
+call take(z)
+call take(1._precision)
+end subroutine
+end submodule
+''')
+            (root / 'client.f90').write_text('''program client
+use relay, only: local=>rk
+use kinds, only: precision=>other
+use provider, only: take, choose, use_real
+real(local) :: x
+real(precision) :: y
+call take(x)
+call take(1._local)
+call take(y)
+call take(1.0_8)
+print *,choose(x),choose(y),use_real(x),use_real(y)
+block
+  integer, parameter :: local=4
+  call take(1._local)
+end block
+end program
+''')
+            out = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', root])
+            rows = list(map(json.loads, out.splitlines()))
+            calls = [r for r in rows if r['kind'] == 'call' and Path(r['path']).name == 'client.f90']
+            child = [r for r in rows if r['kind'] == 'call' and Path(r['path']).name == 'child.f90']
+            self.assertEqual([r.get('argument_status') for r in child], ['valid', 'valid'])
+            self.assertEqual([r.get('argument_status') for r in calls],
+                             ['valid', 'valid', 'unknown', 'unknown', 'unknown'])
+            self.assertEqual([r['argument_reason'] for r in calls[2:]], ['kind_unknown']*3)
+            nodes = [t['nodes'][t['root']-1] for r in rows if r['kind'] == 'print'
+                     for t in (e['tree'] for e in r['expressions'])]
+            self.assertEqual([n.get('argument_status') for n in nodes], ['valid', None, 'valid', 'unknown'])
+            self.assertEqual([n['type']['category'] for n in nodes], ['integer', 'unknown', 'integer', 'integer'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_explicit_interface_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'caller.f90'
@@ -2580,6 +2646,7 @@ call wide(1_4)
 call wide(1_8)
 call copy(x,y)
 call any_rank(v)
+call wide(missing)
 end
 ''')
             for src in (path, tmp):
@@ -2587,7 +2654,8 @@ end
                 calls = [r for r in map(json.loads, out.splitlines()) if r['kind'] == 'call']
                 self.assertEqual([r.get('argument_status') for r in calls],
                                  ['valid', 'invalid', 'invalid', 'unknown', 'invalid', 'invalid', 'valid',
-                                  'invalid', 'valid'])
+                                  'invalid', 'valid', 'unknown'])
+                self.assertEqual(calls[-1]['argument_reason'], 'actual_unknown')
                 self.assertEqual([r['argument_reason'] for r in calls if r['argument_status'] == 'invalid'],
                                  ['rank_mismatch', 'definable_required', 'pointer_required', 'kind_mismatch',
                                   'definable_required'])

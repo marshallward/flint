@@ -14,7 +14,8 @@ module argument_reasons
                           shape_mismatch=45, shape_unknown=46, default_real=47
     integer, parameter :: logical_required=48, complex_with_y=49, y_or_kind=50
     integer, parameter :: ordered_required=51
-    character(24), parameter :: argument_reason_label(0:55)=[character(24) :: '', 'association', &
+    integer, parameter :: actual_unknown=56, derived_compatibility=57, procedure_dummy=58, rank_unknown=59
+    character(24), parameter :: argument_reason_label(0:59)=[character(24) :: '', 'association', &
         'array_required','array_unknown','array_availability','assumed_size_dim','dim_integer_scalar', &
         'dim_range','dim_unknown','kind_integer_scalar','kind_constant','kind_unknown', &
         'optional_dummy','allocatable_required','allocated_rank','pointer_required','target_required', &
@@ -25,5 +26,6 @@ module argument_reasons
         'real_or_complex_required','value_domain','integer_or_real_required','integer_required', &
         'type_mismatch','kind_mismatch','shape_mismatch','shape_unknown','default_real', &
         'logical_required','complex_with_y','y_or_kind','ordered_required', &
-        'dummy_unknown','rank_mismatch','definable_required','sequence_association']
+        'dummy_unknown','rank_mismatch','definable_required','sequence_association', &
+        'actual_unknown','derived_compatibility','procedure_dummy','rank_unknown']
 end module argument_reasons
