@@ -60,6 +60,7 @@ VALID_ARGUMENTS.update(UNARY_REAL.split(), ['abs', 'sqrt', 'aimag', 'conjg'])
 VALID_ARGUMENTS.update(PAIR_REAL.split(), 'atan atand atanpi mod modulo scale set_exponent'.split())
 VALID_ARGUMENTS.update(ROUNDING.split())
 VALID_ARGUMENTS.update('int real dble cmplx logical'.split())
+VALID_ARGUMENTS.update(['min', 'max'])
 
 
 def specific_args(row):

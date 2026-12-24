@@ -68,7 +68,8 @@ module intrinsic_catalog
         real_complex_check=15, real_check=16, complex_check=17, sqrt_check=18, log_check=19, &
         unit_check=20, real_unit_check=21, positive_check=22, gamma_check=23, dim_check=24, sign_check=25, &
         remainder_check=26, hypot_check=27, atan_check=28, angle_check=29, nearest_check=30, scale_check=31, &
-        dprod_check=32, rounding_check=33, conversion_check=34, cmplx_check=35, logical_conversion_check=36
+        dprod_check=32, rounding_check=33, conversion_check=34, cmplx_check=35, logical_conversion_check=36, &
+        extrema_check=37
     type intrinsic_entry
         character(32) :: name
         integer :: family

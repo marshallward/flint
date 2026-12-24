@@ -1,6 +1,9 @@
 ! Check associated actuals independently of the result rule. Use dummy
 ! requirements for individual operands and check relations after matching.
 module intrinsic_checks
+    use intrinsic_catalog, only: extrema_check
+    use expressions, only: keyword_node
+    use type_facts, only: kind_explicit
     use intrinsic_catalog, only: conversion_check, cmplx_check, logical_conversion_check
     use intrinsic_catalog, only: rounding_check
     use intrinsic_catalog, only: dim_check, sign_check, remainder_check, hypot_check, atan_check, angle_check, &
@@ -38,7 +41,8 @@ module intrinsic_checks
     integer, parameter :: arithmetic_required=41, integer_required=42, type_mismatch=43, kind_mismatch=44, &
                           shape_mismatch=45, shape_unknown=46, default_real=47
     integer, parameter :: logical_required=48, complex_with_y=49, y_or_kind=50
-    character(24), parameter :: argument_reason_label(0:50)=[character(24) :: '', 'association', &
+    integer, parameter :: ordered_required=51
+    character(24), parameter :: argument_reason_label(0:51)=[character(24) :: '', 'association', &
         'array_required','array_unknown','array_availability','assumed_size_dim','dim_integer_scalar', &
         'dim_range','dim_unknown','kind_integer_scalar','kind_constant','kind_unknown', &
         'optional_dummy','allocatable_required','allocated_rank','pointer_required','target_required', &
@@ -48,7 +52,9 @@ module intrinsic_checks
         'dim_or_mask','reduction_shape','numeric_required','real_required','complex_required', &
         'real_or_complex_required','value_domain','integer_or_real_required','integer_required', &
         'type_mismatch','kind_mismatch','shape_mismatch','shape_unknown','default_real', &
-        'logical_required','complex_with_y','y_or_kind']
+        'logical_required','complex_with_y','y_or_kind','ordered_required']
+    type(dummy_requirement), parameter :: ordered_arg=dummy_requirement(expression_requirement(category=require_ordered), &
+        ordered_required,source_unknown,availability=source_availability)
     type(dummy_requirement), parameter :: conversion_arg=dummy_requirement( &
         expression_requirement(category=require_numeric),numeric_required,source_unknown, &
         availability=source_availability,allow_boz=.true.), &
@@ -102,8 +108,8 @@ module intrinsic_checks
         dummy_requirement(expression_requirement(category=require_ordered,rank=require_array), &
                           ordered_array,array_unknown,availability=availability),dimension_arg,optional_mask]
 contains
-    function check_intrinsic(check,args,v,tree,facts,bindings) result(answer)
-        integer, intent(in) :: check
+    function check_intrinsic(check,args,v,tree,facts,bindings,base) result(answer)
+        integer, intent(in) :: check,base
         type(argument_map), intent(in) :: args
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
@@ -126,6 +132,8 @@ contains
         end if
         assumed_size=tree%nodes(a)%kind==name_node.and.iand(bindings(a)%attributes,is_assumed_size)/=0
         select case(check)
+        case(extrema_check)
+            call check_extrema()
         case(present_check)
             answer=check_arguments(present_args,args%value,tree,facts,bindings)
         case(allocated_check)
@@ -180,6 +188,39 @@ contains
             call check_elemental()
         end select
     contains
+        ! A1 and A2 are required, but any number of further arguments
+        ! can follow. Keep independent witnesses for type, kind and shape
+        ! so a missing first operand fact cannot hide later conflicts.
+        subroutine check_extrema()
+            integer :: j,k,category,kind_source,array_source
+            category=unknown
+            kind_source=0
+            array_source=0
+            j=tree%nodes(base)%next
+            do while(j/=0)
+                k=j
+                if (tree%nodes(k)%kind==keyword_node) k=tree%nodes(k)%child
+                k=operand(tree,k)
+                if (restricted_array(k).or.(tree%nodes(k)%kind==literal_node.and.facts(k)%category==unknown)) &
+                    call answer%reject(data_object)
+                call answer%apply(ordered_arg,tree%nodes(k)%kind,facts(k),bindings(k))
+                associate(f=>facts(k))
+                    if (category==unknown) category=f%category
+                    if (f%category/=unknown.and.f%category/=category) call answer%reject(type_mismatch)
+                    if (kind_source/=0) call answer%matching_kind(facts(kind_source),f,kind_mismatch)
+                    if (kind_source==0.or.(f%kind_form==kind_explicit.and.verify(trim(f%kind),'0123456789')==0)) &
+                        kind_source=k
+                    if (f%rank<0) call answer%uncertain(shape_unknown)
+                    if (f%rank>0) then
+                        if (array_source/=0) call answer%conformable(v,tree,facts,bindings,array_source,k, &
+                            shape_mismatch,shape_unknown)
+                        array_source=k
+                    end if
+                end associate
+                j=tree%nodes(j)%next
+            end do
+        end subroutine
+
         ! Select a signature first. Only data operands participate in
         ! scalar expansion: a KIND selector never contributes a dimension.
         subroutine check_elemental()

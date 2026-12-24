@@ -150,7 +150,7 @@ The current generic rules have different limits:
    "INT, REAL, DBLE, CMPLX, LOGICAL", "Numeric and logical operands, BOZ eligibility, symbolic KIND and positional CMPLX alternatives", "Enumeration forms, target bit patterns and general kind expressions"
    "ALL, ANY, COUNT", "Logical mask, literal DIM bounds, result kind and rank reduction", "Symbolic DIM and general KIND expressions"
    "SUM, PRODUCT, MAXVAL, MINVAL", "Element category and kind, DIM or MASK association, rank and simple extent checks", "General mask conformance, symbolic DIM, character length"
-   "MIN, MAX", "Variadic keywords and scalar expansion", "Extent conformance, equal kinds and character length"
+   "MIN, MAX", "Variadic keywords, scalar expansion, category, kind and simple extent checks", "General conformance, symbolic kinds and character length"
    TRIM, "Character kind", "Length and argument eligibility"
    "SIZE, LBOUND, UBOUND", "Array rank, scalar or vector result, literal DIM bounds and simple KIND checks", "Dynamic availability, symbolic DIM and general constant expressions"
    "LCOBOUND, UCOBOUND", "Vector or scalar with DIM", "Corank, DIM range and coarray eligibility"

@@ -57,9 +57,9 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('log10', generic_function, real_result, x_form, positive_check), &
     intrinsic_entry('log_gamma', generic_function, real_result, x_form, gamma_check), &
     intrinsic_entry('logical', generic_function, to_logical, logical_form, logical_conversion_check), &
-    intrinsic_entry('max', generic_function, extremum, extrema_form), &
+    intrinsic_entry('max', generic_function, extremum, extrema_form, extrema_check), &
     intrinsic_entry('maxval', generic_function, ordered_reduction, reduction_form, ordered_check), &
-    intrinsic_entry('min', generic_function, extremum, extrema_form), &
+    intrinsic_entry('min', generic_function, extremum, extrema_form, extrema_check), &
     intrinsic_entry('minval', generic_function, ordered_reduction, reduction_form, ordered_check), &
     intrinsic_entry('mod', generic_function, arithmetic_pair, ap_form, remainder_check), &
     intrinsic_entry('modulo', generic_function, arithmetic_pair, ap_form, remainder_check), &

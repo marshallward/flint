@@ -132,13 +132,13 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.132,intrinsic,maskl,elemental function,"(i [, kind])",integer(kind?),listed,open,open,open,
 16.9.133,intrinsic,maskr,elemental function,"(i [, kind])",integer(kind?),listed,open,open,open,
 16.9.134,intrinsic,matmul,transformational function,"(matrix_a, matrix_b)",numeric product or logical; rank 1 or 2,listed,open,open,open,
-16.9.135,intrinsic,max,elemental function,"(a1, a2 [, a3, ...])",common type and kind; longest character length,listed,partial,partial,partial,test_argument_dependent_intrinsics
+16.9.135,intrinsic,max,elemental function,"(a1, a2 [, a3, ...])",common type and kind; longest character length,listed,partial,partial,partial,test_extrema
 16.9.136,intrinsic,maxexponent,inquiry function,(x),default integer,listed,open,open,open,
 16.9.137,intrinsic,maxloc,transformational function,"(array, dim [, mask, kind, back]) | (array [, mask, kind, back])",integer(kind?) vector or rank-1 with dim,listed,open,open,open,
 16.9.138,intrinsic,maxval,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,partial,partial,partial,test_array_intrinsics
 16.9.139,intrinsic,merge,elemental function,"(tsource, fsource, mask)",same as tsource,listed,open,open,open,
 16.9.140,intrinsic,merge_bits,elemental function,"(i, j, mask)",same integer kind as non-BOZ input,listed,open,open,open,
-16.9.141,intrinsic,min,elemental function,"(a1, a2 [, a3, ...])",common type and kind; longest character length,listed,partial,partial,partial,test_argument_dependent_intrinsics
+16.9.141,intrinsic,min,elemental function,"(a1, a2 [, a3, ...])",common type and kind; longest character length,listed,partial,partial,partial,test_extrema
 16.9.142,intrinsic,minexponent,inquiry function,(x),default integer,listed,open,open,open,
 16.9.143,intrinsic,minloc,transformational function,"(array, dim [, mask, kind, back]) | (array [, mask, kind, back])",integer(kind?) vector or rank-1 with dim,listed,open,open,open,
 16.9.144,intrinsic,minval,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,partial,partial,partial,test_array_intrinsics

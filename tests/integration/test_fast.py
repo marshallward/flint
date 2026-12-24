@@ -2108,6 +2108,7 @@ end module
                         node.pop('type', None)
                         if node.get('binding') == 'intrinsic':
                             self.assertEqual(region['tokens'], ['max', '(', '1', ',', '3', ')'])
+                            self.assertEqual(node.pop('argument_status'), 'valid')
                             node['binding'] = 'unresolved'
                 self.assertEqual(record, json.loads(original))
             self.assertEqual(roots, [
@@ -2264,6 +2265,19 @@ character(len=8,kind=ck) :: s
             ('cmplx(missing,wp)', 'unknown', 'complex', None, None),
             ("cmplx(z'1',z'2')", 'valid', 'complex', 'default', 0),
             ("floor(z'1')", 'invalid', 'integer', 'default', 0),
+        ])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_extrema(self):
+        self.check_elementals([
+            ('max(1._wp,x,2._wp)', 'valid', 'real', 'wp', 1),
+            ('min(a2=x,a1=1._wp,a9=y)', 'invalid', 'real', 'wp', 1),
+            ('min(1_4,2_8)', 'invalid', 'integer', None, 0),
+            ('max(1_ik,2_wp)', 'unknown', 'integer', None, 0),
+            ('max(missing,2,3.)', 'invalid', 'unknown', None, None),
+            ("min('a','abc')", 'valid', 'character', 'default', 0),
+            ('max(1,2,a40=.true.)', 'invalid', 'unknown', None, None),
+            ('min(1,a1=2)', 'invalid', 'unknown', None, None),
         ])
 
     def check_elementals(self, cases):

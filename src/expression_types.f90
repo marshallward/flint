@@ -540,7 +540,7 @@ contains
             associate(proc=>procedures(id))
                 call match_arguments(forms(proc%form),v,tree,base,args,facts)
                 if (present(bindings).and.proc%check/=no_check) then
-                    checked=check_intrinsic(proc%check,args,v,tree,facts,bindings)
+                    checked=check_intrinsic(proc%check,args,v,tree,facts,bindings,base)
                     bindings(call_node)%argument_status=checked%status
                     bindings(call_node)%argument_reason=checked%reason
                     ! 10.1.12: the kind of a typed variable or literal is
