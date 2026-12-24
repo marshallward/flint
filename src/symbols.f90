@@ -1,5 +1,6 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
+    use scope_syntax, only: statement_dummy_end
     use intrinsic_modules, only: intrinsic_module, parameter_id
     use declared_types, only: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role, &
         argument_lists, function_header, entity_ref, declared_entity, same_name, prefix_result, declaration_facts, &
@@ -278,19 +279,8 @@ contains
                 case (stmt_assignment)
                     ! A statement function has the same surface form as
                     ! an array assignment. Either excludes an intrinsic.
-                    if (items(s)%parent/=p.or.a+3>last.or.hash(a)==0) cycle
-                    if (spelling(imports%text,imports%lo,imports%hi,a+1)/='(') cycle
-                    ! Only a list of bare dummy names is possible here.
-                    b=a+2
-                    do while(b+1<last)
-                        if (hash(b)==0) exit
-                        b=b+1
-                        if (spelling(imports%text,imports%lo,imports%hi,b)/=',') exit
-                        b=b+1
-                    end do
-                    if (b>=last) cycle
-                    if (spelling(imports%text,imports%lo,imports%hi,b)/=')') cycle
-                    if (spelling(imports%text,imports%lo,imports%hi,b+1)/='=') cycle
+                    if (items(s)%parent/=p) cycle
+                    if (statement_dummy_end(imports,items(s),s)==0) cycle
                     call self%add(hash,entity_ref(p,s,hides_intrinsic,a))
                 case (stmt_function, stmt_subroutine, stmt_interface)
                     b=items(s)%name

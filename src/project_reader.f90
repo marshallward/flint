@@ -7,7 +7,9 @@ module project_reader
     use binding_maps, only: binding_map, binding_result, unbound, data_binding, procedure_binding, &
                        intrinsic_binding, ambiguous_binding, type_binding, opaque_binding
     use project_model, only: project_file, project_unit, unit_model, linked_type, visible, parameter_type
-    use project_link, only: collect_project, lookup_cache, resolve
+    use project_model, only: site_operand, site_designator
+    use project_link, only: collect_project
+    use project_resolution, only: lookup_cache, resolve
     implicit none
     private
     public :: project_lookup, file_bindings
@@ -22,6 +24,7 @@ module project_reader
         type(snapshot_id) :: snapshot
     contains
         procedure, private :: scope_owner
+        procedure, private :: lookup_name
         procedure :: link => link_types
         procedure :: select_view
         procedure :: imported_object
@@ -106,6 +109,26 @@ contains
         if (scope < 0 .or. scope > ubound(self%owner, 1)) return
         owner = self%owner(scope)
     end function scope_owner
+
+    ! Typed inquiries need identity and visibility, not call graph labels.
+    ! Treat a missing view as incomplete so it cannot authorize a fallback.
+    function lookup_name(self, view, scope, name, form, incomplete, import_scope) result(answer)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: view
+        integer, intent(in) :: scope, form
+        character(*), intent(in) :: name
+        logical, intent(out) :: incomplete
+        integer, optional, intent(out) :: import_scope
+        type(binding_result) :: answer
+        character(:), allocatable :: source, symbol
+        integer :: idx
+
+        incomplete = .true.
+        if (present(import_scope)) import_scope = 0
+        idx = self%scope_owner(view, scope)
+        if (idx == 0) return
+        answer = resolve(self%entries, self%cache, idx, name, form, source, symbol, import_scope, incomplete)
+    end function lookup_name
 
     ! Keep the local definition (and its original component spellings)
     ! only if it agrees with the linked declaration. An opaque or ambiguous
@@ -209,17 +232,14 @@ contains
         integer, intent(out) :: slot
         type(linked_type), intent(out) :: info
         type(binding_result) :: answer
-        character(:), allocatable :: source,symbol
         character(v%hi(t)-v%lo(t)) :: name
-        integer :: idx,via
+        integer :: via
         logical :: incomplete
         opening = 0
         owner = 0
         slot = 0
-        idx = self%scope_owner(v, scope)
-        if (idx == 0) return
         name = transfer(v%text(v%lo(t)+1:v%hi(t)), name)
-        answer = resolve(self%entries, self%cache, idx, lower(name), source, symbol, import_scope=via, incomplete=incomplete)
+        answer = self%lookup_name(v, scope, lower(name), site_operand, incomplete, via)
         if (via == 0) return
         opening = self%entries(via)%unit%opening
         if (answer%kind /= data_binding) return
@@ -242,16 +262,12 @@ contains
         integer, intent(in) :: scope,t
         character(*), intent(in) :: kind
         type(binding_result) :: answer
-        character(:), allocatable :: source,symbol
         character(v%hi(t)-v%lo(t)) :: name
-        integer :: idx
         logical :: incomplete
         target = 0
-        idx = self%scope_owner(v, scope)
-        if (idx == 0) return
         name = transfer(v%text(v%lo(t)+1:v%hi(t)), name)
-        ! Omit CALLED: a global spelling alone is not a binding.
-        answer = resolve(self%entries, self%cache, idx, lower(name), source, symbol, incomplete=incomplete)
+        ! Lexical lookup: a global spelling alone is not a binding.
+        answer = self%lookup_name(v, scope, lower(name), site_operand, incomplete)
         if (incomplete .or. answer%kind /= procedure_binding .or. answer%owner <= 1) return
         associate(e => self%entries(answer%owner))
             if (e%unit%kind /= kind .or. e%unit%abstract .or. e%parent == 1) return
@@ -288,13 +304,9 @@ contains
         integer, intent(in) :: scope
         character(*), intent(in) :: name
         type(binding_result) :: answer
-        character(:), allocatable :: source,symbol
-        integer :: idx
         logical :: incomplete
         ok = .false.
-        idx = self%scope_owner(v, scope)
-        if (idx == 0) return
-        answer = resolve(self%entries, self%cache, idx, name, source, symbol, called=.false., incomplete=incomplete)
+        answer = self%lookup_name(v, scope, name, site_designator, incomplete)
         if (incomplete) return
         ! At a project root resolve stops before implicit intrinsic lookup.
         ok = answer%kind == intrinsic_binding .or. answer%kind == unbound

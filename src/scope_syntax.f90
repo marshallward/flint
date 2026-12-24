@@ -19,7 +19,7 @@ module scope_syntax
         stmt_subroutine, stmt_target, stmt_type, stmt_use, stmt_value, stmt_volatile, stmt_where
     implicit none
     private
-    public :: scope_parts, construct_link, read_parts, read_link, statement_candidate
+    public :: scope_parts, construct_link, read_parts, read_link, statement_candidate, statement_dummy_end
     type scope_parts
         type(span) :: specification,implicit_part,execution,subprograms,components,bindings,interfaces
         integer :: opening=0,closing=0,contains_token=0,subprogram_rule=0
@@ -30,6 +30,39 @@ module scope_syntax
         logical :: matches=.true.
     end type
 contains
+    ! Common prefix of a statement function and an array assignment:
+    ! name ( [dummy-name-list] ) = . Visibility needs only the prefix;
+    ! the header inquiry also requires a body and specification context.
+    integer function statement_dummy_end(v, st, s) result(closing)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: st
+        integer, intent(in) :: s
+        integer :: i, last
+
+        closing = 0
+        i = st%code
+        last = v%stmt(s+1)
+        if (i+3 > last) return
+        if (v%hash(i) == 0 .or. word(i+1) /= '(') return
+        i = i+2
+        if (word(i) /= ')') then
+            do
+                if (i+2 > last) return
+                if (v%hash(i) == 0) return
+                i = i+1
+                if (word(i) /= ',') exit
+                i = i+1
+            end do
+        end if
+        if (word(i) == ')' .and. word(i+1) == '=') closing = i
+    contains
+        function word(t) result(w)
+            integer, intent(in) :: t
+            character(16) :: w
+            w = spelling(v%text,v%lo,v%hi,t)
+        end function
+    end function statement_dummy_end
+
     logical function statement_candidate(v,st,s,arguments_end) result(found)
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: st(0:)
@@ -42,7 +75,8 @@ contains
         found=.false.
         if (present(arguments_end)) arguments_end = 0
         if (st(s)%parent/=st(s)%scope) return
-        if (.not.bare(s)) return
+        closing = statement_dummy_end(v,st(s),s)
+        if (closing == 0 .or. closing+1 >= v%stmt(s+1)) return
         a=st(s)%code
         do j=s-1,1,-1
             if (j==st(s)%scope) exit
@@ -62,40 +96,14 @@ contains
                     if (same_name(v%text, v%lo, v%hi, v%hash, object%name, a)) return
                 end do
             case (stmt_assignment)
-                if (.not.bare(j)) return
+                t = statement_dummy_end(v,st(j),j)
+                if (t == 0 .or. t+1 >= v%stmt(j+1)) return
             case default
                 if (st(j)%may_execute) return
             end select
         end do
         found=.true.
         if (present(arguments_end)) arguments_end = closing
-    contains
-        logical function bare(n)
-            integer, intent(in) :: n
-            integer :: i,b
-            bare=.false.
-            i=st(n)%code+1
-            b=v%stmt(n+1)
-            if (i+3>b) return
-            if (word(i)/='(') return
-            i=i+1
-            if (word(i)/=')') then
-                do
-                    if (i+3>b) return
-                    if (v%hash(i)==0) return
-                    i=i+1
-                    if (word(i)/=',') exit
-                    i=i+1
-                end do
-            end if
-            bare=word(i)==')'.and.word(i+1)=='='
-            if (n == s) closing = i
-        end function
-        function word(i) result(w)
-            integer, intent(in) :: i
-            character(16) :: w
-            w=spelling(v%text,v%lo,v%hi,i)
-        end function
     end function
 
     subroutine read_parts(v,st,s,parts)

@@ -3,8 +3,13 @@
 module expression_types
     use flint_lexical, only: lexical_form, describe_atom, integer_rule, real_rule, character_rule, logical_rule, &
                              binary_rule, octal_rule, hex_rule
-    use expressions
-    use type_facts, only: type_fact, reference_binding, same_kind, selector
+    use expressions, only: expression_tree, read_expression, max_depth, name_node, literal_node, group_node, &
+        reference_node, component_node, keyword_node, array_node, complex_node, implied_do_node, control_node, &
+        type_spec_node, conditional_node, coindexed_node, positive, negative, logical_not, power, multiply, divide, &
+        add, subtract, concat, eq, ne, lt, le, gt, ge, logical_and, logical_or, equivalent, inequivalent
+    use type_facts, only: type_fact, reference_binding, selector
+    use expression_results, only: sequence_result, conditional_result, elemental_rank, section_result, &
+                                 binary_result, complex_result
     use intrinsic_catalog, only: intrinsic_id, procedures, forms
     use intrinsic_arguments, only: argument_map, match_arguments
     use intrinsic_types, only: intrinsic_result
@@ -411,90 +416,6 @@ contains
             f=visible_name(t,part)
         end function
 
-        function sequence(a) result(f)
-            integer, intent(in) :: a
-            type(type_fact) :: f
-            integer :: j
-            f=facts(a)
-            f%rank=1
-            f%index_token=0
-            if (tree%nodes(a)%kind==type_spec_node) return
-            j=tree%nodes(a)%next
-            do while(j/=0)
-                if (tree%nodes(j)%kind==control_node) exit
-                if (.not.same_type(f,facts(j))) then
-                    f=type_fact(rank=1)
-                    return
-                end if
-                if (.not.same_kind(f,facts(j))) f%kind=''
-                j=tree%nodes(j)%next
-            end do
-        end function
-
-        ! C1004: keep only facts shared by the alternatives. Conditions
-        ! never supply a result type, even when they are literal constants.
-        function alternatives(test) result(f)
-            integer, intent(in) :: test
-            type(type_fact) :: f
-            integer :: j,k
-            logical :: seen
-            seen=.false.
-            j=tree%nodes(test)%next
-            do
-                if (tree%nodes(j)%kind/=absent_node) then
-                    if (.not.seen) then
-                        f=facts(j)
-                        seen=.true.
-                    else
-                        if (.not.same_type(f,facts(j))) then
-                            f=type_fact()
-                            return
-                        end if
-                        if (.not.same_kind(f,facts(j))) f%kind=''
-                        if (f%rank/=facts(j)%rank) f%rank=-1
-                    end if
-                end if
-                k=tree%nodes(j)%next
-                if (k==0) exit
-                j=tree%nodes(k)%next
-                if (j==0) j=k
-            end do
-        end function
-
-        logical function same_type(a,b)
-            type(type_fact), intent(in) :: a,b
-            same_type=a%category==b%category.and.a%project_definition==b%project_definition
-            if (.not.same_type.or.a%category/=derived.or.a%project_definition/=0) return
-            same_type=a%definition==b%definition
-            if (.not.same_type.or.a%definition/=0) return
-            same_type=.false.
-            if (a%type_name/=0.and.b%type_name/=0) &
-                same_type=same_name(v%text,v%lo,v%hi,v%hash,a%type_name,b%type_name)
-        end function
-
-        ! Ordinary functions return the declared rank independently of
-        ! the actual arguments. For an elemental function the scalar
-        ! result is applied at each element of conformable arrays.
-        integer function elemental_rank(base) result(rank)
-            integer, intent(in) :: base
-            integer :: j,r
-            rank=0
-            j=tree%nodes(base)%next
-            do while(j/=0)
-                r=facts(j)%rank
-                if (r>0) then
-                    if (rank>0.and.rank/=r) then
-                        rank=-1
-                        return
-                    end if
-                    rank=r
-                else if (r<0.and.rank==0) then
-                    rank=-1
-                end if
-                j=tree%nodes(j)%next
-            end do
-        end function
-
         ! Resolve a bare procedure designator once. Components, aliases
         ! and implied DO indices cannot fall through to same-named functions.
         logical function function_call(id,base,f) result(found)
@@ -533,7 +454,7 @@ contains
             end if
             binding%kind=procedure_binding
             if (present(bindings)) bindings(id)=binding
-            if (elemental.and.f%rank==0) f%rank=elemental_rank(base)
+            if (elemental.and.f%rank==0) f%rank=elemental_rank(tree,facts,base)
             found=.true.
         end function
 
@@ -560,81 +481,6 @@ contains
             end associate
         end function
 
-        function selected(base) result(f)
-            integer, intent(in) :: base
-            type(type_fact) :: f
-            integer :: j,count,rank
-            f=facts(base)
-            j=tree%nodes(base)%next
-            if (f%category==string_type.and.j/=0) then
-                if (tree%nodes(j)%kind==triplet_node.and.tree%nodes(j)%next==0) then
-                    ! A substring following a section retains the section's rank.
-                    if (f%rank==0.or.tree%nodes(base)%kind/=name_node) return
-                end if
-            end if
-            count=0
-            rank=0
-            f%rank=-1
-            do while(j/=0)
-                count=count+1
-                if (tree%nodes(j)%kind==triplet_node) then
-                    rank=rank+1
-                else if (facts(j)%category==whole.and.facts(j)%rank>=0.and.facts(j)%rank<=1) then
-                    rank=rank+facts(j)%rank
-                else
-                    return
-                end if
-                j=tree%nodes(j)%next
-            end do
-            if (count>0.and.count==facts(base)%rank) f%rank=rank
-        end function
-
-        function binary(op,a,b) result(f)
-            integer, intent(in) :: op
-            type(type_fact), intent(in) :: a,b
-            type(type_fact) :: f
-            integer :: x,y
-            x=a%category
-            y=b%category
-            if (x==unknown.or.y==unknown.or.x==derived.or.y==derived) return
-            select case(op)
-            case (power,multiply,divide,add,subtract)
-                if (x>cmplx_type.or.y>cmplx_type) return
-                f%category=max(x,y)
-                if (same_kind(a,b).or.(y==whole.and.(x/=whole.or.op==power))) then
-                    f%kind=a%kind
-                    f%kind_owner=a%kind_owner
-                else if (x==whole.and.y/=whole) then
-                    f%kind=b%kind
-                    f%kind_owner=b%kind_owner
-                end if
-            case (eq,ne,lt,le,gt,ge)
-                if (x==boolean.or.y==boolean) return
-                if ((x==string_type).neqv.(y==string_type)) return
-                if ((x==cmplx_type.or.y==cmplx_type).and.op/=eq.and.op/=ne) return
-                f%category=boolean
-                f%kind='default'
-            case (concat)
-                if (x/=string_type.or.y/=string_type) return
-                f%category=string_type
-                if (same_kind(a,b)) then
-                    f%kind=a%kind
-                    f%kind_owner=a%kind_owner
-                end if
-            case (logical_and,logical_or,equivalent,inequivalent)
-                if (x/=boolean.or.y/=boolean) return
-                f%category=boolean
-                if (same_kind(a,b)) then
-                    f%kind=a%kind
-                    f%kind_owner=a%kind_owner
-                end if
-            case default
-                return
-            end select
-            if (a%rank<0.or.b%rank<0) return
-            if (a%rank==0.or.b%rank==0.or.a%rank==b%rank) f%rank=max(a%rank,b%rank)
-        end function
-
         subroutine evaluate(id)
             integer, intent(in) :: id
             integer :: a,b
@@ -654,38 +500,26 @@ contains
                 case (reference_node)
                     if (node%parent/=0) then
                         if (tree%nodes(node%parent)%kind==coindexed_node) then
-                            f=selected(a)
+                            f=section_result(tree,facts,a)
                             return
                         end if
                     end if
-                    if (.not.function_call(id,a,f)) f=selected(a)
+                    if (.not.function_call(id,a,f)) f=section_result(tree,facts,a)
                 case (conditional_node)
-                    f=alternatives(a)
+                    f=conditional_result(v,tree,facts,a)
                 case (array_node,implied_do_node)
-                    f=sequence(a)
+                    f=sequence_result(v,tree,facts,a)
                     ! An implied DO contributes values, not an array expression.
                     if (node%kind==implied_do_node) f%rank=-1
                 case (type_spec_node)
                     f=specification(v,names,read_specification(v,node%first,node%last),scope)
                 case (complex_node)
-                    f=type_fact(cmplx_type,0)
                     b=tree%nodes(a)%next
-                    ! Two integer parts imply default real components.
-                    ! Never order two distinct symbolic real kinds.
-                    if (facts(a)%category==whole.and.facts(b)%category==whole) then
-                        f%kind='default'
-                    else if (facts(a)%category==floating.and.(facts(b)%category==whole.or. &
-                             (facts(b)%category==floating.and.same_kind(facts(a),facts(b))))) then
-                        f%kind=facts(a)%kind
-                        f%kind_owner=facts(a)%kind_owner
-                    else if (facts(a)%category==whole.and.facts(b)%category==floating) then
-                        f%kind=facts(b)%kind
-                        f%kind_owner=facts(b)%kind_owner
-                    end if
+                    f=complex_result(facts(a),facts(b))
                 case (power,multiply,divide,add,subtract,concat,eq,ne,lt,le,gt,ge, &
                       logical_and,logical_or,equivalent,inequivalent)
                     b=tree%nodes(a)%next
-                    f=binary(node%kind,facts(a),facts(b))
+                    f=binary_result(node%kind,facts(a),facts(b))
                 end select
                 if (node%kind/=name_node.and.node%kind/=control_node) f%index_token=0
                 if (node%kind/=name_node) f%associate_token=0

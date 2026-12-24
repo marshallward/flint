@@ -68,6 +68,8 @@ analysis results for a new codebase.
 Maintenance
 ===========
 
+* `Tracing a decision through Flint <grammar.rst#tracing-a-decision-through-flint>`_:
+  use Flint on its own source to follow name lookup and result inference.
 * `Semantic completeness review <semantic-completeness.rst>`_: standard
   procedures, intrinsic modules and remaining semantic checks.
 * `Native frontend review <semantic-review.rst>`_: expression types,

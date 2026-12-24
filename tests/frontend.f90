@@ -70,11 +70,121 @@ program test_frontend
     call check_projection()
     call check_edges()
     call check_site_forms()
+    call check_resolution()
+    call check_export_cache()
+    call check_expression_results()
     call check_paste()
     call check_header_readers()
     call check_intrinsic_catalog()
     call check_intrinsic_arguments()
 contains
+    subroutine check_resolution()
+        use project_resolution, only: lookup_cache, resolve
+        type(project_file), target :: files(2)
+        type(project_unit), allocatable :: units(:)
+        type(unit_model), target :: external
+        type(lookup_cache), allocatable :: cache
+        type(binding_result) :: answer
+        character(:), allocatable :: origin, remote
+        logical :: incomplete
+
+        call summarize_buffer('subroutine run; real score; end', files(1))
+        call summarize_buffer('real function score(); end; subroutine max(); end', files(2))
+        call collect_project(files, external, units, ok, bindings_only=.true., saved_cache=cache)
+        if (.not.ok) error stop 'Resolution fixture'
+        answer = resolve(units, cache, 2, 'score', site_operand, origin, remote)
+        if (answer%kind /= data_binding) error stop 'Scalar treated as a call'
+        answer = resolve(units, cache, 2, 'score', site_designator, origin, remote)
+        if (answer%kind /= procedure_binding .or. answer%owner /= 3) error stop 'Typed external lookup'
+        answer = resolve(units, cache, 2, 'max', site_operand, origin, remote)
+        if (answer%kind /= unbound) error stop 'Global fallback for a lexical name'
+        answer = resolve(units, cache, 2, 'max', site_designator, origin, remote)
+        if (answer%kind /= intrinsic_binding) error stop 'Subroutine hid intrinsic function'
+        answer = resolve(units, cache, 2, 'max', site_call, origin, remote)
+        if (answer%kind /= procedure_binding .or. answer%owner /= 4) error stop 'External CALL lookup'
+
+        call summarize_buffer('subroutine run; use api; end', files(1))
+        call summarize_buffer('module api; end module; module api; end module', files(2))
+        call collect_project(files, external, units, ok, bindings_only=.true., saved_cache=cache)
+        if (.not.ok) error stop 'Duplicate provider prevented unrelated queries'
+        answer = resolve(units, cache, 2, 'x', site_operand, origin, remote, incomplete=incomplete)
+        if (answer%kind /= ambiguous_binding .or. incomplete) error stop 'Duplicate provider treated as missing'
+        call collect_project(files(:1), external, units, ok, bindings_only=.true., saved_cache=cache)
+        if (.not.ok) error stop 'Missing provider prevented unrelated queries'
+        answer = resolve(units, cache, 2, 'x', site_operand, origin, remote, incomplete=incomplete)
+        if (answer%kind /= unbound .or. .not.incomplete) error stop 'Missing wildcard provider lost'
+    end subroutine
+
+    subroutine check_export_cache()
+        use binding_maps, only: opaque_binding
+        use project_resolution, only: lookup_cache, resolve
+        type(project_file), target :: files(1)
+        type(project_unit), allocatable :: units(:)
+        type(unit_model), target :: external
+        type(lookup_cache), allocatable :: cache
+        type(binding_result) :: answer
+        character(:), allocatable :: origin, remote, code
+        character(8) :: key
+        logical :: incomplete
+        integer :: i, pass
+
+        code = 'module api; use missing, only: alias=>original; integer known; end module; '// &
+               'subroutine run; use api; call alias;'
+        do i=1,600
+            write(key,'(a,i4.4)') 'miss', i
+            code = code//'call '//key//';'
+        end do
+        call summarize_buffer(code//'end; subroutine again; use api; call alias; end', files(1))
+        call collect_project(files, external, units, ok)
+        if (.not.ok) error stop 'Navigation cache fixture'
+        if (size(units(4)%calls) /= 1) error stop 'Lost cached CALL'
+        associate(edge => units(4)%calls(1))
+            if (edge%origin /= 'missing' .or. edge%remote /= 'original') error stop 'Lost re-export provenance'
+        end associate
+
+        ! Typed inquiries preserve an opaque binding for this alias.
+        ! Only the call graph carries the remote spelling to its consumer.
+        call collect_project(files, external, units, ok, bindings_only=.true., saved_cache=cache)
+        if (.not.ok) error stop 'Cache fixture'
+        do pass=1,2
+            answer = resolve(units, cache, 3, 'alias', site_operand, origin, remote)
+            if (answer%kind /= opaque_binding) error stop 'Lost opaque re-export'
+            answer = resolve(units, cache, 3, 'known', site_operand, origin, remote)
+            if (answer%kind /= data_binding .or. answer%owner /= 2) error stop 'Lost module object'
+            ! Force multiple growths, then revisit both hits and misses.
+            do i=1,600
+                write(key,'(a,i4.4)') 'miss', i
+                answer = resolve(units, cache, 3, key, site_operand, origin, remote, incomplete=incomplete)
+                if (answer%kind /= unbound .or. incomplete) error stop 'Cached miss changed identity'
+            end do
+        end do
+    end subroutine
+
+    subroutine check_expression_results()
+        use expression_results, only: include_rank, complex_result, binary_result
+        type(type_fact) :: a, b, f
+        integer :: rank
+        logical :: conflict
+
+        rank = 0
+        call include_rank(rank, -1, conflict)
+        if (rank /= -1 .or. conflict) error stop 'Unknown rank treated as scalar'
+        call include_rank(rank, 2, conflict)
+        if (rank /= 2 .or. conflict) error stop 'Array rank lost'
+        call include_rank(rank, 0, conflict)
+        if (rank /= 2 .or. conflict) error stop 'Scalar expansion'
+        call include_rank(rank, 1, conflict)
+        if (.not.conflict) error stop 'Expected rank conflict'
+        a = type_fact(floating, 0, kind='wp', kind_owner=3)
+        b = type_fact(floating, 0, kind='wp', kind_owner=4)
+        f = complex_result(a,b)
+        if (f%kind /= '') error stop 'Same spelling overrode different kind origins'
+        b = type_fact(whole, 2, kind='default')
+        f = binary_result(multiply,a,b)
+        if (f%category /= floating .or. f%rank /= 2 .or. f%kind /= 'wp' .or. f%kind_owner /= 3) &
+            error stop 'Mixed numeric result lost symbolic kind or rank'
+    end subroutine
+
     subroutine check_intrinsic_catalog()
         use intrinsic_catalog, only: intrinsic_name, intrinsic_id, procedures, modeled_count, forms, &
                                      no_rule, generic_subroutine, environment_procedure, c_procedure

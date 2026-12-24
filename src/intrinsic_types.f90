@@ -4,6 +4,7 @@ module intrinsic_types
     use intrinsic_catalog, only: logical_inquiry, absolute_value, square_root, to_real, to_integer, &
         logical_reduction, trim_string, array_size, cobound, integer_inquiry, image_number, extremum, contextual
     use intrinsic_arguments, only: argument_map, matched
+    use expression_results, only: include_rank
     use type_facts, only: type_fact, same_kind, selector
     use expressions, only: expression_tree, name_node, literal_node
     use symbols, only: local_names, unknown, whole, floating, cmplx_type, boolean, string_type, derived
@@ -130,9 +131,8 @@ contains
         type(type_fact), intent(in) :: facts(:)
         type(type_fact) :: f,common
         integer :: j,rank
-        logical :: unknown_rank
+        logical :: conflict
 
-        unknown_rank=.false.
         rank=0
         j=tree%nodes(base)%next
         do while(j/=0)
@@ -147,15 +147,11 @@ contains
                         common%kind_owner=0
                     end if
                 end if
-                if (arg%rank<0) unknown_rank=.true.
-                if (arg%rank>0) then
-                    if (rank>0.and.rank/=arg%rank) return
-                    rank=arg%rank
-                end if
+                call include_rank(rank, arg%rank, conflict)
+                if (conflict) return
             end associate
             j=tree%nodes(j)%next
         end do
-        if (rank==0.and.unknown_rank) rank=-1
         f=type_fact(common%category,rank,kind=common%kind,kind_owner=common%kind_owner)
     end function
 end module intrinsic_types

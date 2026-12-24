@@ -305,8 +305,12 @@ be transferred between logical and macro-expanded views.
 modules. For a first read, follow one file through these modules:
 
 * ``project_summary`` collects declarations and reference sites in ``summarize``.
-* ``project_link`` connects scopes in ``collect_project`` and follows host
-  and USE association in ``resolve``.
+* ``project_link`` connects scopes in ``collect_project``, binds sites
+  and optionally builds the call graph.
+* ``project_resolution`` follows local declarations, USE and host
+  association in ``resolve``. Only CALL and parenthesized designators
+  can fall back to a global procedure. A module export is always looked
+  up lexically, even when the importing site is a CALL.
 * ``project_reader`` checks the selected source snapshot before projecting
   the linked results onto that file's tokens.
 

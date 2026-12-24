@@ -196,6 +196,45 @@ To inspect both descriptions of a statement in Flint's own source::
 
     build/flint tag --grammar --access --json src/declaration_regions.f90
 
+Tracing a decision through Flint
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Consider ``y = max(0.0, x)``. The parser can record the name and two
+arguments before Flint knows whether ``max`` is a function or an array.
+The answer depends on what the surrounding program declares. For
+example, a module might export a function under the local name ``max``.
+An unavailable module can leave that question open.
+
+Run these commands from the repository root to follow the implementation::
+
+    build/flint callers project_resolution::resolve src
+    build/flint calls project_resolution::resolve src
+    build/flint calls expression_types::infer_types::evaluate src
+    build/flint callers expression_results::include_rank src
+
+The first two commands show where a linked project looks up a name.
+The call graph, typed inquiries and module re-exports share the search
+through local declarations, imports and enclosing scopes. The form of
+the reference matters: an external subroutine named ``max`` can supply
+``call max(...)`` without taking over the function in the assignment.
+Single-file analysis uses the local scope index and does not require a
+project link.
+
+The last two commands show how Flint combines what it learned. If the
+standard MAX is visible and ``x`` is a default real vector, the scalar
+``0.0`` expands to the vector's rank. The rank check is shared with
+elemental functions declared in the project. It needs only the argument
+ranks. It never searches scopes or changes the source tree.
+
+For a similar distinction at statement level, run::
+
+    build/flint callers scope_syntax::statement_dummy_end src
+
+Both callers need the prefix ``f(i) =``. The name index uses it to
+avoid assuming an intrinsic of the same name. The header reader also
+checks for a right-hand side, a preceding array declaration and the
+start of executable code before reporting a statement-function candidate.
+
 Statement forms and scope parts
 -------------------------------
 

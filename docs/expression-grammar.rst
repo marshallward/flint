@@ -155,6 +155,14 @@ lifetime as the tree. The reader can recognize syntax without these
 facts. For example, ``axes(i)%dimid`` has a component path even if the
 declaration of ``axes`` is unavailable.
 
+``expression_types`` walks the tree, manages index scopes and looks
+up declarations. ``expression_results`` combines the facts already
+known about children. Its rules for operators, array sections, complex
+literals, constructors and conditional expressions can be tested without
+a project. Elemental functions and MIN/MAX share a rank check: a scalar
+can expand to the known array rank, while two different array ranks
+conflict. Equal ranks alone do not establish equal extents.
+
 Scopes inside expressions
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
