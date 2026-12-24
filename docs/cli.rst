@@ -878,6 +878,12 @@ divisor. A variable divisor generally leaves the status unknown.
 specified. ``floor``, ``ceiling`` and ``nint`` return default or selected
 integer kind. ``exponent`` always returns default integer.
 
+For complex ``z``, ``cmplx(z,wp)`` selects kind ``wp``. With real
+``x``, ``cmplx(x,wp)`` uses ``wp`` as the imaginary part and returns
+default complex. ``cmplx(x,kind=wp)`` selects the kind explicitly.
+Flint accepts BOZ literals in numeric conversions without interpreting
+the target bit pattern.
+
 For ``real a(3)`` and ``integer i``, ``size(a,1)`` is
 ``valid``, ``size(a,2)`` is ``invalid`` with ``argument_reason``
 ``dim_range``, and ``size(a,i)`` is ``unknown`` with reason

@@ -1,6 +1,7 @@
 ! Infer characteristics from a resolved procedure and associated arguments.
 ! An unknown result does not undo the binding or alter the expression tree.
 module intrinsic_types
+    use intrinsic_catalog, only: to_double, to_complex, to_logical
     use intrinsic_catalog, only: round_real, round_integer
     use intrinsic_catalog, only: logical_inquiry, absolute_value, real_complex_result, to_real, to_integer, &
         real_result, imaginary_part, complex_result, &
@@ -102,6 +103,22 @@ contains
                         call result_kind(actual(2))
                     end if
                 end associate
+            case (to_double)
+                f=type_fact(floating,facts(actual(1))%rank)
+                call f%set_kind(kind_double)
+            case (to_logical)
+                f=type_fact(boolean,facts(actual(1))%rank)
+                call result_kind(actual(2))
+            case (to_complex)
+                f=type_fact(cmplx_type,facts(actual(1))%rank)
+                if (actual(2)/=0) then
+                    block
+                        logical :: conflict
+                        call include_rank(f%rank,facts(actual(2))%rank,conflict)
+                        if (conflict) f%rank=-1
+                    end block
+                end if
+                if (args%y_or_kind==0) call result_kind(actual(3))
             case (to_real,to_integer)
                 associate(arg=>facts(actual(1)))
                     if (arg%category>cmplx_type) return

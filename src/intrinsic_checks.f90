@@ -1,6 +1,7 @@
 ! Check associated actuals independently of the result rule. Use dummy
 ! requirements for individual operands and check relations after matching.
 module intrinsic_checks
+    use intrinsic_catalog, only: int_check, conversion_check, cmplx_check, logical_conversion_check
     use intrinsic_catalog, only: rounding_check
     use intrinsic_catalog, only: dim_check, sign_check, remainder_check, hypot_check, atan_check, angle_check, &
                                  nearest_check, scale_check, dprod_check
@@ -36,7 +37,8 @@ module intrinsic_checks
         real_required=37, complex_required=38, real_complex_required=39, value_domain=40
     integer, parameter :: arithmetic_required=41, integer_required=42, type_mismatch=43, kind_mismatch=44, &
                           shape_mismatch=45, shape_unknown=46, default_real=47
-    character(24), parameter :: argument_reason_label(0:47)=[character(24) :: '', 'association', &
+    integer, parameter :: logical_required=48, complex_with_y=49, y_or_kind=50
+    character(24), parameter :: argument_reason_label(0:50)=[character(24) :: '', 'association', &
         'array_required','array_unknown','array_availability','assumed_size_dim','dim_integer_scalar', &
         'dim_range','dim_unknown','kind_integer_scalar','kind_constant','kind_unknown', &
         'optional_dummy','allocatable_required','allocated_rank','pointer_required','target_required', &
@@ -45,7 +47,15 @@ module intrinsic_checks
         'numeric_array','ordered_array','mask_logical','mask_unknown','mask_shape','mask_shape_unknown', &
         'dim_or_mask','reduction_shape','numeric_required','real_required','complex_required', &
         'real_or_complex_required','value_domain','integer_or_real_required','integer_required', &
-        'type_mismatch','kind_mismatch','shape_mismatch','shape_unknown','default_real']
+        'type_mismatch','kind_mismatch','shape_mismatch','shape_unknown','default_real', &
+        'logical_required','complex_with_y','y_or_kind']
+    type(dummy_requirement), parameter :: conversion_arg=dummy_requirement( &
+        expression_requirement(category=require_numeric),numeric_required,source_unknown, &
+        availability=source_availability,allow_boz=.true.), &
+        imaginary_arg=dummy_requirement(expression_requirement(category=require_integer_real), &
+        arithmetic_required,source_unknown,availability=source_availability,allow_boz=.true.), &
+        logical_arg=dummy_requirement(expression_requirement(category=require_logical), &
+        logical_required,source_unknown,availability=source_availability)
     type(dummy_requirement), parameter :: arithmetic_arg=dummy_requirement( &
         expression_requirement(category=require_integer_real),arithmetic_required,source_unknown, &
         availability=source_availability), &
@@ -109,12 +119,30 @@ contains
         a=operand(tree,args%value(1))
         rank=facts(a)%rank
         ! A typeless BOZ literal has scalar rank but no data type (C7119).
-        if (tree%nodes(a)%kind==literal_node.and.rank==0.and.facts(a)%category==unknown) then
+        if (tree%nodes(a)%kind==literal_node.and.rank==0.and.facts(a)%category==unknown.and. &
+            .not.any(check==[conversion_check,int_check,cmplx_check])) then
             call answer%reject(data_object)
             return
         end if
         assumed_size=tree%nodes(a)%kind==name_node.and.iand(bindings(a)%attributes,is_assumed_size)/=0
         select case(check)
+        case(int_check,conversion_check,logical_conversion_check,cmplx_check)
+            select case(check)
+            case(logical_conversion_check)
+                answer=check_arguments([logical_arg,integer_kind],args%value,tree,facts,bindings)
+            case(cmplx_check)
+                answer=check_arguments([conversion_arg,imaginary_arg,integer_kind],args%value,tree,facts,bindings)
+                if (args%y_or_kind/=0) call answer%uncertain(y_or_kind)
+                if (args%value(2)/=0) then
+                    m=operand(tree,args%value(2))
+                    if (facts(a)%category==cmplx_type) call answer%reject(complex_with_y)
+                    if (restricted_array(m)) call answer%reject(data_object)
+                    call answer%conformable(v,tree,facts,bindings,a,m,shape_mismatch,shape_unknown)
+                end if
+            case default
+                answer=check_arguments([conversion_arg,integer_kind],args%value,tree,facts,bindings)
+            end select
+            if (restricted_array(a)) call answer%reject(data_object)
         case(rounding_check)
             answer=check_arguments([real_arg,integer_kind],args%value,tree,facts,bindings)
             if (restricted_array(a)) call answer%reject(data_object)

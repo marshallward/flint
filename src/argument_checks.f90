@@ -9,7 +9,7 @@ module argument_checks
     use expressions, only: type_spec_node, logical_not, power, multiply, divide, add, subtract, concat, &
                            eq, ne, lt, le, gt, ge, logical_and, logical_or, equivalent, inequivalent
     use array_specs, only: literal_extents
-    use declared_types, only: same_name
+    use declared_types, only: same_name, unknown
     use binding_maps, only: data_binding, intrinsic_binding
     use flint_lexical, only: lexical_form, describe_atom, integer_rule, real_rule
     use semantic_views, only: semantic_source
@@ -30,7 +30,7 @@ module argument_checks
         integer :: conflict, missing
         integer(int16) :: required=0
         integer :: attribute_conflict=0, availability=0
-        logical :: allow_assumed_rank=.false., name_only=.false.
+        logical :: allow_assumed_rank=.false., name_only=.false., allow_boz=.false.
     end type
     type argument_check
         integer(int8) :: status=arguments_valid, reason=0
@@ -71,7 +71,11 @@ contains
                 end select
             end if
             j=operand(tree,j)
-            call answer%apply(rules(i),tree%nodes(j)%kind,facts(j),bindings(j))
+            if (tree%nodes(j)%kind==literal_node.and.facts(j)%rank==0.and.facts(j)%category==unknown) then
+                if (.not.rules(i)%allow_boz.or.j/=actuals(i)) call answer%reject(rules(i)%conflict)
+            else
+                call answer%apply(rules(i),tree%nodes(j)%kind,facts(j),bindings(j))
+            end if
         end do
     end function
 

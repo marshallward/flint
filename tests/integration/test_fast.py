@@ -2244,6 +2244,28 @@ character(len=8,kind=ck) :: s
             ('exponent(x,kind=8)', 'invalid', 'unknown', None, None),
         ])
 
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_conversions(self):
+        self.check_elementals([
+            ("int(z'ff',ik)", 'valid', 'integer', 'ik', 0),
+            ("real(b'101')", 'valid', 'real', 'default', 0),
+            ("dble(o'17')", 'valid', 'real', 'double', 0),
+            ('int(m)', 'invalid', 'unknown', None, None),
+            ('real(z)', 'valid', 'real', 'wp', 1),
+            ('real(x,kind=i)', 'invalid', 'real', 'i', 1),
+            ('logical(l=m,kind=ik)', 'valid', 'logical', 'ik', 0),
+            ('logical(i)', 'invalid', 'logical', 'default', 0),
+            ('cmplx(z)', 'valid', 'complex', 'default', 1),
+            ('cmplx(z,wp)', 'valid', 'complex', 'wp', 1),
+            ('cmplx(z,y=1.)', 'invalid', 'complex', 'default', 1),
+            ('cmplx(1,wp)', 'valid', 'complex', 'default', 0),
+            ('cmplx(x,y,wp)', 'invalid', 'complex', 'wp', 1),
+            ('cmplx(y=x,x=1,kind=wp)', 'valid', 'complex', 'wp', 1),
+            ('cmplx(missing,wp)', 'unknown', 'complex', None, None),
+            ("cmplx(z'1',z'2')", 'valid', 'complex', 'default', 0),
+            ("floor(z'1')", 'invalid', 'integer', 'default', 0),
+        ])
+
     def check_elementals(self, cases):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'math.f90')

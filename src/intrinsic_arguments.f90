@@ -4,8 +4,8 @@
 module intrinsic_arguments
     use intrinsic_catalog, only: argument_form, max_dummies, forms
     use type_facts, only: type_fact
-    use declared_types, only: unknown, boolean
-    use expressions, only: expression_tree, keyword_node, triplet_node
+    use declared_types, only: unknown, boolean, cmplx_type, whole
+    use expressions, only: expression_tree, keyword_node, triplet_node, literal_node
     use semantic_views, only: semantic_source
     use declarations, only: spelling, keyword_length
     use project_names, only: names
@@ -20,7 +20,7 @@ module intrinsic_arguments
         integer :: value(max_dummies)=0
         logical :: by_name(max_dummies)=.false.
         logical :: alternate=.false.
-        integer :: dim_or_mask=0
+        integer :: dim_or_mask=0, y_or_kind=0
         integer :: status=matched
     end type
 contains
@@ -115,11 +115,28 @@ contains
             j=tree%nodes(j)%next
         end do
         if (any(args%value(:form%required)==0)) args%status=missing_argument
-        if (.not.form%dim_or_mask.or.args%status/=matched) return
+        if (args%status/=matched.or..not.(form%dim_or_mask.or.form%y_or_kind)) return
         ! Only the two-positional-argument form is ambiguous. A third
         ! argument, including MASK=, fixes the second position as DIM.
         j=args%value(2)
         if (j==0.or.args%by_name(2).or.args%value(3)/=0) return
+        if (form%y_or_kind) then
+            ! CMPLX(complex,kind) versus CMPLX(real-or-integer,y).
+            if (present(facts)) then
+                associate(x=>facts(args%value(1)))
+                    if (x%category==cmplx_type) then
+                        args%value(3)=j
+                        args%value(2)=0
+                        return
+                    end if
+                    if (x%category/=unknown.or.tree%nodes(args%value(1))%kind==literal_node) return
+                    if (facts(j)%rank>0.or..not.any(facts(j)%category==[whole,unknown])) return
+                end associate
+            end if
+            args%y_or_kind=j
+            args%value(2)=0
+            return
+        end if
         if (present(facts)) then
             if (facts(j)%category==boolean.or.(facts(j)%category==unknown.and.facts(j)%rank>0)) then
                 args%value(3)=j

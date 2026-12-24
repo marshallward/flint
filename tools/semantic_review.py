@@ -38,6 +38,7 @@ ACTUALS.update(dict.fromkeys(['atan', 'atand', 'atanpi'], '1.'))
 ACTUALS.update(mod='3,2', modulo='3,2', scale='1.,2', set_exponent='1.,2')
 ROUNDING = 'aint anint ceiling floor nint exponent'
 ACTUALS.update(dict.fromkeys(ROUNDING.split(), '1.5'))
+ACTUALS.update(cmplx='1.', logical='.true.')
 
 SPECIFIC_VALUES = {'default integer': '2', 'default real': '0.5', 'default complex': '(1.,2.)',
                    'default character': "'a'", 'double precision real': '0.5d0'}
@@ -47,9 +48,9 @@ SPECIFIC_VALUES = {'default integer': '2', 'default real': '0.5', 'default compl
 EXPECTED_CATEGORY = {
     'integer': 'abs count image_index int kind lbound lcobound max maxval min minval num_images product '
                'rank shape size sum this_image ubound ucobound mod modulo ceiling floor nint exponent',
-    'logical': 'all allocated any associated present',
-    'real': 'real sqrt aimag atan atand atanpi scale set_exponent aint anint ' + UNARY_REAL + ' ' + PAIR_REAL,
-    'complex': 'conjg',
+    'logical': 'all allocated any associated present logical',
+    'real': 'real dble sqrt aimag atan atand atanpi scale set_exponent aint anint ' + UNARY_REAL + ' ' + PAIR_REAL,
+    'complex': 'conjg cmplx',
     'character': 'trim',
 }
 
@@ -58,6 +59,7 @@ VALID_ARGUMENTS = {'size', 'rank', 'kind', 'shape', 'allocated', 'present', 'lbo
 VALID_ARGUMENTS.update(UNARY_REAL.split(), ['abs', 'sqrt', 'aimag', 'conjg'])
 VALID_ARGUMENTS.update(PAIR_REAL.split(), 'atan atand atanpi mod modulo scale set_exponent'.split())
 VALID_ARGUMENTS.update(ROUNDING.split())
+VALID_ARGUMENTS.update('int real dble cmplx logical'.split())
 
 
 def specific_args(row):
@@ -251,7 +253,7 @@ def review(cli, details=False):
                             raise ValueError(f'{key}: unexpected argument status: {root}')
                         if name == 'associated' and root.get('argument_status') != 'unknown':
                             raise ValueError(f'{key}: unexpected argument status: {root}')
-                        expected = {'category': categories[name], 'kind': 'double' if name == 'dprod' else 'default',
+                        expected = {'category': categories[name], 'kind': 'double' if name in ('dprod', 'dble') else 'default',
                                     'rank': int(name in ('lbound', 'ubound', 'lcobound', 'ucobound', 'shape'))}
                         if root.get('binding') != 'intrinsic' or fact != expected:
                             raise ValueError(f'{key}: unexpected control result: {root}')

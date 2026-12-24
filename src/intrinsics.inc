@@ -29,12 +29,14 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('bessel_y0', generic_function, real_result, x_form, positive_check), &
     intrinsic_entry('bessel_y1', generic_function, real_result, x_form, positive_check), &
     intrinsic_entry('ceiling', generic_function, round_integer, conversion_form, rounding_check), &
+    intrinsic_entry('cmplx', generic_function, to_complex, complex_form, cmplx_check), &
     intrinsic_entry('conjg', generic_function, complex_result, z_form, complex_check), &
     intrinsic_entry('cos', generic_function, real_complex_result, x_form, real_complex_check), &
     intrinsic_entry('cosd', generic_function, real_result, x_form, real_check), &
     intrinsic_entry('cosh', generic_function, real_complex_result, x_form, real_complex_check), &
     intrinsic_entry('cospi', generic_function, real_result, x_form, real_check), &
     intrinsic_entry('count', generic_function, count_reduction, count_form, count_check), &
+    intrinsic_entry('dble', generic_function, to_double, a_form, conversion_check), &
     intrinsic_entry('dim', generic_function, arithmetic_pair, xy_form, dim_check), &
     intrinsic_entry('dprod', generic_function, double_pair, xy_form, dprod_check), &
     intrinsic_entry('erf', generic_function, real_result, x_form, real_check), &
@@ -47,13 +49,14 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('gamma', generic_function, real_result, x_form, gamma_check), &
     intrinsic_entry('hypot', generic_function, real_pair, xy_form, hypot_check), &
     intrinsic_entry('image_index', generic_function, integer_inquiry, index_form), &
-    intrinsic_entry('int', generic_function, to_integer, conversion_form), &
+    intrinsic_entry('int', generic_function, to_integer, conversion_form, int_check), &
     intrinsic_entry('kind', generic_function, integer_inquiry, x_form, kind_check), &
     intrinsic_entry('lbound', generic_function, bound_result, size_form, lbound_check), &
     intrinsic_entry('lcobound', generic_function, bound_result, cobound_form), &
     intrinsic_entry('log', generic_function, real_complex_result, x_form, log_check), &
     intrinsic_entry('log10', generic_function, real_result, x_form, positive_check), &
     intrinsic_entry('log_gamma', generic_function, real_result, x_form, gamma_check), &
+    intrinsic_entry('logical', generic_function, to_logical, logical_form, logical_conversion_check), &
     intrinsic_entry('max', generic_function, extremum, extrema_form), &
     intrinsic_entry('maxval', generic_function, ordered_reduction, reduction_form, ordered_check), &
     intrinsic_entry('min', generic_function, extremum, extrema_form), &
@@ -67,7 +70,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('present', generic_function, logical_inquiry, a_form, present_check), &
     intrinsic_entry('product', generic_function, numeric_reduction, reduction_form, numeric_check), &
     intrinsic_entry('rank', generic_function, integer_inquiry, a_form, rank_check), &
-    intrinsic_entry('real', generic_function, to_real, conversion_form), &
+    intrinsic_entry('real', generic_function, to_real, conversion_form, conversion_check), &
     intrinsic_entry('rrspacing', generic_function, real_result, x_form, real_check), &
     intrinsic_entry('scale', generic_function, real_pair, xi_form, scale_check), &
     intrinsic_entry('set_exponent', generic_function, real_pair, xi_form, scale_check), &
@@ -112,7 +115,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('c_loc', c_procedure), intrinsic_entry('c_sizeof', c_procedure), &
     intrinsic_entry('char', generic_function), &
     intrinsic_entry('chdir', other_callable), intrinsic_entry('chmod', other_callable), &
-    intrinsic_entry('cmplx', generic_function), intrinsic_entry('co_broadcast', generic_subroutine), &
+    intrinsic_entry('co_broadcast', generic_subroutine), &
     intrinsic_entry('co_max', generic_subroutine), intrinsic_entry('co_min', generic_subroutine), &
     intrinsic_entry('co_reduce', generic_subroutine), intrinsic_entry('co_sum', generic_subroutine), &
     intrinsic_entry('command_argument_count', generic_function), intrinsic_entry('compiler_options', environment_procedure), &
@@ -120,7 +123,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('cotan', other_callable), intrinsic_entry('cotand', other_callable), &
     intrinsic_entry('cpu_time', generic_subroutine), &
     intrinsic_entry('cshift', generic_function), intrinsic_entry('ctime', other_callable), &
-    intrinsic_entry('date_and_time', generic_subroutine), intrinsic_entry('dble', generic_function), &
+    intrinsic_entry('date_and_time', generic_subroutine), &
     intrinsic_entry('dcmplx', other_callable), intrinsic_entry('deallocate', other_callable), &
     intrinsic_entry('digits', generic_function), &
     intrinsic_entry('dot_product', generic_function), &
@@ -165,7 +168,6 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('lgt', generic_function), intrinsic_entry('link', other_callable), &
     intrinsic_entry('lle', generic_function), intrinsic_entry('llt', generic_function), &
     intrinsic_entry('lnblnk', other_callable), intrinsic_entry('loc', other_callable), &
-    intrinsic_entry('logical', generic_function), &
     intrinsic_entry('long', other_callable), intrinsic_entry('lshift', other_callable), &
     intrinsic_entry('lstat', other_callable), intrinsic_entry('ltime', other_callable), &
     intrinsic_entry('malloc', other_callable), intrinsic_entry('maskl', generic_function), &

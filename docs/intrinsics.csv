@@ -50,7 +50,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.50,intrinsic,btest,elemental function,"(i, pos)",default logical,listed,open,open,open,
 16.9.51,intrinsic,ceiling,elemental function,"(a [, kind])",integer(kind?),listed,partial,partial,partial,test_rounding
 16.9.52,intrinsic,char,elemental function,"(i [, kind])",character(kind?) len=1,listed,open,open,open,
-16.9.53,intrinsic,cmplx,elemental function,"(x [, kind]) | (x [, y, kind])",complex(kind?),listed,open,open,open,
+16.9.53,intrinsic,cmplx,elemental function,"(x [, kind]) | (x [, y, kind])",complex(kind?),listed,partial,partial,partial,test_conversions
 16.9.54,intrinsic,co_broadcast,collective subroutine,"(a, source_image [, stat, errmsg])",-,listed,open,n/a,open,
 16.9.55,intrinsic,co_max,collective subroutine,"(a [, result_image, stat, errmsg])",-,listed,open,n/a,open,
 16.9.56,intrinsic,co_min,collective subroutine,"(a [, result_image, stat, errmsg])",-,listed,open,n/a,open,
@@ -67,7 +67,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.67,intrinsic,cpu_time,subroutine,(time),-,listed,open,n/a,open,
 16.9.68,intrinsic,cshift,transformational function,"(array, shift [, dim])",same as array,listed,open,open,open,
 16.9.69,intrinsic,date_and_time,subroutine,"([date, time, zone, values])",-,listed,open,n/a,open,
-16.9.70,intrinsic,dble,elemental function,(a),double precision,listed,open,open,open,
+16.9.70,intrinsic,dble,elemental function,(a),double precision,listed,partial,partial,partial,test_conversions
 16.9.71,intrinsic,digits,inquiry function,(x),default integer,listed,open,open,open,
 16.9.72,intrinsic,dim,elemental function,"(x, y)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.73,intrinsic,dot_product,transformational function,"(vector_a, vector_b)",numeric product or logical; scalar,listed,open,open,open,
@@ -107,7 +107,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.107,intrinsic,image_index,transformational function,"(coarray, sub) | (coarray, sub, team) | (coarray, sub, team_number)",default integer,listed,partial,partial,partial,test_coarray_controls
 16.9.108,intrinsic,image_status,elemental function,"(image [, team])",default integer,absent,open,open,open,
 16.9.109,intrinsic,index,elemental function,"(string, substring [, back, kind])",integer(kind?),listed,open,open,open,
-16.9.110,intrinsic,int,elemental function,"(a [, kind])",integer(kind?),listed,partial,partial,partial,test_argument_dependent_intrinsics
+16.9.110,intrinsic,int,elemental function,"(a [, kind])",integer(kind?),listed,partial,partial,partial,test_conversions
 16.9.111,intrinsic,ior,elemental function,"(i, j)",same integer kind as non-BOZ input,listed,open,open,open,
 16.9.112,intrinsic,iparity,transformational function,"(array, dim [, mask]) | (array [, mask])",array element reduction,listed,open,open,open,
 16.9.113,intrinsic,ishft,elemental function,"(i, shift)",same as first,listed,open,open,open,
@@ -128,7 +128,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.128,intrinsic,log,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
 16.9.129,intrinsic,log_gamma,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
 16.9.130,intrinsic,log10,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
-16.9.131,intrinsic,logical,elemental function,"(l [, kind])",logical(kind?),listed,open,open,open,
+16.9.131,intrinsic,logical,elemental function,"(l [, kind])",logical(kind?),listed,partial,partial,partial,test_conversions
 16.9.132,intrinsic,maskl,elemental function,"(i [, kind])",integer(kind?),listed,open,open,open,
 16.9.133,intrinsic,maskr,elemental function,"(i [, kind])",integer(kind?),listed,open,open,open,
 16.9.134,intrinsic,matmul,transformational function,"(matrix_a, matrix_b)",numeric product or logical; rank 1 or 2,listed,open,open,open,
@@ -169,7 +169,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.169,intrinsic,random_seed,subroutine,"([size, put, get])",-,listed,open,n/a,open,
 16.9.170,intrinsic,range,inquiry function,(x),default integer,listed,open,open,open,
 16.9.171,intrinsic,rank,inquiry function,(a),default integer,listed,partial,partial,partial,test_inquiry_arguments
-16.9.172,intrinsic,real,elemental function,"(a [, kind])",real(kind?) unless complex without kind,listed,partial,partial,partial,test_argument_dependent_intrinsics
+16.9.172,intrinsic,real,elemental function,"(a [, kind])",real(kind?) unless complex without kind,listed,partial,partial,partial,test_conversions
 16.9.173,intrinsic,reduce,transformational function,"(array, operation [, mask, identity, ordered]) | (array, operation, dim [, mask, identity, ordered])",array element reduction,absent,open,open,open,
 16.9.174,intrinsic,repeat,transformational function,"(string, ncopies)",string kind; repeated length,listed,open,open,open,
 16.9.175,intrinsic,reshape,transformational function,"(source, shape [, pad, order])",source element; rank=size(shape),listed,open,open,open,
