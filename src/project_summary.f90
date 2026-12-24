@@ -1,6 +1,7 @@
 ! Capture one semantic view before linking. Only callers requesting source
 ! correspondence retain statement tables and included header indices.
 module project_summary
+    use kind_queries, only: kind_query, read_query
     use procedure_interfaces, only: read_interface
     use flint_statements, only: stmt_subroutine
     use declared_types, only: attributes_known, whole
@@ -553,7 +554,40 @@ contains
             if (spec%default_kind) info%kind = default_kind
             if (spec%double_precision) info%kind = double_kind
             t = spec%selector%first
-            if (t > 0) call store_selector(d%types%selectors, t, spec%selector%last, info%kind)
+            if (t > 0) then
+                call store_query(d,spec%selector,info%kind)
+                if (info%kind==0) then
+                    call store_selector(d%types%selectors,t,spec%selector%last,info%kind)
+                else
+                    associate(q=>d%types%queries(double_kind-info%kind))
+                        call store_selector(d%types%selectors,t,spec%selector%last,q%spelling)
+                    end associate
+                end if
+            end if
+        end subroutine
+
+        ! Negative slots below the two built-in kinds identify owned
+        ! inquiries. No provider token index survives the summary.
+        subroutine store_query(d,tokens,slot)
+            type(unit_model), intent(inout) :: d
+            type(span), intent(in) :: tokens
+            integer, intent(out) :: slot
+            type(kind_query) :: q
+            type(kind_query), allocatable :: more(:)
+            slot=0
+            q=read_query(view,tokens)
+            if (q%id==0) return
+            associate(pool=>d%types)
+                if (.not.allocated(pool%queries)) allocate(pool%queries(4))
+                if (pool%nqueries==size(pool%queries)) then
+                    allocate(more(2*pool%nqueries))
+                    more(:pool%nqueries)=pool%queries
+                    call move_alloc(more,pool%queries)
+                end if
+                pool%nqueries=pool%nqueries+1
+                pool%queries(pool%nqueries)=q
+                slot=double_kind-pool%nqueries
+            end associate
         end subroutine
 
         subroutine declare(d)
@@ -592,8 +626,11 @@ contains
                         info%initializer=0
                         if (decl%is_parameter.and.info%category==whole.and.info%rank==0) then
                             associate(init=>decl%entities(h)%initialization)
-                                if (init%first>0.and.init%last==init%first+1) &
+                                if (init%first>0.and.init%last==init%first+1) then
                                     call store_selector(d%types%selectors,init%last,init%last,info%initializer)
+                                else if (init%first>0) then
+                                    call store_query(d,span(init%first+1,init%last),info%initializer)
+                                end if
                             end associate
                         end if
                         ! Separate attribute statements need not be in this summary.

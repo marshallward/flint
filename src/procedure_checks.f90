@@ -109,6 +109,7 @@ contains
                 resolved=expected
                 if (present(lookup)) then
                     call resolved%resolve_kind(model)
+                    if (allocated(d%query)) resolved%kind_value=lookup%query_value(model,provider,d%query,0)
                     if (resolved%kind_form==kind_explicit.and.resolved%kind_value==0) &
                         call lookup%resolve_selector(v,model,resolved,provider)
                 end if

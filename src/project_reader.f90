@@ -1,6 +1,10 @@
 ! Map one selected semantic view into the linked project. Snapshot checks
 ! prevent a token from another view being interpreted as a local reference.
 module project_reader
+    use kind_queries, only: kind_query
+    use intrinsic_catalog, only: procedures, kind_check
+    use project_model, only: double_kind
+    use type_facts, only: kind_default, kind_double
     use flint_processor, only: processor_model, decimal_kind
     use procedure_interfaces, only: procedure_interface
     use flint_statements, only: stmt_function, stmt_type, stmt_interface
@@ -49,6 +53,8 @@ module project_reader
         procedure :: signature
         procedure :: same_parameter
         procedure :: resolve_selector
+        procedure :: query_value
+        procedure :: local_query
         procedure :: dummy_definition
         procedure :: guard_definition
         procedure :: allows_intrinsic
@@ -332,32 +338,97 @@ contains
         type(processor_model), intent(in) :: model
         type(type_fact), intent(inout) :: f
         integer, optional, intent(in) :: provider
-        integer :: scope,i,k
-        character(63) :: key
-        type(kind_lookup) :: item
+        integer :: scope
         scope=f%kind_owner
         if (scope<0) scope=self%scope_owner(v,-1-scope)
         if (present(provider)) scope=provider
         if (scope<=1.or..not.model%active()) return
-        key=f%kind
-        do i=1,32
+        f%kind_value=selector_value(self,model,scope,f%kind,0)
+    end subroutine
+
+    recursive integer function selector_value(self,model,owner,name,depth) result(value)
+        class(project_lookup), intent(inout) :: self
+        type(processor_model), intent(in) :: model
+        integer, intent(in) :: owner,depth
+        character(*), intent(in) :: name
+        integer :: scope,i,k
+        character(63) :: key
+        type(kind_lookup) :: item
+        value=0
+        if (len_trim(name)>len(key)) return
+        scope=owner
+        key=name
+        do i=depth+1,32
+            value=decimal_kind(key)
+            if (value>0) return
             item=parameter_at(self,scope,trim(key))
             if (item%slot==0) return
             if (item%owner==0) then
-                f%kind_value=model%parameter_value(item%slot)
+                value=model%parameter_value(item%slot)
                 return
             end if
             scope=item%owner
             associate(types=>self%entries(scope)%unit%types)
                 k=types%objects(item%slot)%initializer
                 if (k==0) return
+                if (k<double_kind) then
+                    value=self%query_value(model,scope,types%queries(double_kind-k),i)
+                    return
+                end if
                 if (len(types%selectors%list(k)%value)>len(key)) return
                 key=lower(types%selectors%list(k)%value)
             end associate
-            f%kind_value=decimal_kind(key)
-            if (f%kind_value>0) return
         end do
-    end subroutine
+    end function
+
+    integer function local_query(self,v,model,scope,q) result(value)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        type(processor_model), intent(in) :: model
+        integer, intent(in) :: scope
+        type(kind_query), intent(in) :: q
+        integer :: owner
+        owner=self%scope_owner(v,scope)
+        value=self%query_value(model,owner,q,0)
+    end function
+
+    recursive integer function query_value(self,model,scope,q,depth) result(value)
+        class(project_lookup), intent(inout) :: self
+        type(processor_model), intent(in) :: model
+        integer, intent(in) :: scope,depth
+        type(kind_query), intent(in) :: q
+        type(binding_result) :: answer
+        character(:), allocatable :: via,remote
+        logical :: incomplete
+        type(linked_type) :: info
+        type(type_fact) :: f
+        integer :: owner
+        value=0
+        if (q%id==0.or.scope<=1.or.depth>32) return
+        answer=resolve(self%entries,self%cache,scope,trim(procedures(q%id)%name),site_designator,via,remote, &
+                       incomplete=incomplete)
+        if (incomplete.or.(answer%kind/=intrinsic_binding.and.answer%kind/=unbound)) return
+        value=q%value(model)
+        if (procedures(q%id)%check/=kind_check.or.q%name=='') return
+        answer=resolve(self%entries,self%cache,scope,trim(q%name),site_operand,via,remote,incomplete=incomplete)
+        if (incomplete.or.answer%kind/=data_binding.or.answer%entity<=0) return
+        owner=answer%owner
+        if (owner==0) then
+            info=parameter_type(answer%entity)
+        else
+            info=self%entries(owner)%type_of(answer%entity)
+        end if
+        f%category=info%category
+        if (info%default_kind) call f%set_kind(kind_default)
+        if (info%double_precision) call f%set_kind(kind_double)
+        call f%resolve_kind(model)
+        value=f%kind_value
+        if (info%query%id/=0) then
+            value=self%query_value(model,owner,info%query,depth+1)
+        else if (allocated(info%selector)) then
+            value=selector_value(self,model,owner,lower(info%selector),depth)
+        end if
+    end function
 
         function parameter_at(self,scope,name) result(item)
             class(project_lookup), intent(inout) :: self

@@ -461,6 +461,12 @@ Flint also follows simple scalar integer PARAMETER aliases to decimal
 literals and supported intrinsic module constants. ``kind`` and
 ``kind_owner`` retain their symbolic meaning. Linked summaries remain
 independent of the model; inspect inferred facts for target values.
+``facts(i)%inquiry_value`` gives the positive selector returned by
+``kind`` or a supported ``selected_*_kind`` call, or zero when unavailable.
+The kind of the integer result itself remains in ``kind_value``.
+The model provides ``select_integer(r)``, ``select_real(p,r,radix)``,
+``select_logical(bits)`` and ``select_character(name)``; supply lowercase
+character set names and use radix 2 for the binary real table.
 
 Check each call separately. In ``size(1)+1`` the invalid argument
 belongs to the inner reference. Both the reference and the addition

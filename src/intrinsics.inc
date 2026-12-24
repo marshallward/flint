@@ -73,6 +73,10 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('real', generic_function, to_real, conversion_form, conversion_check), &
     intrinsic_entry('rrspacing', generic_function, real_result, x_form, real_check), &
     intrinsic_entry('scale', generic_function, real_pair, xi_form, scale_check), &
+    intrinsic_entry('selected_char_kind', generic_function, integer_inquiry, char_kind_form, select_char_check), &
+    intrinsic_entry('selected_int_kind', generic_function, integer_inquiry, int_kind_form, select_int_check), &
+    intrinsic_entry('selected_logical_kind', generic_function, integer_inquiry, logical_kind_form, select_logical_check), &
+    intrinsic_entry('selected_real_kind', generic_function, integer_inquiry, real_kind_form, select_real_check), &
     intrinsic_entry('set_exponent', generic_function, real_pair, xi_form, scale_check), &
     intrinsic_entry('shape', generic_function, array_shape, shape_form, shape_check), &
     intrinsic_entry('sign', generic_function, arithmetic_pair, ab_form, sign_check), &
@@ -193,8 +197,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('rshift', other_callable), &
     intrinsic_entry('same_type_as', generic_function), &
     intrinsic_entry('scan', generic_function), intrinsic_entry('secnds', other_callable), &
-    intrinsic_entry('second', other_callable), intrinsic_entry('selected_char_kind', generic_function), &
-    intrinsic_entry('selected_int_kind', generic_function), intrinsic_entry('selected_real_kind', generic_function), &
+    intrinsic_entry('second', other_callable), &
     intrinsic_entry('shifta', generic_function), intrinsic_entry('shiftl', generic_function), &
     intrinsic_entry('shiftr', generic_function), &
     intrinsic_entry('signal', other_callable), &

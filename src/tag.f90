@@ -539,6 +539,8 @@ contains
                     if (f%kind_form/=kind_unknown) write(output_unit,'(a)',advance='no') ',"kind":'//quoted(trim(f%kind))
                     if (options%show_kinds.and.f%kind_value>0) write(output_unit,'(a,i0)',advance='no') &
                         ',"kind_value":',f%kind_value
+                    if (options%show_kinds.and.f%inquiry_value>0) write(output_unit,'(a,i0)',advance='no') &
+                        ',"inquiry_value":',f%inquiry_value
                     if (f%rank>=0) write(output_unit,'(a,i0)',advance='no') ',"rank":',f%rank
                     write(output_unit,'(a)',advance='no') '}'
                 else

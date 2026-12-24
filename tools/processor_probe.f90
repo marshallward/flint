@@ -3,6 +3,7 @@ program processor_probe
     use iso_fortran_env, only: int8,int16,int32,int64,real32,real64,real128
     use iso_c_binding, only: c_int,c_float,c_double,c_bool,c_char,c_int32_t,c_int64_t,c_size_t,c_long
     implicit none
+    integer :: p,k,next,lo,hi,mid
     call emit('default_integer',kind(0))
     call emit('default_logical',kind(.true.))
     call emit('default_real',kind(0.))
@@ -24,6 +25,35 @@ program processor_probe
     call emit('c_int64_t',c_int64_t)
     call emit('c_size_t',c_size_t)
     call emit('c_long',c_long)
+    call emit('ascii',selected_char_kind('ASCII'))
+    call emit('iso_10646',selected_char_kind('ISO_10646'))
+    ! Discover boundaries without declaring variables of unsupported
+    ! kinds. Record binary real kinds in increasing precision order.
+    k=selected_int_kind(0)
+    do p=1,1024
+        if (k<=0) exit
+        next=selected_int_kind(p)
+        if (next/=k) write(*,'(a,i0,a,i0)') 'integer_',p-1,' = ',k
+        k=next
+    end do
+    k=selected_real_kind(0,radix=2)
+    do p=1,1024
+        if (k<=0) exit
+        next=selected_real_kind(p,radix=2)
+        if (next==k) cycle
+        lo=0
+        hi=1000000
+        do while(hi-lo>1)
+            mid=(lo+hi)/2
+            if (selected_real_kind(p-1,mid,2)==k) then
+                lo=mid
+            else
+                hi=mid
+            end if
+        end do
+        write(*,'(a,i0,a,i0,a,i0)') 'real_',p-1,'_',lo,' = ',k
+        k=next
+    end do
 contains
     subroutine emit(key,value)
         character(*), intent(in) :: key

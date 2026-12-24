@@ -1,6 +1,9 @@
 ! Check associated actuals independently of the result rule. Use dummy
 ! requirements for individual operands and check relations after matching.
 module intrinsic_checks
+    use flint_processor, only: processor_model
+    use intrinsic_catalog, only: select_char_check, select_int_check, select_logical_check, select_real_check
+    use expression_requirements, only: require_character
     use argument_reasons, only: argument_reason_label, &
         association, array_required, array_unknown, availability, assumed_size_dim, &
         dim_integer, dim_range, dim_unknown, kind_integer, kind_constant, &
@@ -97,8 +100,8 @@ module intrinsic_checks
         dummy_requirement(expression_requirement(category=require_ordered,rank=require_array), &
                           ordered_array,array_unknown,availability=availability),dimension_arg,optional_mask]
 contains
-    function check_intrinsic(check,args,v,tree,facts,bindings,base,real_kind) result(answer)
-        integer, intent(in) :: real_kind
+    function check_intrinsic(check,args,v,tree,facts,bindings,base,model) result(answer)
+        type(processor_model), intent(in) :: model
         integer, intent(in) :: check,base
         type(argument_map), intent(in) :: args
         type(semantic_source), intent(in) :: v
@@ -112,6 +115,30 @@ contains
             call answer%reject(association)
             return
         end if
+        ! SELECTED_REAL_KIND permits any nonempty subset, including R
+        ! or RADIX alone. There need not be a first operand.
+        select case(check)
+        case(select_int_check,select_logical_check,select_real_check)
+            if (all(args%value==0)) then
+                call answer%reject(association)
+            else
+                call selection_arguments()
+            end if
+            return
+        case(select_char_check)
+            block
+                type(dummy_requirement) :: arg
+                type(type_fact) :: expected
+                arg=dummy_requirement(expression_requirement(category=require_character,rank=require_scalar, &
+                    default_kind=model%character_kind==0),type_mismatch,source_unknown)
+                answer=check_arguments([arg],args%value,tree,facts,bindings)
+                if (model%character_kind>0) then
+                    expected%kind_value=model%character_kind
+                    call answer%matching_kind(expected,facts(args%value(1)),kind_mismatch,kind_unknown)
+                end if
+            end block
+            return
+        end select
         a=operand(tree,args%value(1))
         rank=facts(a)%rank
         ! A typeless BOZ literal has scalar rank but no data type (C7119).
@@ -181,6 +208,11 @@ contains
         ! A1 and A2 are required, but any number of further arguments
         ! can follow. Keep independent witnesses for type, kind and shape
         ! so a missing first operand fact cannot hide later conflicts.
+        subroutine selection_arguments()
+            type(dummy_requirement), parameter :: arg=dummy_requirement(scalar_integer,kind_integer,source_unknown)
+            answer=check_arguments([arg,arg,arg],args%value,tree,facts,bindings)
+        end subroutine
+
         subroutine check_extrema()
             integer :: j,k,category,kind_source,array_source
             category=unknown
@@ -243,7 +275,7 @@ contains
                 b=args%value(2)
             case(dprod_check)
                 required_real=default_arg
-                if (real_kind>0) required_real%expected%default_kind=.false.
+                if (model%real_kind>0) required_real%expected%default_kind=.false.
                 answer=check_arguments([required_real,required_real],args%value,tree,facts,bindings)
                 b=args%value(2)
             case(scale_check)
@@ -278,8 +310,8 @@ contains
                 if (facts(a)%category/=unknown.and.facts(b)%category/=unknown.and. &
                     facts(a)%category/=facts(b)%category) call answer%reject(type_mismatch)
             case(dprod_check)
-                if (real_kind>0) then
-                    default_type%kind_value=real_kind
+                if (model%real_kind>0) then
+                    default_type%kind_value=model%real_kind
                     call answer%matching_kind(default_type,facts(a),default_real)
                     call answer%matching_kind(default_type,facts(b),default_real)
                 else if (facts(a)%kind_form==kind_double.or.facts(b)%kind_form==kind_double) then

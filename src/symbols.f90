@@ -1,5 +1,8 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
+    use kind_queries, only: kind_query, read_query
+    use intrinsic_catalog, only: procedures, kind_check
+    use type_facts, only: kind_default, kind_double
     use flint_processor, only: processor_model, decimal_kind
     use procedure_interfaces, only: procedure_interface, read_interface
     use type_facts, only: kind_explicit, type_fact, selector
@@ -78,6 +81,7 @@ module symbols
         procedure :: signature
         procedure :: kind_origin
         procedure :: resolve_selector
+        procedure :: query_value
         procedure :: lookup
         procedure, private :: add
     end type
@@ -353,6 +357,9 @@ contains
                     associate(f=>self%interfaces(j)%dummy(p)%declared)
                         if (f%kind_form==kind_explicit) f%kind_owner=self%kind_origin(imports,s,f%kind)
                         call f%resolve_kind(self%processor)
+                        if (allocated(self%interfaces(j)%dummy(p)%query)) then
+                            f%kind_value=self%query_value(imports,items,s,self%interfaces(j)%dummy(p)%query,0)
+                        end if
                         if (f%kind_owner<0) call self%resolve_selector(imports,items,f)
                         if (f%type_name/=0) then
                             declared=self%find(imports%text,imports%lo,imports%hi,hash,f%type_name,s,.true.,derived=.true.)
@@ -775,7 +782,8 @@ contains
         end do
     end function
 
-    subroutine resolve_selector(self,v,items,f)
+    recursive subroutine resolve_selector(self,v,items,f,depth)
+        integer, optional, intent(in) :: depth
         class(local_names), intent(in) :: self
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: items(0:)
@@ -788,7 +796,10 @@ contains
         p=-1-f%kind_owner
         key=f%kind
         t=0
-        do i=1,32
+        i=0
+        if (present(depth)) i=depth
+        do while(i<32)
+            i=i+1
             origin=self%kind_origin(v,p,key,ref)
             if (ref%statement==0) then
                 id=self%module_parameter(v,items,t,p,opening,key)
@@ -799,7 +810,11 @@ contains
             info=facts_for(v,items,ref)
             if (info%rank/=0.or.info%spec%category/=whole) return
             associate(init=>items(ref%statement)%decl%entities(ref%entity)%initialization)
-                if (init%first==0.or.init%last/=init%first+1) return
+                if (init%first==0) return
+                if (init%last/=init%first+1) then
+                    f%kind_value=self%query_value(v,items,ref%scope,read_query(v,span(init%first+1,init%last)),i)
+                    return
+                end if
                 t=init%last
             end associate
             key=selector(v,v%lo(t),v%hi(t))
@@ -808,5 +823,45 @@ contains
             p=ref%scope
         end do
     end subroutine
+
+    recursive integer function query_value(self,v,items,scope,q,depth) result(value)
+        class(local_names), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        type(kind_query), intent(in) :: q
+        integer, intent(in) :: scope,depth
+        integer :: origin,t
+        type(entity_ref) :: ref
+        type(declaration_facts) :: info
+        type(type_fact) :: f
+        character(63) :: key
+        value=0
+        if (q%id==0.or.depth>32) return
+        origin=self%kind_origin(v,scope,procedures(q%id)%name,ref)
+        if (ref%name/=0.and.ref%entity/=explicit_intrinsic) return
+        if (ref%name==0.and.allocated(self%wildcard)) then
+            if (self%wildcard(-1-origin)/=0) return
+        end if
+        value=q%value(self%processor)
+        if (procedures(q%id)%check/=kind_check.or.q%name=='') return
+        origin=self%kind_origin(v,scope,q%name,ref)
+        if (ref%statement<=0.or.ref%entity<=0) return
+        info=facts_for(v,items,ref)
+        f%category=info%spec%category
+        if (info%spec%default_kind) call f%set_kind(kind_default)
+        if (info%spec%double_precision) call f%set_kind(kind_double)
+        t=info%spec%selector%first
+        if (t>0) then
+            if (t/=info%spec%selector%last) then
+                value=self%query_value(v,items,ref%scope,read_query(v,info%spec%selector),depth+1)
+                return
+            end if
+            key=selector(v,v%lo(t),v%hi(t))
+            call f%set_selector(key,self%kind_origin(v,ref%scope,key))
+            if (f%kind_owner<0) call self%resolve_selector(v,items,f,depth+1)
+        end if
+        call f%resolve_kind(self%processor)
+        value=f%kind_value
+    end function
 
 end module symbols

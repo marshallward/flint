@@ -74,7 +74,7 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
                    expressions.f90 array_specs.f90 type_selectors.f90 procedure_headers.f90 intrinsic_modules.f90 association_syntax.f90 \
                    flint_roles.f90 token_syntax.f90 action_syntax.f90 specification_syntax.f90 control_syntax.f90 \
                    io_syntax.f90 image_syntax.f90 attribute_objects.f90 \
-                   declared_types.f90 binding_maps.f90 procedure_interfaces.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
+                   declared_types.f90 binding_maps.f90 kind_queries.f90 procedure_interfaces.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
                    concurrent.f90 coarrays.f90 \
                    formats.f90 region_model.f90 declaration_regions.f90 regions.f90 flint_processor.f90 type_facts.f90 expression_bindings.f90 \
                    expression_results.f90 argument_association.f90 argument_reasons.f90 intrinsic_arguments.f90 \
@@ -184,7 +184,8 @@ $(OUT)/intrinsic_catalog.o: src/intrinsics.inc
 $(OUT)/syntax.o: $(OUT)/intrinsic_catalog.o $(OUT)/program_units.o $(OUT)/statement_heads.o
 $(OUT)/binding_maps.o: $(OUT)/semantic_views.o
 $(OUT)/declared_types.o: $(OUT)/procedure_headers.o $(OUT)/type_selectors.o $(OUT)/array_specs.o
-$(OUT)/procedure_interfaces.o: $(OUT)/type_facts.o $(OUT)/attribute_objects.o
+$(OUT)/kind_queries.o: $(OUT)/intrinsic_arguments.o $(OUT)/array_specs.o
+$(OUT)/procedure_interfaces.o: $(OUT)/kind_queries.o $(OUT)/attribute_objects.o
 $(OUT)/symbols.o: $(OUT)/procedure_interfaces.o $(OUT)/header_syntax.o $(OUT)/specification_syntax.o
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
 $(OUT)/index_output.o: $(OUT)/flint_source.o

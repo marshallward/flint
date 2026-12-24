@@ -177,10 +177,10 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.177,intrinsic,same_type_as,inquiry function,"(a, b)",default logical,listed,open,open,open,
 16.9.178,intrinsic,scale,elemental function,"(x, i)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.179,intrinsic,scan,elemental function,"(string, set [, back, kind])",integer(kind?),listed,open,open,open,
-16.9.180,intrinsic,selected_char_kind,transformational function,(name),default integer,listed,open,open,open,
-16.9.181,intrinsic,selected_int_kind,transformational function,(r),default integer,listed,open,open,open,
-16.9.182,intrinsic,selected_logical_kind,transformational function,(bits),default integer,absent,open,open,open,
-16.9.183,intrinsic,selected_real_kind,transformational function,"([p, r, radix])",default integer,listed,open,open,open,
+16.9.180,intrinsic,selected_char_kind,transformational function,(name),default integer,listed,partial,partial,partial,test_kind_inquiries
+16.9.181,intrinsic,selected_int_kind,transformational function,(r),default integer,listed,partial,partial,partial,test_kind_inquiries
+16.9.182,intrinsic,selected_logical_kind,transformational function,(bits),default integer,listed,partial,partial,partial,test_kind_inquiries
+16.9.183,intrinsic,selected_real_kind,transformational function,"([p, r, radix])",default integer,listed,partial,partial,partial,test_kind_inquiries
 16.9.184,intrinsic,set_exponent,elemental function,"(x, i)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.185,intrinsic,shape,inquiry function,"(source [, kind])",integer(kind?) vector,listed,partial,partial,partial,test_inquiry_arguments
 16.9.186,intrinsic,shifta,elemental function,"(i, shift)",same as first,listed,open,open,open,

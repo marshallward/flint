@@ -20,6 +20,7 @@ ACTUALS = {
     'min': '1,2', 'null': 'mold=p', 'num_images': '', 'present': 'opt',
     'real': '1', 'size': '[1,2]', 'sqrt': '4.0', 'this_image': '',
     'kind': '1.0', 'rank': 'a', 'shape': '[1,2]',
+    'selected_char_kind': "'ascii'", 'selected_int_kind': '9', 'selected_real_kind': '15', 'selected_logical_kind': '8',
     'lbound': '[1,2]', 'ubound': '[1,2]', 'all': '[.true.]', 'count': '[.true.]',
     'product': '[1,2],1', 'maxval': '[1,2],.true.', 'minval': '[1,2],mask=[.true.,.false.]',
     'trim': "'abc '", 'ucobound': 'co', 'merge': '1,2,.true.',
@@ -47,7 +48,8 @@ SPECIFIC_VALUES = {'default integer': '2', 'default real': '0.5', 'default compl
 # known result must not conceal a regression in the typed control.
 EXPECTED_CATEGORY = {
     'integer': 'abs count image_index int kind lbound lcobound max maxval min minval num_images product '
-               'rank shape size sum this_image ubound ucobound mod modulo ceiling floor nint exponent',
+               'rank shape size sum this_image ubound ucobound mod modulo ceiling floor nint exponent '
+               'selected_char_kind selected_int_kind selected_real_kind selected_logical_kind',
     'logical': 'all allocated any associated present logical',
     'real': 'real dble sqrt aimag atan atand atanpi scale set_exponent aint anint ' + UNARY_REAL + ' ' + PAIR_REAL,
     'complex': 'conjg cmplx',
@@ -61,6 +63,7 @@ VALID_ARGUMENTS.update(PAIR_REAL.split(), 'atan atand atanpi mod modulo scale se
 VALID_ARGUMENTS.update(ROUNDING.split())
 VALID_ARGUMENTS.update('int real dble cmplx logical'.split())
 VALID_ARGUMENTS.update(['min', 'max'])
+VALID_ARGUMENTS.update(name for name in ACTUALS if name.startswith('selected_'))
 
 
 def specific_args(row):

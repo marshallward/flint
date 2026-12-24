@@ -173,6 +173,7 @@ contains
                     key=selector(v,v%lo(n%token),v%hi(n%token))
             end associate
             call f%set_selector(key,names%kind_origin(v,scope,key))
+            if (facts(j)%inquiry_value>0) f%kind_value=facts(j)%inquiry_value
         end subroutine
     end function
 

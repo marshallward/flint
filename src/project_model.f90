@@ -2,6 +2,7 @@
 ! its units and their spellings. A project_unit borrows a unit_model and
 ! stores the bindings specific to one link.
 module project_model
+    use kind_queries, only: kind_query
     use procedure_interfaces, only: procedure_interface
     use iso_fortran_env, only: int16
     use declared_types, only: is_constant
@@ -60,6 +61,8 @@ module project_model
         type(procedure_interface), allocatable :: interface
         type(object_type), allocatable :: objects(:)
         type(names) :: selectors
+        type(kind_query), allocatable :: queries(:)
+        integer :: nqueries=0
         integer :: result_slot = 0
         logical :: elemental = .false.
     end type
@@ -69,6 +72,7 @@ module project_model
         character(:), allocatable :: selector
         logical :: default_kind = .false., double_precision = .false.
         integer(int16) :: attributes = 0
+        type(kind_query) :: query
     end type
 
     type unit_model
@@ -158,6 +162,10 @@ contains
             info%default_kind = t%kind == default_kind
             info%double_precision = t%kind == double_kind
             if (t%kind > 0) info%selector = self%unit%types%selectors%list(t%kind)%value
+            if (t%kind < double_kind) then
+                info%query=self%unit%types%queries(double_kind-t%kind)
+                info%selector=self%unit%types%selectors%list(info%query%spelling)%value
+            end if
             if (t%site == 0 .or. .not. allocated(self%bindings)) return
             associate(answer => self%bindings(t%site))
                 if (answer%kind == type_binding) info%definition = answer%owner

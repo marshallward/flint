@@ -1,6 +1,10 @@
 ! Optional facts indexed by expression node. The syntax tree stays reusable
 ! even when a declaration or the meaning of an operator is unknown.
 module expression_types
+    use kind_queries, only: kind_query, inquiry, read_query
+    use intrinsic_modules, only: parameter_id
+    use intrinsic_catalog, only: select_int_check, select_real_check, select_logical_check, select_char_check
+    use intrinsic_arguments, only: matched
     use procedure_interfaces, only: procedure_interface
     use procedure_checks, only: check_specific, applicable
     use type_facts, only: arguments_invalid
@@ -288,6 +292,7 @@ contains
             type(type_fact) :: f
             type(entity_ref) :: def
             type(declaration_facts) :: info
+            type(kind_query) :: q
             if (ref%statement==0) return
             info=facts_for(v,st,ref)
             if (present(part).and.present(bindings)) then
@@ -295,6 +300,14 @@ contains
                 bindings(part)%declared_shape=info%shape
             end if
             f=specification(v,names,info%spec,ref%scope)
+            if (info%spec%selector%last>info%spec%selector%first) then
+                q=read_query(v,info%spec%selector)
+                if (present(lookup)) then
+                    f%kind_value=lookup%local_query(v,names%processor,ref%scope,q)
+                else
+                    f%kind_value=names%query_value(v,st,ref%scope,q,0)
+                end if
+            end if
             if (f%category==unknown.and.iand(info%attributes,ior(is_assumed_type,is_unlimited))==0) return
             f%rank=info%rank
             if (f%category==derived) then
@@ -463,6 +476,8 @@ contains
                 bindings(part)%attributes=info%attributes
             end if
             f=linked_fact(info,owner)
+            if (owner==0.and.f%category==string_type) &
+                f%kind_value=names%processor%parameter_value(parameter_id('iso_c_binding','c_char'))
         end function
 
         subroutine bind_local(part,ref)
@@ -482,6 +497,7 @@ contains
             f%category=info%category
             f%rank=info%rank
             f%project_definition=info%definition
+            if (present(lookup).and.info%query%id/=0) f%kind_value=lookup%query_value(names%processor,owner,info%query,0)
             if (info%default_kind) call f%set_kind(kind_default)
             if (info%double_precision) call f%set_kind(kind_double)
             if (allocated(info%selector)) then
@@ -629,10 +645,11 @@ contains
             type(type_fact) :: f
             type(argument_map) :: args
             type(argument_check) :: checked
+            type(kind_query) :: q
             associate(proc=>procedures(id))
                 call match_arguments(forms(proc%form),v,tree,base,args,facts)
                 if (present(bindings).and.proc%check/=no_check) then
-                    checked=check_intrinsic(proc%check,args,v,tree,facts,bindings,base,names%processor%real_kind)
+                    checked=check_intrinsic(proc%check,args,v,tree,facts,bindings,base,names%processor)
                     bindings(call_node)%argument_status=checked%status
                     bindings(call_node)%argument_reason=checked%reason
                     ! 10.1.12: the kind of a typed variable or literal is
@@ -645,6 +662,16 @@ contains
                     end if
                 end if
                 f=intrinsic_result(proc%rule,args,v,tree,scope,names,facts,base)
+                if (args%status/=matched) return
+                select case(proc%check)
+                case(kind_check)
+                    f%inquiry_value=facts(args%value(1))%kind_value
+                case(select_int_check,select_real_check,select_logical_check,select_char_check)
+                    q=inquiry(v,tree,id,args)
+                    f%inquiry_value=q%value(names%processor)
+                    if (present(bindings).and.q%id/=0.and.checked%status==arguments_valid) &
+                        bindings(call_node)%attributes=is_constant
+                end select
             end associate
         end function
 
@@ -662,6 +689,7 @@ contains
                     f=facts(a)
                 case (positive,negative)
                     if (facts(a)%category<=cmplx_type) f=facts(a)
+                    if (node%kind==negative) f%inquiry_value=0
                 case (logical_not)
                     if (facts(a)%category==boolean) f=facts(a)
                 case (reference_node)

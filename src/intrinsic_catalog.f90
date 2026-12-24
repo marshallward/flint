@@ -32,7 +32,7 @@ module intrinsic_catalog
         pointer_form=6, string_form=7, size_form=8, cobound_form=9, index_form=10, team_form=11, &
         image_form=12, mold_form=13, extrema_form=14, shape_form=15, count_form=16, reduction_form=17, z_form=18, &
         xy_form=19, yx_form=20, angle_form=21, ab_form=22, ap_form=23, xs_form=24, xi_form=25, &
-        complex_form=26, logical_form=27
+        complex_form=26, logical_form=27, char_kind_form=28, int_kind_form=29, logical_kind_form=30, real_kind_form=31
     type(argument_form), parameter :: forms(*)=[ &
         argument_form(1,[character(16)::'a',empty(2:)]), &
         argument_form(1,[character(16)::'x',empty(2:)]), &
@@ -60,7 +60,11 @@ module intrinsic_catalog
         argument_form(2,[character(16)::'x','s',empty(3:)]), &
         argument_form(2,[character(16)::'x','i',empty(3:)]), &
         argument_form(1,[character(16)::'x','y','kind',empty(4:)],positional=complex_slots), &
-        argument_form(1,[character(16)::'l','kind',empty(3:)])]
+        argument_form(1,[character(16)::'l','kind',empty(3:)]), &
+        argument_form(1,[character(16)::'name',empty(2:)]), &
+        argument_form(1,[character(16)::'r',empty(2:)]), &
+        argument_form(1,[character(16)::'bits',empty(2:)]), &
+        argument_form(0,[character(16)::'p','r','radix',empty(4:)])]
 
     integer, parameter, public :: no_check=0, size_check=1, present_check=2, allocated_check=3, &
         associated_check=4, kind_check=5, rank_check=6, shape_check=7, lbound_check=8, ubound_check=9, &
@@ -69,7 +73,7 @@ module intrinsic_catalog
         unit_check=20, real_unit_check=21, positive_check=22, gamma_check=23, dim_check=24, sign_check=25, &
         remainder_check=26, hypot_check=27, atan_check=28, angle_check=29, nearest_check=30, scale_check=31, &
         dprod_check=32, rounding_check=33, conversion_check=34, cmplx_check=35, logical_conversion_check=36, &
-        extrema_check=37
+        extrema_check=37, select_char_check=38, select_int_check=39, select_logical_check=40, select_real_check=41
     type intrinsic_entry
         character(32) :: name
         integer :: family

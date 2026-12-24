@@ -42,6 +42,9 @@ module type_facts
         integer(int8) :: kind_form=kind_unknown
         ! Never dereference a project identity as a local statement/token.
         integer :: project_definition=0, kind_owner=0, kind_value=0
+        ! Positive selector returned by KIND or SELECTED_*_KIND. Distinct
+        ! from the kind of the default integer containing that value.
+        integer :: inquiry_value=0
     contains
         procedure :: set_kind
         procedure :: set_selector
@@ -121,6 +124,10 @@ contains
     pure logical function same_kind(a,b)
         type(type_fact), intent(in) :: a,b
         same_kind=a%kind_form==b%kind_form.and.a%kind==b%kind.and.a%kind_owner==b%kind_owner
+        if (a%category==b%category.and.(a%kind_value>0.or.b%kind_value>0)) then
+            if (a%kind_form==kind_unknown.or.b%kind_form==kind_unknown.or. &
+                (a%kind_value>0.and.b%kind_value>0)) same_kind=a%kind_value==b%kind_value
+        end if
     end function
 
     function selector(v,a,b) result(key)

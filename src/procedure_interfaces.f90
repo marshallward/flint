@@ -1,6 +1,7 @@
 ! A summary owns its spellings. No token from the provider is interpreted
 ! in the caller's view. Only typed indexes need this information.
 module procedure_interfaces
+    use kind_queries, only: kind_query, read_query
     use iso_fortran_env, only: int16
     use semantic_views, only: semantic_source
     use syntax, only: statement
@@ -19,6 +20,7 @@ module procedure_interfaces
     integer, parameter, public :: intent_unspecified=0, intent_in=1, intent_out=2, intent_inout=3
     type dummy_characteristics
         type(type_fact) :: declared
+        type(kind_query), allocatable :: query
         integer(int16) :: attributes=0
         integer :: intent=intent_unspecified
         integer :: elements=-1, extent_dummy=0
@@ -79,6 +81,8 @@ contains
                             t=info%spec%selector%first
                             if (t/=0.and.t==info%spec%selector%last) then
                                 call f%set_selector(selector(v,v%lo(t),v%hi(t)),0)
+                            else if (t/=0) then
+                                arg%query=read_query(v,info%spec%selector)
                             end if
                             arg%contiguous=arg%contiguous.or.decl%has(attr_contiguous)
                             arg%value=arg%value.or.decl%has(attr_value)

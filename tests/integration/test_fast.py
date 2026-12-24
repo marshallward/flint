@@ -2131,7 +2131,7 @@ end module
             ('MAX(0.0_wp,a(:,1),a(:,2))', 'real', 'wp', 1),
             ('min(a2=s,a1=trim(s))', 'character', 'ck', 0),
             ('max(1,a5=3,a2=size(a))', 'integer', 'default', 0),
-            ('min(1_ik,2_jk)', 'integer', None, 0),
+            ('min(1_ik,2_jk)', 'integer', 'ik', 0),
             ('abs(a=-3_ik)', 'integer', 'ik', 0),
             ('abs(z)', 'real', 'wp', 1),
             ('abs((3.,4.))', 'real', 'default', 0),
@@ -2717,6 +2717,104 @@ end
                     nodes = [t['nodes'][t['root']-1] for t in (e['tree'] for e in row['expressions'])]
                     self.assertEqual([n['type']['category'] for n in nodes], ['integer', 'real', 'integer', 'integer'])
                     self.assertEqual([n.get('argument_status') for n in nodes], ['valid', 'valid', 'valid', 'invalid'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_kind_inquiries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'queries.f90')
+            path.write_text('''program demo
+use iso_c_binding, only: c_null_char
+integer, parameter :: dp=selected_real_kind(r=100,p=15), ik=selected_int_kind(9)
+integer, parameter :: lk=kind(.true.), dk=kind(0.d0)
+real(dp) :: x
+integer, parameter :: k=kind(x)
+real(k) :: y
+real(selected_real_kind(6)) :: z
+print *, x,y,z,1_ik,1_lk,1_dk,real(1,kind(x)),int(1,selected_int_kind(10))
+print *, kind(x),selected_real_kind(r=400),selected_logical_kind(bits=17)
+print *, selected_char_kind('iso_10646 '),selected_char_kind(name='Ascii')
+print *, selected_real_kind(radix=10),selected_real_kind(90),selected_int_kind(unknown)
+print *, selected_real_kind(),selected_int_kind(1.),selected_logical_kind([1]),selected_char_kind(1)
+print *, 'abc'//c_null_char
+call take(x)
+call take(z)
+contains
+subroutine take(a)
+real(selected_real_kind(15)) :: a
+end subroutine
+end program
+''')
+            def analyze(source, *flags):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--kind-values', *flags, source]
+                rows = list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+                nodes = [t['nodes'][t['root']-1] for r in rows if r['kind'] == 'print'
+                         for t in (e['tree'] for e in r['expressions'])]
+                return nodes, [r['argument_status'] for r in rows if r['kind'] == 'call']
+            for source in (path, path.parent):
+                nodes, calls = analyze(source)
+                self.assertEqual([n['type'].get('kind_value') for n in nodes[:8]], [8,8,4,4,4,8,8,8])
+                self.assertEqual([n['type'].get('inquiry_value') for n in nodes[8:16]],
+                                 [8,10,4,4,1,None,None,None])
+                self.assertEqual(nodes[8]['type']['kind_value'], 4)
+                self.assertEqual([n['argument_status'] for n in nodes[16:20]], ['invalid']*4)
+                self.assertEqual(nodes[-1]['type']['kind_value'], 1)
+                self.assertEqual(calls, ['valid','invalid'])
+                nodes, calls = analyze(source, '--processor=standard')
+                self.assertFalse(any('inquiry_value' in n['type'] for n in nodes))
+                self.assertEqual(calls, ['unknown','unknown'])
+                nodes, _ = analyze(source, '-fdefault-real-8', '-fdefault-integer-8')
+                self.assertEqual([n['type'].get('kind_value') for n in nodes[:8]], [8,8,4,4,8,16,8,8])
+            config = Path(tmp, 'processor.toml')
+            config.write_text('integer_9 = 7\nreal_15_307 = 11\nlogical_32 = 9\nascii = 3\n')
+            nodes, _ = analyze(path, '--processor-file',config)
+            self.assertEqual([nodes[i]['type'].get('inquiry_value') for i in [8,10,12]], [11,9,3])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_kind_query_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'provider.f90').write_text('''module kinds
+integer, parameter :: wp=selected_real_kind(p=15,radix=2)
+real(wp) :: sample
+interface pick
+module procedure single,wide
+end interface
+contains
+integer function single(a)
+real(selected_real_kind(6)) :: a
+end function
+logical function wide(a)
+real(kind(sample)) :: a
+end function
+end module
+''')
+            client = root / 'client.f90'
+            client.write_text('''program client
+use kinds, only: x=>sample, pick, precision=>wp
+integer, parameter :: wp=4
+real(kind(x)) :: y
+real(precision) :: z
+print *, y,z,pick(y),pick(1._wp)
+end program
+''')
+            def outputs(src):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--kind-values', src]
+                return [t['nodes'][t['root']-1] for r in map(json.loads, subprocess.check_output(cmd).splitlines())
+                        if r['kind'] == 'print' for t in (e['tree'] for e in r['expressions'])]
+            nodes = outputs(root)
+            self.assertEqual([n['type'].get('kind_value') for n in nodes[:2]], [8, 8])
+            self.assertEqual([n['type']['category'] for n in nodes[2:]], ['logical', 'integer'])
+            client.write_text('''program demo
+integer, parameter :: selected_real_kind(1)=[8]
+integer, parameter :: rk=selected_real_kind(1)
+real(rk) :: z
+print *,z,selected_real_kind(1)
+end program
+''')
+            for src in (client, root):
+                nodes = outputs(src)
+                self.assertNotIn('kind_value', nodes[0]['type'])
+                self.assertNotIn('inquiry_value', nodes[1]['type'])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_processor_kinds(self):

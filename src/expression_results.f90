@@ -22,6 +22,7 @@ contains
         type(type_fact) :: f
         integer :: j
         f=facts(a)
+        f%inquiry_value=0
         f%rank=1
         f%index_token=0
         if (tree%nodes(a)%kind==type_spec_node) return
@@ -53,6 +54,7 @@ contains
             if (tree%nodes(j)%kind/=absent_node) then
                 if (.not.seen) then
                     f=facts(j)
+                    f%inquiry_value=0
                     seen=.true.
                 else
                     if (.not.same_type(v,f,facts(j))) then

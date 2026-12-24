@@ -1003,12 +1003,28 @@ compiler and flags and run it on the target::
 
 The file replaces the profile. It accepts one lowercase key and positive
 decimal value per line (``default_integer = 4``), blank lines and ``#``
-comments. See the probe for the full key list. Missing values stay
-unknown. Flint never runs a compiler or probe itself. Only the GNU
-profile assumes that larger integer kind numbers have greater range.
-The probe records kind numbers, so mixed-width arithmetic can remain
-unknown with a file. General constant expressions, including
-``selected_real_kind(...)``, are still unresolved.
+comments. Missing values stay unknown. Flint never runs a compiler or
+probe itself. The probe records integer decimal ranges (``integer_9 = 4``)
+and binary real precision and range (``real_15_307 = 8``). Supply all
+available choices in each family: Flint selects the smallest sufficient
+range or precision. The Fortran 2018 probe omits logical selection.
+Add entries such as ``logical_8 = 1`` and ``logical_32 = 4`` for logical
+storage sizes in bits. The GNU profile assumes binary reals including
+kinds 10 and 16 and logical kinds 1, 2, 4, 8 and 16.
+
+``--kind-values`` distinguishes two numbers. For ``real(8) :: x``,
+``kind(x)`` returns a default integer: under GNU defaults its
+``kind_value`` is 4 and its ``inquiry_value`` is 8. The conversion
+``real(1,kind(x))`` therefore has ``kind_value`` 8. Flint also resolves
+literal arguments to ``selected_int_kind``, ``selected_real_kind``,
+``selected_logical_kind`` and ``selected_char_kind`` (DEFAULT, ASCII
+and ISO_10646). Only positive answers are reported. Unsupported requests,
+negative failure codes and general constant expressions remain unresolved.
+
+For character concatenation, ``path//c_null_char`` preserves the
+default kind of ``path`` when the target establishes that ``c_char``
+has the same value. Without that evidence the resulting kind can
+remain unknown.
 
 ``--types`` recognizes the intrinsic inquiries ``present``, ``associated``
 and ``allocated``. Their references report ``reference[intrinsic] : logical``

@@ -10,8 +10,8 @@ language requirements; several rows share a spelling.
 
 The biggest gap is between identifying a possible intrinsic and knowing
 which procedure a reference denotes. Of 186 standard generic functions,
-175 appear in Flint's callable list. Only 91 received an intrinsic
-binding in the expression probes, and 90 supplied a result category.
+176 appear in Flint's callable list. Only 95 received an intrinsic
+binding in the expression probes, and 94 supplied a result category.
 For example, ``len('abc')`` parses and ``len`` is listed, yet the
 reference remains unresolved. ``null(mold=p)`` binds but its result
 stays unknown even with ``integer, pointer :: p``.
@@ -50,7 +50,7 @@ The sweep checks extraction and parsing. Most unimplemented signatures
 use placeholder names for required arguments. The probes do not enumerate
 all optional combinations, validate a whole program or prove that a
 processor supplies an optional facility. The tool also checks specific
-positive results: category, kind and rank for 90 generic controls, and
+positive results: category, kind and rank for 94 generic controls, and
 identity and available type facts for 73 constants. It checks the sets
 of bound and typed functions against the inventory, so new answers prompt
 review. ``--details`` adds each source site and the argument controls.
@@ -81,7 +81,8 @@ Reading the inventory
   These observations do not measure standalone ``%bind``.
 * ``inference`` distinguishes partial result rules from verified
   ``category-kind-rank`` for default integer parameters. Character
-  constants have category and rank, with kind left open. ``n/a`` applies
+  constants have category and rank; their numeric kind depends on the
+  target's ``c_char``. ``n/a`` applies
   to entities without a function or value result.
 * ``validation`` credits argument checks that gate inference. ``partial``
   can mean only arity and keyword checks. No row claims full constraint
@@ -100,13 +101,13 @@ Clause 16: procedures and intrinsic modules
 separate decisions in today's code:
 
 1. The formatter and project linker consult ``intrinsic_catalog``.
-   Of 217 generics, 204 are listed: 175 functions and 29 subroutines.
+   Of 217 generics, 205 are listed: 176 functions and 29 subroutines.
    The omissions include ``reduce``, ``get_team``, ``split`` and
    ``tokenize``. The original audit missed ``rank`` because of a
    trailing blank that Fortran already ignored in comparisons.
 2. ``expression_bindings.f90`` considers local declarations, array
    shapes and linked bindings. The typed expression pass separately
-   looks up the full identifier in the 91 modeled entries of the same
+   looks up the full identifier in the 95 modeled entries of the same
    catalog, then checks visibility. A catalog match alone cannot rule
    out a local declaration hiding an intrinsic.
 3. ``argument_association`` maps actuals to dummy slots for both
@@ -144,6 +145,7 @@ The current generic rules have different limits:
    "PRESENT, ALLOCATED", "Optional dummy names, allocatable attributes and ARRAY or SCALAR keyword rank", "Incomplete declaration and designator evidence"
    ASSOCIATED, "Pointer and target attributes, rank, intrinsic category and decimal kind conflicts", "Defined association status, procedure interfaces, polymorphism and vector subscripts"
    "KIND, RANK", "Default integer scalar, intrinsic type or data object evidence", "Unresolved types and expressions"
+   "SELECTED_INT_KIND, SELECTED_REAL_KIND, SELECTED_LOGICAL_KIND, SELECTED_CHAR_KIND", "Scalar arguments and positive selections from literal requests", "General constant expressions, negative failure codes and nonbinary reals"
    SHAPE, "Integer vector, assumed-size exclusion and simple KIND checks", "Dynamic availability, general constant expressions"
    "Unary mathematics, AIMAG, CONJG", "Element category, component kind, rank and simple literal domain checks", "General value ranges, complex zero and processor rounding"
    "Binary mathematics and angles", "Unary or binary ATAN forms, scalar expansion, category, kind and nonzero constraints", "Symbolic kind equality, array values and general conformance"
@@ -180,8 +182,8 @@ answer unknown. Project summaries retain explicit declaration attributes
 through renaming. Separate attribute statements in imported scopes and
 component references can still lack evidence even when their rank
 is available. The shared KIND check accepts scalar integer
-literals, known integer named constants and simple ``kind(x)`` inquiries,
-rejects known local variables,
+literals, known integer named constants, simple ``kind(x)`` inquiries
+and literal calls to the four kind selection functions, rejects known local variables,
 and leaves more complex expressions open. Processor support for the
 requested kind is outside this check. ``tools/corpus.py --semantic``
 counts checked references, including nested calls, separately from
