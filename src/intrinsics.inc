@@ -7,8 +7,10 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('acosh', generic_function, real_complex_result, x_form, real_complex_check), &
     intrinsic_entry('acospi', generic_function, real_result, x_form, real_unit_check), &
     intrinsic_entry('aimag', generic_function, imaginary_part, z_form, complex_check), &
+    intrinsic_entry('aint', generic_function, round_real, conversion_form, rounding_check), &
     intrinsic_entry('all', generic_function, logical_reduction, mask_form, logical_check), &
     intrinsic_entry('allocated', generic_function, logical_inquiry, allocated_form, allocated_check), &
+    intrinsic_entry('anint', generic_function, round_real, conversion_form, rounding_check), &
     intrinsic_entry('any', generic_function, logical_reduction, mask_form, logical_check), &
     intrinsic_entry('asin', generic_function, real_complex_result, x_form, unit_check), &
     intrinsic_entry('asind', generic_function, real_result, x_form, real_unit_check), &
@@ -26,6 +28,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('bessel_j1', generic_function, real_result, x_form, real_check), &
     intrinsic_entry('bessel_y0', generic_function, real_result, x_form, positive_check), &
     intrinsic_entry('bessel_y1', generic_function, real_result, x_form, positive_check), &
+    intrinsic_entry('ceiling', generic_function, round_integer, conversion_form, rounding_check), &
     intrinsic_entry('conjg', generic_function, complex_result, z_form, complex_check), &
     intrinsic_entry('cos', generic_function, real_complex_result, x_form, real_complex_check), &
     intrinsic_entry('cosd', generic_function, real_result, x_form, real_check), &
@@ -38,6 +41,8 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('erfc', generic_function, real_result, x_form, real_check), &
     intrinsic_entry('erfc_scaled', generic_function, real_result, x_form, real_check), &
     intrinsic_entry('exp', generic_function, real_complex_result, x_form, real_complex_check), &
+    intrinsic_entry('exponent', generic_function, round_integer, x_form, real_check), &
+    intrinsic_entry('floor', generic_function, round_integer, conversion_form, rounding_check), &
     intrinsic_entry('fraction', generic_function, real_result, x_form, real_check), &
     intrinsic_entry('gamma', generic_function, real_result, x_form, gamma_check), &
     intrinsic_entry('hypot', generic_function, real_pair, xy_form, hypot_check), &
@@ -56,6 +61,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('mod', generic_function, arithmetic_pair, ap_form, remainder_check), &
     intrinsic_entry('modulo', generic_function, arithmetic_pair, ap_form, remainder_check), &
     intrinsic_entry('nearest', generic_function, real_pair, xs_form, nearest_check), &
+    intrinsic_entry('nint', generic_function, round_integer, conversion_form, rounding_check), &
     intrinsic_entry('null', generic_function, contextual, mold_form), &
     intrinsic_entry('num_images', generic_function, integer_inquiry, team_form), &
     intrinsic_entry('present', generic_function, logical_inquiry, a_form, present_check), &
@@ -87,10 +93,9 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('abort', other_callable), intrinsic_entry('access', other_callable), &
     intrinsic_entry('achar', generic_function), &
     intrinsic_entry('adjustl', generic_function), intrinsic_entry('adjustr', generic_function), &
-    intrinsic_entry('aint', generic_function), &
     intrinsic_entry('alarm', other_callable), &
     intrinsic_entry('allocate', other_callable), intrinsic_entry('alog', specific_function), &
-    intrinsic_entry('and', other_callable), intrinsic_entry('anint', generic_function), &
+    intrinsic_entry('and', other_callable), &
     intrinsic_entry('atomic_add', generic_subroutine), intrinsic_entry('atomic_and', generic_subroutine), &
     intrinsic_entry('atomic_cas', generic_subroutine), intrinsic_entry('atomic_define', generic_subroutine), &
     intrinsic_entry('atomic_fetch_add', generic_subroutine), intrinsic_entry('atomic_fetch_and', generic_subroutine), &
@@ -105,7 +110,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('c_associated', c_procedure), intrinsic_entry('c_f_pointer', c_procedure), &
     intrinsic_entry('c_f_procpointer', c_procedure), intrinsic_entry('c_funloc', c_procedure), &
     intrinsic_entry('c_loc', c_procedure), intrinsic_entry('c_sizeof', c_procedure), &
-    intrinsic_entry('ceiling', generic_function), intrinsic_entry('char', generic_function), &
+    intrinsic_entry('char', generic_function), &
     intrinsic_entry('chdir', other_callable), intrinsic_entry('chmod', other_callable), &
     intrinsic_entry('cmplx', generic_function), intrinsic_entry('co_broadcast', generic_subroutine), &
     intrinsic_entry('co_max', generic_subroutine), intrinsic_entry('co_min', generic_subroutine), &
@@ -125,10 +130,10 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('etime', other_callable), &
     intrinsic_entry('event_query', generic_subroutine), intrinsic_entry('execute_command_line', generic_subroutine), &
     intrinsic_entry('exit', other_callable), &
-    intrinsic_entry('exponent', generic_function), intrinsic_entry('extends_type_of', generic_function), &
+    intrinsic_entry('extends_type_of', generic_function), &
     intrinsic_entry('fdate', other_callable), intrinsic_entry('fget', other_callable), &
     intrinsic_entry('fgetc', other_callable), intrinsic_entry('findloc', generic_function), &
-    intrinsic_entry('float', specific_function), intrinsic_entry('floor', generic_function), &
+    intrinsic_entry('float', specific_function), &
     intrinsic_entry('flush', other_callable), intrinsic_entry('fnum', other_callable), &
     intrinsic_entry('fput', other_callable), intrinsic_entry('fputc', other_callable), &
     intrinsic_entry('free', other_callable), &
@@ -172,7 +177,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('minloc', generic_function), &
     intrinsic_entry('move_alloc', generic_subroutine), intrinsic_entry('mvbits', generic_subroutine), &
     intrinsic_entry('new_line', generic_function), &
-    intrinsic_entry('nint', generic_function), intrinsic_entry('norm2', generic_function), &
+    intrinsic_entry('norm2', generic_function), &
     intrinsic_entry('not', generic_function), intrinsic_entry('or', other_callable), &
     intrinsic_entry('pack', generic_function), intrinsic_entry('parity', generic_function), &
     intrinsic_entry('perror', other_callable), intrinsic_entry('popcnt', generic_function), &

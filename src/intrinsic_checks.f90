@@ -1,6 +1,7 @@
 ! Check associated actuals independently of the result rule. Use dummy
 ! requirements for individual operands and check relations after matching.
 module intrinsic_checks
+    use intrinsic_catalog, only: rounding_check
     use intrinsic_catalog, only: dim_check, sign_check, remainder_check, hypot_check, atan_check, angle_check, &
                                  nearest_check, scale_check, dprod_check
     use expression_requirements, only: require_integer_real
@@ -114,6 +115,9 @@ contains
         end if
         assumed_size=tree%nodes(a)%kind==name_node.and.iand(bindings(a)%attributes,is_assumed_size)/=0
         select case(check)
+        case(rounding_check)
+            answer=check_arguments([real_arg,integer_kind],args%value,tree,facts,bindings)
+            if (restricted_array(a)) call answer%reject(data_object)
         case(dim_check,sign_check,remainder_check,hypot_check,atan_check,angle_check,nearest_check,scale_check,dprod_check)
             call check_pair()
         case(abs_check,real_complex_check,real_check,complex_check,sqrt_check,log_check,unit_check, &

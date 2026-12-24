@@ -36,6 +36,8 @@ PAIR_REAL = 'atan2 atan2d atan2pi dim dprod hypot nearest sign'
 ACTUALS.update(dict.fromkeys(PAIR_REAL.split(), '1.,2.'))
 ACTUALS.update(dict.fromkeys(['atan', 'atand', 'atanpi'], '1.'))
 ACTUALS.update(mod='3,2', modulo='3,2', scale='1.,2', set_exponent='1.,2')
+ROUNDING = 'aint anint ceiling floor nint exponent'
+ACTUALS.update(dict.fromkeys(ROUNDING.split(), '1.5'))
 
 SPECIFIC_VALUES = {'default integer': '2', 'default real': '0.5', 'default complex': '(1.,2.)',
                    'default character': "'a'", 'double precision real': '0.5d0'}
@@ -44,9 +46,9 @@ SPECIFIC_VALUES = {'default integer': '2', 'default real': '0.5', 'default compl
 # known result must not conceal a regression in the typed control.
 EXPECTED_CATEGORY = {
     'integer': 'abs count image_index int kind lbound lcobound max maxval min minval num_images product '
-               'rank shape size sum this_image ubound ucobound mod modulo',
+               'rank shape size sum this_image ubound ucobound mod modulo ceiling floor nint exponent',
     'logical': 'all allocated any associated present',
-    'real': 'real sqrt aimag atan atand atanpi scale set_exponent ' + UNARY_REAL + ' ' + PAIR_REAL,
+    'real': 'real sqrt aimag atan atand atanpi scale set_exponent aint anint ' + UNARY_REAL + ' ' + PAIR_REAL,
     'complex': 'conjg',
     'character': 'trim',
 }
@@ -55,6 +57,7 @@ VALID_ARGUMENTS = {'size', 'rank', 'kind', 'shape', 'allocated', 'present', 'lbo
                    'all', 'any', 'count', 'sum', 'product', 'maxval', 'minval'}
 VALID_ARGUMENTS.update(UNARY_REAL.split(), ['abs', 'sqrt', 'aimag', 'conjg'])
 VALID_ARGUMENTS.update(PAIR_REAL.split(), 'atan atand atanpi mod modulo scale set_exponent'.split())
+VALID_ARGUMENTS.update(ROUNDING.split())
 
 
 def specific_args(row):

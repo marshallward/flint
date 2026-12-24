@@ -1,6 +1,7 @@
 ! Infer characteristics from a resolved procedure and associated arguments.
 ! An unknown result does not undo the binding or alter the expression tree.
 module intrinsic_types
+    use intrinsic_catalog, only: round_real, round_integer
     use intrinsic_catalog, only: logical_inquiry, absolute_value, real_complex_result, to_real, to_integer, &
         real_result, imaginary_part, complex_result, &
         logical_reduction, trim_string, array_size, bound_result, integer_inquiry, image_number, extremum, contextual, &
@@ -91,6 +92,15 @@ contains
                         end if
                         call f%copy_kind(arg)
                     end select
+                end associate
+            case (round_real,round_integer)
+                associate(arg=>facts(actual(1)))
+                    f=type_fact(merge(floating,whole,rule==round_real),arg%rank)
+                    if (rule==round_real.and.actual(2)==0) then
+                        if (arg%category==floating) call f%copy_kind(arg)
+                    else
+                        call result_kind(actual(2))
+                    end if
                 end associate
             case (to_real,to_integer)
                 associate(arg=>facts(actual(1)))

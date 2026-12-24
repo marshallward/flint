@@ -10,8 +10,8 @@ language requirements; several rows share a spelling.
 
 The biggest gap is between identifying a possible intrinsic and knowing
 which procedure a reference denotes. Of 186 standard generic functions,
-175 appear in Flint's callable list. Only 82 received an intrinsic
-binding in the expression probes, and 81 supplied a result category.
+175 appear in Flint's callable list. Only 88 received an intrinsic
+binding in the expression probes, and 87 supplied a result category.
 For example, ``len('abc')`` parses and ``len`` is listed, yet the
 reference remains unresolved. ``null(mold=p)`` binds but its result
 stays unknown even with ``integer, pointer :: p``.
@@ -50,7 +50,7 @@ The sweep checks extraction and parsing. Most unimplemented signatures
 use placeholder names for required arguments. The probes do not enumerate
 all optional combinations, validate a whole program or prove that a
 processor supplies an optional facility. The tool also checks specific
-positive results: category, kind and rank for 81 generic controls, and
+positive results: category, kind and rank for 87 generic controls, and
 identity and available type facts for 73 constants. It checks the sets
 of bound and typed functions against the inventory, so new answers prompt
 review. ``--details`` adds each source site and the argument controls.
@@ -106,7 +106,7 @@ separate decisions in today's code:
    trailing blank that Fortran already ignored in comparisons.
 2. ``expression_bindings.f90`` considers local declarations, array
    shapes and linked bindings. The typed expression pass separately
-   looks up the full identifier in the 82 modeled entries of the same
+   looks up the full identifier in the 88 modeled entries of the same
    catalog, then checks visibility. A catalog match alone cannot rule
    out a local declaration hiding an intrinsic.
 3. ``intrinsic_arguments`` maps actuals to up to eight fixed slots or
@@ -146,6 +146,7 @@ The current generic rules have different limits:
    SHAPE, "Integer vector, assumed-size exclusion and simple KIND checks", "Dynamic availability, general constant expressions"
    "Unary mathematics, AIMAG, CONJG", "Element category, component kind, rank and simple literal domain checks", "General value ranges, complex zero and processor rounding"
    "Binary mathematics and angles", "Unary or binary ATAN forms, scalar expansion, category, kind and nonzero constraints", "Symbolic kind equality, array values and general conformance"
+   "AINT, ANINT, FLOOR, CEILING, NINT, EXPONENT", "Real operand, elemental rank, default or selected kind", "Representability and general kind expressions"
    "INT, REAL", "Symbolic KIND and complex component kind", "BOZ and enumeration forms, valid kind expressions"
    "ALL, ANY, COUNT", "Logical mask, literal DIM bounds, result kind and rank reduction", "Symbolic DIM and general KIND expressions"
    "SUM, PRODUCT, MAXVAL, MINVAL", "Element category and kind, DIM or MASK association, rank and simple extent checks", "General mask conformance, symbolic DIM, character length"

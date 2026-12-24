@@ -8,10 +8,10 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.8,intrinsic,adjustl,elemental function,(string),same as string,listed,open,open,open,
 16.9.9,intrinsic,adjustr,elemental function,(string),same as string,listed,open,open,open,
 16.9.10,intrinsic,aimag,elemental function,(z),real component,listed,partial,partial,partial,test_unary_math
-16.9.11,intrinsic,aint,elemental function,"(a [, kind])",real of input kind unless kind supplied,listed,open,open,open,
+16.9.11,intrinsic,aint,elemental function,"(a [, kind])",real of input kind unless kind supplied,listed,partial,partial,partial,test_rounding
 16.9.12,intrinsic,all,transformational function,"(mask) | (mask, dim)",mask logical reduction,listed,partial,partial,partial,test_array_intrinsics
 16.9.13,intrinsic,allocated,inquiry function,(array) | (scalar),default logical,listed,partial,partial,partial,test_inquiry_arguments
-16.9.14,intrinsic,anint,elemental function,"(a [, kind])",real of input kind unless kind supplied,listed,open,open,open,
+16.9.14,intrinsic,anint,elemental function,"(a [, kind])",real of input kind unless kind supplied,listed,partial,partial,partial,test_rounding
 16.9.15,intrinsic,any,transformational function,"(mask) | (mask, dim)",mask logical reduction,listed,partial,partial,partial,test_array_intrinsics
 16.9.16,intrinsic,asin,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
 16.9.17,intrinsic,asind,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
@@ -48,7 +48,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.48,intrinsic,ble,elemental function,"(i, j)",default logical,listed,open,open,open,
 16.9.49,intrinsic,blt,elemental function,"(i, j)",default logical,listed,open,open,open,
 16.9.50,intrinsic,btest,elemental function,"(i, pos)",default logical,listed,open,open,open,
-16.9.51,intrinsic,ceiling,elemental function,"(a [, kind])",integer(kind?),listed,open,open,open,
+16.9.51,intrinsic,ceiling,elemental function,"(a [, kind])",integer(kind?),listed,partial,partial,partial,test_rounding
 16.9.52,intrinsic,char,elemental function,"(i [, kind])",character(kind?) len=1,listed,open,open,open,
 16.9.53,intrinsic,cmplx,elemental function,"(x [, kind]) | (x [, y, kind])",complex(kind?),listed,open,open,open,
 16.9.54,intrinsic,co_broadcast,collective subroutine,"(a, source_image [, stat, errmsg])",-,listed,open,n/a,open,
@@ -82,11 +82,11 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.82,intrinsic,event_query,subroutine,"(event, count [, stat])",-,listed,open,n/a,open,
 16.9.83,intrinsic,execute_command_line,subroutine,"(command [, wait, exitstat, cmdstat, cmdmsg])",-,listed,open,n/a,open,
 16.9.84,intrinsic,exp,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
-16.9.85,intrinsic,exponent,elemental function,(x),default integer,listed,open,open,open,
+16.9.85,intrinsic,exponent,elemental function,(x),default integer,listed,partial,partial,partial,test_rounding
 16.9.86,intrinsic,extends_type_of,inquiry function,"(a, mold)",default logical,listed,open,open,open,
 16.9.87,intrinsic,failed_images,transformational function,"([team, kind])",integer(kind?) vector,absent,open,open,open,
 16.9.88,intrinsic,findloc,transformational function,"(array, value, dim [, mask, kind, back]) | (array, value [, mask, kind, back])",integer(kind?) vector or rank-1 with dim,listed,open,open,open,
-16.9.89,intrinsic,floor,elemental function,"(a [, kind])",integer(kind?),listed,open,open,open,
+16.9.89,intrinsic,floor,elemental function,"(a [, kind])",integer(kind?),listed,partial,partial,partial,test_rounding
 16.9.90,intrinsic,fraction,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
 16.9.91,intrinsic,gamma,elemental function,(x),same as first,listed,partial,partial,partial,test_unary_math
 16.9.92,intrinsic,get_command,subroutine,"([command, length, status, errmsg])",-,listed,open,n/a,open,
@@ -149,7 +149,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.149,intrinsic,nearest,elemental function,"(x, s)",same as first,listed,partial,partial,partial,test_binary_math
 16.9.150,intrinsic,new_line,inquiry function,(a),character of input kind len=1,listed,open,open,open,
 16.9.151,intrinsic,next,elemental function,"(a [, stat])",same as first,absent,open,open,open,
-16.9.152,intrinsic,nint,elemental function,"(a [, kind])",integer(kind?),listed,open,open,open,
+16.9.152,intrinsic,nint,elemental function,"(a [, kind])",integer(kind?),listed,partial,partial,partial,test_rounding
 16.9.153,intrinsic,norm2,transformational function,"(x) | (x, dim)",array element reduction,listed,open,open,open,
 16.9.154,intrinsic,not,elemental function,(i),same as first,listed,open,open,open,
 16.9.155,intrinsic,null,transformational function,([mold]),mold or context,listed,partial,open,open,test_intrinsic_binding_and_result_are_independent

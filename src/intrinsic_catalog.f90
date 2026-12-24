@@ -11,7 +11,8 @@ module intrinsic_catalog
         to_real=4, to_integer=5, logical_reduction=6, trim_string=7, array_size=8, bound_result=9, &
         integer_inquiry=10, image_number=11, extremum=12, contextual=13, array_shape=14, &
         count_reduction=15, numeric_reduction=16, ordered_reduction=17, real_result=18, &
-        imaginary_part=19, complex_result=20, arithmetic_pair=21, real_pair=22, double_pair=23, angle_result=24
+        imaginary_part=19, complex_result=20, arithmetic_pair=21, real_pair=22, double_pair=23, angle_result=24, &
+        round_real=25, round_integer=26
 
     ! Fixed signatures use bounded stack storage. Variadic arguments stay
     ! in tree order and never index a buffer by a user-supplied suffix.
@@ -63,7 +64,7 @@ module intrinsic_catalog
         real_complex_check=15, real_check=16, complex_check=17, sqrt_check=18, log_check=19, &
         unit_check=20, real_unit_check=21, positive_check=22, gamma_check=23, dim_check=24, sign_check=25, &
         remainder_check=26, hypot_check=27, atan_check=28, angle_check=29, nearest_check=30, scale_check=31, &
-        dprod_check=32
+        dprod_check=32, rounding_check=33
     type intrinsic_entry
         character(32) :: name
         integer :: family

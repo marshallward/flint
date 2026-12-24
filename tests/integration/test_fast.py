@@ -2231,6 +2231,19 @@ character(len=8,kind=ck) :: s
             ('set_exponent(x,2.)', 'invalid', 'real', 'wp', 1),
         ])
 
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_rounding(self):
+        self.check_elementals([
+            ('aint(x)', 'valid', 'real', 'wp', 1),
+            ('anint(kind=ik,a=x)', 'valid', 'real', 'ik', 1),
+            ('floor(x)', 'valid', 'integer', 'default', 1),
+            ('ceiling(a=x,kind=8)', 'valid', 'integer', '8', 1),
+            ('nint(x,i)', 'invalid', 'integer', 'i', 1),
+            ('nint(z)', 'invalid', 'integer', 'default', 1),
+            ('exponent(x)', 'valid', 'integer', 'default', 1),
+            ('exponent(x,kind=8)', 'invalid', 'unknown', None, None),
+        ])
+
     def check_elementals(self, cases):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'math.f90')
