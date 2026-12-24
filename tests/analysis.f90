@@ -146,7 +146,34 @@ program test_analysis
     call statement_grammar()
     call expression_stages()
     call association_stages()
+    call size_stages()
 contains
+    subroutine size_stages()
+        use flint_semantics, only: arguments_unchecked, arguments_valid, arguments_invalid, arguments_unknown, &
+                                   argument_reason_label
+        type(expression_tree) :: tree
+        type(type_fact), allocatable :: facts(:)
+        type(reference_binding), allocatable :: bindings(:)
+        integer, parameter :: expected(*) = [arguments_invalid, arguments_unknown, arguments_valid, arguments_unchecked]
+        integer :: s, root
+        call file%load_string('size.f90', 'program p; integer a(2),i; print *,size(a,2); print *,size(a,i); '// &
+                              'print *,size(a); print *,size(a)+1; end', ok, config)
+        if (.not.ok) error stop 'SIZE input'
+        call idx%build(file, types=.true.)
+        do s=3,6
+            call idx%regions(s, regions)
+            call idx%parse(s, regions%items(1), tree)
+            root=tree%root
+            call idx%bind(s, tree, bindings)
+            if (bindings(root)%argument_status/=arguments_unchecked) error stop 'Premature SIZE validation'
+            call idx%infer(s, regions%items(1), tree, facts, bindings)
+            if (bindings(root)%argument_status/=expected(s-2)) error stop 'SIZE argument status'
+            if (facts(root)%rank/=0) error stop 'Lost scalar result'
+            if (s==3.and.argument_reason_label(bindings(root)%argument_reason)/='dim_range') error stop 'DIM reason'
+            if (s==6.and.count(bindings(:tree%count)%argument_status==arguments_valid)/=1) error stop 'Nested SIZE'
+        end do
+    end subroutine
+
     subroutine association_stages()
         ! Cross the initial allocation boundary, then use the last alias
         ! as the selector in a nested header.

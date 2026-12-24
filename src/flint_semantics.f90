@@ -34,6 +34,8 @@ module flint_semantics
     use symbols, only: complex_part_binding, type_parameter_binding
     use expression_types, only: type_fact, reference_binding, association_table, collect_associations, infer_types
     use type_facts, only: kind_unknown, kind_default, kind_double, kind_explicit
+    use type_facts, only: arguments_unchecked, arguments_valid, arguments_invalid, arguments_unknown, argument_status_label
+    use intrinsic_checks, only: argument_reason_label
     use expression_access, only: classify_access, statement_access, writer_table, access_label, reason_label, dependency_kind
     use expression_access, only: image_token
     use flint_roles, only: role_argument, role_callee
@@ -58,6 +60,8 @@ module flint_semantics
     public :: scope_parts, construct_link, statement_form, syntax_part, array_spec, dimension_spec
     public :: expression_requirement, expression_region
     public :: kind_unknown, kind_default, kind_double, kind_explicit
+    public :: arguments_unchecked, arguments_valid, arguments_invalid, arguments_unknown
+    public :: argument_status_label, argument_reason_label
     public :: require_any, require_integer, require_logical, require_character, require_numeric
     public :: require_scalar, require_array, require_scalar_or_vector, requirement_category, requirement_rank
     public :: coverage_complete, coverage_partial, coverage_unsupported, coverage_label

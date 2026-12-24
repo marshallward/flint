@@ -77,7 +77,8 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
                    declared_types.f90 binding_maps.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
                    concurrent.f90 coarrays.f90 \
                    formats.f90 region_model.f90 declaration_regions.f90 regions.f90 type_facts.f90 expression_bindings.f90 \
-                   expression_results.f90 intrinsic_arguments.f90 intrinsic_types.f90 expression_types.f90 access.f90 scope_syntax.f90 \
+                   expression_results.f90 intrinsic_arguments.f90 intrinsic_checks.f90 intrinsic_types.f90 \
+                   expression_types.f90 access.f90 scope_syntax.f90 \
                    header_syntax.f90 form_model.f90 \
                    execution_forms.f90 statement_forms.f90 requirements.f90 \
                    project_names.f90 project_model.f90 project_summary.f90 project_resolution.f90 \
@@ -182,7 +183,7 @@ $(OUT)/intrinsic_catalog.o: src/intrinsics.inc
 $(OUT)/syntax.o: $(OUT)/intrinsic_catalog.o $(OUT)/program_units.o $(OUT)/statement_heads.o
 $(OUT)/binding_maps.o: $(OUT)/semantic_views.o
 $(OUT)/declared_types.o: $(OUT)/procedure_headers.o $(OUT)/type_selectors.o $(OUT)/array_specs.o
-$(OUT)/symbols.o: $(OUT)/declared_types.o $(OUT)/binding_maps.o $(OUT)/scope_syntax.o
+$(OUT)/symbols.o: $(OUT)/declared_types.o $(OUT)/binding_maps.o $(OUT)/scope_syntax.o $(OUT)/regions.o
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
 $(OUT)/index_output.o: $(OUT)/flint_source.o
 $(OUT)/concurrent.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/semantic_views.o
@@ -197,7 +198,8 @@ $(OUT)/type_facts.o: $(OUT)/declared_types.o $(OUT)/binding_maps.o $(OUT)/intrin
 $(OUT)/intrinsic_arguments.o: $(OUT)/intrinsic_catalog.o $(OUT)/expressions.o $(OUT)/project_names.o
 $(OUT)/expression_results.o: $(OUT)/type_facts.o $(OUT)/expressions.o
 $(OUT)/intrinsic_types.o: $(OUT)/expression_results.o $(OUT)/intrinsic_arguments.o $(OUT)/symbols.o
-$(OUT)/expression_types.o: $(OUT)/intrinsic_types.o $(OUT)/expression_bindings.o $(OUT)/bulk.o $(OUT)/symbols.o \
+$(OUT)/intrinsic_checks.o: $(OUT)/intrinsic_arguments.o $(OUT)/type_facts.o $(OUT)/symbols.o $(OUT)/array_specs.o
+$(OUT)/expression_types.o: $(OUT)/intrinsic_types.o $(OUT)/intrinsic_checks.o $(OUT)/expression_bindings.o $(OUT)/bulk.o $(OUT)/symbols.o \
                            $(OUT)/declarations.o $(OUT)/project.o
 $(OUT)/access.o: $(OUT)/flint_roles.o $(OUT)/expressions.o $(OUT)/type_facts.o
 $(OUT)/flint_standards.o: $(OUT)/flint_semantics.o

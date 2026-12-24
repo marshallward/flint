@@ -11,8 +11,9 @@ module expression_types
     use type_facts, only: kind_default, kind_double, kind_unknown
     use expression_results, only: sequence_result, conditional_result, elemental_rank, section_result, &
                                  binary_result, complex_result
-    use intrinsic_catalog, only: intrinsic_id, procedures, forms
+    use intrinsic_catalog, only: intrinsic_id, procedures, forms, array_size
     use intrinsic_arguments, only: argument_map, match_arguments
+    use intrinsic_checks, only: check_size
     use intrinsic_types, only: intrinsic_result
     use symbols, only: data_binding, intrinsic_binding, procedure_binding
     use symbols, only: complex_part_binding, type_parameter_binding
@@ -442,7 +443,7 @@ contains
             if (generic/=0) then
                 if (present(bindings)) bindings(id)%kind=intrinsic_binding
                 facts(base)=type_fact()
-                f=intrinsic_call(generic,base)
+                f=intrinsic_call(generic,base,id)
                 found=.true.
                 return
             end if
@@ -475,12 +476,18 @@ contains
             id=candidate
         end function
 
-        function intrinsic_call(id,base) result(f)
-            integer, intent(in) :: id,base
+        function intrinsic_call(id,base,call_node) result(f)
+            integer, intent(in) :: id,base,call_node
             type(type_fact) :: f
             type(argument_map) :: args
+            type(reference_binding) :: checked
             associate(proc=>procedures(id))
                 call match_arguments(forms(proc%form),v,tree,base,args)
+                if (present(bindings).and.proc%rule==array_size) then
+                    call check_size(args,v,tree,st,scope,names,facts,bindings,checked%argument_status,checked%argument_reason)
+                    bindings(call_node)%argument_status=checked%argument_status
+                    bindings(call_node)%argument_reason=checked%argument_reason
+                end if
                 f=intrinsic_result(proc%rule,args,v,tree,scope,names,facts,base)
             end associate
         end function

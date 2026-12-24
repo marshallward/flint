@@ -23,6 +23,7 @@ module tagging
     use symbols, only: complex_part_binding, type_parameter_binding
     use expression_types, only: type_fact, type_label, derived, unknown
     use expression_types, only: reference_binding
+    use flint_semantics, only: arguments_unchecked, argument_status_label, argument_reason_label
     use expression_access, only: access_label, write_value
     use flint_roles, only: role_label
     use expression_access, only: statement_access, access_part, reason_label, dependency_kind, image_token
@@ -492,7 +493,7 @@ contains
 
         subroutine show_type(id)
             integer, intent(in) :: id
-            integer :: alias
+            integer :: alias,status,reason
             character(12) :: rank
             character(:), allocatable :: label
             if (options%access.and.tree%nodes(id)%kind==name_node) then
@@ -510,6 +511,12 @@ contains
             associate(f=>facts(id))
                 label=trim(type_label(f%category))
                 if (json) then
+                    status=bindings(id)%argument_status
+                    reason=bindings(id)%argument_reason
+                    if (status/=arguments_unchecked) write(output_unit,'(a)',advance='no') &
+                        ',"argument_status":'//quoted(trim(argument_status_label(status)))
+                    if (reason/=0) write(output_unit,'(a)',advance='no') &
+                        ',"argument_reason":'//quoted(trim(argument_reason_label(reason)))
                     alias=original(f%index_token)
                     if (alias/=0) write(output_unit,'(a,i0)',advance='no') ',"index_token":',alias
                     alias=f%associate_token

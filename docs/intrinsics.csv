@@ -191,7 +191,7 @@ reference,provider,name,entity,arguments,result,callable_list,binding,inference,
 16.9.191,intrinsic,sind,elemental function,(x),same as first,listed,open,open,open,
 16.9.192,intrinsic,sinh,elemental function,(x),same as first,listed,open,open,open,
 16.9.193,intrinsic,sinpi,elemental function,(x),same as first,absent,open,open,open,
-16.9.194,intrinsic,size,inquiry function,"(array [, dim, kind])",integer(kind?),listed,partial,partial,partial,test_argument_dependent_intrinsics
+16.9.194,intrinsic,size,inquiry function,"(array [, dim, kind])",integer(kind?),listed,partial,partial,partial,test_size_arguments
 16.9.195,intrinsic,spacing,elemental function,(x),same as first,listed,open,open,open,
 16.9.196,intrinsic,split,simple subroutine,"(string, set, pos [, back])",-,absent,open,n/a,open,
 16.9.197,intrinsic,spread,transformational function,"(source, dim, ncopies)",source element; rank+1,listed,open,open,open,

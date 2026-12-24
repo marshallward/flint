@@ -363,6 +363,25 @@ own view. ``call idx%location(t,line,column,exact)`` returns zero locations
 for tokens outside the primary source. ``exact`` tests whether the physical
 bytes spell the token verbatim; it does not establish edit safety.
 
+Intrinsic argument checks
+-------------------------
+
+After ``idx%infer`` or ``idx%expression``, inspect the reference node's
+``bindings(i)%argument_status``. ``flint_semantics`` exports
+``arguments_valid``, ``arguments_invalid`` and ``arguments_unknown``.
+``arguments_unchecked`` is the initial value after binding and remains
+on nodes without a checker. Currently only intrinsic ``SIZE`` has one.
+Use ``argument_status_label(status)`` and
+``argument_reason_label(bindings(i)%argument_reason)`` for display.
+Reason zero gives an empty label. A known contradiction takes precedence
+over missing information; only the first contradiction is recorded.
+
+Check each call separately. In ``size(1)+1`` the invalid argument
+belongs to the inner reference. Both the reference and the addition
+can still have scalar integer results in ``facts``. The status describes
+the intrinsic's argument requirements given the inferred operands;
+it does not certify the whole expression or target kind support.
+
 Low-level source analysis
 -------------------------
 

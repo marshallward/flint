@@ -198,9 +198,10 @@ modules identify where to change a reader or trace a result:
   frontend maintains its own list.
 * For ``size(kind=4,array=a)``, ``intrinsic_arguments`` records the nodes
   for ``a`` and ``4`` in slots one and three, leaving DIM absent.
-  ``intrinsic_types`` can then describe a scalar integer with the written
-  kind selector. An argument matching failure leaves the intrinsic binding
-  intact and the result unknown.
+  ``intrinsic_checks`` checks eligibility on the reference binding and
+  ``intrinsic_types`` describes a scalar integer with the written kind
+  selector. An argument matching failure leaves the intrinsic binding
+  intact, marks the arguments invalid and leaves the result unknown.
 
 To model an existing spelling, move its entry from the listed range to
 the modeled range in ``src/intrinsics.inc``. Keep each range sorted.

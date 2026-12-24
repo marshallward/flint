@@ -1,9 +1,10 @@
 ! Local declaration identities and type, rank and role inquiries.
 module declared_types
+    use iso_c_binding, only: c_bool
     use array_specs, only: array_spec_rank
     use type_selectors, only: type_selector, read_selector
     use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
-    use declarations, only: span, spelling
+    use declarations, only: span, spelling, attr_optional, attr_allocatable
     use bulk_scanner, only: folded_code
     use syntax, only: statement
     use semantic_views, only: semantic_source
@@ -25,6 +26,7 @@ module declared_types
         integer :: scope=0, statement=0, entity=0, name=0
         logical :: callable=.false.
         type(span) :: separate_shape
+        logical(c_bool) :: constant=.false., pointer=.false., allocatable=.false., optional=.false.
     end type
     integer, parameter :: prefix_result=-2
     ! Borrow token spans from the same view as the entity_ref. The selector
@@ -185,6 +187,10 @@ contains
         type(entity_ref) :: ref
         associate(decl=>items(s)%decl)
             ref=entity_ref(items(s)%scope,s,j,decl%entities(j)%tokens%first,decl%is_procedure)
+            ref%constant=decl%is_parameter
+            ref%pointer=decl%is_pointer
+            ref%allocatable=decl%has(attr_allocatable)
+            ref%optional=decl%has(attr_optional)
         end associate
     end function
 

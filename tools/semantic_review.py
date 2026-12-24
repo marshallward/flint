@@ -176,22 +176,21 @@ def observe(cli, source, sites):
     return found
 
 
-def invalid_controls(cli):
-    # A result category cannot certify argument validity. Report behaviour
-    # without requiring future versions to keep today's permissive answers.
-    calls = ['size(1)', 'present(1)', 'allocated(1)', 'associated(1)', 'any([.true.],dim=2)']
+def argument_controls(cli, details):
+    calls = {'size(1)': 'invalid', 'size([1],dim=2)': 'invalid', 'size([1],dim=i)': 'unknown',
+             'size(kind=4)': 'invalid', 'present(1)': None, 'allocated(1)': None,
+             'associated(1)': None, 'any([.true.],dim=2)': None}
     with tempfile.TemporaryDirectory() as work:
-        path = Path(work, 'invalid.f90')
-        path.write_text('program invalid\n' + ''.join(f'call observe({c})\n' for c in calls) + 'end\n')
-        rows = subprocess.check_output([cli, 'tag', '--types', '--json', path]).splitlines()
-        for row in map(json.loads, rows):
-            if row['kind'] != 'call':
-                continue
-            for expr in row['expressions']:
-                if expr['role'] == 'argument' and expr['parse'] == 'complete':
-                    tree = expr['tree']
-                    fact = tree['nodes'][tree['root'] - 1]['type']
-                    print('invalid control:', calls[row['line'] - 2], fact)
+        path = Path(work, 'arguments.f90')
+        path.write_text('program probe\ninteger i\n' + ''.join(f'call observe({c})\n' for c in calls) + 'end\n')
+        sites = {line: {'entity': 'function', 'name': call} for line, call in enumerate(calls, 3)}
+        for line, root in observe(cli, path, sites).items():
+            call = sites[line]['name']
+            status = root.get('argument_status', 'unchecked')
+            if calls[call] and status != calls[call]:
+                raise ValueError(f'{call}: unexpected argument status: {root}')
+            if details:
+                print('argument control:', call, status, root.get('argument_reason', '-'), root['type'])
 
 
 def review(cli, details=False):
@@ -222,6 +221,8 @@ def review(cli, details=False):
                     if row['entity'].endswith('function') and fact['category'] != 'unknown':
                         typed.add(key)
                     if row['entity'].endswith('function') and name in categories and key not in checked:
+                        if name == 'size' and root.get('argument_status') != 'valid':
+                            raise ValueError(f'{key}: unexpected argument status: {root}')
                         expected = {'category': categories[name], 'kind': 'default',
                                     'rank': int(name in ('lcobound', 'ucobound'))}
                         if root.get('binding') != 'intrinsic' or fact != expected:
@@ -249,8 +250,7 @@ def review(cli, details=False):
                 print('ONLY rename' if rename else 'wildcard', 'file' if source == path else 'project',
                       f'{len(roots)} probe sites, {len(bound)} intrinsic functions bound,',
                       f'{len(typed)} with category, {len(parameters)} parameters verified')
-    if details:
-        invalid_controls(cli)
+    argument_controls(cli, details)
 
 
 if __name__ == '__main__':

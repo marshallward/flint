@@ -860,6 +860,16 @@ category, kind and rank through common intrinsic operators, sections and
 array constructors. Supply the same CPP options used to build the file
 when macros contribute to declarations.
 
+``tag --types --json`` adds ``argument_status`` to intrinsic ``SIZE``
+reference nodes. For ``real a(3)`` and ``integer i``, ``size(a,1)`` is
+``valid``, ``size(a,2)`` is ``invalid`` with ``argument_reason``
+``dim_range``, and ``size(a,i)`` is ``unknown`` with reason
+``dim_unknown``. All three have scalar integer results. An absent status
+means the call was unchecked. To inspect calls in Flint itself::
+
+    flint tag --types --json src/expression_types.f90 |
+      jq -c '.expressions[].tree.nodes[]? | select(.argument_status)'
+
 For a directory or multiple files, ``tag --types`` also looks up imported
 objects in the selected sources. A single file uses local declarations.
 Compare the same line with and without the module providing the array::

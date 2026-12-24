@@ -145,16 +145,28 @@ The current generic rules have different limits:
    "INT, REAL", "Symbolic KIND and complex component kind", "BOZ and enumeration forms, valid kind expressions"
    "ANY", "Logical kind and DIM rank reduction", "DIM range and mask eligibility"
    "MIN, MAX", "Variadic keywords and scalar expansion", "Extent conformance, equal kinds and character length"
-   "TRIM, SIZE", "Character kind or scalar integer", "Length, array eligibility, DIM and KIND constraints"
+   TRIM, "Character kind", "Length and argument eligibility"
+   SIZE, "Scalar integer, array rank, literal DIM bounds and simple KIND checks", "Dynamic availability, symbolic DIM and general constant expressions"
    "LCOBOUND, UCOBOUND", "Vector or scalar with DIM", "Corank, DIM range and coarray eligibility"
    "THIS_IMAGE, NUM_IMAGES, IMAGE_INDEX", "Selected team and coarray forms", "Team identity, cosubscript shape and overload constraints"
    NULL, "Binding only", "MOLD characteristics, then permitted contextual sources in table 16.5"
 
-All five invalid controls still receive categories at this revision:
-``size(1)`` gives integer; ``allocated(1)``, ``associated(1)``,
-``present(1)`` and ``any([.true.],dim=2)`` give logical. Keep separate
-answers for an invalid actual, missing evidence and a known result
-characteristic. Consumers authorizing source edits need that distinction.
+**16.9.194, SIZE.** ``size(1)`` has invalid arguments and an integer
+result. Failed association such as ``size(kind=4)`` leaves the result
+unknown. ``allocated(1)``, ``associated(1)``, ``present(1)`` and
+``any([.true.],dim=2)`` still give logical with unchecked arguments.
+
+An assumed-rank dummy permits ``size(a)``. An assumed-size array needs
+a DIM strictly below its rank. The checker compares signed integer
+literals to the rank without folding expressions. Unknown runtime bounds,
+allocation, pointer association or optional presence can leave the
+answer unknown. Imported objects and components can lack attribute
+evidence even when their rank is available. KIND accepts scalar integer
+literals and known integer named constants, rejects known local variables,
+and leaves more complex expressions open. Processor support for the
+requested kind is outside this check. ``tools/corpus.py --semantic``
+counts checked references, including nested calls, separately from
+root categories.
 
 **16.10, module inventory.** Counts use the defining provider. An entity
 re-exported from another module retains its identity.

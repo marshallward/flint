@@ -109,6 +109,10 @@ def semantic_counts(records):
             for node in nodes:
                 if node['kind'] == 'reference':
                     counts['references'][node['binding']] += 1
+                    if 'argument_status' in node:
+                        counts['argument_status'][node['argument_status']] += 1
+                    if 'argument_reason' in node:
+                        counts['argument_reasons'][node['argument_reason']] += 1
             fact = root.get('type', {})
             category = fact.get('category', 'absent')
             counts['categories'][category] += 1

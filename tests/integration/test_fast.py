@@ -2185,6 +2185,58 @@ character(len=8,kind=ck) :: s
                         self.assertEqual(root['binding'], 'intrinsic', expr)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_size_arguments(self):
+        cases = {
+            'a': 'valid', 'array=a,kind=ik,dim=(+2_8)': 'valid', 'a,1,old': 'valid',
+            'a(:,1)': 'valid', '[1,2]': 'valid', 'q': 'valid', 'b,1': 'valid', 'c': 'valid',
+            'a(1,1)': 'invalid array_required', '1': 'invalid array_required',
+            'b': 'invalid assumed_size_dim', 'b,2': 'invalid assumed_size_dim',
+            'a,3': 'invalid dim_range', 'a,-1': 'invalid dim_range',
+            'a,999999999999999999999': 'invalid dim_range', 'missing,0': 'invalid dim_range',
+            'a,.true.': 'invalid dim_integer_scalar', 'a,[1]': 'invalid dim_integer_scalar',
+            'a,i,i': 'invalid kind_constant', 'a,kind=1.': 'invalid kind_integer_scalar',
+            'a,kind=[4]': 'invalid kind_integer_scalar', 'kind=8': 'invalid association',
+            'a,1,dim=2': 'invalid association', 'array=a,1': 'invalid association',
+            'a,foo=2': 'invalid association', 'a,1,4,5': 'invalid association',
+            'missing': 'unknown array_unknown', 'a,i': 'unknown dim_unknown', 'c,1': 'unknown dim_unknown',
+            'a,kind=kind(1)': 'unknown kind_unknown', 'a,kind=missing': 'unknown kind_unknown',
+            'p': 'unknown array_availability', 'o': 'unknown array_availability',
+            'r': 'unknown array_availability', 'z': 'unknown array_availability',
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'size.f90')
+            path.write_text('''subroutine probe(b,c,o)
+use unavailable, only: missing
+intrinsic size
+real :: a(2,3), b(2,*), c(..), o(:), r(:)
+optional o
+pointer r
+real, pointer :: p(:)
+real, allocatable :: z(:)
+integer :: i, old
+parameter (old=4)
+integer, parameter :: ik=4, q(*)=[1,2]
+''' + ''.join(f'x=size({args})\n' for args in cases) + '''end
+program shadow
+integer size(2)
+x=size(1)
+end
+''')
+            for source in (path, path.parent):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', source]
+                trees = [e['tree'] for line in subprocess.check_output(cmd).splitlines()
+                         for e in json.loads(line)['expressions'] if e['role'] == 'rhs']
+                roots = [t['nodes'][t['root']-1] for t in trees]
+                self.assertEqual(len(roots), len(cases)+1)
+                self.assertNotIn('argument_status', roots.pop())
+                for (args, expected), node in zip(cases.items(), roots):
+                    self.assertEqual(node['binding'], 'intrinsic', args)
+                    self.assertEqual([node.get('argument_status'), node.get('argument_reason', '')],
+                                     [expected.partition(' ')[0], expected.partition(' ')[2]], args)
+                    category = 'unknown' if expected.endswith(' association') else 'integer'
+                    self.assertEqual(node['type']['category'], category, args)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_imported_intrinsic_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

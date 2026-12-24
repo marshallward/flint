@@ -10,6 +10,8 @@ module type_facts
     private
     public :: type_fact, reference_binding, same_kind, selector
     integer(int8), parameter, public :: kind_unknown=0, kind_default=1, kind_double=2, kind_explicit=3
+    integer(int8), parameter, public :: arguments_unchecked=0, arguments_valid=1, arguments_invalid=2, arguments_unknown=3
+    character(9), parameter, public :: argument_status_label(0:3) = [character(9) :: 'unchecked','valid','invalid','unknown']
     ! A target is either an opening statement in this view or a unit
     ! in this link. Neither is the result variable's declaration.
     type reference_binding
@@ -17,6 +19,8 @@ module type_facts
         ! A positive slot with no source owner identifies a module parameter.
         integer :: declaration_token=0, object_owner=0, object_slot=0
         integer :: project_subroutine=0
+        ! Call-site evidence never propagates through a result expression.
+        integer(int8) :: argument_status=arguments_unchecked, argument_reason=0
     contains
         procedure :: module_parameter
     end type

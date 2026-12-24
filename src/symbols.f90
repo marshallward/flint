@@ -10,6 +10,7 @@ module symbols
         indirect_binding, type_binding, ambiguous_binding, opaque_binding, complex_part_binding, type_parameter_binding, &
         projected, uncovered, unresolved, conflicting, nonprojectable
     use attribute_objects, only: object_list, attribute_object, read_objects
+    use expression_regions, only: region_list, collect_regions
     use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, &
                                  import_spec, read_import, isolated_interface, restricts_host, import_none
     use bulk_scanner, only: fold_span
@@ -18,7 +19,7 @@ module symbols
     use semantic_views, only: semantic_source, name_hash
     use flint_statements, only: stmt_assignment, stmt_common, stmt_dimension, stmt_external, stmt_function, &
         stmt_interface, stmt_intrinsic, stmt_subroutine, stmt_type, stmt_use, stmt_import, stmt_module, &
-        stmt_target, stmt_allocatable, stmt_pointer
+        stmt_target, stmt_allocatable, stmt_pointer, stmt_parameter, stmt_optional
     implicit none
     private
     public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
@@ -233,7 +234,7 @@ contains
                 call self%add(hash,entity_ref(items(s)%scope,s,0,items(s)%name))
             else if (items(s)%kind == stmt_dimension .or. items(s)%kind == stmt_target .or. &
                      items(s)%kind == stmt_allocatable .or. items(s)%kind == stmt_pointer .or. &
-                     items(s)%kind == stmt_common) then
+                     items(s)%kind == stmt_common .or. items(s)%kind == stmt_parameter .or. items(s)%kind == stmt_optional) then
                 if (first_attribute == 0) first_attribute = s
             else if (full .and. items(s)%kind == stmt_use) then
                 last=imports%stmt(s+1)
@@ -320,12 +321,12 @@ contains
                 end select
             end if
         end do
-        if (first_attribute > 0 .and. present(imports)) call attach_shapes(self, imports, items, first_attribute)
+        if (first_attribute > 0 .and. present(imports)) call attach_attributes(self, imports, items, first_attribute)
     end subroutine
 
     ! Attribute statements can precede the type. Wait until the local
     ! buckets are complete and never attach a shape to a host declaration.
-    subroutine attach_shapes(self, v, items, first)
+    subroutine attach_attributes(self, v, items, first)
         class(local_names), intent(inout) :: self
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: items(0:)
@@ -333,26 +334,48 @@ contains
         type(object_list) :: objects
         type(attribute_object) :: object
         type(entity_ref) :: ref
-        integer :: s, scope
+        type(region_list) :: values
+        integer :: s, scope, i, t
 
         do s = first, size(v%stmt)-1
+            scope = items(s)%scope
             select case (items(s)%kind)
+            case (stmt_parameter)
+                ! A PARAMETER region starts at the value in name = value.
+                call collect_regions(v,s,items(s),values)
+                do i=1,values%count
+                    t=values%items(i)%tokens%first-2
+                    ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.false.)
+                    if (ref%entity<=0) cycle
+                    ref%constant=.true.
+                    call self%add(v%hash,ref)
+                end do
+            case (stmt_optional)
+                do t=items(s)%code+1,v%stmt(s+1)
+                    if (v%hash(t)==0) cycle
+                    ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.false.)
+                    if (ref%entity<=0) cycle
+                    ref%optional=.true.
+                    call self%add(v%hash,ref)
+                end do
             case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer, stmt_common)
-                scope = items(s)%scope
                 objects = read_objects(v, items(s), s)
                 do while (objects%next(v, object))
                     if (object%shape%first == 0) then
                         if (items(s)%kind == stmt_common) call self%add(v%hash, entity_ref(scope,s,hides_intrinsic,object%name))
-                        cycle
+                        if (items(s)%kind/=stmt_allocatable.and.items(s)%kind/=stmt_pointer) cycle
                     end if
                     ref = self%find(v%text, v%lo, v%hi, v%hash, object%name, scope, host=.false.)
+                    if (ref%statement==0.and.object%shape%first==0) cycle
                     if (ref%statement == 0) ref = entity_ref(scope, s, attribute_name, object%name)
-                    ref%separate_shape = object%shape
+                    if (object%shape%first/=0) ref%separate_shape = object%shape
+                    if (items(s)%kind==stmt_allocatable) ref%allocatable=.true.
+                    if (items(s)%kind==stmt_pointer) ref%pointer=.true.
                     call self%add(v%hash, ref)
                 end do
             end select
         end do
-    end subroutine attach_shapes
+    end subroutine attach_attributes
 
     ! Component lookup stays in its type. Resolve type definitions
     ! separately from objects (e.g. type(t) :: t).
