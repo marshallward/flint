@@ -1,6 +1,12 @@
 ! Statement numbers and regions refer to the primary file. Tree nodes
 ! refer to the composed context when project-owned includes participate.
 module flint_semantics
+    use procedure_interfaces, only: procedure_interface, dummy_characteristics, intent_unspecified, intent_in, &
+                                   intent_out, intent_inout
+    use procedure_checks, only: check_specific
+    use argument_checks, only: argument_check
+    use action_syntax, only: read_call, call_spec
+    use flint_statements, only: stmt_call
     use flint_lexical, only: lexical_form, describe_token
     use flint_analysis, only: analysis_file, analysis_set
     use bulk_scanner, only: folded_code, lower
@@ -33,11 +39,15 @@ module flint_semantics
     use expressions, only: component_node, triplet_node, coindexed_node, image_node, stat_node, team_node, &
                            team_number_node, notify_node, multiple_node, multiple_triplet_node, node_label
     use symbols, only: local_names, data_binding
+    use symbols, only: procedure_binding
+    use declared_types, only: is_optional, is_pointer, is_allocatable, is_assumed_rank, is_assumed_size, &
+                              is_procedure, is_assumed_type, is_unlimited
     use symbols, only: complex_part_binding, type_parameter_binding
-    use expression_types, only: type_fact, reference_binding, association_table, collect_associations, infer_types
+    use expression_types, only: type_fact, reference_binding, association_table, collect_associations, infer_types, &
+                                choose_specific
     use type_facts, only: kind_unknown, kind_default, kind_double, kind_explicit
     use type_facts, only: arguments_unchecked, arguments_valid, arguments_invalid, arguments_unknown, argument_status_label
-    use intrinsic_checks, only: argument_reason_label
+    use argument_reasons, only: argument_reason_label
     use expression_access, only: classify_access, statement_access, writer_table, access_label, reason_label, dependency_kind
     use expression_access, only: image_token
     use flint_roles, only: role_argument, role_callee
@@ -45,6 +55,10 @@ module flint_semantics
     implicit none
     private
     public :: semantic_index, analysis_file, region_list, expression_tree, type_fact, reference_binding, statement_access
+    public :: procedure_interface, dummy_characteristics
+    public :: intent_unspecified, intent_in, intent_out, intent_inout
+    public :: is_optional, is_pointer, is_allocatable, is_assumed_rank, is_assumed_size, &
+              is_procedure, is_assumed_type, is_unlimited
     public :: access_label, reason_label, dependency_kind
     public :: image_token
     public :: name_node, reference_node, literal_node, add, subtract, data_binding, span
@@ -110,6 +124,8 @@ module flint_semantics
         procedure, private :: bind_records, bind_kinds
         generic :: bind => bind_records, bind_kinds
         procedure :: infer
+        procedure :: call_binding
+        procedure :: signature
         procedure, nopass :: effects => classify_access
         procedure :: expression
         procedure :: dependencies
@@ -536,12 +552,90 @@ contains
         scope = expression_scope(self, s)
         call infer_types(self%context, tree, self%scopes, scope, self%names, facts, self%aliases, &
                          self%lookup, bindings, resolve_data)
-        if (region%role /= role_callee .or. .not. associated(self%lookup)) return
-        associate (root => tree%nodes(tree%root))
-            if (root%kind == name_node) bindings(tree%root)%project_subroutine = &
-                self%lookup%specific_procedure(self%context, scope, root%token, stmt_subroutine)
-        end associate
+        if (region%role/=role_callee.or.tree%nodes(tree%root)%kind/=name_node) return
+        bindings(tree%root)=self%call_binding(s)
     end subroutine infer
+
+    ! The caller borrows this read-only interface from the current
+    ! typed index or linked summary, just like the binding itself.
+    function signature(self,binding) result(sig)
+        class(semantic_index), target, intent(in) :: self
+        type(reference_binding), intent(in) :: binding
+        type(procedure_interface), pointer :: sig
+        nullify(sig)
+        if (associated(self%lookup)) then
+            sig=>self%lookup%signature(max(binding%project_function,binding%project_subroutine))
+        else
+            sig=>self%names%signature(max(binding%local_function,binding%local_subroutine))
+        end if
+    end function
+
+    ! Preserve separate CALL regions. Only a resolved specific needs a
+    ! temporary argument tree; the callee itself is not a function call.
+    function call_binding(self,s) result(binding)
+        class(semantic_index), target, intent(in) :: self
+        integer, intent(in) :: s
+        type(reference_binding) :: binding
+        type(procedure_interface), pointer :: sig
+        type(expression_tree) :: tree
+        type(reference_binding), allocatable :: refs(:)
+        type(type_fact), allocatable :: facts(:)
+        type(argument_check) :: checked
+        type(call_spec) :: invocation
+        integer :: target,current,shift,base,scope,t,start,last
+        integer, allocatable :: candidates(:)
+        if (.not.self%typed.or..not.self%trees) return
+        call self%translate(s,current,shift)
+        scope=expression_scope(self,s)
+        associate(v=>self%context)
+            associate(item=>self%scopes(current))
+                start=item%code
+                if (item%kind/=stmt_call) then
+                    if (item%action_kind/=stmt_call.or.item%action==0) return
+                    start=item%action
+                end if
+            end associate
+            last=v%stmt(current+1)
+            invocation=read_call(v,start,last)
+            t=invocation%procedure_name
+            if (t==0.or.invocation%designator%first/=t.or.invocation%designator%last/=t) return
+            if (associated(self%lookup)) then
+                target=self%lookup%specific_procedure(v,scope,t,stmt_subroutine,candidates)
+            else
+                target=self%names%local_specific(v,self%scopes,t,scope,stmt_subroutine,candidates)
+            end if
+            if (target==0.and..not.allocated(candidates)) return
+            if (target/=0) call record_target()
+            call read_expression(v,span(t,last),tree)
+            if (tree%root==0) return
+            base=tree%root
+            if (tree%nodes(base)%kind==reference_node) base=tree%nodes(base)%child
+            if (tree%nodes(base)%kind/=name_node) return
+            allocate(refs(tree%count))
+            call classify_references(self,s,tree,bindings=refs)
+            call infer_types(v,tree,self%scopes,scope,self%names,facts,self%aliases,self%lookup,refs,arguments_only=.true.)
+            if (allocated(candidates)) then
+                target=choose_specific(v,tree,base,facts,self%names,self%lookup,candidates)
+                if (target==0) return
+                call record_target()
+            end if
+            sig=>self%signature(binding)
+            if (.not.associated(sig)) return
+            if (.not.allocated(sig%dummy)) return
+            call check_specific(sig,v,tree,base,facts,refs,checked)
+            binding%argument_status=checked%status
+            binding%argument_reason=checked%reason
+        end associate
+    contains
+        subroutine record_target()
+            binding%kind=procedure_binding
+            if (associated(self%lookup)) then
+                binding%project_subroutine=target
+            else
+                binding%local_subroutine=target
+            end if
+        end subroutine
+    end function
 
     subroutine expression(self,s,region,tree,facts,bindings,access,selectors,resolve_data)
         class(semantic_index), intent(in) :: self

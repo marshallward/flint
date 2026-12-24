@@ -151,7 +151,7 @@ contains
         type(call_ref), allocatable :: edges(:)
         do i=1,size(entries)
             associate(d => entries(i)%unit)
-                if (typing .and. d%count == 0 .and. .not. emit_edges) cycle
+                if (typing.and.d%count==0.and..not.emit_edges.and.d%specifics%n==0) cycle
                 ! Navigation retains imports and type references inside BLOCK.
                 if ((entries(i)%root == 0 .and. d%kind /= stmt_block) .or. &
                     (d%count == 0 .and. (entries(i)%root == i .or. d%kind == stmt_block))) then

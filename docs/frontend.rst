@@ -363,14 +363,49 @@ own view. ``call idx%location(t,line,column,exact)`` returns zero locations
 for tokens outside the primary source. ``exact`` tests whether the physical
 bytes spell the token verbatim; it does not establish edit safety.
 
-Intrinsic argument checks
--------------------------
+Procedure interfaces and argument checks
+----------------------------------------
+
+For a function reference use ``bindings(i)`` after inference. For a
+subroutine use ``callee = idx%call_binding(s)`` with the primary statement
+number, including for a CALL inside a single-line IF. This inquiry leaves
+the individual argument regions intact. With access regions enabled,
+the callee name's binding carries the same information.
+
+For a resolved user procedure, inspect its explicit interface::
+
+    ! idx is a typed semantic_index declared with TARGET.
+    ! Import these types and is_optional from flint_semantics.
+    type(reference_binding) :: callee
+    type(procedure_interface), pointer :: sig
+    integer :: k
+
+    callee = idx%call_binding(s)
+    sig => idx%signature(callee)
+    if (associated(sig)) then
+        if (allocated(sig%dummy)) then
+            do k=1,size(sig%dummy)
+                print *, trim(sig%names(k)), sig%dummy(k)%declared%rank, &
+                    iand(sig%dummy(k)%attributes,is_optional) /= 0
+            end do
+        end if
+    end if
+
+Treat the pointer as read-only. Its lifetime is bounded by the index
+and, when linked, the underlying project summaries. A null pointer means
+no declared interface is available. An unallocated dummy list means
+the header was incomplete or unsupported; a zero-sized list means no
+arguments. ``sig%elemental`` describes the procedure. The dummy records
+are in declaration order from the header and carry type and rank facts,
+attribute flags, ``assumed_shape``, ``value``, ``contiguous`` and
+``intent`` (``intent_unspecified``, ``intent_in``, ``intent_out`` or
+``intent_inout``). The function result is still in ``facts(i)``.
 
 After ``idx%infer`` or ``idx%expression``, inspect the reference node's
 ``bindings(i)%argument_status``. ``flint_semantics`` exports
 ``arguments_valid``, ``arguments_invalid`` and ``arguments_unknown``.
 ``arguments_unchecked`` is the initial value after binding and remains
-on nodes without a checker. The current checkers cover ``PRESENT``,
+on nodes without a checker. The intrinsic checkers cover ``PRESENT``,
 ``ALLOCATED``, ``ASSOCIATED``, ``KIND``, ``RANK``, ``SHAPE``, ``SIZE``,
 ``LBOUND``, ``UBOUND``, ``ALL``, ``ANY``, ``COUNT``, ``SUM``, ``PRODUCT``,
 ``MAXVAL`` and ``MINVAL``, plus the elemental mathematics families in
@@ -383,7 +418,7 @@ over missing information; only the first contradiction is recorded.
 Check each call separately. In ``size(1)+1`` the invalid argument
 belongs to the inner reference. Both the reference and the addition
 can still have scalar integer results in ``facts``. The status describes
-the intrinsic's argument requirements given the inferred operands;
+the procedure's argument requirements given the inferred operands;
 it does not certify the whole expression or target kind support.
 
 For a rank-two real ``a``, ``sum(a,x)`` has a scalar result when ``x``

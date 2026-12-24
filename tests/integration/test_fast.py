@@ -2543,6 +2543,153 @@ end program
             self.assertIn('reference[intrinsic] : logical(1) rank=1', text)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_explicit_interface_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'caller.f90'
+            path.write_text('''subroutine caller(x,y)
+integer, intent(in) :: x
+integer :: y
+intent(in) :: y
+type box
+  integer :: n
+end type
+type(box), target :: b
+integer :: v(2), n
+interface
+  elemental subroutine copy(a,z)
+    integer, intent(in) :: a
+    integer, intent(out) :: z
+  end subroutine
+  subroutine read_ptr(p)
+    integer, pointer, intent(in) :: p
+  end subroutine
+  subroutine wide(i)
+    integer(8) :: i
+  end subroutine
+  subroutine any_rank(i)
+    integer :: i
+    dimension :: i(..)
+  end subroutine
+end interface
+call copy(x,v)
+call copy(v,n)
+call copy(x,x)
+call read_ptr(b%n)
+call read_ptr(n)
+call wide(1_4)
+call wide(1_8)
+call copy(x,y)
+call any_rank(v)
+end
+''')
+            for src in (path, tmp):
+                out = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', src])
+                calls = [r for r in map(json.loads, out.splitlines()) if r['kind'] == 'call']
+                self.assertEqual([r.get('argument_status') for r in calls],
+                                 ['valid', 'invalid', 'invalid', 'unknown', 'invalid', 'invalid', 'valid',
+                                  'invalid', 'valid'])
+                self.assertEqual([r['argument_reason'] for r in calls if r['argument_status'] == 'invalid'],
+                                 ['rank_mismatch', 'definable_required', 'pointer_required', 'kind_mismatch',
+                                  'definable_required'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_procedure_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = root / 'provider.f90'
+            provider.write_text('''module provider
+interface choose
+  module procedure scalar, vector
+end interface
+interface put
+  module procedure put_real, put_integer
+end interface
+contains
+integer function scalar(x)
+real :: x
+end function
+real function vector(x)
+real :: x(:)
+end function
+real function mix(x,bias,last_required_argument)
+real :: x,last_required_argument
+integer :: bias
+optional :: bias
+end function
+integer function many(a,b,c,d,e,f,g,h,i,j)
+integer :: a,b,c,d,e,f,g,h,i,j
+end function
+elemental real function combine(x,y)
+real,intent(in)::x,y
+end function
+subroutine put_real(x)
+real, intent(out) :: x
+end subroutine
+subroutine put_integer(x)
+integer, intent(in) :: x
+end subroutine
+subroutine take(a,b)
+real, allocatable :: a(:)
+integer, optional :: b
+end subroutine
+subroutine empty()
+end subroutine
+subroutine local
+''' + self.procedure_body() + 'end subroutine\nend module\n')
+            (root / 'relay.f90').write_text('''module relay
+use provider, only: pick=>choose, mix, many, combine, put, take, empty
+end module
+''')
+            client = root / 'client.f90'
+            client.write_text('program client\nuse relay\n' + self.procedure_body().replace('choose(', 'pick(') + 'end\n')
+            for src, file in [(provider, provider), (root, provider), (root, client)]:
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', src]
+                rows = [r for r in map(json.loads, subprocess.check_output(cmd).splitlines())
+                        if Path(r['path']) == file]
+                nodes = [t['nodes'][t['root']-1] for r in rows if r['kind'] == 'print'
+                         for t in (e['tree'] for e in r['expressions'])]
+                def status(node):
+                    return node.get('argument_reason', node.get('argument_status'))
+                self.assertEqual([status(n) for n in nodes], [
+                    'valid', 'valid', 'association', 'association', 'association', 'association',
+                    'type_mismatch', 'rank_mismatch', 'valid', 'association',
+                    'valid', 'shape_mismatch', 'valid', 'valid', None, None,
+                ], (src, file))
+                self.assertEqual(nodes[6]['type']['category'], 'real')
+                self.assertEqual(nodes[10]['type']['rank'], 1)
+                self.assertEqual([n['type']['category'] for n in nodes[-4:]], ['integer', 'real', 'unknown', 'unknown'])
+                calls = [r for r in rows if r['kind'] == 'call' or r.get('action') == 'call']
+                self.assertEqual([status(r) for r in calls], [
+                    'valid', 'definable_required', 'valid', 'valid', 'allocatable_required',
+                    'association', 'valid', 'association', None, 'valid',
+                ])
+                self.assertFalse(any(e['role']=='callee' for r in calls for e in r['expressions']))
+                access = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--access', '--json', src])
+                targets = [e['tree']['nodes'][0] for r in map(json.loads, access.splitlines())
+                           if Path(r['path']) == file for e in r['expressions'] if e['role']=='callee']
+                self.assertEqual([status(n) for n in targets], [status(r) for r in calls])
+                self.assertIn('subroutine_token' if src == provider else 'project_subroutine', targets[1])
+
+    @staticmethod
+    def procedure_body():
+        return '''real :: x,a(2),b(3)
+real,allocatable :: v(:)
+print *,mix(1.,LAST_REQUIRED_ARGUMENT=2.),mix(1.,3,2.),mix(1.),mix(1.,x=1.),mix(x=1.,2.),mix(bad=1.)
+print *,mix(1,3,2.),mix(a,3,2.),many(1,2,3,4,5,6,7,8,j=10,i=9),many(1,2,3,4,5,6,7,8,9)
+print *,combine(a,x),combine(a,b),choose(x),choose(a),choose(missing),choose(1)
+call put(x)
+call put(2.)
+call put(1)
+call take(v)
+call take(a)
+call take(v,a=v)
+call empty
+call empty(1)
+call missing(2)
+if (.true.) call put(x)
+'''
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_declared_function_results(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2664,7 +2811,7 @@ end program
             for source in (path, root):
                 cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--compact', source]
                 out = subprocess.check_output(cmd, text=True)
-                self.assertIn('unknown(choose : unknown', out)
+                self.assertIn('reference[procedure] : integer(choose : unknown', out)
                 self.assertIn('reference[procedure] : real rank=1(vector', out)
                 self.assertIn('reference : unknown(missing', out)
                 self.assertIn('reference[procedure] : unknown(untyped', out)

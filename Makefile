@@ -74,10 +74,11 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
                    expressions.f90 array_specs.f90 type_selectors.f90 procedure_headers.f90 intrinsic_modules.f90 association_syntax.f90 \
                    flint_roles.f90 token_syntax.f90 action_syntax.f90 specification_syntax.f90 control_syntax.f90 \
                    io_syntax.f90 image_syntax.f90 attribute_objects.f90 \
-                   declared_types.f90 binding_maps.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
+                   declared_types.f90 binding_maps.f90 procedure_interfaces.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
                    concurrent.f90 coarrays.f90 \
                    formats.f90 region_model.f90 declaration_regions.f90 regions.f90 type_facts.f90 expression_bindings.f90 \
-                   expression_results.f90 intrinsic_arguments.f90 argument_checks.f90 intrinsic_checks.f90 intrinsic_types.f90 \
+                   expression_results.f90 argument_association.f90 argument_reasons.f90 intrinsic_arguments.f90 \
+                   argument_checks.f90 procedure_checks.f90 intrinsic_checks.f90 intrinsic_types.f90 \
                    expression_types.f90 access.f90 scope_syntax.f90 \
                    header_syntax.f90 form_model.f90 \
                    execution_forms.f90 statement_forms.f90 requirements.f90 \
@@ -183,7 +184,8 @@ $(OUT)/intrinsic_catalog.o: src/intrinsics.inc
 $(OUT)/syntax.o: $(OUT)/intrinsic_catalog.o $(OUT)/program_units.o $(OUT)/statement_heads.o
 $(OUT)/binding_maps.o: $(OUT)/semantic_views.o
 $(OUT)/declared_types.o: $(OUT)/procedure_headers.o $(OUT)/type_selectors.o $(OUT)/array_specs.o
-$(OUT)/symbols.o: $(OUT)/declared_types.o $(OUT)/binding_maps.o $(OUT)/scope_syntax.o $(OUT)/specification_syntax.o
+$(OUT)/procedure_interfaces.o: $(OUT)/type_facts.o $(OUT)/attribute_objects.o
+$(OUT)/symbols.o: $(OUT)/procedure_interfaces.o $(OUT)/header_syntax.o $(OUT)/specification_syntax.o
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
 $(OUT)/index_output.o: $(OUT)/flint_source.o
 $(OUT)/concurrent.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/semantic_views.o
@@ -195,11 +197,14 @@ $(OUT)/regions.o: $(OUT)/declaration_regions.o $(OUT)/concurrent.o
 $(OUT)/expressions.o: $(OUT)/declarations.o $(OUT)/semantic_views.o $(OUT)/flint_lexical.o
 $(OUT)/expression_bindings.o: $(OUT)/expressions.o $(OUT)/regions.o $(OUT)/symbols.o $(OUT)/type_facts.o
 $(OUT)/type_facts.o: $(OUT)/declared_types.o $(OUT)/binding_maps.o $(OUT)/intrinsic_modules.o
-$(OUT)/intrinsic_arguments.o: $(OUT)/intrinsic_catalog.o $(OUT)/expressions.o $(OUT)/project_names.o $(OUT)/type_facts.o
+$(OUT)/argument_association.o: $(OUT)/expressions.o $(OUT)/project_names.o $(OUT)/type_facts.o
+$(OUT)/intrinsic_arguments.o: $(OUT)/intrinsic_catalog.o $(OUT)/argument_association.o
 $(OUT)/expression_results.o: $(OUT)/type_facts.o $(OUT)/expressions.o
 $(OUT)/intrinsic_types.o: $(OUT)/expression_results.o $(OUT)/intrinsic_arguments.o $(OUT)/symbols.o
 $(OUT)/argument_checks.o: $(OUT)/requirements.o $(OUT)/expressions.o
-$(OUT)/intrinsic_checks.o: $(OUT)/intrinsic_arguments.o $(OUT)/argument_checks.o
+$(OUT)/procedure_checks.o: $(OUT)/procedure_interfaces.o $(OUT)/argument_association.o $(OUT)/argument_checks.o $(OUT)/argument_reasons.o
+$(OUT)/intrinsic_checks.o: $(OUT)/intrinsic_arguments.o $(OUT)/argument_checks.o $(OUT)/argument_reasons.o
+$(OUT)/expression_types.o: $(OUT)/procedure_checks.o
 $(OUT)/expression_types.o: $(OUT)/intrinsic_types.o $(OUT)/intrinsic_checks.o $(OUT)/expression_bindings.o $(OUT)/bulk.o $(OUT)/symbols.o \
                            $(OUT)/declarations.o $(OUT)/project.o
 $(OUT)/access.o: $(OUT)/flint_roles.o $(OUT)/expressions.o $(OUT)/type_facts.o
@@ -213,7 +218,7 @@ $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/semantic_views.
                         $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o $(OUT)/frontend.o $(OUT)/project.o
 $(OUT)/doc_checks.o: $(OUT)/paths.o $(OUT)/documentation.o
 $(OUT)/project_names.o: $(OUT)/bulk.o $(OUT)/preprocess.o
-$(OUT)/project_model.o: $(OUT)/project_names.o $(OUT)/declared_types.o $(OUT)/binding_maps.o $(OUT)/intrinsic_modules.o
+$(OUT)/project_model.o: $(OUT)/project_names.o $(OUT)/procedure_interfaces.o
 $(OUT)/project_summary.o: $(OUT)/project_model.o $(OUT)/frontend.o $(OUT)/symbols.o
 $(OUT)/project_resolution.o: $(OUT)/project_model.o $(OUT)/intrinsic_modules.o $(OUT)/intrinsic_catalog.o
 $(OUT)/project_link.o: $(OUT)/project_resolution.o

@@ -4,7 +4,7 @@ module declared_types
     use array_specs, only: array_spec_rank
     use type_selectors, only: type_selector, read_selector
     use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
-    use declarations, only: span, spelling, attr_optional, attr_allocatable, attr_target
+    use declarations, only: span, spelling, attr_optional, attr_allocatable, attr_target, attr_intent
     use bulk_scanner, only: folded_code
     use syntax, only: statement
     use semantic_views, only: semantic_source
@@ -24,8 +24,8 @@ module declared_types
     ! permits a caller to interpret an unset attribute as false.
     integer(int16), parameter, public :: attributes_known=1, is_constant=2, is_pointer=4, is_allocatable=8, &
         is_optional=16, is_assumed_size=32, is_assumed_rank=64, is_target=128, is_dummy=256, &
-        is_procedure=512, is_assumed_type=1024, is_unlimited=2048
-    public :: mark_optional_dummy
+        is_procedure=512, is_assumed_type=1024, is_unlimited=2048, is_input=4096, is_assumed_shape=8192
+    public :: mark_optional_dummy, record_shape
     ! References belong to one token stream. A zero statement is a miss;
     ! entity is the one-based declarator, or zero for a type definition.
     type entity_ref
@@ -181,11 +181,19 @@ contains
         type(entity_ref), intent(in) :: ref
         type(span), optional, intent(out) :: bounds
         integer(int16), optional, intent(out) :: attributes
-        integer :: rule
+        integer :: rule,i
         type(span) :: shape
         logical :: rank_unknown
         rank=-1
         if (present(attributes)) attributes=ref%attributes
+        if (present(attributes).and.ref%entity>0) then
+            associate(attrs=>items(ref%statement)%decl%attributes)
+                do i=1,size(attrs)
+                    if (attrs(i)%kind/=attr_intent.or.attrs(i)%last<attrs(i)%first+3) cycle
+                    if (spelling(v%text,v%lo,v%hi,attrs(i)%first+2)=='in') attributes=ior(attributes,is_input)
+                end do
+            end associate
+        end if
         if (ref%callable) return
         if (ref%entity <= 0 .and. ref%entity /= prefix_result .and. ref%separate_shape%first == 0) return
         shape = declared_shape(items, ref, rank_unknown)
@@ -195,16 +203,23 @@ contains
             rank = 0
         else
             rank = array_spec_rank(v, shape, rule)
-            if (present(attributes).and.iand(ref%attributes,is_constant)==0) then
-                select case(rule)
-                case(824,825)
-                    attributes=ior(attributes,is_assumed_size)
-                case(827)
-                    attributes=ior(attributes,is_assumed_rank)
-                end select
-            end if
+            if (present(attributes)) call record_shape(rule,attributes)
         end if
     end function
+
+    pure subroutine record_shape(rule,attributes)
+        integer, intent(in) :: rule
+        integer(int16), intent(inout) :: attributes
+        if (iand(attributes,is_constant)/=0) return
+        select case(rule)
+        case(820)
+            if (iand(attributes,ior(is_allocatable,is_pointer))==0) attributes=ior(attributes,is_assumed_shape)
+        case(824,825)
+            attributes=ior(attributes,is_assumed_size)
+        case(827)
+            attributes=ior(attributes,is_assumed_rank)
+        end select
+    end subroutine
 
     pure logical function same_name(text,lo,hi,hash,a,b) result(equal)
         character, intent(in) :: text(:)

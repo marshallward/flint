@@ -1041,10 +1041,40 @@ and with the function's own name as the result. For example::
 result takes the rank of the array arguments. A single file can resolve
 contained functions; select the defining modules as well to follow USE
 association, including renames and re-exports. The procedure name node
-itself has no data type. This pass does not validate argument conformance.
+itself has no data type.
+
+For an explicit interface, ``tag --types --json`` reports argument
+status on the function reference or on the CALL statement. With
+``--access --json``, inspect the callee node for a subroutine. For
+example, save the following as ``calls.f90``::
+
+    program demo
+      call put(1, last=2)
+      call put(1)
+      call put(1, last=2.0)
+    contains
+      subroutine put(first, middle, last)
+        integer :: first, last
+        integer, optional :: middle
+      end subroutine
+    end program
+
+Inspect the three calls::
+
+    flint tag --types --json calls.f90 |
+      jq -c 'select(.kind=="call") | [.line,.argument_status,.argument_reason]'
+
+The first call supplies both required arguments. The second reports
+``association`` and the third reports ``type_mismatch``. A named generic
+interface can select a unique specific by argument names, type, kind
+and rank. Missing or competing evidence leaves the reference unresolved.
+After selection Flint also checks simple elemental shape constraints,
+pointer and allocatable requirements and some INTENT(OUT) and
+INTENT(INOUT) restrictions. It leaves general sequence association,
+derived type compatibility and symbolic kind equality conservative.
 
 Type inference does not check general conformance or resolve inherited
-components, dynamic dispatch, user-defined generic calls, indirect calls,
+components, dynamic dispatch, generic operators, indirect calls,
 other intrinsic calls, implicit typing or all forms of shadowing.
 SELECT RANK refines the selector within each literal rank guard, including
 when there is no explicit associate name. RANK (*) gives a rank-one

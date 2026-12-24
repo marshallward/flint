@@ -1,6 +1,10 @@
 ! Optional facts indexed by expression node. The syntax tree stays reusable
 ! even when a declaration or the meaning of an operator is unknown.
 module expression_types
+    use procedure_interfaces, only: procedure_interface
+    use procedure_checks, only: check_specific, applicable
+    use type_facts, only: arguments_invalid
+    use flint_statements, only: stmt_function
     use flint_lexical, only: lexical_form, describe_atom, integer_rule, real_rule, character_rule, logical_rule, &
                              binary_rule, octal_rule, hex_rule
     use expressions, only: expression_tree, read_expression, max_depth, name_node, literal_node, group_node, &
@@ -32,6 +36,7 @@ module expression_types
     implicit none
     private
     public :: type_fact, reference_binding, infer_types, type_label
+    public :: choose_specific
     public :: association_table, collect_associations
     public :: unknown, whole, floating, cmplx_type, boolean, string_type, derived
     character(10), parameter :: type_label(0:6)=[character(10):: &
@@ -43,6 +48,39 @@ module expression_types
         integer :: count=0
     end type
 contains
+    ! A missing interface can still compete. Prefer a nonelemental
+    ! specific over an elemental fallback, never declaration order.
+    integer function choose_specific(v,tree,base,facts,names,lookup,candidates) result(target)
+        type(semantic_source), intent(in) :: v
+        type(expression_tree), intent(in) :: tree
+        integer, intent(in) :: base,candidates(:)
+        type(type_fact), intent(in) :: facts(:)
+        type(local_names), target, intent(in) :: names
+        type(project_lookup), optional, intent(in) :: lookup
+        type(procedure_interface), pointer :: sig
+        type(argument_check) :: match
+        integer :: i,level,possible(2),selected(2)
+        target=0
+        possible=0
+        selected=0
+        do i=1,size(candidates)
+            if (present(lookup)) then
+                sig=>lookup%signature(candidates(i))
+            else
+                sig=>names%signature(candidates(i))
+            end if
+            if (.not.associated(sig)) return
+            if (.not.allocated(sig%dummy)) return
+            match=applicable(sig,v,tree,base,facts)
+            if (match%status==arguments_invalid) cycle
+            level=merge(2,1,sig%elemental)
+            possible(level)=possible(level)+1
+            if (match%status==arguments_valid) selected(level)=candidates(i)
+        end do
+        level=merge(1,2,possible(1)>0)
+        if (possible(level)==1) target=selected(level)
+    end function
+
     ! Publish one header at a time. Selectors and inherited index kinds
     ! see enclosing associations, never a sibling from the same header.
     subroutine collect_associations(v, st, names, table, lookup)
@@ -166,19 +204,19 @@ contains
         end if
     end function
 
-    subroutine infer_types(v,tree,st,scope,names,facts,aliases,lookup,bindings,access)
+    subroutine infer_types(v,tree,st,scope,names,facts,aliases,lookup,bindings,access,arguments_only)
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
         type(statement), intent(in) :: st(0:)
         integer, intent(in) :: scope
-        type(local_names), intent(in) :: names
+        type(local_names), target, intent(in) :: names
         type(type_fact), allocatable, intent(inout) :: facts(:)
         type(association_table), optional, intent(in) :: aliases
         type(project_lookup), optional, intent(inout) :: lookup
         ! Refine the caller's reference bindings for this tree only. Never
         ! propagate them with a result through a group, operator or alias.
         type(reference_binding), optional, intent(inout) :: bindings(:)
-        logical, optional, intent(in) :: access
+        logical, optional, intent(in) :: access,arguments_only
         logical :: track
         integer :: i,p,nested,controls(max_depth)
 
@@ -201,6 +239,9 @@ contains
             end do
             do
                 if (tree%nodes(i)%kind==implied_do_node) nested=nested-1
+                if (i==tree%root.and.present(arguments_only)) then
+                    if (arguments_only) return
+                end if
                 call evaluate(i)
                 p=tree%nodes(i)%parent
                 if (p==0) return
@@ -485,7 +526,10 @@ contains
             type(entity_ref) :: ref
             type(linked_type) :: info
             type(reference_binding) :: binding
+            type(procedure_interface), pointer :: sig
+            type(argument_check) :: checked
             integer :: t,p,generic
+            integer, allocatable :: candidates(:)
             logical :: elemental
             found=.false.
             if (tree%nodes(base)%kind/=name_node) return
@@ -505,16 +549,34 @@ contains
             end if
             if (facts(base)%category/=unknown) return
             if (present(lookup)) then
-                call lookup%function_result(v,scope,t,binding%project_function,elemental,info)
+                binding%project_function=lookup%specific_procedure(v,scope,t,stmt_function,candidates)
+                if (allocated(candidates)) binding%project_function=choose_specific(v,tree,base,facts,names,lookup,candidates)
                 if (binding%project_function==0) return
+                call lookup%specific_result(binding%project_function,elemental,info)
                 f=linked_fact(info,binding%project_function)
             else
-                ref=names%local_function(v,st,t,scope,binding%local_function,elemental)
+                binding%local_function=names%local_specific(v,st,t,scope,stmt_function,candidates)
+                if (allocated(candidates)) binding%local_function=choose_specific(v,tree,base,facts,names,lookup,candidates)
                 if (binding%local_function==0) return
+                ref=names%specific_result(v,st,binding%local_function,elemental)
                 f=declared(ref)
             end if
             binding%kind=procedure_binding
-            if (present(bindings)) bindings(id)=binding
+            if (present(bindings)) then
+                if (present(lookup)) then
+                    sig=>lookup%signature(binding%project_function)
+                else
+                    sig=>names%signature(binding%local_function)
+                end if
+                if (associated(sig)) then
+                    if (allocated(sig%dummy)) then
+                        call check_specific(sig,v,tree,base,facts,bindings,checked)
+                        binding%argument_status=checked%status
+                        binding%argument_reason=checked%reason
+                    end if
+                end if
+                bindings(id)=binding
+            end if
             if (elemental.and.f%rank==0) f%rank=elemental_rank(tree,facts,base)
             found=.true.
         end function

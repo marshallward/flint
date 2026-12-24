@@ -1,6 +1,8 @@
 ! Capture one semantic view before linking. Only callers requesting source
 ! correspondence retain statement tables and included header indices.
 module project_summary
+    use procedure_interfaces, only: read_interface
+    use flint_statements, only: stmt_subroutine
     use declared_types, only: attributes_known
     use flint_statements, only: stmt_function, stmt_program, stmt_submodule, stmt_type
     use bulk_scanner, only: lower
@@ -272,9 +274,12 @@ contains
         if (typed) then
             do p=1,ubound(file%units, 1)
                 associate(d => file%units(p))
-                    if (d%kind /= stmt_function) cycle
+                    if (d%kind /= stmt_function.and.d%kind /= stmt_subroutine) cycle
                     s = d%opening
-                    call record_result(d)
+                    if (d%kind==stmt_function) call record_result(d)
+                    if (.not.allocated(d%types)) allocate(d%types)
+                    allocate(d%types%interface)
+                    call read_interface(view,st,s,d%types%interface)
                 end associate
             end do
         end if

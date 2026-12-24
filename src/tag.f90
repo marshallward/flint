@@ -30,7 +30,7 @@ module tagging
     use expressions, only: triplet_node, type_spec_node, implied_do_node, absent_node
     use expressions, only: image_node, stat_node, team_node, team_number_node, notify_node, multiple_node, multiple_triplet_node
     use flint_statements, only: stmt_assignment, stmt_entry, stmt_format, stmt_function, stmt_interface, stmt_label, &
-        stmt_module, stmt_procedure, stmt_program, stmt_submodule, stmt_subroutine
+        stmt_module, stmt_procedure, stmt_program, stmt_submodule, stmt_subroutine, stmt_call
     implicit none
     private
     public :: tag_source, tag_options, quoted, list_features, tag_expanded
@@ -289,6 +289,9 @@ contains
             end if
             if (json.and.regions%ncoshapes>0) call show_coshapes(regions)
             if (json) call show_control(regions)
+            if (json.and.options%types.and..not.options%access) then
+                if (items(s)%kind==stmt_call.or.items(s)%action_kind==stmt_call) call show_arguments(idx%call_binding(s))
+            end if
             if (json) write(output_unit,'(a)',advance='no') &
                 ',"expression_coverage":"'//trim(coverage_label(regions%coverage))//'","expressions":['
             do k=1,regions%count
@@ -364,6 +367,10 @@ contains
                 ',"module_parameter":'//quoted(trim(b%module_parameter()))
             if (b%project_function/=0) write(output_unit,'(a,i0)',advance='no') ',"project_function":',b%project_function
             if (b%project_subroutine/=0) write(output_unit,'(a,i0)',advance='no') ',"project_subroutine":',b%project_subroutine
+            if (b%local_subroutine/=0) then
+                t=original(scopes(b%local_subroutine)%name)
+                if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"subroutine_token":',t
+            end if
             if (b%local_function/=0) then
                 t=original(scopes(b%local_function)%name)
                 if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"function_token":',t
@@ -491,9 +498,17 @@ contains
             if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"image_token":',t-shift
         end subroutine
 
+        subroutine show_arguments(binding)
+            type(reference_binding), intent(in) :: binding
+            if (binding%argument_status/=arguments_unchecked) write(output_unit,'(a)',advance='no') &
+                ',"argument_status":'//quoted(trim(argument_status_label(binding%argument_status)))
+            if (binding%argument_reason/=0) write(output_unit,'(a)',advance='no') &
+                ',"argument_reason":'//quoted(trim(argument_reason_label(binding%argument_reason)))
+        end subroutine
+
         subroutine show_type(id)
             integer, intent(in) :: id
-            integer :: alias,status,reason
+            integer :: alias
             character(12) :: rank
             character(:), allocatable :: label
             if (options%access.and.tree%nodes(id)%kind==name_node) then
@@ -511,12 +526,7 @@ contains
             associate(f=>facts(id))
                 label=trim(type_label(f%category))
                 if (json) then
-                    status=bindings(id)%argument_status
-                    reason=bindings(id)%argument_reason
-                    if (status/=arguments_unchecked) write(output_unit,'(a)',advance='no') &
-                        ',"argument_status":'//quoted(trim(argument_status_label(status)))
-                    if (reason/=0) write(output_unit,'(a)',advance='no') &
-                        ',"argument_reason":'//quoted(trim(argument_reason_label(reason)))
+                    call show_arguments(bindings(id))
                     alias=original(f%index_token)
                     if (alias/=0) write(output_unit,'(a,i0)',advance='no') ',"index_token":',alias
                     alias=f%associate_token

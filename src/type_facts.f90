@@ -19,7 +19,7 @@ module type_facts
         integer :: kind=unbound, local_function=0, project_function=0
         ! A positive slot with no source owner identifies a module parameter.
         integer :: declaration_token=0, object_owner=0, object_slot=0
-        integer :: project_subroutine=0
+        integer :: project_subroutine=0, local_subroutine=0
         ! Call-site evidence never propagates through a result expression.
         integer(int8) :: argument_status=arguments_unchecked, argument_reason=0
         integer(int16) :: attributes=0

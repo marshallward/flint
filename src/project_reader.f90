@@ -1,7 +1,8 @@
 ! Map one selected semantic view into the linked project. Snapshot checks
 ! prevent a token from another view being interpreted as a local reference.
 module project_reader
-    use flint_statements, only: stmt_function, stmt_type
+    use procedure_interfaces, only: procedure_interface
+    use flint_statements, only: stmt_function, stmt_type, stmt_interface
     use bulk_scanner, only: lower
     use macro_records, only: snapshot_id
     use semantic_views, only: semantic_source
@@ -32,7 +33,9 @@ module project_reader
         procedure :: local_object
         procedure :: object_origin
         procedure :: function_result
+        procedure :: specific_result
         procedure :: specific_procedure
+        procedure :: signature
         procedure :: allows_intrinsic
         procedure :: declared_definition
         procedure :: component
@@ -258,11 +261,13 @@ contains
 
     ! Resolve only a visible specific. An explicit result object belongs
     ! to the provider, and its slot never identifies the procedure itself.
-    integer function specific_procedure(self,v,scope,t,kind) result(target)
+    integer function specific_procedure(self,v,scope,t,kind,candidates) result(target)
         class(project_lookup), intent(inout) :: self
         type(semantic_source), intent(in) :: v
         integer, intent(in) :: scope,t
         integer, intent(in) :: kind
+        integer, allocatable, optional, intent(out) :: candidates(:)
+        integer :: i,j
         type(binding_result) :: answer
         character(v%hi(t)-v%lo(t)) :: name
         logical :: incomplete
@@ -272,8 +277,30 @@ contains
         answer = self%lookup_name(v, scope, lower(name), site_operand, incomplete)
         if (incomplete .or. answer%kind /= procedure_binding .or. answer%owner <= 1) return
         associate(e => self%entries(answer%owner))
+            if (e%unit%kind==stmt_interface.and.present(candidates)) then
+                if (.not.allocated(e%specifics)) return
+                do i=1,size(e%specifics)
+                    j=e%specifics(i)
+                    if (j==0) return
+                    if (self%entries(j)%unit%kind/=kind.or.self%entries(j)%unit%abstract) return
+                end do
+                candidates=e%specifics
+                return
+            end if
             if (e%unit%kind /= kind .or. e%unit%abstract .or. e%parent == 1) return
             target = answer%owner
+        end associate
+    end function
+
+    function signature(self,target) result(sig)
+        class(project_lookup), intent(in) :: self
+        integer, intent(in) :: target
+        type(procedure_interface), pointer :: sig
+        nullify(sig)
+        if (target<=1.or.target>size(self%entries)) return
+        associate(unit=>self%entries(target)%unit)
+            if (.not.allocated(unit%types)) return
+            if (allocated(unit%types%interface)) sig=>unit%types%interface
         end associate
     end function
 
@@ -284,9 +311,17 @@ contains
         integer, intent(out) :: target
         logical, intent(out) :: elemental
         type(linked_type), intent(out) :: info
-        integer :: slot
-        elemental = .false.
         target = self%specific_procedure(v,scope,t,stmt_function)
+        call self%specific_result(target,elemental,info)
+    end subroutine
+
+    subroutine specific_result(self,target,elemental,info)
+        class(project_lookup), intent(in) :: self
+        integer, intent(in) :: target
+        logical, intent(out) :: elemental
+        type(linked_type), intent(out) :: info
+        integer :: slot
+        elemental=.false.
         if (target == 0) return
         associate(e => self%entries(target))
             if (.not. allocated(e%unit%types)) return

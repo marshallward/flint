@@ -148,7 +148,35 @@ program test_analysis
     call association_stages()
     call size_stages()
     call inquiry_stages()
+    call procedure_stages()
 contains
+    subroutine procedure_stages()
+        use flint_semantics, only: arguments_valid, arguments_invalid, arguments_unchecked, procedure_interface
+        type(expression_tree) :: tree
+        type(type_fact), allocatable :: facts(:)
+        type(reference_binding), allocatable :: bindings(:)
+        type(reference_binding) :: callee
+        type(procedure_interface), pointer :: sig
+        call file%load_string('specific.f90','program demo; print *,f(2); call put(1.); contains; '// &
+            'integer function f(x); real :: x; end function; subroutine put(a); real :: a; end subroutine; end',ok,config)
+        if (.not.ok) error stop 'Procedure input'
+        call idx%build(file,types=.true.)
+        call idx%regions(2,regions)
+        call idx%parse(2,regions%items(1),tree)
+        call idx%bind(2,tree,bindings)
+        if (bindings(tree%root)%argument_status/=arguments_unchecked) error stop 'Premature procedure check'
+        call idx%infer(2,regions%items(1),tree,facts,bindings)
+        if (bindings(tree%root)%argument_status/=arguments_invalid) error stop 'Wrong actual type'
+        sig=>idx%signature(bindings(tree%root))
+        if (.not.associated(sig)) error stop 'Missing function signature'
+        if (size(sig%dummy)/=1.or.sig%names(1)/='x') error stop 'Function dummy'
+        callee=idx%call_binding(3)
+        if (callee%argument_status/=arguments_valid) error stop 'Subroutine argument'
+        sig=>idx%signature(callee)
+        if (.not.associated(sig)) error stop 'Missing subroutine signature'
+        if (sig%names(1)/='a') error stop 'Subroutine dummy'
+    end subroutine
+
     subroutine inquiry_stages()
         use flint_semantics, only: arguments_valid, arguments_invalid, arguments_unknown
         type(expression_tree) :: tree

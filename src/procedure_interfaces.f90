@@ -1,0 +1,148 @@
+! A summary owns its spellings. No token from the provider is interpreted
+! in the caller's view. Only typed indexes need this information.
+module procedure_interfaces
+    use iso_fortran_env, only: int16
+    use semantic_views, only: semantic_source
+    use syntax, only: statement
+    use procedure_headers, only: header_spec, read_procedure_header
+    use declarations, only: attr_intent, attr_contiguous, attr_value, spelling, span
+    use declared_types, only: declared_entity, facts_for, declaration_facts, is_optional, is_pointer, is_allocatable, &
+                              is_assumed_shape, record_shape
+    use type_facts, only: type_fact, selector, kind_default, kind_double
+    use attribute_objects, only: object_list, attribute_object, read_objects
+    use array_specs, only: array_spec_rank
+    use flint_statements, only: stmt_contains, stmt_optional, stmt_dimension, stmt_pointer, stmt_allocatable, stmt_intent, &
+                               stmt_value, stmt_contiguous
+    implicit none
+    private
+    public :: procedure_interface, dummy_characteristics, read_interface
+    integer, parameter, public :: intent_unspecified=0, intent_in=1, intent_out=2, intent_inout=3
+    type dummy_characteristics
+        type(type_fact) :: declared
+        integer(int16) :: attributes=0
+        integer :: intent=intent_unspecified
+        logical :: assumed_shape=.false., contiguous=.false., value=.false.
+    end type
+    type procedure_interface
+        integer :: opening=0
+        logical :: elemental=.false.
+        character(63), allocatable :: names(:)
+        type(dummy_characteristics), allocatable :: dummy(:)
+    end type
+contains
+    subroutine read_interface(v,st,s,sig)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: st(0:)
+        integer, intent(in) :: s
+        type(procedure_interface), intent(out) :: sig
+        type(header_spec) :: h
+        type(declaration_facts) :: info
+        type(object_list) :: objects
+        type(attribute_object) :: obj
+        integer :: n,i,j,k,t,d,a,last
+        sig%opening=s
+        call read_procedure_header(v,st(s),s,h)
+        if (.not.h%complete.or.st(s)%closing<=s) return
+        sig%elemental=h%elemental
+        n=max(0,(h%arguments%last-h%arguments%first)/2)
+        allocate(sig%names(n))
+        do i=1,n
+            t=h%arguments%first+2*i-1
+            if (v%hash(t)==0) return ! alternate return
+            sig%names(i)=selector(v,v%lo(t),v%hi(t))
+        end do
+        allocate(sig%dummy(n))
+        if (n==0) return
+        do i=s+1,min(st(s)%closing-1,size(v%stmt)-1)
+            if (st(i)%scope/=s) cycle
+            if (st(i)%kind==stmt_contains) exit
+            a=st(i)%code
+            last=v%stmt(i+1)
+            if (allocated(st(i)%decl)) then
+                associate(decl=>st(i)%decl)
+                    do j=1,size(decl%entities)
+                        d=slot(decl%entities(j)%tokens%first)
+                        if (d==0) cycle
+                        info=facts_for(v,st,declared_entity(st,i,j))
+                        associate(arg=>sig%dummy(d),f=>sig%dummy(d)%declared)
+                            arg%attributes=ior(arg%attributes,info%attributes)
+                            f%category=info%spec%category
+                            if (f%rank<0) f%rank=info%rank
+                            if (info%spec%default_kind) call f%set_kind(kind_default)
+                            if (info%spec%double_precision) call f%set_kind(kind_double)
+                            t=info%spec%selector%first
+                            if (t/=0.and.t==info%spec%selector%last) then
+                                call f%set_selector(selector(v,v%lo(t),v%hi(t)),0)
+                            end if
+                            arg%contiguous=arg%contiguous.or.decl%has(attr_contiguous)
+                            arg%value=arg%value.or.decl%has(attr_value)
+                            do k=1,size(decl%attributes)
+                                if (decl%attributes(k)%kind==attr_intent) call intent_spec(d,decl%attributes(k)%first+2)
+                            end do
+                        end associate
+                    end do
+                end associate
+            else
+                select case(st(i)%kind)
+                case(stmt_optional,stmt_intent,stmt_contiguous,stmt_value)
+                    do t=merge(a+4,a+1,st(i)%kind==stmt_intent),last
+                        if (v%hash(t)==0) cycle
+                        d=slot(t)
+                        if (d==0) cycle
+                        select case(st(i)%kind)
+                        case(stmt_optional)
+                            sig%dummy(d)%attributes=ior(sig%dummy(d)%attributes,is_optional)
+                        case(stmt_contiguous)
+                            sig%dummy(d)%contiguous=.true.
+                        case(stmt_value)
+                            sig%dummy(d)%value=.true.
+                        case(stmt_intent)
+                            call intent_spec(d,a+2)
+                        end select
+                    end do
+                case(stmt_dimension,stmt_pointer,stmt_allocatable)
+                    objects=read_objects(v,st(i),i)
+                    do while(objects%next(v,obj))
+                        d=slot(obj%name)
+                        if (d==0) cycle
+                        associate(flags=>sig%dummy(d)%attributes)
+                            if (st(i)%kind==stmt_pointer) flags=ior(flags,is_pointer)
+                            if (st(i)%kind==stmt_allocatable) flags=ior(flags,is_allocatable)
+                        end associate
+                        if (obj%shape%first/=0) call shape(d,obj%shape)
+                    end do
+                end select
+            end if
+        end do
+        do d=1,n
+            associate(arg=>sig%dummy(d))
+                arg%assumed_shape=iand(arg%attributes,is_assumed_shape)/=0.and. &
+                                  iand(arg%attributes,ior(is_pointer,is_allocatable))==0
+            end associate
+        end do
+    contains
+        integer function slot(token)
+            integer, intent(in) :: token
+            slot=findloc(sig%names,selector(v,v%lo(token),v%hi(token)),dim=1)
+        end function
+        subroutine shape(index,bounds)
+            integer, intent(in) :: index
+            type(span), intent(in) :: bounds
+            integer :: rule
+            sig%dummy(index)%declared%rank=array_spec_rank(v,bounds,rule)
+            call record_shape(rule,sig%dummy(index)%attributes)
+        end subroutine
+        subroutine intent_spec(index,token)
+            integer, intent(in) :: index,token
+            if (token>last) return
+            select case(spelling(v%text,v%lo,v%hi,token))
+            case('in')
+                sig%dummy(index)%intent=intent_in
+            case('out')
+                sig%dummy(index)%intent=intent_out
+            case('inout')
+                sig%dummy(index)%intent=intent_inout
+            end select
+        end subroutine
+    end subroutine
+end module

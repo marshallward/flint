@@ -1,5 +1,10 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
+    use procedure_interfaces, only: procedure_interface, read_interface
+    use type_facts, only: kind_explicit
+    use header_syntax, only: header_spec, read_header
+    use flint_statements, only: stmt_procedure, stmt_intent
+    use declared_types, only: is_input
     use declared_types, only: is_constant, is_pointer, is_optional, is_allocatable, is_target, mark_optional_dummy
     use scope_syntax, only: statement_dummy_end
     use intrinsic_modules, only: intrinsic_module, parameter_id
@@ -54,6 +59,7 @@ module symbols
         ! imported name tokens in entries, separate from local buckets.
         integer, allocatable :: host(:)
         type(binding), allocatable :: entries(:)
+        type(procedure_interface), allocatable :: interfaces(:)
         integer :: used=0
     contains
         procedure :: init
@@ -65,6 +71,9 @@ module symbols
         procedure :: allows_intrinsic
         procedure :: module_parameter
         procedure :: local_function
+        procedure :: specific_result
+        procedure :: local_specific
+        procedure :: signature
         procedure :: kind_origin
         procedure :: lookup
         procedure, private :: add
@@ -238,7 +247,8 @@ contains
                 call self%add(hash,entity_ref(items(s)%scope,s,0,items(s)%name))
             else if (items(s)%kind == stmt_dimension .or. items(s)%kind == stmt_target .or. &
                      items(s)%kind == stmt_allocatable .or. items(s)%kind == stmt_pointer .or. &
-                     items(s)%kind == stmt_common .or. items(s)%kind == stmt_parameter .or. items(s)%kind == stmt_optional) then
+                     items(s)%kind == stmt_common .or. items(s)%kind == stmt_parameter .or. &
+                     items(s)%kind == stmt_optional .or. items(s)%kind == stmt_intent) then
                 if (first_attribute == 0) first_attribute = s
             else if (full .and. items(s)%kind == stmt_use) then
                 last=imports%stmt(s+1)
@@ -326,7 +336,44 @@ contains
             end if
         end do
         if (first_attribute > 0 .and. present(imports)) call attach_attributes(self, imports, items, first_attribute)
+        if (full.and.direct) then
+            allocate(self%interfaces(count(items%kind==stmt_function.or.items%kind==stmt_subroutine)))
+            j=0
+            do s=1,size(imports%stmt)-1
+                if (items(s)%kind/=stmt_function.and.items(s)%kind/=stmt_subroutine) cycle
+                j=j+1
+                call read_interface(imports,items,s,self%interfaces(j))
+                if (.not.allocated(self%interfaces(j)%dummy)) cycle
+                do p=1,size(self%interfaces(j)%dummy)
+                    associate(f=>self%interfaces(j)%dummy(p)%declared)
+                        if (f%kind_form==kind_explicit) f%kind_owner=self%kind_origin(imports,s,f%kind)
+                    end associate
+                end do
+            end do
+        end if
     end subroutine
+
+    function signature(self,target) result(sig)
+        class(local_names), target, intent(in) :: self
+        integer, intent(in) :: target
+        type(procedure_interface), pointer :: sig
+        integer :: lo,hi,mid
+        nullify(sig)
+        if (.not.allocated(self%interfaces)) return
+        lo=1
+        hi=size(self%interfaces)
+        do while(lo<=hi)
+            mid=lo+(hi-lo)/2
+            if (self%interfaces(mid)%opening==target) then
+                sig=>self%interfaces(mid)
+                return
+            else if (self%interfaces(mid)%opening<target) then
+                lo=mid+1
+            else
+                hi=mid-1
+            end if
+        end do
+    end function
 
     ! Attribute statements can precede the type. Wait until the local
     ! buckets are complete and never attach a shape to a host declaration.
@@ -352,13 +399,23 @@ contains
                     ref%attributes=ior(ref%attributes,is_constant)
                     call self%add(v%hash,ref)
                 end do
-            case (stmt_optional)
-                do t=items(s)%code+1,v%stmt(s+1)
+            case (stmt_optional,stmt_intent)
+                i=items(s)%code+1
+                if (items(s)%kind==stmt_intent) then
+                    if (i+3>v%stmt(s+1)) cycle
+                    if (spelling(v%text,v%lo,v%hi,i+1)/='in') cycle
+                    i=i+3
+                end if
+                do t=i,v%stmt(s+1)
                     if (v%hash(t)==0) cycle
                     ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.false.)
                     if (ref%entity<=0) cycle
-                    ref%attributes=ior(ref%attributes,is_optional)
-                    call mark_optional_dummy(v,items,ref)
+                    if (items(s)%kind==stmt_optional) then
+                        ref%attributes=ior(ref%attributes,is_optional)
+                        call mark_optional_dummy(v,items,ref)
+                    else
+                        ref%attributes=ior(ref%attributes,is_input)
+                    end if
                     call self%add(v%hash,ref)
                 end do
             case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer, stmt_common)
@@ -496,27 +553,40 @@ contains
         integer, intent(in) :: t,scope
         integer, intent(out) :: target
         logical, intent(out) :: elemental
-        type(entity_ref) :: ref,proc
+        type(entity_ref) :: ref
+        target=self%local_specific(v,items,t,scope,stmt_function)
+        ref=self%specific_result(v,items,target,elemental)
+    end function
+
+    function specific_result(self,v,items,target,elemental) result(ref)
+        class(local_names), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        integer, intent(in) :: target
+        logical, intent(out) :: elemental
+        type(entity_ref) :: ref
         type(type_specification) :: spec
+        integer :: j
+        elemental=.false.
+        if (target==0) return
+        call function_header(v,items(target),target,j,spec,elemental)
+        ref=self%find(v%text,v%lo,v%hi,v%hash,j,target,.false.)
+        if (ref%callable) ref=entity_ref()
+    end function
+
+    integer function local_specific(self,v,items,t,scope,kind,candidates) result(target)
+        class(local_names), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        integer, intent(in) :: t,scope,kind
+        integer, allocatable, optional, intent(out) :: candidates(:)
+        type(entity_ref) :: proc
         integer :: s,j,p
         target=0
-        elemental=.false.
         proc=self%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.,procedures=.true.)
-        if (proc%entity/=function_name) return
         s=proc%statement
-        if (items(items(s)%scope)%kind == stmt_interface) return
-        ! A generic can share its name with one specific. Declaration
-        ! order cannot select the specific on behalf of the caller.
-        j=self%head(modulo(ieor(v%hash(t),proc%scope),size(self%head)))
-        do while(j/=0)
-            associate(other=>self%entries(j)%ref)
-                if (other%scope==proc%scope.and.other%entity==hides_intrinsic) then
-                    if (items(other%statement)%kind == stmt_interface .and. &
-                        same_name(v%text,v%lo,v%hi,v%hash,t,other%name)) return
-                end if
-            end associate
-            j=self%entries(j)%next
-        end do
+        if (s==0.or.proc%name/=items(s)%name) return
+        if (items(s)%kind/=stmt_interface.and.items(s)%kind/=kind) return
         p=scope
         do while(p/=proc%scope)
             if (allocated(self%wildcard)) then
@@ -524,10 +594,70 @@ contains
             end if
             p=self%parent(p)
         end do
-        call function_header(v,items(s),s,j,spec,elemental)
+        ! A generic can share its name with one specific. Declaration
+        ! order cannot select the specific on behalf of the caller.
+        j=self%head(modulo(ieor(v%hash(t),proc%scope),size(self%head)))
+        do while(j/=0)
+            associate(other=>self%entries(j)%ref)
+                if (other%scope==proc%scope.and.other%entity==hides_intrinsic) then
+                    if (items(other%statement)%kind == stmt_interface .and. &
+                        same_name(v%text,v%lo,v%hi,v%hash,t,other%name)) then
+                        if (present(candidates)) call specifics(other%statement)
+                        return
+                    end if
+                end if
+            end associate
+            j=self%entries(j)%next
+        end do
+        if (proc%entity/=merge(function_name,hides_intrinsic,kind==stmt_function)) return
+        if (items(s)%kind/=kind) return
+        p=items(s)%scope
+        if (items(p)%kind==stmt_interface) then
+            if (items(p)%name/=0.or.spelling(v%text,v%lo,v%hi,items(p)%code)=='abstract') return
+        end if
         target=s
-        ref=self%find(v%text,v%lo,v%hi,v%hash,j,s,.false.)
-        if (ref%callable) ref=entity_ref()
+    contains
+        subroutine specifics(opening)
+            integer, intent(in) :: opening
+            type(header_spec) :: h
+            integer :: i,k,n,q,idx
+            integer, allocatable :: ids(:)
+            if (items(opening)%closing<=opening) return
+            allocate(ids(8))
+            n=0
+            do i=opening+1,items(opening)%closing-1
+                if (items(i)%scope/=opening) cycle
+                if (items(i)%kind==kind) then
+                    call append(ids,n,i)
+                else if (items(i)%kind==stmt_procedure) then
+                    call read_header(v,items,i,h)
+                    if (.not.h%complete.or.h%rule/=1506) return
+                    do k=h%arguments%first,h%arguments%last,2
+                        q=self%head(modulo(ieor(v%hash(k),proc%scope),size(self%head)))
+                        do while(q/=0)
+                            associate(r=>self%entries(q)%ref)
+                                idx=r%statement
+                                if (r%scope==proc%scope.and.items(idx)%kind==kind.and.r%name==items(idx)%name) then
+                                    if (same_name(v%text,v%lo,v%hi,v%hash,k,r%name)) exit
+                                end if
+                            end associate
+                            q=self%entries(q)%next
+                        end do
+                        if (q==0) return
+                        call append(ids,n,idx)
+                    end do
+                end if
+            end do
+            if (n>0) candidates=ids(:n)
+        end subroutine
+        subroutine append(ids,n,id)
+            integer, allocatable, intent(inout) :: ids(:)
+            integer, intent(inout) :: n
+            integer, intent(in) :: id
+            if (n==size(ids)) ids=[ids,ids]
+            n=n+1
+            ids(n)=id
+        end subroutine
     end function
 
     logical function allows_intrinsic(self,v,items,t,scope,linked) result(ok)

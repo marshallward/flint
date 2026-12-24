@@ -36,6 +36,7 @@ module argument_checks
         integer(int8) :: status=arguments_valid, reason=0
     contains
         procedure :: apply
+        procedure :: check_operand
         procedure :: reject
         procedure :: uncertain
         procedure :: conformable
@@ -52,32 +53,42 @@ contains
         type(type_fact), intent(in) :: facts(:)
         type(reference_binding), intent(in) :: bindings(:)
         type(argument_check) :: answer
-        integer :: i,j
+        integer :: i
         do i=1,size(rules)
             if (actuals(i)==0) cycle
-            j=actuals(i)
-            ! Grouping preserves a value, but (x) is not the name x or
-            ! an allocatable/pointer designator.
-            if (rules(i)%name_only.and.tree%nodes(j)%kind/=name_node) then
-                call answer%reject(rules(i)%conflict)
-                cycle
-            end if
-            if (iand(rules(i)%required,ior(is_pointer,is_allocatable))/=0) then
-                select case(tree%nodes(j)%kind)
-                case(name_node,component_node,reference_node)
-                case default
-                    call answer%reject(rules(i)%conflict)
-                    cycle
-                end select
-            end if
-            j=operand(tree,j)
-            if (tree%nodes(j)%kind==literal_node.and.facts(j)%rank==0.and.facts(j)%category==unknown) then
-                if (.not.rules(i)%allow_boz.or.j/=actuals(i)) call answer%reject(rules(i)%conflict)
-            else
-                call answer%apply(rules(i),tree%nodes(j)%kind,facts(j),bindings(j))
-            end if
+            call answer%check_operand(rules(i),actuals(i),tree,facts,bindings)
         end do
     end function
+
+    subroutine check_operand(self,rule,actual,tree,facts,bindings)
+        class(argument_check), intent(inout) :: self
+        type(dummy_requirement), intent(in) :: rule
+        integer, intent(in) :: actual
+        type(expression_tree), intent(in) :: tree
+        type(type_fact), intent(in) :: facts(:)
+        type(reference_binding), intent(in) :: bindings(:)
+        integer :: j
+        ! Grouping preserves a value, but (x) is not the name x or
+        ! an allocatable/pointer designator.
+        if (rule%name_only.and.tree%nodes(actual)%kind/=name_node) then
+            call self%reject(rule%conflict)
+            return
+        end if
+        if (iand(rule%required,ior(is_pointer,is_allocatable))/=0) then
+            select case(tree%nodes(actual)%kind)
+            case(name_node,component_node,reference_node)
+            case default
+                call self%reject(rule%conflict)
+                return
+            end select
+        end if
+        j=operand(tree,actual)
+        if (tree%nodes(j)%kind==literal_node.and.facts(j)%rank==0.and.facts(j)%category==unknown) then
+            if (.not.rule%allow_boz.or.j/=actual) call self%reject(rule%conflict)
+        else
+            call self%apply(rule,tree%nodes(j)%kind,facts(j),bindings(j))
+        end if
+    end subroutine
 
     ! Keep the first contradiction even if earlier evidence was incomplete.
     subroutine uncertain(self,code)

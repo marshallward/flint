@@ -109,8 +109,9 @@ separate decisions in today's code:
    looks up the full identifier in the 91 modeled entries of the same
    catalog, then checks visibility. A catalog match alone cannot rule
    out a local declaration hiding an intrinsic.
-3. ``intrinsic_arguments`` maps actuals to up to eight fixed slots or
-   handles numbered arguments for MAX and MIN. ``intrinsic_types``
+3. ``argument_association`` maps actuals to dummy slots for both
+   declared procedures and intrinsics. ``intrinsic_arguments`` uses up
+   to eight fixed slots or numbered arguments for MAX and MIN. ``intrinsic_types``
    uses the resulting map to infer characteristics. For ``sum(a,x)``,
    a logical second actual selects MASK. An integer selects DIM. If
    either interpretation remains possible, association retains the

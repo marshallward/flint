@@ -2,6 +2,7 @@
 ! its units and their spellings. A project_unit borrows a unit_model and
 ! stores the bindings specific to one link.
 module project_model
+    use procedure_interfaces, only: procedure_interface
     use iso_fortran_env, only: int16
     use declared_types, only: is_constant
     use macro_records, only: snapshot_id
@@ -56,6 +57,7 @@ module project_model
     end type
 
     type type_table
+        type(procedure_interface), allocatable :: interface
         type(object_type), allocatable :: objects(:)
         type(names) :: selectors
         integer :: result_slot = 0
