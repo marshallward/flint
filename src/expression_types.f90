@@ -14,7 +14,7 @@ module expression_types
     use type_facts, only: type_fact, reference_binding, selector
     use type_facts, only: kind_default, kind_double, kind_unknown, arguments_valid
     use declared_types, only: is_constant, is_assumed_type, is_unlimited, is_assumed_size, is_assumed_rank, &
-                             is_dummy, is_optional
+                             is_dummy, is_optional, is_polymorphic
     use control_syntax, only: control_header, read_control
     use expression_results, only: sequence_result, conditional_result, elemental_rank, section_result, &
                                  binary_result, complex_result
@@ -103,13 +103,16 @@ contains
         do while (k <= total)
             opening = table%names(k)%opening
             scope = st(opening)%scope
-            if (table%names(k)%rank_guard/=0) then
-                ! C1155: a single name. Infer it once outside all guards.
+            if (table%names(k)%guard/=0) then
+                ! Infer the selector once outside all guards.
                 selector_value=type_fact()
                 selector_binding=reference_binding()
                 call read_expression(v,sources(k),tree)
                 if (tree%root/=0.and.tree%count==1) then
                     call infer_types(v,tree,st,scope,names,facts,table,lookup,selector_binding)
+                    selector_value=facts(tree%root)
+                else if (tree%root/=0) then
+                    call infer_types(v,tree,st,scope,names,facts,table,lookup)
                     selector_value=facts(tree%root)
                 end if
             end if
@@ -117,8 +120,8 @@ contains
                 if (table%names(k)%opening /= opening) exit
                 if (table%names(k)%concurrent_index) then
                     table%values(k) = index_fact(table%names(k)%token, sources(k))
-                else if (table%names(k)%rank_guard/=0) then
-                    call rank_fact(k,table%names(k)%rank_guard)
+                else if (table%names(k)%guard/=0) then
+                    call guarded_fact(k,table%names(k)%guard)
                 else if (sources(k)%first /= 0) then
                     table%values(k) = selector_fact(sources(k))
                 end if
@@ -129,15 +132,30 @@ contains
     contains
         ! 11.1.10.3: retain the selector's type and kind. RANK DEFAULT
         ! keeps the original attributes; RANK(*) is rank-one assumed-size.
-        subroutine rank_fact(slot,guard)
+        subroutine guarded_fact(slot,guard)
             integer, intent(in) :: slot,guard
             type(control_header) :: h
-            integer :: rank
+            integer :: rank,t
+            type(entity_ref) :: def
             table%values(slot)=selector_value
             associate(flags=>table%names(slot)%attributes,f=>table%values(slot))
                 flags=selector_binding(1)%attributes
                 h=read_control(v,st(guard)%kind,st(guard)%code,v%stmt(guard+1))
                 if (.not.h%complete.or.h%contents%first==0) return
+                if (h%rule==1156) then
+                    t=h%contents%first
+                    f=specification(v,names,read_specification(v,t,h%contents%last),scope)
+                    f%rank=selector_value%rank
+                    flags=iand(flags,not(ior(is_unlimited,ior(is_optional,is_dummy))))
+                    if (spelling(v%text,v%lo,v%hi,st(guard)%code)=='type') flags=iand(flags,not(is_polymorphic))
+                    if (f%category/=unknown.or.v%hash(t)==0) return
+                    f%category=derived
+                    f%type_name=t
+                    def=names%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.,derived=.true.)
+                    f%definition=def%statement
+                    if (present(lookup)) f%project_definition=lookup%guard_definition(v,scope,selector(v,v%lo(t),v%hi(t)))
+                    return
+                end if
                 flags=iand(flags,not(ior(is_assumed_rank,ior(is_optional,is_dummy))))
                 f%rank=-1
                 if (spelling(v%text,v%lo,v%hi,h%contents%first)=='*') then

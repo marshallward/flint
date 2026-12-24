@@ -9,6 +9,7 @@ module array_specs
     implicit none
     private
     public :: array_spec, dimension_spec, read_array_spec, array_spec_rank, literal_extents
+    public :: element_count, literal_bound
     type dimension_spec
         type(span) :: lower, upper
         integer :: colon = 0, star = 0, rule = 0
@@ -40,72 +41,108 @@ contains
 
     ! Use the rank-only scan to avoid allocating a dimension list for
     ! conformance checks. A negative extent means insufficient evidence.
-    subroutine literal_extents(v,tokens,extents)
+    subroutine literal_extents(v,tokens,extents,lower)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: tokens
         integer, intent(out) :: extents(:)
+        integer, optional, intent(out) :: lower(size(extents))
         type(array_spec) :: spec
         integer :: rank
         extents=-1
-        call scan(v,tokens,spec,rank=rank,extents=extents)
+        call scan(v,tokens,spec,rank=rank,extents=extents,lower=lower)
         if (rank/=size(extents)) extents=-1
     end subroutine
 
-    integer function literal_extent(v,d) result(n)
+    ! Total size, or the remaining sequence starting at a particular
+    ! element. The first subscript varies fastest (15.5.2.12).
+    integer function element_count(v,tokens,rank,indices) result(n)
+        type(semantic_source), intent(in) :: v
+        type(span), intent(in) :: tokens
+        integer, intent(in) :: rank
+        integer, optional, intent(in) :: indices(:)
+        integer :: extents(15),lower(15),i,offset,stride
+        n=-1
+        if (rank<1.or.rank>size(extents).or.tokens%first==0) return
+        call literal_extents(v,tokens,extents(:rank),lower(:rank))
+        if (present(indices)) then
+            if (size(indices)/=rank) return
+        else if (any(extents(:rank)==0)) then
+            n=0
+            return
+        end if
+        stride=1
+        offset=0
+        do i=1,rank
+            if (extents(i)<=0) return
+            if (stride>huge(n)/extents(i)) return
+            if (present(indices)) then
+                if (indices(i)<lower(i).or.indices(i)>=lower(i)+extents(i)) return
+                offset=offset+(indices(i)-lower(i))*stride
+            end if
+            stride=stride*extents(i)
+        end do
+        n=stride-offset
+    end function
+
+    integer function literal_extent(v,d,low) result(n)
         type(semantic_source), intent(in) :: v
         type(dimension_spec), intent(in) :: d
-        integer :: low,high
+        integer, intent(out) :: low
+        integer :: high
         n=-1
         low=1
         if (d%upper%first==0) return
         if (d%lower%first/=0) then
-            if (.not.bound(d%lower,low)) return
+            if (.not.literal_bound(v,d%lower,low)) return
         end if
-        if (.not.bound(d%upper,high)) return
+        if (.not.literal_bound(v,d%upper,high)) return
         n=max(0,high-low+1)
-    contains
-        logical function bound(tokens,value) result(known)
-            type(span), intent(in) :: tokens
-            integer, intent(out) :: value
-            type(lexical_form) :: form
-            integer :: t,sign,offset
-            known=.false.
-            t=tokens%first
-            sign=1
-            if (tokens%last==t+1) then
-                select case(spelling(v%text,v%lo,v%hi,t))
-                case('-')
-                    sign=-1
-                case('+')
-                case default
-                    return
-                end select
-                t=t+1
-            end if
-            if (tokens%last/=t) return
-            call describe_atom(v%text,v%lo,v%hi,t,t,form)
-            if (form%rule/=integer_rule.or.form%constraint/=0) return
-            offset=v%lo(form%body%token)
-            value=0
-            do t=offset+form%body%first,offset+form%body%last
-                ! Leave room for the difference of two signed bounds.
-                if (value>(huge(value)/2-10)/10) return
-                value=10*value+iachar(v%text(t))-iachar('0')
-            end do
-            value=sign*value
-            known=.true.
-        end function
+    end function
+
+    logical function literal_bound(v,tokens,value) result(known)
+        type(semantic_source), intent(in) :: v
+        type(span), intent(in) :: tokens
+        integer, intent(out) :: value
+        type(lexical_form) :: form
+        integer :: t,sign,offset
+        known=.false.
+        t=tokens%first
+        sign=1
+        if (tokens%last==t+1) then
+            select case(spelling(v%text,v%lo,v%hi,t))
+            case('-')
+                sign=-1
+            case('+')
+            case default
+                return
+            end select
+            t=t+1
+        end if
+        if (tokens%last/=t) return
+        call describe_atom(v%text,v%lo,v%hi,t,t,form)
+        if (form%rule/=integer_rule.or.form%constraint/=0) return
+        offset=v%lo(form%body%token)
+        value=0
+        do t=offset+form%body%first,offset+form%body%last
+            ! Leave room for the difference of two signed bounds.
+            if (value>(huge(value)/2-10)/10) return
+            value=10*value+iachar(v%text(t))-iachar('0')
+        end do
+        value=sign*value
+        known=.true.
     end function
 
     ! Rank inquiries need only the current dimension and list summary.
     ! Materialize the ordered spans only for structural inquiries.
-    subroutine scan(v, tokens, spec, deferred, allocation, pointer_bounds, rank, extents)
+    subroutine scan(v, tokens, spec, deferred, allocation, pointer_bounds, rank, extents, lower)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: tokens
         type(array_spec), intent(out) :: spec
         logical, optional, intent(in) :: deferred, allocation, pointer_bounds
         integer, optional, intent(out) :: rank
         integer, optional, intent(inout) :: extents(:)
+        integer, optional, intent(out) :: lower(:)
+        integer :: low
         type(dimension_spec), allocatable :: dims(:), more(:)
         type(dimension_spec) :: d
         integer :: a, b, i, left, n, colon, stars, open_ends, first_rule
@@ -156,7 +193,10 @@ contains
                 end if
                 n = n + 1
                 if (present(extents)) then
-                    if (n<=size(extents)) extents(n)=literal_extent(v,d)
+                    if (n<=size(extents)) then
+                        extents(n)=literal_extent(v,d,low)
+                        if (present(lower).and.extents(n)>=0) lower(n)=low
+                    end if
                 end if
                 if (n == 1) then
                     first_rule = d%rule

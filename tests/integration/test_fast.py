@@ -2543,6 +2543,182 @@ end program
             self.assertIn('reference[intrinsic] : logical(1) rank=1', text)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_sequence_association(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'sequence.f90')
+            path.write_text('''subroutine caller(x,p,n)
+integer :: a(0:1,3:5), x(:), n, b(n)
+integer, pointer :: p(:)
+call take(a)
+call take(a(0,4))
+call take(a(1,4))
+call take([1,2])
+call take([1,2,3,4])
+call take(1)
+call take(b)
+call take((a(0,4)))
+call take(a(n,4))
+call rest(a(n,4))
+call rest(p(1))
+call rest(x(1))
+call rest(x)
+call rest(a(:,4))
+call output(a(1,4))
+call output(a([0,1],4))
+call sized(count=4,z=a(0,4))
+call sized(a,7)
+call sized(a,n)
+call sized([integer::],-1)
+contains
+subroutine sized(z,count)
+integer :: count, z(count)
+end subroutine
+subroutine take(z)
+integer :: z(4)
+end subroutine
+subroutine rest(z)
+integer :: z(*)
+end subroutine
+subroutine output(z)
+integer, intent(out) :: z(*)
+end subroutine
+end subroutine
+''')
+            for src in (path, tmp):
+                out = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', src])
+                calls = [r for r in map(json.loads, out.splitlines()) if r['kind'] == 'call']
+                self.assertEqual([r.get('argument_reason', r.get('argument_status')) for r in calls], [
+                    'valid', 'valid', 'sequence_short', 'sequence_short', 'valid', 'rank_mismatch',
+                    'sequence_association', 'rank_mismatch', 'sequence_association', 'valid',
+                    'rank_mismatch', 'rank_mismatch', 'valid', 'valid', 'valid', 'definable_required',
+                    'valid', 'sequence_short', 'sequence_association', 'valid',
+                ])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_component_and_unlimited_dummies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'components.f90')
+            path.write_text('''program demo
+type :: box
+ integer :: n, v(4)
+end type
+type(box) :: b
+call set(b%n)
+call set(b%v(1))
+call any_scalar(2)
+call any_scalar(b)
+call any_scalar(b%v)
+call data(1.)
+call data(b%v)
+contains
+subroutine set(z)
+integer, intent(out) :: z
+end subroutine
+subroutine any_scalar(z)
+class(*), intent(in) :: z
+end subroutine
+subroutine data(z)
+type(*), intent(in) :: z(..)
+end subroutine
+end program
+''')
+            for src in (path, tmp):
+                out = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', src])
+                calls = [r for r in map(json.loads, out.splitlines()) if r['kind'] == 'call']
+                self.assertEqual([r.get('argument_reason', r.get('argument_status')) for r in calls],
+                                 ['valid', 'valid', 'valid', 'valid', 'rank_mismatch', 'valid', 'valid'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_type_guard_calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'guards.f90')
+            path.write_text('''module guards
+type :: parent
+ integer :: n
+end type
+type, extends(parent) :: child
+end type
+interface child
+ module procedure construct
+end interface
+contains
+type(child) function construct()
+end function
+subroutine take(x)
+type(child) :: x
+end subroutine
+subroutine number(x)
+integer :: x
+end subroutine
+subroutine run(x,y)
+class(parent) :: x
+class(*) :: y
+select type(x)
+type is(child)
+ call take(x)
+ select type(t=>y)
+ type is(integer)
+   call number(t)
+   call take(x)
+ class default
+   call number(t)
+ end select
+end select
+call take(x)
+end subroutine
+end module
+''')
+            for src in (path, tmp):
+                out = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', src])
+                calls = [r for r in map(json.loads, out.splitlines()) if r['kind'] == 'call']
+                self.assertEqual([r.get('argument_status') for r in calls],
+                                 ['valid', 'valid', 'valid', 'unknown', 'invalid'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_derived_dummy_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'objects.f90')
+            path.write_text('''module objects
+type :: box
+ integer :: n
+end type
+type :: item
+ real :: y
+end type
+interface choose
+module procedure fa,fb
+end interface
+contains
+integer function fa(x)
+type(box) :: x
+end function
+real function fb(x)
+type(item) :: x
+end function
+subroutine test
+type(box) :: x
+type(item) :: y
+print *, choose(x),choose(y),fa(x),fa(y)
+end subroutine
+end module
+''')
+            Path(tmp, 'client.f90').write_text('''program demo
+use objects, only: renamed=>box,item,choose,fa
+type(renamed) :: x
+type(item) :: y
+print *, choose(x),choose(y),fa(x),fa(y)
+end
+''')
+            for src in (path, tmp):
+                out = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', src])
+                rows = [r for r in map(json.loads, out.splitlines()) if r['kind'] == 'print']
+                self.assertEqual(len(rows), 1 if src == path else 2)
+                for row in rows:
+                    nodes = [t['nodes'][t['root']-1] for t in (e['tree'] for e in row['expressions'])]
+                    self.assertEqual([n['type']['category'] for n in nodes], ['integer', 'real', 'integer', 'integer'])
+                    self.assertEqual([n.get('argument_status') for n in nodes], ['valid', 'valid', 'valid', 'invalid'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_linked_dummy_kinds(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

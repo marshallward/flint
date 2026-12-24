@@ -19,6 +19,7 @@ module argument_checks
     implicit none
     private
     public :: argument_check, dummy_requirement, literal_axis, operand, check_arguments, literal_number, number_evidence
+    public :: constructor_size
     type literal_number
         logical :: known=.false.,zero=.false.,negative=.false.,fraction=.false.,exponent=.false.
         integer :: units=0
@@ -230,25 +231,34 @@ contains
         subroutine extents(j,values)
             integer, intent(in) :: j
             integer, intent(out) :: values(:)
-            integer :: item,total
             values=-1
             select case(tree%nodes(j)%kind)
             case(name_node)
                 if (bindings(j)%declared_shape%first/=0) call literal_extents(v,bindings(j)%declared_shape,values)
             case(array_node)
-                total=0
-                item=tree%nodes(j)%child
-                do while(item/=0)
-                    if (tree%nodes(item)%kind/=type_spec_node) then
-                        if (facts(item)%rank/=0) return
-                        total=total+1
-                    end if
-                    item=tree%nodes(item)%next
-                end do
-                values(1)=total
+                values(1)=constructor_size(tree,facts,j)
             end select
         end subroutine
     end subroutine
+
+    integer function constructor_size(tree,facts,j) result(total)
+        type(expression_tree), intent(in) :: tree
+        type(type_fact), intent(in) :: facts(:)
+        integer, intent(in) :: j
+        integer :: item
+        total=0
+        item=tree%nodes(j)%child
+        do while(item/=0)
+            if (tree%nodes(item)%kind/=type_spec_node) then
+                if (facts(item)%rank/=0) then
+                    total=-1
+                    return
+                end if
+                total=total+1
+            end if
+            item=tree%nodes(item)%next
+        end do
+    end function
 
     ! Different symbolic selectors can denote the same kind. Only
     ! distinct decimal values prove a conflict without a target model.

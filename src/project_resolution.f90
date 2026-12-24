@@ -8,7 +8,7 @@ module project_resolution
     use binding_maps, only: binding_result, unbound, data_binding, procedure_binding, intrinsic_binding, &
                        indirect_binding, ambiguous_binding, type_binding, opaque_binding
     use project_names, only: names
-    use project_model, only: project_unit, visible, site_call, site_designator, site_operand
+    use project_model, only: project_unit, visible, site_call, site_designator, site_operand, site_type
     implicit none
     private
     public :: lookup_cache, resolve, child
@@ -98,12 +98,12 @@ contains
         end do
     end subroutine
 
-    integer function child(entries,parent,name,specific,include_types) result(idx)
+    integer function child(entries,parent,name,specific,include_types,types_only) result(idx)
         type(project_unit), intent(in) :: entries(:)
         integer, intent(in) :: parent
         character(*), intent(in) :: name
         logical, intent(in) :: specific
-        logical, optional, intent(in) :: include_types
+        logical, optional, intent(in) :: include_types,types_only
         integer :: h,next
         idx = 0
         next = entries(parent)%first_child
@@ -116,6 +116,9 @@ contains
             h = next
             next = entries(h)%next_sibling
             if (entries(h)%key /= name) cycle
+            if (present(types_only)) then
+                if (types_only.and.entries(h)%unit%kind/=stmt_type) cycle
+            end if
             select case(entries(h)%unit%kind)
             case (stmt_type)
                 if (present(include_types)) then
@@ -220,9 +223,11 @@ contains
         scope = idx
         do while (scope > 1)
             answer = local_binding(entries, scope, name, form == site_designator .and. scope == idx)
+            if (form==site_type) call prefer_type()
             if (answer%kind /= unbound) return
 
             call resolve_imports(entries, cache, scope, name, answer, source, symbol, import_scope, incomplete)
+            if (form==site_type) call prefer_type()
             if (answer%kind /= unbound .or. len(source) > 0) return
             if (allocated(entries(scope)%unit%host_names)) then
                 if (.not. entries(scope)%unit%host_names%has(name)) exit
@@ -232,6 +237,18 @@ contains
 
         if (entries(idx)%root == idx .or. (form /= site_call .and. form /= site_designator)) return
         answer = external_binding(entries, name, form == site_call)
+    contains
+        ! A constructor generic and its derived type share a name.
+        ! Follow the exported identity so a rename still finds the type.
+        subroutine prefer_type()
+            integer :: definition
+            if (answer%kind/=procedure_binding.or.answer%owner<=1) return
+            associate(e=>entries(answer%owner))
+                if (e%unit%kind/=stmt_interface.or.e%parent<=1) return
+                definition=child(entries,e%parent,e%key,.false.,include_types=.true.,types_only=.true.)
+                if (definition/=0) answer=binding_result(type_binding,definition)
+            end associate
+        end subroutine
     end function resolve
 
     function local_binding(entries, scope, name, function_reference) result(answer)

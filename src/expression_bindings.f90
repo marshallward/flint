@@ -22,7 +22,7 @@ module expression_bindings
         integer :: token, opening, closing
         logical :: concurrent_index=.false.
         integer :: first=0,last=0
-        integer :: rank_guard=0
+        integer :: guard=0
         integer(int16) :: attributes=0
     end type
 contains
@@ -65,16 +65,15 @@ contains
                 call collect_regions(v, s, st(s), regions)
                 if (st(s)%kind==stmt_select.and.regions%count==1) then
                     control=read_control(v,stmt_select,st(s)%code,v%stmt(s+1))
-                    if (control%rule==1151.and.control%complete) then
-                        call rank_associations(regions%items(1)%associate_name,regions%items(1)%tokens)
+                    if ((control%rule==1151.or.control%rule==1155).and.control%complete) then
+                        call guarded_associations(regions%items(1)%associate_name,regions%items(1)%tokens)
                         cycle
                     end if
                 end if
                 do k = 1, regions%count
                     associate (r => regions%items(k))
                         if (r%associate_name == 0) cycle
-                        ! SELECT TYPE shadows outer names, but its
-                        ! type depends on a guard we do not refine yet.
+                        ! Keep the shadowing barrier for incomplete headers.
                         if (st(s)%kind == stmt_select) then
                             call append(association_name(r%associate_name, s, closing), span())
                         else
@@ -85,9 +84,9 @@ contains
             end select
         end do
     contains
-        ! R1151/R1152. Each guard introduces its own interval, even
+        ! R1151/R1152 and R1155/R1156. Each guard has its own interval, even
         ! without an explicit associate name. Ignore guards of nested SELECTs.
-        subroutine rank_associations(alias,selector)
+        subroutine guarded_associations(alias,selector)
             integer, intent(in) :: alias
             type(span), intent(in) :: selector
             integer :: name,guard,j
@@ -99,7 +98,7 @@ contains
                     if (st(j)%kind/=stmt_guard.or.st(j)%parent/=s) cycle
                 end if
                 if (guard/=0) call append(association_name(name,s,closing,first=v%stmt(guard+1)+1, &
-                    last=v%stmt(j),rank_guard=guard),selector)
+                    last=v%stmt(j),guard=guard),selector)
                 guard=j
             end do
         end subroutine

@@ -399,7 +399,11 @@ arguments. ``sig%elemental`` describes the procedure. The dummy records
 are in declaration order from the header and carry type and rank facts,
 attribute flags, ``assumed_shape``, ``value``, ``contiguous`` and
 ``intent`` (``intent_unspecified``, ``intent_in``, ``intent_out`` or
-``intent_inout``). The function result is still in ``facts(i)``.
+``intent_inout``). ``elements`` gives the explicit array element count
+when known, or −1 otherwise. For ``a(n)``, ``extent_dummy`` identifies
+the dummy position of ``n`` if present. Flint can use a literal actual
+at that position even when arguments are reordered by keyword.
+The function result is still in ``facts(i)``.
 
 After ``idx%infer`` or ``idx%expression``, inspect the reference node's
 ``bindings(i)%argument_status``. ``flint_semantics`` exports
@@ -423,6 +427,12 @@ to the types of the supplied expression and declared argument respectively.
 checks on derived types and dummy procedures. ``sequence_association``
 means Flint could not establish whether an actual supplies the sequence
 of elements required by an explicit-shape or assumed-size dummy.
+An assumed-size dummy takes its size from the actual argument. For
+explicit shape, Flint compares literal bounds in array element order,
+including nonunit lower bounds and a starting element with literal
+subscripts. ``sequence_short`` means the available count is known
+to be insufficient. Character storage units and general sections
+still require additional analysis.
 
 ``kind_unknown`` indicates insufficient evidence about a kind, while
 ``kind_mismatch`` records a contradiction. For a linked procedure, Flint

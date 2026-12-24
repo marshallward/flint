@@ -24,7 +24,8 @@ module declared_types
     ! permits a caller to interpret an unset attribute as false.
     integer(int16), parameter, public :: attributes_known=1, is_constant=2, is_pointer=4, is_allocatable=8, &
         is_optional=16, is_assumed_size=32, is_assumed_rank=64, is_target=128, is_dummy=256, &
-        is_procedure=512, is_assumed_type=1024, is_unlimited=2048, is_input=4096, is_assumed_shape=8192
+        is_procedure=512, is_assumed_type=1024, is_unlimited=2048, is_input=4096, is_assumed_shape=8192, &
+        is_polymorphic=16384
     public :: mark_optional_dummy, record_shape
     ! References belong to one token stream. A zero statement is a miss;
     ! entity is the one-based declarator, or zero for a type definition.
@@ -108,6 +109,7 @@ contains
             if (intrinsic_category(word)==unknown) then
                 spec%category=derived
                 spec%type_name=a+2
+                if (word=='class') spec%attributes=is_polymorphic
                 return
             end if
         end if

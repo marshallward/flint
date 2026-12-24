@@ -347,6 +347,10 @@ contains
                 do p=1,size(self%interfaces(j)%dummy)
                     associate(f=>self%interfaces(j)%dummy(p)%declared)
                         if (f%kind_form==kind_explicit) f%kind_owner=self%kind_origin(imports,s,f%kind)
+                        if (f%type_name/=0) then
+                            declared=self%find(imports%text,imports%lo,imports%hi,hash,f%type_name,s,.true.,derived=.true.)
+                            f%definition=declared%statement
+                        end if
                     end associate
                 end do
             end do

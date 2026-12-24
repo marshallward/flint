@@ -7,10 +7,10 @@ module procedure_interfaces
     use procedure_headers, only: header_spec, read_procedure_header
     use declarations, only: attr_intent, attr_contiguous, attr_value, spelling, span
     use declared_types, only: declared_entity, facts_for, declaration_facts, is_optional, is_pointer, is_allocatable, &
-                              is_assumed_shape, record_shape
+                              is_assumed_shape, is_assumed_size, record_shape
     use type_facts, only: type_fact, selector, kind_default, kind_double
     use attribute_objects, only: object_list, attribute_object, read_objects
-    use array_specs, only: array_spec_rank
+    use array_specs, only: array_spec_rank, element_count
     use flint_statements, only: stmt_contains, stmt_optional, stmt_dimension, stmt_pointer, stmt_allocatable, stmt_intent, &
                                stmt_value, stmt_contiguous
     implicit none
@@ -21,7 +21,8 @@ module procedure_interfaces
         type(type_fact) :: declared
         integer(int16) :: attributes=0
         integer :: intent=intent_unspecified
-        logical :: assumed_shape=.false., contiguous=.false., value=.false.
+        integer :: elements=-1, extent_dummy=0
+        logical :: assumed_shape=.false., contiguous=.false., value=.false., parameterized=.false.
     end type
     type procedure_interface
         integer :: opening=0
@@ -67,7 +68,12 @@ contains
                         associate(arg=>sig%dummy(d),f=>sig%dummy(d)%declared)
                             arg%attributes=ior(arg%attributes,info%attributes)
                             f%category=info%spec%category
+                            if (info%spec%type_name/=0) then
+                                f%type_name=info%spec%type_name
+                                arg%parameterized=decl%spec%last>f%type_name+1
+                            end if
                             if (f%rank<0) f%rank=info%rank
+                            if (info%shape%first/=0) call count_elements(d,info%shape)
                             if (info%spec%default_kind) call f%set_kind(kind_default)
                             if (info%spec%double_precision) call f%set_kind(kind_double)
                             t=info%spec%selector%first
@@ -131,6 +137,23 @@ contains
             integer :: rule
             sig%dummy(index)%declared%rank=array_spec_rank(v,bounds,rule)
             call record_shape(rule,sig%dummy(index)%attributes)
+            call count_elements(index,bounds)
+        end subroutine
+        subroutine count_elements(index,bounds)
+            integer, intent(in) :: index
+            type(span), intent(in) :: bounds
+            associate(arg=>sig%dummy(index))
+                if (iand(arg%attributes,ior(is_assumed_size,is_assumed_shape))/=0) return
+                ! A simple dimension (n) can depend on another dummy.
+                ! Store its position, never the provider's bound token.
+                if (arg%declared%rank==1.and.bounds%last==bounds%first+2) then
+                    if (v%hash(bounds%first+1)/=0) then
+                        arg%extent_dummy=slot(bounds%first+1)
+                        return
+                    end if
+                end if
+                arg%elements=element_count(v,bounds,arg%declared%rank)
+            end associate
         end subroutine
         subroutine intent_spec(index,token)
             integer, intent(in) :: index,token

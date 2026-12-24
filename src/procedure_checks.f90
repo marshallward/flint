@@ -2,6 +2,15 @@
 ! applicability do not depend on the result declaration or runtime values.
 module procedure_checks
     use procedure_interfaces, only: procedure_interface, intent_in, intent_out, intent_inout
+    use procedure_interfaces, only: dummy_characteristics
+    use array_specs, only: element_count, literal_bound
+    use declarations, only: span
+    use bulk_scanner, only: lower
+    use declared_types, only: same_name
+    use argument_checks, only: constructor_size
+    use argument_reasons, only: sequence_short
+    use declared_types, only: is_assumed_shape, is_assumed_type, is_unlimited, is_polymorphic, attributes_known
+    use expressions, only: array_node, triplet_node
     use argument_association, only: associate_actuals, matched
     use argument_checks, only: argument_check, operand, dummy_requirement
     use expression_requirements, only: expression_requirement
@@ -51,7 +60,7 @@ contains
                     call answer%uncertain(procedure_dummy)
                     cycle
                 end if
-                call compare_type(answer,d%declared,facts(j),v,provider,lookup)
+                call compare_type(answer,d,sig%names(i),facts(j),v,provider,lookup)
                 if (iand(d%attributes,is_assumed_rank)/=0.or.sig%elemental) cycle
                 if (d%declared%rank<0.or.facts(j)%rank<0) then
                     call answer%uncertain(rank_unknown)
@@ -62,31 +71,62 @@ contains
         end do
     end function
 
-    subroutine compare_type(answer,expected,actual,v,provider,lookup)
+    subroutine compare_type(answer,d,name,actual,v,provider,lookup)
         type(semantic_source), intent(in) :: v
         integer, intent(in) :: provider
         type(project_lookup), optional, intent(inout) :: lookup
         type(argument_check), intent(inout) :: answer
-        type(type_fact), intent(in) :: expected,actual
-        if (expected%category==unknown) then
-            call answer%uncertain(dummy_unknown)
-        else if (actual%category==unknown) then
-            call answer%uncertain(actual_unknown)
-        else if (actual%category/=expected%category) then
-            call answer%reject(type_mismatch)
-        else if (actual%category==derived) then
-            call answer%uncertain(derived_compatibility)
-        else if ((actual%kind_form==kind_default.and.expected%kind_form==kind_double).or. &
-                 (actual%kind_form==kind_double.and.expected%kind_form==kind_default)) then
-            call answer%reject(kind_mismatch)
-        else
-            if (present(lookup).and.expected%kind_form==kind_explicit.and.actual%kind_form==kind_explicit) then
-                if (actual%kind_owner/=0.and.index('0123456789',expected%kind(:1))==0) then
-                    if (lookup%same_parameter(v,provider,expected%kind,actual)) return
+        type(dummy_characteristics), intent(in) :: d
+        character(*), intent(in) :: name
+        type(type_fact), intent(in) :: actual
+        associate(expected=>d%declared)
+            if (iand(d%attributes,ior(is_unlimited,is_assumed_type))/=0) then
+                if (actual%category==unknown) call answer%uncertain(actual_unknown)
+                if (actual%category==derived.and.iand(d%attributes,is_assumed_type)/=0) &
+                    call answer%uncertain(derived_compatibility)
+                if (iand(d%attributes,ior(is_allocatable,is_pointer))/=0) call answer%uncertain(dummy_unknown)
+            else if (expected%category==unknown) then
+                call answer%uncertain(dummy_unknown)
+            else if (actual%category==unknown) then
+                call answer%uncertain(actual_unknown)
+            else if (actual%category/=expected%category) then
+                call answer%reject(type_mismatch)
+            else if (actual%category==derived) then
+                call compare_derived(expected)
+            else if ((actual%kind_form==kind_default.and.expected%kind_form==kind_double).or. &
+                     (actual%kind_form==kind_double.and.expected%kind_form==kind_default)) then
+                call answer%reject(kind_mismatch)
+            else
+                if (present(lookup).and.expected%kind_form==kind_explicit.and.actual%kind_form==kind_explicit) then
+                    if (actual%kind_owner/=0.and.index('0123456789',expected%kind(:1))==0) then
+                        if (lookup%same_parameter(v,provider,expected%kind,actual)) return
+                    end if
+                end if
+                call answer%matching_kind(expected,actual,kind_mismatch,kind_unknown)
+            end if
+        end associate
+    contains
+        subroutine compare_derived(expected)
+            type(type_fact), intent(in) :: expected
+            integer :: definition
+            ! 7.5.2.4: distinct definitions of the same name can still
+            ! agree for SEQUENCE or BIND(C). CLASS can accept extensions.
+            if (present(lookup)) then
+                definition=lookup%dummy_definition(provider,name)
+                if (definition>0.and.actual%project_definition>0) then
+                    if (definition==actual%project_definition.and..not.d%parameterized) return
+                    if (iand(d%attributes,is_polymorphic)==0.and.lower(lookup%type_name(definition))/= &
+                        lower(lookup%type_name(actual%project_definition))) call answer%reject(type_mismatch)
+                end if
+            else if (expected%definition>0.and.actual%definition>0) then
+                if (expected%definition==actual%definition.and..not.d%parameterized) return
+                if (iand(d%attributes,is_polymorphic)==0.and.expected%type_name>0.and.actual%type_name>0) then
+                    if (.not.same_name(v%text,v%lo,v%hi,v%hash,expected%type_name,actual%type_name)) &
+                        call answer%reject(type_mismatch)
                 end if
             end if
-            call answer%matching_kind(expected,actual,kind_mismatch,kind_unknown)
-        end if
+            call answer%uncertain(derived_compatibility)
+        end subroutine
     end subroutine
 
     subroutine check_specific(sig,v,tree,base,facts,bindings,answer,provider,lookup)
@@ -121,7 +161,7 @@ contains
                         call answer%uncertain(procedure_dummy)
                         cycle
                     end if
-                    call compare_type(answer,expected,actual,v,provider,lookup)
+                    call compare_type(answer,d,sig%names(i),actual,v,provider,lookup)
                     if (tree%nodes(k)%kind==literal_node.and.actual%rank==0.and.actual%category==unknown) &
                         call answer%reject(type_mismatch)
                     if (sig%elemental) then
@@ -135,14 +175,7 @@ contains
                             call answer%uncertain(rank_unknown)
                         else if (expected%rank>0.and..not.d%assumed_shape.and. &
                                  iand(d%attributes,ior(is_pointer,is_allocatable))==0) then
-                            ! Explicit shape and assumed size admit sequence
-                            ! association, including some element references.
-                            if (actual%rank==0.and.actual%category/=string_type.and. &
-                                tree%nodes(j)%kind/=reference_node) then
-                                call answer%reject(rank_mismatch)
-                            else
-                                call answer%uncertain(sequence_association)
-                            end if
+                            call sequence(d,j)
                         else if (actual%rank/=expected%rank.or.(d%assumed_shape.and.tree%nodes(k)%kind==name_node.and. &
                                  iand(flags,is_assumed_size)/=0)) then
                             call answer%reject(rank_mismatch)
@@ -154,7 +187,11 @@ contains
                         case(name_node)
                             if (iand(flags,is_constant)/=0.or.(iand(flags,is_input)/=0.and. &
                                 iand(flags,is_pointer)==0)) call answer%reject(definable_required)
-                        case(reference_node,component_node,conditional_node,coindexed_node)
+                        case(reference_node)
+                            call output_reference(j)
+                        case(component_node)
+                            call output_component(j)
+                        case(conditional_node,coindexed_node)
                             call answer%uncertain(definable_required)
                         case default
                             call answer%reject(definable_required)
@@ -182,5 +219,137 @@ contains
             end associate
         end do
         if (array/=0.and.scalar_output) call answer%reject(rank_mismatch)
+    contains
+        ! 15.5.2.12: an assumed-size dummy takes its size from the
+        ! sequence. Only explicit shape needs an independent count.
+        subroutine sequence(dummy,node)
+            type(dummy_characteristics), intent(in) :: dummy
+            integer, intent(in) :: node
+            integer :: available,base,index,axis,indices(15),n,required,bound
+            logical :: assumed
+            assumed=iand(dummy%attributes,is_assumed_size)/=0
+            if (facts(node)%category==string_type) then
+                ! Character storage units can cross element boundaries.
+                if (.not.assumed.or.(facts(node)%rank==0.and.facts(node)%kind_form/=kind_default)) &
+                    call answer%uncertain(sequence_association)
+                return
+            end if
+            required=dummy%elements
+            if (dummy%extent_dummy/=0) then
+                bound=values(dummy%extent_dummy)
+                if (bound/=0) then
+                    associate(expr=>tree%nodes(operand(tree,bound)))
+                        if (literal_bound(v,span(expr%first,expr%last),n)) required=max(0,n)
+                    end associate
+                end if
+            end if
+            available=-1
+            if (facts(node)%rank>0) then
+                if (assumed.or.required==0) return
+                if (required<0) then
+                    call answer%uncertain(sequence_association)
+                    return
+                end if
+                base=operand(tree,node)
+                select case(tree%nodes(base)%kind)
+                case(name_node)
+                    available=element_count(v,bindings(base)%declared_shape,facts(base)%rank)
+                case(array_node)
+                    available=constructor_size(tree,facts,base)
+                end select
+            else
+                if (assumed.and.iand(dummy%attributes,is_assumed_type)/=0) return
+                if (tree%nodes(node)%kind/=reference_node) then
+                    if (tree%nodes(node)%kind==component_node.or.facts(node)%category==unknown) then
+                        call answer%uncertain(sequence_association)
+                    else
+                        call answer%reject(rank_mismatch)
+                    end if
+                    return
+                end if
+                base=tree%nodes(node)%child
+                n=facts(base)%rank
+                if (n<1.or.n>size(indices).or.iand(bindings(node)%attributes,attributes_known)==0) then
+                    call answer%uncertain(sequence_association)
+                    return
+                end if
+                if (iand(bindings(node)%attributes,ior(is_pointer,ior(is_assumed_shape,is_polymorphic)))/=0) then
+                    call answer%reject(rank_mismatch)
+                    return
+                end if
+                if (assumed.or.(required<=1.and.required>=0)) return
+                index=tree%nodes(base)%next
+                do axis=1,n
+                    if (index==0) exit
+                    associate(sub=>tree%nodes(index))
+                        if (.not.literal_bound(v,span(sub%first,sub%last),indices(axis))) exit
+                        index=sub%next
+                    end associate
+                end do
+                if (axis>n.and.index==0) available=element_count(v,bindings(node)%declared_shape,n,indices(:n))
+            end if
+            if (available<0.or.required<0) then
+                call answer%uncertain(sequence_association)
+            else if (available<required) then
+                call answer%reject(sequence_short)
+            end if
+        end subroutine
+
+        subroutine output_reference(node)
+            integer, intent(in) :: node
+            integer :: base
+            base=tree%nodes(node)%child
+            associate(flags=>bindings(node)%attributes)
+                if (facts(base)%rank<=0.or.iand(flags,attributes_known)==0) then
+                    call answer%uncertain(definable_required)
+                    return
+                end if
+                if (iand(flags,is_constant)/=0.or.(iand(flags,is_input)/=0.and.iand(flags,is_pointer)==0)) &
+                    call answer%reject(definable_required)
+            end associate
+            call check_subscripts(base)
+        end subroutine
+
+        ! A component designator can be defined through a pointer
+        ! even when the pointer itself is an INTENT(IN) dummy.
+        subroutine output_component(node)
+            integer, intent(in) :: node
+            integer :: part,base
+            logical :: restricted
+            restricted=.false.
+            part=tree%nodes(node)%child
+            do while(part/=0)
+                base=part
+                if (tree%nodes(part)%kind==reference_node) then
+                    base=tree%nodes(part)%child
+                    call check_subscripts(base)
+                end if
+                if (tree%nodes(base)%kind/=name_node.or.facts(base)%category==unknown) then
+                    call answer%uncertain(definable_required)
+                    return
+                end if
+                associate(flags=>bindings(part)%attributes)
+                    if (part==tree%nodes(node)%child.and.iand(flags,attributes_known)==0) &
+                        call answer%uncertain(definable_required)
+                    if (iand(flags,ior(is_input,is_constant))/=0) restricted=.true.
+                    if (iand(flags,is_pointer)/=0) restricted=.false.
+                end associate
+                part=tree%nodes(part)%next
+            end do
+            if (restricted) call answer%uncertain(definable_required)
+        end subroutine
+
+        subroutine check_subscripts(base)
+            integer, intent(in) :: base
+            integer :: sub
+            sub=tree%nodes(base)%next
+            do while(sub/=0)
+                if (tree%nodes(sub)%kind/=triplet_node) then
+                    if (facts(sub)%rank>0) call answer%reject(definable_required)
+                    if (facts(sub)%rank<0) call answer%uncertain(definable_required)
+                end if
+                sub=tree%nodes(sub)%next
+            end do
+        end subroutine
     end subroutine
 end module

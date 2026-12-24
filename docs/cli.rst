@@ -1070,8 +1070,16 @@ interface can select a unique specific by argument names, type, kind
 and rank. Missing or competing evidence leaves the reference unresolved.
 After selection Flint also checks simple elemental shape constraints,
 pointer and allocatable requirements and some INTENT(OUT) and
-INTENT(INOUT) restrictions. It leaves general sequence association,
-derived type compatibility and symbolic kind equality conservative.
+INTENT(INOUT) restrictions. For example, if ``a`` has four integer
+elements and ``take`` expects an explicit array of three integers,
+``call take(a(2))`` supplies exactly three elements. ``call take(a(3))``
+reports ``sequence_short``. General sections and symbolic bounds can
+leave the available or required element count unknown.
+
+Derived types can match by declaration identity across files and
+renames, including when a constructor generic shares the type name.
+Type parameters, inheritance and independently declared SEQUENCE and
+BIND(C) types can require additional evidence.
 For example, an actual declared ``real(rk)`` can match a ``real(wp)``
 dummy if ``rk`` is a USE rename of the same ``wp`` parameter. When
 Flint cannot establish the relationship, expect ``unknown`` with
@@ -1083,7 +1091,8 @@ other intrinsic calls, implicit typing or all forms of shadowing.
 SELECT RANK refines the selector within each literal rank guard, including
 when there is no explicit associate name. RANK (*) gives a rank-one
 assumed-size array and RANK DEFAULT preserves assumed rank. Symbolic
-guard values and SELECT TYPE refinements remain open.
+guard values remain open. SELECT TYPE uses the guarded type within
+each TYPE IS or CLASS IS branch and preserves the selector's rank.
 
 With ``--json``, typed nodes carry a ``type`` object with ``category``
 and optional ``kind``, derived type ``name`` and integer ``rank`` (zero

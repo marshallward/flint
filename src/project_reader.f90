@@ -11,7 +11,7 @@ module project_reader
     use binding_maps, only: binding_map, binding_result, unbound, data_binding, procedure_binding, &
                        intrinsic_binding, ambiguous_binding, type_binding, opaque_binding
     use project_model, only: project_file, project_unit, unit_model, linked_type, visible, parameter_type
-    use project_model, only: site_operand, site_designator
+    use project_model, only: site_operand, site_designator, site_type
     use project_link, only: collect_project
     use project_resolution, only: lookup_cache, resolve
     implicit none
@@ -47,6 +47,8 @@ module project_reader
         procedure :: specific_procedure
         procedure :: signature
         procedure :: same_parameter
+        procedure :: dummy_definition
+        procedure :: guard_definition
         procedure :: allows_intrinsic
         procedure :: declared_definition
         procedure :: component
@@ -269,6 +271,35 @@ contains
         slot = answer%entity
         info = self%entries(owner)%type_of(answer%entity)
     end subroutine
+
+    integer function guard_definition(self,v,scope,name) result(definition)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope
+        character(*), intent(in) :: name
+        type(binding_result) :: answer
+        logical :: incomplete
+        definition=0
+        answer=self%lookup_name(v,scope,name,site_type,incomplete)
+        if (.not.incomplete.and.answer%kind==type_binding) definition=answer%owner
+    end function
+
+    ! Reuse the declaration site already resolved in this link. Provider
+    ! tokens and statement numbers are never read in the caller's view.
+    integer function dummy_definition(self,provider,name) result(definition)
+        class(project_lookup), intent(in) :: self
+        integer, intent(in) :: provider
+        character(*), intent(in) :: name
+        integer :: slot
+        definition=0
+        associate(e=>self%entries(provider))
+            slot=e%unit%objects%locate(trim(name))
+            if (slot==0) return
+            associate(info=>e%type_of(slot))
+                definition=info%definition
+            end associate
+        end associate
+    end function
 
     ! A dummy's selector belongs to the provider. An actual's selector
     ! originates in a local scope (negative) or a linked unit (positive).
