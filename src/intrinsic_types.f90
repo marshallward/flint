@@ -118,7 +118,7 @@ contains
                         if (conflict) f%rank=-1
                     end block
                 end if
-                if (args%y_or_kind==0) call result_kind(actual(3))
+                if (args%unresolved==0) call result_kind(actual(3))
             case (to_real,to_integer)
                 associate(arg=>facts(actual(1)))
                     if (arg%category>cmplx_type) return
@@ -153,7 +153,7 @@ contains
                     end select
                     if (actual(2)/=0) f%rank=max(-1,arg%rank-1)
                     ! Both alternatives reduce a vector to a scalar.
-                    if (args%dim_or_mask/=0.and.arg%rank/=1) f%rank=-1
+                    if (args%unresolved/=0.and.arg%rank/=1) f%rank=-1
                 end associate
             end select
         end associate

@@ -184,14 +184,14 @@ contains
             base=tree%nodes(tree%root)%child
             x=tree%nodes(tree%nodes(base)%next)%next
             call match_arguments(form,v,tree,base,args)
-            if (args%status/=matched.or.args%dim_or_mask/=x.or.any(args%value(2:)/=0)) error stop 'Premature DIM'
+            if (args%status/=matched.or.args%unresolved/=x.or.any(args%value(2:)/=0)) error stop 'Premature DIM'
             allocate(facts(tree%count))
             facts(x)=type_fact(boolean,0)
             call match_arguments(form,v,tree,base,args,facts)
-            if (args%dim_or_mask/=0.or.any(args%value(2:3)/=[0,x])) error stop 'Scalar MASK'
+            if (args%unresolved/=0.or.any(args%value(2:3)/=[0,x])) error stop 'Scalar MASK'
             facts(x)=type_fact(whole,0)
             call match_arguments(form,v,tree,base,args,facts)
-            if (args%dim_or_mask/=0.or.any(args%value(2:3)/=[x,0])) error stop 'Integer DIM'
+            if (args%unresolved/=0.or.any(args%value(2:3)/=[x,0])) error stop 'Integer DIM'
         end associate
     end subroutine
 

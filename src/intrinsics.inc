@@ -49,7 +49,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('gamma', generic_function, real_result, x_form, gamma_check), &
     intrinsic_entry('hypot', generic_function, real_pair, xy_form, hypot_check), &
     intrinsic_entry('image_index', generic_function, integer_inquiry, index_form), &
-    intrinsic_entry('int', generic_function, to_integer, conversion_form, int_check), &
+    intrinsic_entry('int', generic_function, to_integer, conversion_form, conversion_check), &
     intrinsic_entry('kind', generic_function, integer_inquiry, x_form, kind_check), &
     intrinsic_entry('lbound', generic_function, bound_result, size_form, lbound_check), &
     intrinsic_entry('lcobound', generic_function, bound_result, cobound_form), &

@@ -2,7 +2,7 @@
 ! only when more than one signature fits the written arguments.
 ! A failed match leaves the procedure identity intact.
 module intrinsic_arguments
-    use intrinsic_catalog, only: argument_form, max_dummies, forms
+    use intrinsic_catalog, only: argument_form, max_dummies, forms, fixed_slots, reduction_slots, complex_slots
     use type_facts, only: type_fact
     use declared_types, only: unknown, boolean, cmplx_type, whole
     use expressions, only: expression_tree, keyword_node, triplet_node, literal_node
@@ -20,7 +20,9 @@ module intrinsic_arguments
         integer :: value(max_dummies)=0
         logical :: by_name(max_dummies)=.false.
         logical :: alternate=.false.
-        integer :: dim_or_mask=0, y_or_kind=0
+        ! A two-positional-argument call can leave the second node
+        ! unresolved between slots two and three. Never fill both.
+        integer :: unresolved=0
         integer :: status=matched
     end type
 contains
@@ -115,38 +117,36 @@ contains
             j=tree%nodes(j)%next
         end do
         if (any(args%value(:form%required)==0)) args%status=missing_argument
-        if (args%status/=matched.or..not.(form%dim_or_mask.or.form%y_or_kind)) return
-        ! Only the two-positional-argument form is ambiguous. A third
-        ! argument, including MASK=, fixes the second position as DIM.
+        if (args%status/=matched.or.form%positional==fixed_slots) return
         j=args%value(2)
         if (j==0.or.args%by_name(2).or.args%value(3)/=0) return
-        if (form%y_or_kind) then
+        slot=0
+        if (present(facts)) then
+            select case(form%positional)
+            case(complex_slots)
             ! CMPLX(complex,kind) versus CMPLX(real-or-integer,y).
-            if (present(facts)) then
                 associate(x=>facts(args%value(1)))
                     if (x%category==cmplx_type) then
-                        args%value(3)=j
-                        args%value(2)=0
-                        return
+                        slot=3
+                    else if (x%category/=unknown.or.tree%nodes(args%value(1))%kind==literal_node.or. &
+                             facts(j)%rank>0.or..not.any(facts(j)%category==[whole,unknown])) then
+                        slot=2
                     end if
-                    if (x%category/=unknown.or.tree%nodes(args%value(1))%kind==literal_node) return
-                    if (facts(j)%rank>0.or..not.any(facts(j)%category==[whole,unknown])) return
                 end associate
-            end if
-            args%y_or_kind=j
-            args%value(2)=0
-            return
+            case(reduction_slots)
+                if (facts(j)%category==boolean.or.(facts(j)%category==unknown.and.facts(j)%rank>0)) then
+                    slot=3
+                else if (facts(j)%category/=unknown) then
+                    slot=2
+                end if
+            end select
         end if
-        if (present(facts)) then
-            if (facts(j)%category==boolean.or.(facts(j)%category==unknown.and.facts(j)%rank>0)) then
-                args%value(3)=j
-                args%value(2)=0
-                return
-            end if
-            if (facts(j)%category/=unknown) return
-        end if
-        args%dim_or_mask=j
         args%value(2)=0
+        if (slot==0) then
+            args%unresolved=j
+        else
+            args%value(slot)=j
+        end if
     end subroutine
 
     ! Numbered dummies A1, A2, ... may be sparse. Store only encountered

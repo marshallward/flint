@@ -1,7 +1,7 @@
 ! Check associated actuals independently of the result rule. Use dummy
 ! requirements for individual operands and check relations after matching.
 module intrinsic_checks
-    use intrinsic_catalog, only: int_check, conversion_check, cmplx_check, logical_conversion_check
+    use intrinsic_catalog, only: conversion_check, cmplx_check, logical_conversion_check
     use intrinsic_catalog, only: rounding_check
     use intrinsic_catalog, only: dim_check, sign_check, remainder_check, hypot_check, atan_check, angle_check, &
                                  nearest_check, scale_check, dprod_check
@@ -120,53 +120,12 @@ contains
         rank=facts(a)%rank
         ! A typeless BOZ literal has scalar rank but no data type (C7119).
         if (tree%nodes(a)%kind==literal_node.and.rank==0.and.facts(a)%category==unknown.and. &
-            .not.any(check==[conversion_check,int_check,cmplx_check])) then
+            .not.any(check==[conversion_check,cmplx_check])) then
             call answer%reject(data_object)
             return
         end if
         assumed_size=tree%nodes(a)%kind==name_node.and.iand(bindings(a)%attributes,is_assumed_size)/=0
         select case(check)
-        case(int_check,conversion_check,logical_conversion_check,cmplx_check)
-            select case(check)
-            case(logical_conversion_check)
-                answer=check_arguments([logical_arg,integer_kind],args%value,tree,facts,bindings)
-            case(cmplx_check)
-                answer=check_arguments([conversion_arg,imaginary_arg,integer_kind],args%value,tree,facts,bindings)
-                if (args%y_or_kind/=0) call answer%uncertain(y_or_kind)
-                if (args%value(2)/=0) then
-                    m=operand(tree,args%value(2))
-                    if (facts(a)%category==cmplx_type) call answer%reject(complex_with_y)
-                    if (restricted_array(m)) call answer%reject(data_object)
-                    call answer%conformable(v,tree,facts,bindings,a,m,shape_mismatch,shape_unknown)
-                end if
-            case default
-                answer=check_arguments([conversion_arg,integer_kind],args%value,tree,facts,bindings)
-            end select
-            if (restricted_array(a)) call answer%reject(data_object)
-        case(rounding_check)
-            answer=check_arguments([real_arg,integer_kind],args%value,tree,facts,bindings)
-            if (restricted_array(a)) call answer%reject(data_object)
-        case(dim_check,sign_check,remainder_check,hypot_check,atan_check,angle_check,nearest_check,scale_check,dprod_check)
-            call check_pair()
-        case(abs_check,real_complex_check,real_check,complex_check,sqrt_check,log_check,unit_check, &
-             real_unit_check,positive_check,gamma_check)
-            select case(check)
-            case(abs_check)
-                answer=check_arguments([numeric_arg],args%value,tree,facts,bindings)
-            case(complex_check)
-                answer=check_arguments([complex_arg],args%value,tree,facts,bindings)
-            case(real_check,real_unit_check,positive_check,gamma_check)
-                answer=check_arguments([real_arg],args%value,tree,facts,bindings)
-            case default
-                answer=check_arguments([real_complex_arg],args%value,tree,facts,bindings)
-            end select
-            if (restricted_array(a)) call answer%reject(data_object)
-            select case(check)
-            case(sqrt_check,unit_check)
-                if (facts(a)%category/=cmplx_type) call check_domain(answer,check,v,tree,a)
-            case(log_check,real_unit_check,positive_check,gamma_check)
-                call check_domain(answer,check,v,tree,a)
-            end select
         case(present_check)
             answer=check_arguments(present_args,args%value,tree,facts,bindings)
         case(allocated_check)
@@ -210,7 +169,7 @@ contains
                 answer=check_arguments(ordered_args,args%value,tree,facts,bindings)
             end select
             if (restricted_array(a)) call answer%reject(reduction_shape)
-            if (args%dim_or_mask/=0) call answer%uncertain(dim_or_mask)
+            if (args%unresolved/=0) call answer%uncertain(dim_or_mask)
             call check_dimension(.false.)
             if ((check==numeric_check.or.check==ordered_check).and.args%value(3)/=0) then
                 m=operand(tree,args%value(3))
@@ -218,40 +177,74 @@ contains
                 call answer%conformable(v,tree,facts,bindings,a,m,mask_shape,mask_shape_unknown)
             end if
         case default
-            error stop 'Missing intrinsic argument checker'
+            call check_elemental()
         end select
     contains
-        subroutine check_pair()
+        ! Select a signature first. Only data operands participate in
+        ! scalar expansion: a KIND selector never contributes a dimension.
+        subroutine check_elemental()
             integer :: b
             type(literal_number) :: x,y
-            if (restricted_array(a)) then
-                call answer%reject(data_object)
-                return
-            end if
-            if (args%value(2)==0) then
-                if (check==atan_check) then
-                    answer=check_arguments([real_complex_arg],args%value,tree,facts,bindings)
-                else
-                    answer=check_arguments([real_arg],args%value,tree,facts,bindings)
-                end if
-                return
-            end if
-            b=operand(tree,args%value(2))
+            b=0
             select case(check)
+            case(logical_conversion_check)
+                answer=check_arguments([logical_arg,integer_kind],args%value,tree,facts,bindings)
+            case(conversion_check)
+                answer=check_arguments([conversion_arg,integer_kind],args%value,tree,facts,bindings)
+            case(cmplx_check)
+                answer=check_arguments([conversion_arg,imaginary_arg,integer_kind],args%value,tree,facts,bindings)
+                if (args%unresolved/=0) call answer%uncertain(y_or_kind)
+                b=args%value(2)
+            case(rounding_check)
+                answer=check_arguments([real_arg,integer_kind],args%value,tree,facts,bindings)
+            case(abs_check)
+                answer=check_arguments([numeric_arg],args%value,tree,facts,bindings)
+            case(complex_check)
+                answer=check_arguments([complex_arg],args%value,tree,facts,bindings)
+            case(real_check,real_unit_check,positive_check,gamma_check)
+                answer=check_arguments([real_arg],args%value,tree,facts,bindings)
+            case(real_complex_check,sqrt_check,log_check,unit_check)
+                answer=check_arguments([real_complex_arg],args%value,tree,facts,bindings)
             case(dim_check,sign_check,remainder_check)
                 answer=check_arguments([arithmetic_arg,arithmetic_arg],args%value,tree,facts,bindings)
+                b=args%value(2)
+            case(dprod_check)
+                answer=check_arguments([default_arg,default_arg],args%value,tree,facts,bindings)
+                b=args%value(2)
+            case(scale_check)
+                answer=check_arguments([real_arg,integer_arg],args%value,tree,facts,bindings)
+                b=args%value(2)
+            case(atan_check,angle_check,hypot_check,nearest_check)
+                b=args%value(2)
+                if (check==atan_check.and.b==0) then
+                    answer=check_arguments([real_complex_arg],args%value,tree,facts,bindings)
+                else
+                    answer=check_arguments([real_arg,real_arg],args%value,tree,facts,bindings)
+                end if
+            case default
+                error stop 'Missing intrinsic argument checker'
+            end select
+            if (restricted_array(a)) call answer%reject(data_object)
+            if (b==0) then
+                select case(check)
+                case(sqrt_check,unit_check)
+                    if (facts(a)%category/=cmplx_type) call check_domain(answer,check,v,tree,a)
+                case(log_check,real_unit_check,positive_check,gamma_check)
+                    call check_domain(answer,check,v,tree,a)
+                end select
+                return
+            end if
+            b=operand(tree,b)
+            if (restricted_array(b)) call answer%reject(data_object)
+            select case(check)
+            case(cmplx_check)
+                if (facts(a)%category==cmplx_type) call answer%reject(complex_with_y)
+            case(dim_check,sign_check,remainder_check)
                 if (facts(a)%category/=unknown.and.facts(b)%category/=unknown.and. &
                     facts(a)%category/=facts(b)%category) call answer%reject(type_mismatch)
             case(dprod_check)
-                answer=check_arguments([default_arg,default_arg],args%value,tree,facts,bindings)
                 if (facts(a)%kind_form==kind_double.or.facts(b)%kind_form==kind_double) call answer%reject(default_real)
-            case(scale_check)
-                answer=check_arguments([real_arg,integer_arg],args%value,tree,facts,bindings)
-            case default
-                answer=check_arguments([real_arg,real_arg],args%value,tree,facts,bindings)
             end select
-            if (restricted_array(b).or.(tree%nodes(b)%kind==literal_node.and.facts(b)%category==unknown)) &
-                call answer%reject(data_object)
             call answer%conformable(v,tree,facts,bindings,a,b,shape_mismatch,shape_unknown)
             select case(check)
             case(dim_check,remainder_check,atan_check,angle_check,hypot_check)
