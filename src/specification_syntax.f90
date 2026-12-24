@@ -8,6 +8,7 @@ module specification_syntax
     private
     public :: implicit_spec, next_implicit, data_set, next_set, data_constant, next_constant
     public :: equivalence_object, next_equivalence, next_storage_object
+    public :: next_parameter
     type implicit_spec
         type(span) :: type_spec, letters
     end type
@@ -22,6 +23,31 @@ module specification_syntax
         integer :: count = 0
     end type
 contains
+    ! R855 named-constant-def: share both sides of the definition with
+    ! the name index and expression regions. Start at PARAMETER itself.
+    logical function next_parameter(v, cursor, last, name, value) result(found)
+        type(semantic_source), intent(in) :: v
+        integer, intent(inout) :: cursor
+        integer, intent(in) :: last
+        integer, intent(out) :: name
+        type(span), intent(out) :: value
+        type(span) :: field
+        integer :: next
+        found = .false.
+        next = cursor
+        if (next <= 0) return
+        if (token_word(v,next,last) == 'parameter' .and. token_word(v,next+1,last) == '(') then
+            if (closing(v,next+1,last) /= last) return
+            next = next+2
+        end if
+        if (.not.next_field(v,next,last-1,field)) return
+        name = field%first
+        if (field%last < name+2 .or. token_word(v,name+1,field%last) /= '=') return
+        value = span(name+2,field%last)
+        cursor = next
+        found = .true.
+    end function
+
     logical function next_implicit(v, cursor, last, spec) result(found)
         type(semantic_source), intent(in) :: v
         integer, intent(inout) :: cursor

@@ -42,10 +42,11 @@ module intrinsic_catalog
         argument_form(0,[character(16)::'mold',empty(2:)]), &
         argument_form(required=2,variadic=.true.)]
 
+    integer, parameter, public :: no_check=0, size_check=1
     type intrinsic_entry
         character(32) :: name
         integer :: family
-        integer :: rule=no_rule, form=0
+        integer :: rule=no_rule, form=0, check=no_check
     end type
     include 'intrinsics.inc'
     integer, parameter :: modeled_count=count(procedures%rule/=no_rule)

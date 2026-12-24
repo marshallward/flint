@@ -160,8 +160,10 @@ An assumed-rank dummy permits ``size(a)``. An assumed-size array needs
 a DIM strictly below its rank. The checker compares signed integer
 literals to the rank without folding expressions. Unknown runtime bounds,
 allocation, pointer association or optional presence can leave the
-answer unknown. Imported objects and components can lack attribute
-evidence even when their rank is available. KIND accepts scalar integer
+answer unknown. Project summaries retain explicit declaration attributes
+through renaming. Separate attribute statements in imported scopes and
+component references can still lack evidence even when their rank
+is available. KIND accepts scalar integer
 literals and known integer named constants, rejects known local variables,
 and leaves more complex expressions open. Processor support for the
 requested kind is outside this check. ``tools/corpus.py --semantic``

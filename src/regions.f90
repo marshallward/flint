@@ -1,6 +1,7 @@
 ! Top-level expression slots in a classified statement. All indices refer
 ! to the same semantic view as the statement, never to physical lexemes.
 module expression_regions
+    use specification_syntax, only: next_parameter
     use declarations, only: span, spelling, keyword_length
     use syntax, only: statement
     use semantic_views, only: semantic_source
@@ -114,11 +115,14 @@ contains
         case (stmt_bind)
             call binding(view,result,p,last)
         case (stmt_parameter)
-            if (word(p+1)=='('.and.finish(p+1)==last) then
-                call list(p+2,last-1,role_parameter)
-            else
-                call result%incomplete()
-            end if
+            block
+                type(span) :: value
+                q=p
+                do while (next_parameter(view,q,last,index_token,value))
+                    call add(value%first,value%last,role_parameter)
+                end do
+                if (q/=0) call result%incomplete()
+            end block
         case (stmt_assignment)
             call assignment(p)
         case (stmt_select, stmt_guard, stmt_associate, stmt_if, stmt_where, stmt_branch, stmt_arithmetic_if)
@@ -558,12 +562,6 @@ contains
                         end select
                     else
                         call add(left,right,role)
-                    end if
-                case (role_parameter)
-                    if (left < right .and. word(left+1) == '=') then
-                        call add(left+2, right, role)
-                    else
-                        call result%incomplete()
                     end if
                 case (list_loop)
                     if (n>3) then

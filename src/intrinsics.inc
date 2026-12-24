@@ -14,7 +14,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('num_images', generic_function, integer_inquiry, team_form), &
     intrinsic_entry('present', generic_function, logical_inquiry, a_form), &
     intrinsic_entry('real', generic_function, to_real, conversion_form), &
-    intrinsic_entry('size', generic_function, array_size, size_form), &
+    intrinsic_entry('size', generic_function, array_size, size_form, size_check), &
     intrinsic_entry('sqrt', generic_function, square_root, x_form), &
     intrinsic_entry('this_image', generic_function, image_number, image_form), &
     intrinsic_entry('trim', generic_function, trim_string, string_form), &

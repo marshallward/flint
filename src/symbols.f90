@@ -1,5 +1,6 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
+    use declared_types, only: is_constant, is_pointer, is_optional, is_allocatable
     use scope_syntax, only: statement_dummy_end
     use intrinsic_modules, only: intrinsic_module, parameter_id
     use declared_types, only: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role, &
@@ -10,11 +11,11 @@ module symbols
         indirect_binding, type_binding, ambiguous_binding, opaque_binding, complex_part_binding, type_parameter_binding, &
         projected, uncovered, unresolved, conflicting, nonprojectable
     use attribute_objects, only: object_list, attribute_object, read_objects
-    use expression_regions, only: region_list, collect_regions
+    use specification_syntax, only: next_parameter
     use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, &
                                  import_spec, read_import, isolated_interface, restricts_host, import_none
     use bulk_scanner, only: fold_span
-    use declarations, only: spelling, group_end, declared_names, attr_intrinsic
+    use declarations, only: spelling, group_end, declared_names, attr_intrinsic, span
     use syntax, only: statement
     use semantic_views, only: semantic_source, name_hash
     use flint_statements, only: stmt_assignment, stmt_common, stmt_dimension, stmt_external, stmt_function, &
@@ -334,20 +335,18 @@ contains
         type(object_list) :: objects
         type(attribute_object) :: object
         type(entity_ref) :: ref
-        type(region_list) :: values
+        type(span) :: value
         integer :: s, scope, i, t
 
         do s = first, size(v%stmt)-1
             scope = items(s)%scope
             select case (items(s)%kind)
             case (stmt_parameter)
-                ! A PARAMETER region starts at the value in name = value.
-                call collect_regions(v,s,items(s),values)
-                do i=1,values%count
-                    t=values%items(i)%tokens%first-2
+                i=items(s)%code
+                do while (next_parameter(v,i,v%stmt(s+1),t,value))
                     ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.false.)
                     if (ref%entity<=0) cycle
-                    ref%constant=.true.
+                    ref%attributes=ior(ref%attributes,is_constant)
                     call self%add(v%hash,ref)
                 end do
             case (stmt_optional)
@@ -355,7 +354,7 @@ contains
                     if (v%hash(t)==0) cycle
                     ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.false.)
                     if (ref%entity<=0) cycle
-                    ref%optional=.true.
+                    ref%attributes=ior(ref%attributes,is_optional)
                     call self%add(v%hash,ref)
                 end do
             case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer, stmt_common)
@@ -369,8 +368,8 @@ contains
                     if (ref%statement==0.and.object%shape%first==0) cycle
                     if (ref%statement == 0) ref = entity_ref(scope, s, attribute_name, object%name)
                     if (object%shape%first/=0) ref%separate_shape = object%shape
-                    if (items(s)%kind==stmt_allocatable) ref%allocatable=.true.
-                    if (items(s)%kind==stmt_pointer) ref%pointer=.true.
+                    if (items(s)%kind==stmt_allocatable) ref%attributes=ior(ref%attributes,is_allocatable)
+                    if (items(s)%kind==stmt_pointer) ref%attributes=ior(ref%attributes,is_pointer)
                     call self%add(v%hash, ref)
                 end do
             end select

@@ -11,9 +11,10 @@ module expression_types
     use type_facts, only: kind_default, kind_double, kind_unknown
     use expression_results, only: sequence_result, conditional_result, elemental_rank, section_result, &
                                  binary_result, complex_result
-    use intrinsic_catalog, only: intrinsic_id, procedures, forms, array_size
+    use intrinsic_catalog, only: intrinsic_id, procedures, forms, no_check
     use intrinsic_arguments, only: argument_map, match_arguments
-    use intrinsic_checks, only: check_size
+    use intrinsic_checks, only: check_intrinsic
+    use argument_checks, only: argument_check
     use intrinsic_types, only: intrinsic_result
     use symbols, only: data_binding, intrinsic_binding, procedure_binding
     use symbols, only: complex_part_binding, type_parameter_binding
@@ -167,13 +168,15 @@ contains
             i=tree%nodes(i)%next
         end do
     contains
-        function declared(ref) result(f)
+        function declared(ref,part) result(f)
             type(entity_ref), intent(in) :: ref
+            integer, optional, intent(in) :: part
             type(type_fact) :: f
             type(entity_ref) :: def
             type(declaration_facts) :: info
             if (ref%statement==0) return
             info=facts_for(v,st,ref)
+            if (present(part).and.present(bindings)) bindings(part)%attributes=info%attributes
             f=specification(v,names,info%spec,ref%scope)
             if (f%category==unknown) return
             f%rank=info%rank
@@ -322,7 +325,7 @@ contains
                 end if
             end if
             if (opening==0) then
-                f=declared(ref)
+                f=declared(ref,part)
                 if (present(part).and.track) then
                     call bind_local(part,ref)
                     if (f%rank>0) bindings(part)%kind=data_binding
@@ -335,6 +338,7 @@ contains
                 bindings(part)%kind=data_binding
                 bindings(part)%object_owner=owner
                 bindings(part)%object_slot=slot
+                bindings(part)%attributes=info%attributes
             end if
             f=linked_fact(info,owner)
         end function
@@ -393,7 +397,7 @@ contains
                 if (tree%nodes(parent)%kind==component_node.and.tree%nodes(parent)%child/=component) then
                     if (facts(parent)%definition/=0) then
                         ref=names%find(v%text,v%lo,v%hi,v%hash,t,facts(parent)%definition,.false.)
-                        f=declared(ref)
+                        f=declared(ref,part)
                         if (track) then
                             call bind_local(part,ref)
                             if (.not.ref%callable.and.ref%statement/=0) bindings(part)%kind=data_binding
@@ -405,6 +409,7 @@ contains
                                 bindings(part)%kind=data_binding
                                 bindings(part)%object_owner=facts(parent)%project_definition
                                 bindings(part)%object_slot=slot
+                                bindings(part)%attributes=info%attributes
                             end if
                             f=linked_fact(info,facts(parent)%project_definition)
                         end if
@@ -480,13 +485,13 @@ contains
             integer, intent(in) :: id,base,call_node
             type(type_fact) :: f
             type(argument_map) :: args
-            type(reference_binding) :: checked
+            type(argument_check) :: checked
             associate(proc=>procedures(id))
                 call match_arguments(forms(proc%form),v,tree,base,args)
-                if (present(bindings).and.proc%rule==array_size) then
-                    call check_size(args,v,tree,st,scope,names,facts,bindings,checked%argument_status,checked%argument_reason)
-                    bindings(call_node)%argument_status=checked%argument_status
-                    bindings(call_node)%argument_reason=checked%argument_reason
+                if (present(bindings).and.proc%check/=no_check) then
+                    checked=check_intrinsic(proc%check,args,v,tree,facts,bindings)
+                    bindings(call_node)%argument_status=checked%status
+                    bindings(call_node)%argument_reason=checked%reason
                 end if
                 f=intrinsic_result(proc%rule,args,v,tree,scope,names,facts,base)
             end associate

@@ -1,6 +1,6 @@
 ! Local declaration identities and type, rank and role inquiries.
 module declared_types
-    use iso_c_binding, only: c_bool
+    use iso_fortran_env, only: int8
     use array_specs, only: array_spec_rank
     use type_selectors, only: type_selector, read_selector
     use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
@@ -20,13 +20,17 @@ module declared_types
     integer, parameter :: integer_type=-1,real_type=-2
     integer, parameter :: object_role=1, parameter_role=2, component_role=3, dummy_role=4, procedure_role=5
 
+    ! One byte of positive evidence. Only a complete local declaration
+    ! permits a caller to interpret an unset attribute as false.
+    integer(int8), parameter, public :: attributes_known=1, is_constant=2, is_pointer=4, is_allocatable=8, &
+        is_optional=16, is_assumed_size=32, is_assumed_rank=64
     ! References belong to one token stream. A zero statement is a miss;
     ! entity is the one-based declarator, or zero for a type definition.
     type entity_ref
         integer :: scope=0, statement=0, entity=0, name=0
         logical :: callable=.false.
         type(span) :: separate_shape
-        logical(c_bool) :: constant=.false., pointer=.false., allocatable=.false., optional=.false.
+        integer(int8) :: attributes=0
     end type
     integer, parameter :: prefix_result=-2
     ! Borrow token spans from the same view as the entity_ref. The selector
@@ -40,6 +44,7 @@ module declared_types
         type(type_specification) :: spec
         type(span) :: shape
         integer :: rank=-1
+        integer(int8) :: attributes=0
     end type
 contains
     pure integer function intrinsic_category(spec) result(category)
@@ -146,17 +151,20 @@ contains
                 f%spec = read_specification(v, s%first, s%last)
             end associate
         end if
-        f%rank=declared_rank(v,items,ref,f%shape)
+        f%rank=declared_rank(v,items,ref,f%shape,f%attributes)
     end function
 
-    integer function declared_rank(v,items,ref,bounds) result(rank)
+    integer function declared_rank(v,items,ref,bounds,attributes) result(rank)
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: items(0:)
         type(entity_ref), intent(in) :: ref
         type(span), optional, intent(out) :: bounds
+        integer(int8), optional, intent(out) :: attributes
+        integer :: rule
         type(span) :: shape
         logical :: rank_unknown
         rank=-1
+        if (present(attributes)) attributes=ref%attributes
         if (ref%callable) return
         if (ref%entity <= 0 .and. ref%entity /= prefix_result .and. ref%separate_shape%first == 0) return
         shape = declared_shape(items, ref, rank_unknown)
@@ -165,7 +173,15 @@ contains
         if (shape%first == 0) then
             rank = 0
         else
-            rank = array_spec_rank(v, shape)
+            rank = array_spec_rank(v, shape, rule)
+            if (present(attributes).and.iand(ref%attributes,is_constant)==0) then
+                select case(rule)
+                case(824,825)
+                    attributes=ior(attributes,is_assumed_size)
+                case(827)
+                    attributes=ior(attributes,is_assumed_rank)
+                end select
+            end if
         end if
     end function
 
@@ -187,10 +203,11 @@ contains
         type(entity_ref) :: ref
         associate(decl=>items(s)%decl)
             ref=entity_ref(items(s)%scope,s,j,decl%entities(j)%tokens%first,decl%is_procedure)
-            ref%constant=decl%is_parameter
-            ref%pointer=decl%is_pointer
-            ref%allocatable=decl%has(attr_allocatable)
-            ref%optional=decl%has(attr_optional)
+            if (.not.ref%callable) ref%attributes=attributes_known
+            if (decl%is_parameter) ref%attributes=ior(ref%attributes,is_constant)
+            if (decl%is_pointer) ref%attributes=ior(ref%attributes,is_pointer)
+            if (decl%has(attr_allocatable)) ref%attributes=ior(ref%attributes,is_allocatable)
+            if (decl%has(attr_optional)) ref%attributes=ior(ref%attributes,is_optional)
         end associate
     end function
 

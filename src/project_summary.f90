@@ -1,6 +1,7 @@
 ! Capture one semantic view before linking. Only callers requesting source
 ! correspondence retain statement tables and included header indices.
 module project_summary
+    use declared_types, only: attributes_known
     use flint_statements, only: stmt_function, stmt_program, stmt_submodule, stmt_type
     use bulk_scanner, only: lower
     use preprocessing, only: macro_history
@@ -581,7 +582,11 @@ contains
                 end do
                 do h=1,size(decl%entities)
                     if (typed .and. main_file) info%name_token = decl%entities(h)%tokens%first
-                    if (typed) info%rank = declared_rank(view, st, declared_entity(st, s, h))
+                    if (typed) then
+                        info%rank = declared_rank(view, st, declared_entity(st, s, h), attributes=info%attributes)
+                        ! Separate attribute statements need not be in this summary.
+                        info%attributes = iand(info%attributes,not(attributes_known))
+                    end if
                     key = lower(token(decl%entities(h)%tokens%first))
                     if (access == attr_public) call d%exports%add(key)
                     if (access == attr_private) call d%hidden%add(key)

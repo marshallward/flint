@@ -2189,6 +2189,7 @@ character(len=8,kind=ck) :: s
         cases = {
             'a': 'valid', 'array=a,kind=ik,dim=(+2_8)': 'valid', 'a,1,old': 'valid',
             'a(:,1)': 'valid', '[1,2]': 'valid', 'q': 'valid', 'b,1': 'valid', 'c': 'valid',
+            'b(:,1)': 'valid', 'a,kind=q(i)': 'unknown kind_unknown',
             'a(1,1)': 'invalid array_required', '1': 'invalid array_required',
             'b': 'invalid assumed_size_dim', 'b,2': 'invalid assumed_size_dim',
             'a,3': 'invalid dim_range', 'a,-1': 'invalid dim_range',
@@ -2214,7 +2215,7 @@ pointer r
 real, pointer :: p(:)
 real, allocatable :: z(:)
 integer :: i, old
-parameter (old=4)
+parameter (old=selected_int_kind(max(1,2)), other=3)
 integer, parameter :: ik=4, q(*)=[1,2]
 ''' + ''.join(f'x=size({args})\n' for args in cases) + '''end
 program shadow
@@ -2235,6 +2236,29 @@ end
                                      [expected.partition(' ')[0], expected.partition(' ')[2]], args)
                     category = 'unknown' if expected.endswith(' association') else 'integer'
                     self.assertEqual(node['type']['category'], category, args)
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_size_project_attributes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'data.f90').write_text('''module data
+integer, parameter :: ik=4, values(*)=[1,2]
+integer, allocatable :: buffer(:)
+end module
+''')
+            (root / 'client.f90').write_text('''program client
+use data, only: rk=>ik, values, buffer
+print *,size(values,kind=rk),size(buffer)
+end
+''')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--types', '--json', root]
+            trees = [e['tree'] for row in map(json.loads, subprocess.check_output(cmd).splitlines())
+                     if row['kind'] == 'print' for e in row['expressions']]
+            a, b = [t['nodes'][t['root']-1] for t in trees]
+            self.assertEqual(a['argument_status'], 'valid')
+            self.assertEqual(a['type']['kind'], 'rk')
+            self.assertEqual(b['argument_status'], 'unknown')
+            self.assertEqual(b['argument_reason'], 'array_availability')
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_imported_intrinsic_arguments(self):

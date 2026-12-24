@@ -23,6 +23,7 @@ module expression_requirements
     implicit none
     private
     public :: expression_requirement, read_requirement
+    integer, parameter, public :: requirement_unknown=0, requirement_conflict=1, requirement_agrees=2
     ! Requirements are sets of admissible types and ranks, distinct from
     ! inferred categories and exact ranks. Zero imposes no restriction.
     integer, parameter, public :: require_any=0, require_integer=1, require_logical=2, &
@@ -38,14 +39,22 @@ module expression_requirements
         logical :: variable=.false.,constant=.false.,default_kind=.false.
     contains
         procedure :: compare
+        procedure :: assess
     end type
 contains
     function compare(self,fact) result(verdict)
         class(expression_requirement), intent(in) :: self
         type(type_fact), intent(in) :: fact
         character(8) :: verdict
+        character(8), parameter :: labels(0:2)=[character(8) :: 'unknown','conflict','agrees']
+        verdict=labels(self%assess(fact))
+    end function
+
+    pure integer function assess(self,fact) result(verdict)
+        class(expression_requirement), intent(in) :: self
+        type(type_fact), intent(in) :: fact
         logical :: known
-        verdict='conflict'
+        verdict=requirement_conflict
         known=fact%category/=unknown
         if (known) then
             select case(self%category)
@@ -67,11 +76,11 @@ contains
         case (require_scalar_or_vector)
             if (fact%rank>1) return
         end select
-        verdict='unknown'
+        verdict=requirement_unknown
         if (self%rank/=require_any.and.fact%rank<0) return
         if (self%category/=require_any.and..not.known) return
         if (self%default_kind.and.fact%kind_form/=kind_default) return
-        if (self%category/=require_any.or.self%rank/=require_any) verdict='agrees'
+        if (self%category/=require_any.or.self%rank/=require_any) verdict=requirement_agrees
     end function
 
     subroutine read_requirement(v,item,r,e)

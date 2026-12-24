@@ -194,18 +194,27 @@ modules identify where to change a reader or trace a result:
 * ``intrinsic_catalog`` owns the native callable names in ``intrinsics.inc``.
   The formatter asks whether a name is listed. The linker also uses its
   procedure family. Expression inference checks visibility before applying
-  a modeled entry's argument form and result rule. The optional Python
+  a modeled entry's argument form, checker and result rule. The optional Python
   frontend maintains its own list.
 * For ``size(kind=4,array=a)``, ``intrinsic_arguments`` records the nodes
   for ``a`` and ``4`` in slots one and three, leaving DIM absent.
-  ``intrinsic_checks`` checks eligibility on the reference binding and
-  ``intrinsic_types`` describes a scalar integer with the written kind
-  selector. An argument matching failure leaves the intrinsic binding
+  ``argument_checks`` compares the associated operands against a list
+  of dummy requirements. It uses the same category and rank comparisons
+  as grammar sites, plus attributes recorded during inference.
+  ``intrinsic_checks`` supplies the list and checks relationships such
+  as DIM against the rank of ARRAY. ``intrinsic_types`` describes a
+  scalar integer with the written kind selector. An argument matching failure leaves the intrinsic binding
   intact, marks the arguments invalid and leaves the result unknown.
+
+The comparison accepts node indices in dummy order, so it can also test
+requirements on a candidate procedure without knowing its name. Selecting
+a specific procedure from a generic interface is a separate step. Only
+the characteristics allowed for generic resolution can distinguish
+candidates; a runtime constraint such as the value of DIM cannot.
 
 To model an existing spelling, move its entry from the listed range to
 the modeled range in ``src/intrinsics.inc``. Keep each range sorted.
-Reuse an argument form and result rule where possible. Catalog indices
+Reuse argument forms, checks and result rules independently. Catalog indices
 can change when entries move. Update the `semantic inventory
 <semantic-completeness.rst>`_ and run ``make check check-integration``.
 

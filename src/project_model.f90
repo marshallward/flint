@@ -2,6 +2,8 @@
 ! its units and their spellings. A project_unit borrows a unit_model and
 ! stores the bindings specific to one link.
 module project_model
+    use iso_fortran_env, only: int8
+    use declared_types, only: is_constant
     use macro_records, only: snapshot_id
     use binding_maps, only: binding_result, type_binding
     use declared_types, only: unknown, whole, string_type
@@ -50,6 +52,7 @@ module project_model
     type object_type
         integer :: category = unknown, rank = -1, kind = 0, site = 0
         integer :: name_token = 0
+        integer(int8) :: attributes = 0
     end type
 
     type type_table
@@ -63,6 +66,7 @@ module project_model
         integer :: category = unknown, rank = -1, definition = 0
         character(:), allocatable :: selector
         logical :: default_kind = .false., double_precision = .false.
+        integer(int8) :: attributes = 0
     end type
 
     type unit_model
@@ -127,6 +131,7 @@ contains
         else
             info = linked_type(whole, parameter_rank(id), default_kind=.true.)
         end if
+        info%attributes = is_constant
     end function
 
     logical function visible(unit,key)
@@ -147,6 +152,7 @@ contains
         associate(t => self%unit%types%objects(slot))
             info%category = t%category
             info%rank = t%rank
+            info%attributes = t%attributes
             info%default_kind = t%kind == default_kind
             info%double_precision = t%kind == double_kind
             if (t%kind > 0) info%selector = self%unit%types%selectors%list(t%kind)%value

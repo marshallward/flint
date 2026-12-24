@@ -20,7 +20,7 @@ module type_facts
         integer :: declaration_token=0, object_owner=0, object_slot=0
         integer :: project_subroutine=0
         ! Call-site evidence never propagates through a result expression.
-        integer(int8) :: argument_status=arguments_unchecked, argument_reason=0
+        integer(int8) :: argument_status=arguments_unchecked, argument_reason=0, attributes=0
     contains
         procedure :: module_parameter
     end type

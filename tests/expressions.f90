@@ -15,7 +15,33 @@ program test_expressions
     call check_expression_results()
     call check_intrinsic_catalog()
     call check_intrinsic_arguments()
+    call check_dummy_requirements()
 contains
+    subroutine check_dummy_requirements()
+        use argument_checks, only: dummy_requirement, argument_check
+        use declared_types, only: attributes_known, is_pointer, is_optional
+        use type_facts, only: reference_binding, arguments_valid, arguments_invalid, arguments_unknown
+        use expression_requirements, only: expression_requirement
+        use expressions, only: name_node
+        type(dummy_requirement), parameter :: rule=dummy_requirement(expression_requirement(), &
+            conflict=1,missing=2,required=ior(is_pointer,is_optional))
+        type(argument_check) :: answer
+        type(reference_binding) :: binding
+        type(type_fact) :: fact
+
+        ! The same dummy can be tested independently of a procedure name.
+        binding%attributes=is_pointer
+        call answer%apply(rule,name_node,fact,binding)
+        if (answer%status/=arguments_unknown) error stop 'Missing attribute evidence'
+        binding%attributes=ior(attributes_known,is_pointer)
+        call answer%apply(rule,name_node,fact,binding)
+        if (answer%status/=arguments_invalid.or.answer%reason/=1) error stop 'Known attribute conflict'
+        answer=argument_check()
+        binding%attributes=ior(is_optional,is_pointer)
+        call answer%apply(rule,name_node,fact,binding)
+        if (answer%status/=arguments_valid) error stop 'Positive attribute evidence'
+    end subroutine
+
     subroutine check_roles()
         integer :: role, mode
 

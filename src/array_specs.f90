@@ -28,12 +28,14 @@ contains
         call scan(v, tokens, spec, deferred, allocation, pointer_bounds)
     end subroutine read_array_spec
 
-    integer function array_spec_rank(v, tokens) result(rank)
+    integer function array_spec_rank(v, tokens, rule) result(rank)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: tokens
+        integer, optional, intent(out) :: rule
         type(array_spec) :: spec
 
         call scan(v, tokens, spec, rank=rank)
+        if (present(rule)) rule=merge(spec%rule,0,spec%complete)
     end function array_spec_rank
 
     ! Rank inquiries need only the current dimension and list summary.
