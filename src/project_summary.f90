@@ -19,9 +19,10 @@ module project_summary
     use declarations, only: attr_unknown, attr_public, attr_private, attr_external, attr_intrinsic
     use symbols, only: declared_entity, declared_rank, type_specification, read_specification, &
                        unknown, function_header, argument_lists, numeric_type
-    use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, &
+    use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, use_generic, &
                                  import_spec, read_import, isolated_interface, restricts_host, import_none
     use project_names, only: names
+    use association_syntax, only: assignment_generic
     use project_model, only: project_file, unit_model, call_site, object_info, object_type, default_kind, double_kind
     use project_model, only: site_call, site_designator, site_operand, site_import, site_extends, site_type, site_dispatch
     use flint_statements, only: stmt_block, stmt_call, stmt_contains, stmt_declaration, stmt_dimension, stmt_external, &
@@ -231,6 +232,11 @@ contains
                     if (a == last) d%default_public = st(s)%kind == stmt_public
                     do j=a+1,last
                         if (hash(j) == 0) cycle
+                        if (assignment_generic(view,j,last)) then
+                            if (st(s)%kind==stmt_public) call d%exports%add('assignment(=)')
+                            if (st(s)%kind==stmt_private) call d%hidden%add('assignment(=)')
+                            cycle
+                        end if
                         if (st(s)%kind == stmt_public) then
                             call d%exports%add(lower(token(j)))
                         else
@@ -333,7 +339,8 @@ contains
                 cursor = spec%list%first
                 associate(imports => file%units(scope)%imports)
                     do while (next_use_item(view, spec, cursor, item))
-                        if (item%kind == use_name .or. item%kind == use_rename) imports%n = imports%n + 1
+                        if (item%kind == use_name .or. item%kind == use_rename.or.assignment_import(item)) &
+                            imports%n = imports%n + 1
                     end do
                 end associate
             end do
@@ -439,6 +446,13 @@ contains
             end do
         end subroutine record_import
 
+        logical function assignment_import(item)
+            type(use_item), intent(in) :: item
+            assignment_import=.false.
+            if (item%kind/=use_generic) return
+            assignment_import=assignment_generic(view,item%local%first,item%local%last)
+        end function
+
         ! An unrestricted USE with renames excludes the remote spellings
         ! from wildcard lookup. Explicit imports keep both spellings.
         subroutine record_use(d, first, finish, count_used)
@@ -463,10 +477,15 @@ contains
             end if
             cursor = spec%list%first
             do while (next_use_item(view, spec, cursor, item))
-                if (item%kind /= use_name .and. item%kind /= use_rename) cycle
-                local_name = lower(token(item%local%first))
-                remote_name = lower(token(item%remote%first))
-                if (relations) call add_site(d, item%local%first, site_import)
+                if (assignment_import(item)) then
+                    local_name='assignment(=)'
+                    remote_name=local_name
+                else
+                    if (item%kind /= use_name .and. item%kind /= use_rename) cycle
+                    local_name = lower(token(item%local%first))
+                    remote_name = lower(token(item%remote%first))
+                    if (relations) call add_site(d, item%local%first, site_import)
+                end if
                 d%imports%n = d%imports%n + 1
                 associate(entry => d%imports%list(d%imports%n))
                     entry%local = local_name

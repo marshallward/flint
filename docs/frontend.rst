@@ -535,6 +535,50 @@ generics leave no map for that call. An independent type, rank or
 definability error can leave the mapping intact. Check argument validity
 separately. Dummy intent alone cannot establish all effects of a call.
 
+Assignment checks
+~~~~~~~~~~~~~~~~~
+
+For an ordinary assignment (R1033), including an embedded assignment,
+ask the typed index about the statement as a whole::
+
+    use flint_semantics, only: semantic_index, procedure_interface, &
+        assignment_check, assignment_invalid, assignment_unknown, assignment_reason_label
+    type(semantic_index), target :: idx
+    type(procedure_interface), pointer :: sig
+    type(assignment_check) :: check
+    integer :: s
+
+    ! After idx%build(file), with s set to the assignment statement:
+    check = idx%assignment(s)
+    select case (check%status)
+    case (assignment_invalid, assignment_unknown)
+        print *, trim(assignment_reason_label(check%reason))
+    end select
+    sig => idx%signature(check%specific)
+
+``assignment_unchecked`` means the inquiry did not obtain an R1033
+operand pair. Pointer assignment (``=>``) is a separate statement.
+``assignment_invalid`` reports a known contradiction. For example,
+``a=0`` with ``integer a(*)`` violates C1015; ``a(1)=0`` does not.
+``assignment_unknown`` includes unresolved dispatch and runtime shape
+questions. ``assignment_valid`` means the implemented checks passed.
+Check the operands and enclosing constructs independently before editing.
+
+The inquiry compares intrinsic categories and ranks, allows scalar
+expansion, compares known extents axis by axis and accounts for whole
+allocatable array reallocation. It leaves both operands in their original
+types. It checks named constants and INTENT(IN) restrictions using the
+destination binding. General component definability, type parameters,
+coarray restrictions and dynamic dispatch remain incomplete.
+
+``specific`` identifies a uniquely selected subroutine for defined
+assignment, including through linked source. It remains available when
+a subsequent check fails, for example when WHERE requires an elemental
+procedure. An absent specific alone cannot establish intrinsic assignment.
+The generic search supports ordinary interfaces and gives matching
+nonelemental specifics priority over elemental expansion. Type-bound
+generics and merging several visible overload sets require further work.
+
 Statement effects
 ~~~~~~~~~~~~~~~~~
 
@@ -571,6 +615,9 @@ still returns syntactic access modes.
   ``root`` holds the binding of the base object. ``tokens`` spans the
   designator in the composed semantic view, ``token`` identifies the
   reported name, and ``image`` identifies an image selector if present.
+  Implicit subjects can point into declarations. A linked defined
+  assignment uses the local ``=`` token and identifies the selected
+  procedure through ``root%project_subroutine``.
   ``selected`` distinguishes a selection such as ``a(i)%v`` from a
   bare name. For a subject ``o`` with ``o%first<=o%last``, inspect
   ``result%selections(o%first:o%last)`` for the ordered path of
@@ -630,11 +677,21 @@ For I/O, distinguish ``phase_error``, ``phase_eof`` and ``phase_eor``.
 ``phase_completion`` describes a deferred outcome. ``unit_number`` is
 a nonnegative literal unit or -1. ``transfer_id`` is the declaration
 token of a simple ID variable, zero if absent or -1 if unresolved.
+For a local or host namelist, READ reports possible definitions of
+group members on success and undefinitions on error or EOF. WRITE
+reports possible member reads. The group can span several declarations.
+
+For a potentially unnecessary function operand of logical AND or OR,
+``phase_completion`` refers to completion of the expression. An actual
+that the function could define can have a possible implicit undefinition
+at this phase, independently of whether the invocation occurs.
+
 For finalization,
 ``effect_finalize`` can be accompanied by possible implicit invocations
 whose tokens point into a local FINAL declaration. This includes
-local parent types and types identified by TYPE IS. General dynamic
-dispatch, component cleanup and scope exit remain incomplete.
+local parent types and types identified by TYPE IS. END BLOCK uses
+``phase_termination`` for cleanup of unsaved locals. General dynamic
+dispatch, component cleanup and early exits remain incomplete.
 
 Intrinsic inquiries distinguish ``effect_type`` and ``effect_length``
 from shape and value reads. Standard generic subroutine calls use
@@ -653,7 +710,9 @@ are disjoint. Distinct declaration names alone leave overlap unknown.
 EQUIVALENCE objects, following transitive associations. Whole scalars
 in the same group overlap. A selected object such as ``a(2)`` does
 not establish that the base starts at the same position. The alias
-gap remains for storage-associated objects.
+gap remains for storage-associated objects. Defining a bare default
+integer, real or logical scalar also undefines differently typed members
+of those categories that occupy the same numeric storage unit.
 Vector subscripts, indirect targets and unresolved bounds can also
 leave the answer unknown. Work on unequal strides is bounded.
 

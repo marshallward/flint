@@ -7,11 +7,11 @@ and corpus measurements use ``d3128ec``. The `assignment review
 <assignment-review.rst>`_ uses ``d92b76e`` and covers 10.2, including
 all 27 numbered constraints and selected prose requirements.
 
-**Current result:** 70 questions across Recognize, Parse, Bind, Infer
-and Effects. The probes observed 63 requested answers, found seven
-missing and contradicted none. The first implementation pass corrected
-three `WHERE evaluation cases <assignment-review.rst#where-evaluation>`_
-and retained procedure pointer result attributes.
+**Current result:** 79 questions across Recognize, Parse, Bind, Infer
+and Effects. The probes observed 78 requested answers, found one
+missing and contradicted none. The missing answer is specific to the
+type-only expression requirement. The new statement inquiry detects
+the violation.
 
 The most important finding is that **the evidence needed to answer a
 question can already exist in another stage**. For example, Flint knows
@@ -113,49 +113,45 @@ Two invalid statements exercise different responsibilities. For
 category conflict (C1007). For a whole assumed-size assignment (C1015),
 the same inquiry receives a type fact, while ``is_assumed_size`` resides
 on the reference binding. ``requirements.f90`` records a variable
-requirement for the left side. A check of this restriction needs both
+requirement for the left side. ``idx%assignment(s)`` now combines
 the binding and the designator structure: ``a(1)=0`` is a different case.
-The missing answer concerns this specific inquiry, not a requirement
-that Flint reject the source while parsing it.
+The two probes remain separate to show which inquiry provides the answer.
 
-Five missing effects
---------------------
+Implicit effects follow-up
+--------------------------
 
-Each case below has a recorded gap. The named gap is the one checked
-by the witness. It does not explain every missing operation.
+The first review found five missing operations. Each now has a positive
+witness. Gaps remain where a more precise answer needs additional facts.
 
 1. **Namelist input** (8.9, 13.11.3, 19.6.7(4); ``gap_io``).
    ``statement_forms.f90`` retains ``x`` in ``namelist /g/ x``.
    ``io_syntax.f90`` treats ``nml=g`` as a non-expression control;
-   ``regions.f90`` passes expressions to the consumer. ``read(*,nml=g)``
-   has no definition event for ``x``. Resolve the group in scope and
-   project possible changes onto its members. Omitted and null values
+   Effects follows the group to its local or host declarations and
+   reports possible definitions for ``read(*,nml=g)``. Omitted and null values
    can preserve state; error and EOF have separate rules in 19.6.6(4).
 2. **Defined assignment** (10.2.1.4–5; ``gap_implicit``).
-   ``x=1`` with a module ``assignment(=)`` generic has no implicit call
-   to its specific ``put``. The assignment path in ``statement_effects``
-   handles intrinsic definition and possible finalization. It needs
-   dispatch evidence before choosing those rules. A missed call can
-   hide changes to module storage from procedure summaries.
+   ``x=1`` with a module ``assignment(=)`` generic now invokes its
+   selected specific ``put``. Effects uses the first dummy's interface
+   for the destination. The invocation supplies a procedure summary
+   edge; actual body effects still need propagation.
 3. **Unnecessary operand** (10.1.7(1–2), 19.6.6(2); ``gap_body``).
    In ``y=.true. .or. f(z)`` the body of ``f`` defines its INOUT
-   argument. The observed invocation gives no implicit undefinition
+   argument. Effects now reports possible implicit undefinition
    of ``z`` at expression completion. The standard's rule applies
    regardless of whether the processor evaluates that reference.
-   A possible call and an execution-order convention cannot encode
-   this consequence alone. The analysis needs the enclosing expression
-   and the callee's definitions.
+   The current check uses logical AND/OR contexts and dummy permissions.
+   Proof of a body write, nonlocal changes and other ways an operand
+   can be unnecessary remain open.
 4. **Block exit** (7.5.6.3(4), 19.6.6(23); ``gap_control``).
-   ``end block`` has no finalization or invocation for an unsaved local
-   ``type(t) x`` with a scalar finalizer. The existing finalization
-   helper handles other triggers. Scope exit needs a list of objects
-   whose lifetime ends, including exclusions for saved objects.
+   ``end block`` reports possible finalization of an unsaved local
+   ``type(t) x`` and invocation of its scalar finalizer. SAVE and
+   declaration initialization exclude persistent objects. Transfers
+   out of a block need separate control-flow analysis.
 5. **Associated storage** (19.6.6(1); ``gap_alias``).
-   With ``integer i; real x; equivalence(i,x)``, defining ``i`` does
-   not emit undefinition of ``x``. The current storage groups support
-   overlap inquiries. Projecting state changes also requires the
-   associated declarations, their types and the extent of association.
-   A same-type overlay requires a different answer.
+   With ``integer i; real x; equivalence(i,x)``, defining ``i`` now
+   undefines ``x``. The rule covers bare default integer, real and
+   logical scalars sharing one numeric storage unit. Same-type overlays,
+   selected objects and general storage layouts require different rules.
 
 The assignment review follows a whole-object restriction, generic
 dispatch and an implicit call through R1033. Next review object lifetimes

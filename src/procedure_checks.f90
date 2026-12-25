@@ -27,7 +27,7 @@ module procedure_checks
                            conditional_node, coindexed_node
     implicit none
     private
-    public :: check_specific, applicable
+    public :: check_specific, applicable, compare_type
     type(dummy_requirement), parameter :: allocatable_arg=dummy_requirement(expression_requirement(), &
         allocatable_required,allocatable_required,required=is_allocatable)
     type(dummy_requirement), parameter :: pointer_arg=dummy_requirement(expression_requirement(), &

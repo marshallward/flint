@@ -86,7 +86,7 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
                    project_link.f90 project_reader.f90 project.f90 \
                    inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
                    termination.f90 format.f90 diagnostics.f90 line_checks.f90 documentation.f90 \
-                   flint_analysis.f90 flint_semantics.f90 statement_effects.f90 flint_flow.f90 \
+                   flint_analysis.f90 flint_semantics.f90 assignments.f90 statement_effects.f90 flint_flow.f90 \
                    flint_standards.f90 graphs.f90 flint_project.f90 flint_macros.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
 CLI_SOURCES = paths.f90 json_output.f90 grammar_output.f90 source_output.f90 cli_help.f90 \
@@ -153,6 +153,7 @@ $(OUT)/flint_effects.o: $(OUT)/access.o $(OUT)/procedure_interfaces.o $(OUT)/reg
 $(OUT)/flint_semantics.o: $(OUT)/flint_effects.o
 $(OUT)/intrinsic_actions.o: $(OUT)/flint_effects.o $(OUT)/intrinsic_arguments.o
 $(OUT)/statement_effects.o: $(OUT)/flint_semantics.o $(OUT)/intrinsic_actions.o
+$(OUT)/assignments.o: $(OUT)/flint_semantics.o
 $(OUT)/flint_flow.o: $(OUT)/flint_semantics.o
 $(OUT)/requirements.o: $(OUT)/regions.o $(OUT)/type_facts.o
 $(OUT)/array_specs.o: $(OUT)/semantic_views.o $(OUT)/declarations.o $(OUT)/expressions.o

@@ -8,16 +8,24 @@ element,19.6.5(1),R911 R917 R921 R1033,,Effects,verified,observed,Does a(i)=1 de
 out-entry,19.6.6(15c),R1521 R1523,,Effects,verified,observed,Does a reordered keyword call undefine only the ordinary scalar OUT actual on entry?
 input-status,19.6.5(3+7),R1210 R1213,,Effects,partial,observed,Does list-directed input record possible definition of an item and definition of IOSTAT?
 namelist-form,8.9,R871 R872,,Parse,verified,observed,Does the declaration preserve a member named x after the group name?
-namelist,19.6.7(4),R871 R872 R1210 R1213,,Effects,open,missing,Does a namelist READ expose a possible definition of the declared group member?
-defined-assignment,10.2.1.4,R1033 R1508,,Effects,open,missing,Does assignment through a module generic expose an implicit invocation of put?
-optional-evaluation,10.1.7(2),R1017 R1520,,Effects,partial,missing,Does an unnecessary function operand expose implicit undefinition of its modified INOUT actual?
-block-final,7.5.6.3(4),R753 R1107 R1110,,Effects,partial,missing,Does END BLOCK expose finalization of its local object and invocation of its finalizer?
+namelist,19.6.7(4),R871 R872 R1210 R1213,,Effects,verified,observed,Does a namelist READ expose a possible definition of the declared group member?
+defined-assignment,10.2.1.4,R1033 R1508,,Effects,verified,observed,Does assignment through a module generic expose an implicit invocation of put?
+assignment-specific,10.2.1.5,R1033 R1508,,Infer,verified,observed,Does a local generic select the expected subroutine and expose OUT entry effects?
+linked-assignment,10.2.1.4,R1033 R1508,,Infer,verified,observed,Does an explicitly imported generic distinguish integer and real specifics?
+optional-evaluation,10.1.7(2),R1017 R1520,,Effects,partial,observed,Does an unnecessary function operand expose implicit undefinition of its modified INOUT actual?
+block-final,7.5.6.3(4),R753 R1107 R1110,,Effects,partial,observed,Does END BLOCK expose finalization of its local object and invocation of its finalizer?
 complex-part,9.4.4,R915 R1033,,Effects,partial,observed,Does assignment to the real part retain a selection with a declaration identity?
-overlay,19.6.6(1),R873 R874 R1033,,Effects,partial,missing,Does defining a default integer undefine a totally associated default real?
+overlay,19.6.6(1),R873 R874 R1033,,Effects,partial,observed,Does defining a default integer undefine a totally associated default real?
 deallocate,19.6.6(10),R944,,Effects,partial,observed,Does simple allocatable deallocation report undefinition?
 condition,10.1.9,R1025 R1141,C1007,Infer,verified,observed,Does the condition requirement reject an integer literal in IF?
 assumed-size,10.2.1.1,R825 R1033,C1015,Infer,partial,observed,Does the whole LHS retain the assumed-size attribute needed to check C1015?
 whole-lhs,10.2.1.1,R825 R1033,C1015,Infer,open,missing,Does the expression requirement alone detect the forbidden whole assumed-size assignment?
+assignment-c1015,10.2.1.1,R825 R1033,C1015,Infer,verified,observed,Does the statement inquiry reject whole assumed-size assignment while allowing the element?
+assignment-numeric,10.2.1.2,R1033,,Infer,verified,observed,Does assignment accept scalar numeric expansion across categories?
+assignment-rank,10.2.1.2(1.2),R1033,,Infer,verified,observed,Does assignment reject an array RHS with scalar destination?
+assignment-types,10.2.1.2(1.6),R1033,,Infer,verified,observed,Does assignment reject a logical RHS with integer destination?
+assignment-runtime,10.2.1.2(1.3),R1033,,Infer,verified,observed,Does the inquiry preserve uncertainty for independently assumed shapes?
+assignment-extents,10.2.1.2(1.3),R1033,,Infer,verified,observed,Does the inquiry reject transposed unequal extents despite equal element counts?
 element-lhs,10.2.1.1,R825 R917 R1033,C1015,Infer,verified,observed,Does selecting an element of an assumed-size dummy give a scalar reference and a definition?
 scalar-expansion,10.2.1.3(1),R1033,,Infer,verified,observed,Does a scalar real assigned to an integer vector retain its original category and rank?
 array-to-scalar,10.2.1.2(1.2),R1033,,Infer,partial,observed,Are the distinct operand ranks available for the invalid array-to-scalar case?
@@ -62,7 +70,8 @@ where-constructor,10.2.3.2(11),R777 R1042 R1046,,Effects,verified,observed,Are r
 scalar-mask,10.2.3.1(2),R1042 R1047,,Infer,verified,observed,Does the mask requirement reject a scalar logical literal?
 where-name,10.2.3.1,R1043 R1050,C1036,Parse,partial,observed,Does the link report a mismatched END WHERE name?
 where-label,10.2.3.1,R1045 R611 R1159,C1037,Recognize,partial,observed,Does the labeled assignment retain the WHERE parent and label position?
-where-dispatch,10.2.3.1,R1046 R1508,C1035,Effects,open,missing,Does masked defined assignment identify the elemental specific?
+where-dispatch,10.2.3.1,R1046 R1508,C1035,Effects,verified,observed,Does masked defined assignment identify the elemental specific?
+assignment-elemental,10.2.3.1,R1046 R1508,C1035,Infer,verified,observed,Does WHERE reject a selected nonelemental assignment specific?
 forall-name,10.2.4.1,R1051 R1055,C1038,Parse,partial,observed,Does the link report a mismatched END FORALL name?
 forall-label,10.2.4.1,R1053 R611 R1159,C1041,Recognize,partial,observed,Does the labeled assignment retain the FORALL parent and label position?
 forall-destination,10.2.4.1,R1053 R1054,C1039,Infer,partial,observed,Does the illegal assignment destination retain the FORALL index identity?

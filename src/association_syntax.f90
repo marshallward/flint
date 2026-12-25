@@ -10,6 +10,7 @@ module association_syntax
     private
     public :: use_spec, use_item, read_use, next_use_item, import_spec, read_import
     public :: isolated_interface, restricts_host
+    public :: assignment_generic
     integer, parameter, public :: use_name = 1, use_rename = 2, use_generic = 3, use_operator_rename = 4
     integer, parameter, public :: import_all = 1, import_none = 2, import_only = 3, import_named = 4
 
@@ -32,6 +33,18 @@ module association_syntax
         type(span) :: names
     end type
 contains
+    ! R1508 in an interface, access list or ONLY list. ASSIGNMENT alone
+    ! is also a legal ordinary identifier.
+    logical function assignment_generic(v,t,last) result(found)
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: t,last
+        found=.false.
+        if (t<1.or.t+3>last) return
+        if (spelling(v%text,v%lo,v%hi,t)/='assignment') return
+        found=spelling(v%text,v%lo,v%hi,t+1)=='('.and.spelling(v%text,v%lo,v%hi,t+2)=='='.and. &
+            spelling(v%text,v%lo,v%hi,t+3)==')'
+    end function
+
     ! Ordinary interface bodies default to IMPORT, NONE. A module
     ! procedure interface has the usual unrestricted host association.
     logical function isolated_interface(v, item, s)

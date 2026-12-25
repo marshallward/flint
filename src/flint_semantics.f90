@@ -94,6 +94,17 @@ module flint_semantics
     public :: header_spec
     public :: lexical_form
 
+    integer, parameter, public :: assignment_unchecked=arguments_unchecked, assignment_valid=arguments_valid, &
+        assignment_invalid=arguments_invalid, assignment_unknown=arguments_unknown
+    integer, parameter, public :: assignment_assumed_size=1, assignment_destination=2, assignment_types=3, &
+        assignment_rank=4, assignment_shape=5, assignment_dispatch=6, assignment_elemental=7, assignment_operand=8
+    character(16), parameter, public :: assignment_reason_label(0:8)=[character(16) :: '', 'assumed_size', &
+        'destination','types','rank','shape','dispatch','elemental','operand']
+    type, public :: assignment_check
+        integer :: status=assignment_unchecked, reason=0
+        type(reference_binding) :: specific
+    end type
+
     type semantic_index
         type(analysis_file), pointer :: file=>null()
         type(semantic_source), pointer :: context=>null()
@@ -136,6 +147,8 @@ module flint_semantics
         generic :: bind => bind_records, bind_kinds
         procedure :: infer
         procedure :: call_binding
+        procedure :: assignment
+        procedure, private :: assignment_interface
         procedure :: signature
         procedure, nopass :: effects => classify_access
         procedure :: expression
@@ -143,6 +156,11 @@ module flint_semantics
         procedure :: statement_effects => collect_effects
     end type
     interface
+        module function assignment(self,s) result(answer)
+            class(semantic_index), target, intent(in) :: self
+            integer, intent(in) :: s
+            type(assignment_check) :: answer
+        end function
         module subroutine collect_effects(self,s,result,work)
             class(semantic_index), target, intent(in) :: self
             integer, intent(in) :: s
@@ -644,6 +662,13 @@ contains
         else
             sig=>self%names%signature(max(binding%local_function,binding%local_subroutine))
         end if
+    end function
+
+    integer function assignment_interface(self,scope) result(opening)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: scope
+        opening=self%names%assignment_interface(scope)
+        if (opening/=0.and.associated(self%lookup)) opening=self%lookup%assignment_interface(self%context,scope)
     end function
 
     ! Preserve separate CALL regions. Only a resolved specific needs a

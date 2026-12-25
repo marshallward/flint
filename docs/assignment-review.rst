@@ -9,9 +9,9 @@ two missing answers and three contradictions. Run the current probes with
 for the exact question, stage, production and constraint for each case.
 
 **Follow-up:** the three WHERE contradictions and the missing procedure
-pointer attributes are corrected. Masked defined assignment remains open.
-Several invalid assignments expose useful evidence without a legality
-verdict.
+pointer attributes are corrected. The new `assignment inquiry
+<frontend.rst#assignment-checks>`_ checks both operands and selects
+ordinary defined assignment specifics, including under WHERE.
 
 WHERE evaluation
 ----------------
@@ -66,14 +66,15 @@ decision the client still needs.
 
 * **C1015**. ``integer a(*)`` supplies the assumed-size attribute.
   ``a(1)=0`` gives a scalar selection; ``a=0`` violates the whole-array
-  restriction. A generic expression requirement compares a type fact
-  and cannot inspect the declaration and selection together.
+  restriction. The statement inquiry combines a declaration and selection
+  that a generic expression requirement cannot inspect together.
 * **10.2.1.2 paragraph 1 and table 10.8**. An integer array can receive
   a real scalar. The inquiry retains both original categories and ranks.
   The same evidence exposes a scalar integer receiving an array or a
   logical value. In the fixtures there is no defined assignment to make
   either combination valid. All three have zero Effects gaps. No
-  conversion or rewrite is necessary to check these cases.
+  conversion or rewrite is necessary to check these cases. The inquiry
+  accepts the first and rejects the other two.
 * **Conformability**. For ``x=y`` with ``integer x(:),y(:)``, both ranks
   and declaration spans are available. Equality of extents can depend
   on the caller. A positive verdict based on rank alone would be unsafe.
@@ -84,10 +85,11 @@ decision the client still needs.
   This tests a specific overlap; event order alone cannot establish
   evaluation order.
 * **10.2.1.4–5 and C1035**. The ordinary and masked generic assignment
-  examples both lack an implicit call to ``put``. The masked example
+  examples now expose an implicit call to ``put``. The masked example
   declares an elemental specific with a scalar derived-type OUT dummy.
-  The generic must be resolved before checking elementality or propagating
-  the specific's effects. Both cases retain ``gap_implicit``.
+  A second example selects a nonelemental specific with an array first
+  dummy and reports an elementality violation. A linked two-file test
+  checks that different RHS types select different procedures.
 
 Pointer assignment
 ------------------

@@ -20,8 +20,9 @@ module symbols
         indirect_binding, type_binding, ambiguous_binding, opaque_binding, complex_part_binding, type_parameter_binding, &
         projected, uncovered, unresolved, conflicting, nonprojectable
     use attribute_objects, only: object_list, attribute_object, read_objects
+    use association_syntax, only: assignment_generic
     use specification_syntax, only: next_parameter
-    use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, &
+    use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, use_generic, &
                                  import_spec, read_import, isolated_interface, restricts_host, import_none
     use bulk_scanner, only: fold_span
     use declarations, only: spelling, group_end, declared_names, attr_intrinsic, span
@@ -59,6 +60,8 @@ module symbols
         ! the head at each scope and the previous USE at each statement.
         integer, allocatable :: wildcard(:)
         integer, allocatable :: local_use(:)
+        ! Scope to ASSIGNMENT(=) interface. Negative means incomplete visibility.
+        integer, allocatable :: assignments(:)
         logical :: standard_use=.false., local_env=.false., local_c=.false., local_ieee=.false.
         ! Zero allows the host, -1 excludes it, positive values link
         ! imported name tokens in entries, separate from local buckets.
@@ -78,6 +81,8 @@ module symbols
         procedure :: local_function
         procedure :: specific_result
         procedure :: local_specific
+        procedure :: assignment_interface
+        procedure :: specifics
         procedure :: signature
         procedure :: kind_origin
         procedure :: resolve_selector
@@ -277,6 +282,12 @@ contains
                 end if
                 j = use_stmt%list%first
                 do while (next_use_item(imports, use_stmt, j, item))
+                    if (item%kind==use_generic) then
+                        if (assignment_generic(imports,item%local%first,item%local%last)) then
+                            if (.not.allocated(self%assignments)) allocate(self%assignments(0:ubound(items,1)),source=0)
+                            self%assignments(items(s)%scope)=-1
+                        end if
+                    end if
                     if (item%kind /= use_name .and. item%kind /= use_rename) cycle
                     ! A zero statement hides a host declaration even when
                     ! the module providing the local name is unavailable.
@@ -309,6 +320,12 @@ contains
                     if (statement_dummy_end(imports,items(s),s)==0) cycle
                     call self%add(hash,entity_ref(p,s,hides_intrinsic,a))
                 case (stmt_function, stmt_subroutine, stmt_interface)
+                    if (items(s)%kind==stmt_interface.and.last==a+4) then
+                        if (assignment_generic(imports,a+1,last)) then
+                            if (.not.allocated(self%assignments)) allocate(self%assignments(0:ubound(items,1)),source=0)
+                            self%assignments(p)=merge(s,-1,self%assignments(p)==0)
+                        end if
+                    end if
                     b=items(s)%name
                     if (b==0) cycle
                     if (items(p)%kind == stmt_interface) then
@@ -645,7 +662,7 @@ contains
                 if (other%scope==proc%scope.and.other%entity==hides_intrinsic) then
                     if (items(other%statement)%kind == stmt_interface .and. &
                         same_name(v%text,v%lo,v%hi,v%hash,t,other%name)) then
-                        if (present(candidates)) call specifics(other%statement)
+                        if (present(candidates)) call self%specifics(v,items,other%statement,kind,candidates)
                         return
                     end if
                 end if
@@ -659,12 +676,39 @@ contains
             if (items(p)%name/=0.or.spelling(v%text,v%lo,v%hi,items(p)%code)=='abstract') return
         end if
         target=s
-    contains
-        subroutine specifics(opening)
-            integer, intent(in) :: opening
+    end function
+
+    integer function assignment_interface(self,scope) result(opening)
+        class(local_names), intent(in) :: self
+        integer, intent(in) :: scope
+        integer :: p
+        opening=0
+        p=scope
+        do
+            if (allocated(self%wildcard)) then
+                if (self%wildcard(p)/=0) opening=-1
+            end if
+            if (allocated(self%assignments)) then
+                if (self%assignments(p)/=0) opening=merge(self%assignments(p),-1,opening==0)
+            end if
+            if (p==0.or.opening<0) exit
+            if (allocated(self%host)) then
+                if (self%host(p)/=0) exit
+            end if
+            p=self%parent(p)
+        end do
+    end function
+
+    subroutine specifics(self,v,items,opening,kind,candidates)
+            class(local_names), intent(in) :: self
+            type(semantic_source), intent(in) :: v
+            type(statement), intent(in) :: items(0:)
+            integer, intent(in) :: opening,kind
+            integer, allocatable, intent(out) :: candidates(:)
             type(header_spec) :: h
-            integer :: i,k,n,q,idx
+            integer :: i,k,n,q,idx,scope
             integer, allocatable :: ids(:)
+            scope=items(opening)%scope
             if (items(opening)%closing<=opening) return
             allocate(ids(8))
             n=0
@@ -676,11 +720,11 @@ contains
                     call read_header(v,items,i,h)
                     if (.not.h%complete.or.h%rule/=1506) return
                     do k=h%arguments%first,h%arguments%last,2
-                        q=self%head(modulo(ieor(v%hash(k),proc%scope),size(self%head)))
+                        q=self%head(modulo(ieor(v%hash(k),scope),size(self%head)))
                         do while(q/=0)
                             associate(r=>self%entries(q)%ref)
                                 idx=r%statement
-                                if (r%scope==proc%scope.and.items(idx)%kind==kind.and.r%name==items(idx)%name) then
+                                if (r%scope==scope.and.items(idx)%kind==kind.and.r%name==items(idx)%name) then
                                     if (same_name(v%text,v%lo,v%hi,v%hash,k,r%name)) exit
                                 end if
                             end associate
@@ -692,7 +736,7 @@ contains
                 end if
             end do
             if (n>0) candidates=ids(:n)
-        end subroutine
+    contains
         subroutine append(ids,n,id)
             integer, allocatable, intent(inout) :: ids(:)
             integer, intent(inout) :: n
@@ -701,7 +745,7 @@ contains
             n=n+1
             ids(n)=id
         end subroutine
-    end function
+    end subroutine
 
     logical function allows_intrinsic(self,v,items,t,scope,linked) result(ok)
         class(local_names), intent(in) :: self

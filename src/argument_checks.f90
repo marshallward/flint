@@ -19,7 +19,7 @@ module argument_checks
     implicit none
     private
     public :: argument_check, dummy_requirement, literal_axis, operand, check_arguments, literal_number, number_evidence
-    public :: constructor_size, array_elements
+    public :: constructor_size, array_elements, shape_operand, expression_extents
     type literal_number
         logical :: known=.false.,zero=.false.,negative=.false.,fraction=.false.,exponent=.false.
         integer :: units=0
@@ -184,8 +184,8 @@ contains
             call self%reject(conflict)
             return
         end if
-        a=shape_operand(left)
-        b=shape_operand(right)
+        a=shape_operand(tree,facts,left)
+        b=shape_operand(tree,facts,right)
         ! For example, SUM(a, a>0) needs no values of a's bounds.
         if (tree%nodes(a)%kind==name_node.and.tree%nodes(b)%kind==name_node) then
             if (bindings(a)%declared_shape%first/=0.and. &
@@ -193,8 +193,8 @@ contains
                 if (same_name(v%text,v%lo,v%hi,v%hash,tree%nodes(a)%token,tree%nodes(b)%token)) return
             end if
         end if
-        call extents(a,x(:n))
-        call extents(b,y(:n))
+        call expression_extents(v,tree,facts,bindings,a,x(:n))
+        call expression_extents(v,tree,facts,bindings,b,y(:n))
         do i=1,n
             if (x(i)<0.or.y(i)<0) then
                 call self%uncertain(missing)
@@ -203,42 +203,49 @@ contains
                 return
             end if
         end do
-    contains
-        integer function shape_operand(root) result(j)
-            integer, intent(in) :: root
-            integer :: l,r
-            j=root
-            do
-                l=tree%nodes(j)%child
-                select case(tree%nodes(j)%kind)
-                case(group_node,positive,negative,logical_not)
-                    j=l
-                case(power,multiply,divide,add,subtract,concat,eq,ne,lt,le,gt,ge,logical_and,logical_or,equivalent,inequivalent)
-                    r=tree%nodes(l)%next
-                    if (facts(l)%rank==n.and.facts(r)%rank==0) then
-                        j=l
-                    else if (facts(r)%rank==n.and.facts(l)%rank==0) then
-                        j=r
-                    else
-                        return
-                    end if
-                case default
-                    return
-                end select
-            end do
-        end function
+    end subroutine
 
-        subroutine extents(j,values)
-            integer, intent(in) :: j
-            integer, intent(out) :: values(:)
-            values=-1
+    integer function shape_operand(tree,facts,root) result(j)
+        type(expression_tree), intent(in) :: tree
+        type(type_fact), intent(in) :: facts(:)
+        integer, intent(in) :: root
+        integer :: l,r,n
+        n=facts(root)%rank
+        j=root
+        do
+            l=tree%nodes(j)%child
             select case(tree%nodes(j)%kind)
-            case(name_node)
-                if (bindings(j)%declared_shape%first/=0) call literal_extents(v,bindings(j)%declared_shape,values)
-            case(array_node)
-                values(1)=constructor_size(tree,facts,j)
+            case(group_node,positive,negative,logical_not)
+                j=l
+            case(power,multiply,divide,add,subtract,concat,eq,ne,lt,le,gt,ge,logical_and,logical_or,equivalent,inequivalent)
+                r=tree%nodes(l)%next
+                if (facts(l)%rank==n.and.facts(r)%rank==0) then
+                    j=l
+                else if (facts(r)%rank==n.and.facts(l)%rank==0) then
+                    j=r
+                else
+                    return
+                end if
+            case default
+                return
             end select
-        end subroutine
+        end do
+    end function
+
+    subroutine expression_extents(v,tree,facts,bindings,j,values)
+        type(semantic_source), intent(in) :: v
+        type(expression_tree), intent(in) :: tree
+        type(type_fact), intent(in) :: facts(:)
+        type(reference_binding), intent(in) :: bindings(:)
+        integer, intent(in) :: j
+        integer, intent(out) :: values(:)
+        values=-1
+        select case(tree%nodes(j)%kind)
+        case(name_node)
+            if (bindings(j)%declared_shape%first/=0) call literal_extents(v,bindings(j)%declared_shape,values)
+        case(array_node)
+            if (size(values)==1) values(1)=constructor_size(tree,facts,j)
+        end select
     end subroutine
 
     integer function array_elements(v,tree,facts,node,bindings) result(total)

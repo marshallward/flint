@@ -93,7 +93,7 @@ module flint_effects
         type(snapshot_id) :: snapshot=initial_snapshot
         integer, allocatable :: arm(:)
         type(snapshot_id) :: storage_snapshot=initial_snapshot
-        integer, allocatable :: groups(:)
+        integer, allocatable :: groups(:), group_members(:)
     end type
 contains
     pure logical function empty(self)

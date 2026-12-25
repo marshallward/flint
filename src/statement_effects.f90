@@ -9,7 +9,7 @@ submodule (flint_semantics) statement_effect_analysis
     use expression_access, only: read_value, write_value, base, call_site, actual, uncertain, allocate_object, &
         deallocate_object, pointer_access=>pointer, target_access=>target, update
     use expressions, only: keyword_node, conditional_node, defined_unary, defined_binary, implied_do_node, &
-        power, multiply, divide, array_node
+        power, multiply, divide, array_node, logical_and, logical_or, group_node
     use flint_roles, only: role_condition, role_mask, role_lhs, role_nullify, role_input, role_unit, role_iomsg, &
         role_errmsg, role_newunit, role_id, role_iostat, role_stat, role_source, role_loop_variable, role_target, &
         role_association
@@ -43,7 +43,11 @@ submodule (flint_semantics) statement_effect_analysis
     use flint_effects, only: effect_environment, effect_command, effect_transfer
     use intrinsic_actions, only: action_contract, intrinsic_contract, map_action, input, output, update_value, &
         message, status, move_from, move_to, callback, partial_update
-    use declared_types, only: same_name
+    use declared_types, only: same_name, facts_for, declaration_facts, boolean
+    use io_syntax, only: io_statement, io_control, read_io
+    use flint_roles, only: role_format, role_output
+    use flint_statements, only: stmt_namelist, stmt_save
+    use declarations, only: attr_save
     use symbols, only: entity_ref
     use specification_syntax, only: equivalence_object, next_equivalence, next_storage_object
     use flint_statements, only: stmt_equivalence
@@ -64,6 +68,7 @@ contains
         if (work%storage_snapshot%matches(idx%context%snapshot)) return
         work%storage_snapshot=idx%context%snapshot
         if (allocated(work%groups)) deallocate(work%groups)
+        if (allocated(work%group_members)) deallocate(work%group_members)
         associate(v=>idx%context)
             do s=1,ubound(idx%scopes,1)
                 if (idx%scopes(s)%kind/=stmt_equivalence) cycle
@@ -88,8 +93,13 @@ contains
                 end do
             end do
             if (.not.allocated(work%groups)) return
+            allocate(work%group_members(count(work%groups/=0)))
+            k=0
             do t=1,size(work%groups)
-                if (work%groups(t)/=0) work%groups(t)=representative(t)
+                if (work%groups(t)==0) cycle
+                work%groups(t)=representative(t)
+                k=k+1
+                work%group_members(k)=t
             end do
         end associate
     contains
@@ -409,6 +419,7 @@ contains
         integer :: current,shift,kind,k,i,role,guard,outer,depth,position,slot,subject,source,phase,association
         integer, allocatable :: mapping(:)
         type(reference_binding) :: callee
+        type(assignment_check) :: assignment_result
         type(effect_subject) :: obj
         type(loop_control) :: loop
         type(control_header) :: header
@@ -459,7 +470,9 @@ contains
         async=.false.
         sync_possible=.true.
         select case(kind)
-        case(stmt_assignment,stmt_call,stmt_nullify,stmt_branch)
+        case(stmt_call,stmt_nullify,stmt_branch)
+        case(stmt_assignment)
+            call defined_assignment()
         case(stmt_if,stmt_where,stmt_associate)
             if (self%scopes(current)%closing==0) call gap(gap_control)
         case(stmt_do)
@@ -476,6 +489,8 @@ contains
             call gap(gap_control)
         case(stmt_end_construct)
             select case(self%scopes(self%scopes(current)%parent)%kind)
+            case(stmt_block)
+                call block_exit(self%scopes(current)%parent)
             case(stmt_if,stmt_where,stmt_select)
                 return
             case(stmt_do)
@@ -523,6 +538,7 @@ contains
                 end associate
             end do
             if (async) call emit(effect_pending,.true.)
+            if (kind==stmt_read.or.kind==stmt_write) call namelist_transfer()
             call gap(gap_io)
         case(stmt_lock:stmt_notify_wait)
             call emit(effect_sync)
@@ -622,6 +638,188 @@ contains
         end if
         call iteration_names(self,result,merge(current,0,kind==stmt_do.and.loop%concurrent/=0))
     contains
+        subroutine defined_assignment()
+            integer :: j,t,opening
+            opening=self%assignment_interface(self%scopes(current)%scope)
+            if (opening==0) return
+            do j=1,work%regions%count
+                if (work%regions%items(j)%role==role_lhs) exit
+            end do
+            if (j>work%regions%count) return ! pointer assignment
+            if (opening<0) then
+                call gap(gap_implicit)
+                return
+            end if
+            assignment_result=self%assignment(s)
+            if (assignment_result%specific%kind/=procedure_binding) then
+                if (assignment_result%reason==assignment_dispatch) call gap(gap_implicit)
+                return
+            end if
+            ! A linked provider's name token belongs to a different view.
+            t=work%regions%items(j)%tokens%last+shift+1
+            if (.not.associated(self%lookup)) t=self%scopes(assignment_result%specific%local_subroutine)%name
+            call result%add_subject(effect_subject(root=assignment_result%specific,tokens=span(t,t),token=t,role=role_callee))
+            subject=result%nsubjects
+            source=evidence_implicit
+            call emit(effect_invoke,assignment_result%status/=assignment_valid)
+            call gap(gap_body)
+            source=evidence_direct
+        end subroutine
+
+        ! Implicit subjects originate at declarations, possibly outside
+        ! the primary file. Resolve them in the declaring scope.
+        logical function implicit_object(t,scope,f) result(ok)
+            integer, intent(in) :: t,scope
+            type(type_fact), intent(out) :: f
+            type(entity_ref) :: ref,def
+            type(declaration_facts) :: info
+            integer :: name
+            ok=.false.
+            associate(v=>self%context)
+                ref=self%names%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.)
+                if (ref%statement==0.or.ref%entity<=0.or.ref%callable) return
+                info=facts_for(v,self%scopes,ref)
+                f%rank=info%rank
+                f%category=info%spec%category
+                name=info%spec%type_name
+                if (name>0) then
+                    def=self%names%find(v%text,v%lo,v%hi,v%hash,name,ref%scope,.true.,derived=.true.)
+                    f%definition=def%statement
+                end if
+                obj=effect_subject(tokens=span(t,t),token=t,rank=f%rank,role=role)
+                obj%root=reference_binding(kind=data_binding,declaration_token=ref%name,attributes=info%attributes)
+                if (allocated(work%groups)) obj%storage_group=work%groups(ref%name)
+                if (obj%storage_group/=0.or.iand(info%attributes,is_pointer)/=0) call gap(gap_alias)
+                ok=.true.
+            end associate
+        end function
+
+        subroutine block_exit(opening)
+            integer, intent(in) :: opening
+            integer :: j,l,t,n,m
+            integer, allocatable :: saved(:)
+            type(statement_form) :: form
+            type(type_fact) :: f
+            n=0
+            do j=opening+1,current-1
+                if (self%scopes(j)%scope/=opening) cycle
+                if (self%scopes(j)%kind==stmt_save) then
+                    call read_form(self%context,self%scopes,j,form)
+                    if (.not.form%complete) call gap(gap_implicit)
+                    if (form%count==0) return
+                    if (.not.allocated(saved)) allocate(saved(form%count))
+                    do l=1,form%count
+                        if (form%parts(l)%tokens%first/=form%parts(l)%tokens%last) cycle
+                        if (n==size(saved)) saved=[saved,saved]
+                        n=n+1
+                        saved(n)=form%parts(l)%tokens%first
+                    end do
+                end if
+            end do
+            source=evidence_implicit
+            phase=phase_termination
+            do j=opening+1,current-1
+                if (self%scopes(j)%scope/=opening.or..not.allocated(self%scopes(j)%decl)) cycle
+                associate(d=>self%scopes(j)%decl)
+                    if (d%has(attr_save).or.d%is_parameter.or.d%is_pointer.or.d%is_procedure) cycle
+                    entity: do l=1,size(d%entities)
+                        if (d%entities(l)%initialization%first/=0) cycle
+                        t=d%entities(l)%tokens%first
+                        associate(v=>self%context)
+                            do m=1,n
+                                if (same_name(v%text,v%lo,v%hi,v%hash,t,saved(m))) cycle entity
+                            end do
+                        end associate
+                        if (.not.implicit_object(t,opening,f)) cycle
+                        if (iand(obj%root%attributes,is_pointer)/=0) cycle
+                        if (f%category/=derived.and..not.d%has(attr_allocatable)) cycle
+                        call result%add_subject(obj)
+                        subject=result%nsubjects
+                        if (f%category==derived) call finalize(f)
+                        if (d%has(attr_allocatable)) call emit(effect_deallocate,.true.)
+                    end do entity
+                end associate
+            end do
+            source=evidence_direct
+            phase=phase_evaluate
+        end subroutine
+
+        subroutine namelist_transfer()
+            type(io_statement) :: io
+            type(io_control) :: control
+            type(statement_form) :: form
+            type(type_fact) :: f
+            integer :: start,group,scope,j,l,t,first,last
+            logical :: active,found
+            associate(v=>self%context)
+                start=self%scopes(current)%code
+                if (self%scopes(current)%action/=0) start=self%scopes(current)%action
+                io=read_io(v,kind,start,v%stmt(current+1))
+                group=0
+                do while(io%next(v,control))
+                    if (control%value%first/=control%value%last) cycle
+                    t=control%tokens%first
+                    if (control%role/=role_format.and.selector(v,v%lo(t),v%hi(t))/='nml') cycle
+                    if (v%hash(control%value%first)/=0) group=control%value%first
+                end do
+                if (group==0) return
+                scope=self%scopes(current)%scope
+                source=evidence_implicit
+                role=merge(role_input,role_output,kind==stmt_read)
+                found=.false.
+                do while(scope>0)
+                    first=scope+1
+                    if (scope>=size(v%stmt)) first=1 ! implicit main program
+                    last=current-1
+                    if (self%scopes(scope)%closing>0) last=min(last,self%scopes(scope)%closing-1)
+                    do j=first,last
+                        if (self%scopes(j)%scope/=scope.or.self%scopes(j)%kind/=stmt_namelist) cycle
+                        call read_form(v,self%scopes,j,form)
+                        if (.not.form%complete) cycle
+                        active=.false.
+                        do l=1,form%count
+                            t=form%parts(l)%tokens%first
+                            if (form%parts(l)%rule/=872) then
+                                active=same_name(v%text,v%lo,v%hi,v%hash,t,group)
+                                found=found.or.active
+                                cycle
+                            end if
+                            if (.not.active) cycle
+                            if (.not.implicit_object(t,scope,f)) then
+                                call gap(gap_identity)
+                                cycle
+                            end if
+                            call result%add_subject(obj)
+                            subject=result%nsubjects
+                            phase=phase_evaluate
+                            if (kind==stmt_write) then
+                                call emit(effect_read,.true.)
+                            else
+                                if (async) then
+                                    call emit(effect_undefine,.true.)
+                                    phase=phase_completion
+                                    call emit(effect_define,.true.)
+                                end if
+                                if (sync_possible) then
+                                    phase=phase_success
+                                    call emit(effect_define,.true.)
+                                end if
+                                phase=phase_error
+                                call emit(effect_undefine)
+                                phase=phase_eof
+                                call emit(effect_undefine)
+                            end if
+                        end do
+                    end do
+                    if (found) exit
+                    scope=self%scopes(scope)%scope
+                end do
+                source=evidence_direct
+                phase=phase_evaluate
+                role=0
+            end associate
+        end subroutine
+
         subroutine builtin(t)
             integer, intent(in) :: t
             integer :: scope,key
@@ -949,6 +1147,11 @@ contains
                     case(role_nullify)
                         call emit(effect_disassociate)
                     case(role_lhs)
+                        if (assignment_result%specific%kind==procedure_binding) then
+                            slot=1
+                            call dummy_effects(assignment_result%specific,path)
+                            return
+                        end if
                         if (alloc.and.part==id) then
                             source=evidence_implicit
                             call emit(effect_deallocate,.true.)
@@ -958,6 +1161,8 @@ contains
                         end if
                         if (category==derived) call finalize(work%facts(path))
                         call emit(effect_define,complex_object)
+                        if (obj%storage_group/=0.and..not.obj%selected.and.obj%rank==0) &
+                            call overlay(obj%storage_group,obj%root%declaration_token,category)
                     case(role_loop_variable)
                         call emit(effect_define)
                         if (kind==stmt_do.and.loop%variable/=0) then
@@ -1046,6 +1251,8 @@ contains
                         if (ptr) call emit(effect_disassociate)
                     end if
                 case(call_site)
+                    optional_actual=optional_operand(part)
+                    if (optional_actual) call gap(gap_control)
                     if (b(part)%kind==intrinsic_binding) source=evidence_intrinsic
                     call emit(effect_invoke)
                     if (b(part)%kind==intrinsic_binding) then
@@ -1097,6 +1304,41 @@ contains
                     end if
                 end select
             end associate
+        end subroutine
+
+        ! 19.6.6(1): default INTEGER, REAL and LOGICAL each occupy one
+        ! numeric storage unit. Do not infer total association from offsets
+        ! or equal processor byte sizes.
+        subroutine overlay(group,token,category)
+            integer, value :: group,token,category
+            integer :: t,saved,j
+            type(type_fact) :: f
+            type(entity_ref) :: ref
+            type(declaration_facts) :: info
+            if (category/=whole.and.category/=floating.and.category/=boolean) return
+            saved=subject
+            associate(v=>self%context)
+                ref=self%names%find(v%text,v%lo,v%hi,v%hash,token,self%scopes(current)%scope,.true.)
+                if (ref%name/=token.or.ref%statement==0) return
+                info=facts_for(v,self%scopes,ref)
+                if (info%rank/=0.or..not.info%spec%default_kind) return
+                do j=1,size(work%group_members)
+                    t=work%group_members(j)
+                    if (work%groups(t)/=group.or.t==token) cycle
+                    ref=self%names%find(v%text,v%lo,v%hi,v%hash,t,self%scopes(current)%scope,.true.)
+                    if (ref%name/=t.or.ref%statement==0) cycle
+                    info=facts_for(v,self%scopes,ref)
+                    if (info%rank/=0.or..not.info%spec%default_kind.or.info%spec%category==category) cycle
+                    if (.not.any(info%spec%category==[whole,floating,boolean])) cycle
+                    if (.not.implicit_object(t,ref%scope,f)) cycle
+                    call result%add_subject(obj)
+                    subject=result%nsubjects
+                    source=evidence_implicit
+                    call emit(effect_undefine)
+                end do
+            end associate
+            subject=saved
+            source=evidence_direct
         end subroutine
 
         ! Follow only the designator spine. A name in a bound or a
@@ -1213,6 +1455,7 @@ contains
                 end if
             else
                 binding=work%refs(p)
+                optional_actual=optional_operand(p)
                 if (binding%kind==intrinsic_binding) then
                     source=evidence_intrinsic
                     op=intrinsic_use(p,catalog_key(p),path)
@@ -1235,6 +1478,61 @@ contains
                 call builtin_actual(path)
                 return
             end if
+            call dummy_effects(binding,path)
+            if (p/=0) then
+                if (optional_operand(p)) then
+                    sig=>self%signature(binding)
+                    if (.not.associated(sig)) return
+                    associate(d=>sig%dummy(slot))
+                        if (d%intent==intent_in.or.d%value.or.iand(d%attributes,is_pointer)/=0) return
+                        source=evidence_implicit
+                        phase=phase_completion
+                        call emit(effect_undefine,.true.)
+                    end associate
+                end if
+            end if
+        end subroutine
+
+        logical function optional_operand(node) result(optional)
+            integer, intent(in) :: node
+            integer :: p,child,other,t
+            optional=.false.
+            child=node
+            associate(n=>work%tree%nodes,v=>self%context)
+            p=n(child)%parent
+            do while(p/=0)
+                select case(n(p)%kind)
+                case(logical_and,logical_or)
+                    ! Either operand can be unnecessary. A literal identity
+                    ! on the other side cannot by itself determine the result.
+                    other=n(p)%child
+                    if (other==child) other=n(child)%next
+                    if (other==0) return
+                    do while(n(other)%kind==group_node)
+                        other=n(other)%child
+                    end do
+                    optional=.true.
+                    if (n(other)%kind==literal_node) then
+                        t=n(other)%token
+                        select case(selector(v,v%lo(t),v%hi(t)))
+                        case('.true.')
+                            optional=n(p)%kind==logical_or
+                        case('.false.')
+                            optional=n(p)%kind==logical_and
+                        end select
+                    end if
+                    if (optional) return
+                end select
+                child=p
+                p=n(p)%parent
+            end do
+            end associate
+        end function
+
+        subroutine dummy_effects(binding,path)
+            type(reference_binding), intent(in) :: binding
+            integer, intent(in) :: path
+            type(procedure_interface), pointer :: sig
             sig=>self%signature(binding)
             if (.not.associated(sig)) then
                 call gap(gap_interface)

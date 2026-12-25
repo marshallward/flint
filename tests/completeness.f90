@@ -4,10 +4,13 @@ program test_completeness
     use flint_semantics, only: semantic_index, analysis_file, region_list, expression_tree, reference_binding, &
         type_fact, reference_node, data_binding, statement_effects, effect_workspace, arguments_valid, is_assumed_size
     use flint_semantics, only: statement_form, expression_requirement, name_node, header_spec, component_node
+    use flint_semantics, only: assignment_check, assignment_valid, assignment_invalid, assignment_unknown, &
+        assignment_unchecked, assignment_types, assignment_rank, assignment_shape, assignment_destination, &
+        assignment_assumed_size, assignment_elemental, assignment_dispatch
     use flint_statements, only: stmt_assignment, stmt_read, stmt_call, stmt_end_construct, stmt_deallocate, stmt_if_stmt
-    use flint_statements, only: stmt_where_stmt, stmt_forall_stmt
+    use flint_statements, only: stmt_where_stmt, stmt_forall_stmt, stmt_write
     use flint_effects, only: effect_allocate, effect_deallocate, effect_associate, effect_disassociate, effect_target, &
-        select_vector, mask_true
+        select_vector, mask_true, phase_success, phase_completion, phase_error, phase_termination
     use flint_flow, only: flow_cursor
     use flint_analysis, only: analysis_set
     use symbols, only: procedure_binding
@@ -25,6 +28,7 @@ program test_completeness
     type(expression_tree) :: tree
     type(reference_binding), allocatable :: refs(:)
     type(reference_binding) :: call_ref
+    type(assignment_check) :: verdict
     type(type_fact), allocatable :: facts(:)
     type(statement_effects) :: r
     type(effect_workspace) :: w
@@ -84,23 +88,43 @@ program test_completeness
     if (form_detail%count/=2) error stop 'namelist form'
     call report('namelist-form',form_detail%complete.and.form_detail%rule==871.and. &
         form_detail%parts(2)%rule==872.and.idx%spelling(form_detail%parts(2)%tokens%first)=='x',.true.)
-    call report('namelist',has(effect_define,'x'),gap=gap_io)
+    call report('namelist',has(effect_define,'x',phase_success,evidence_implicit).and. &
+        has(effect_undefine,'x',phase_error),.true.,gap_io)
+    call inspect('program p; integer x,y; namelist /g/ x,/h/ y; write(*,nml=h); end',4,stmt_write)
+    if (.not.has(effect_read,'y').or.has(effect_read,'x').or.has(effect_define,'y')) error stop 'namelist group'
+    call inspect('integer x,y; namelist /g/ x; namelist /g/ y; read(*,g); end',4,stmt_read)
+    if (.not.has(effect_define,'x').or..not.has(effect_define,'y')) error stop 'positional namelist'
 
     call inspect('module m; type t; integer n; end type; interface assignment(=); module procedure put; '// &
         'end interface; contains; subroutine run(x); type(t) x; x=1; end subroutine; '// &
         'subroutine put(x,n); type(t),intent(out)::x; integer,intent(in)::n; x%n=n; end subroutine; end module', &
         11,stmt_assignment)
-    call report('defined-assignment',has(effect_invoke,'put',evidence=evidence_implicit),gap=gap_implicit)
+    call report('defined-assignment',has(effect_invoke,'put',evidence=evidence_implicit),.true.,gap_implicit)
+    verdict=idx%assignment(11)
+    call report('assignment-specific',verdict%status==assignment_valid.and.verdict%specific%local_subroutine==13.and. &
+        has(effect_undefine,'x',phase_entry),.true.)
 
     call inspect('program p; logical y; integer z; y=.true..or.f(z); contains; logical function f(a); '// &
         'integer,intent(inout)::a; a=1; f=.true.; end function; end',4,stmt_assignment)
     if (.not.has(effect_invoke,'f')) error stop 'missing function call'
-    call report('optional-evaluation',has(effect_undefine,'z',evidence=evidence_implicit),gap=gap_body)
+    call report('optional-evaluation',has(effect_undefine,'z',phase_completion,evidence_implicit),gap=gap_body)
+    call inspect('program p; logical y; integer z; y=f(z); contains; logical function f(a); '// &
+        'integer,intent(inout)::a; a=1; f=.true.; end function; end',4,stmt_assignment)
+    if (has(effect_undefine,'z',phase_completion)) error stop 'required operand'
+    call inspect('program p; logical y; integer z; y=f(z).or.(.false.); contains; logical function f(a); '// &
+        'integer,intent(inout)::a; a=1; f=.true.; end function; end',4,stmt_assignment)
+    if (has(effect_undefine,'z',phase_completion)) error stop 'required logical operand'
 
     call inspect('module m; type t; integer n; contains; final :: finish; end type; contains; '// &
         'subroutine run; block; type(t) x; x%n=1; end block; end subroutine; '// &
         'subroutine finish(a); type(t) a; end subroutine; end module',12,stmt_end_construct)
-    call report('block-final',has(effect_finalize,'x').and.has(effect_invoke,'finish'),gap=gap_control)
+    call report('block-final',has(effect_finalize,'x',phase_termination).and.has(effect_invoke,'finish'),gap=gap_control)
+    call inspect('module m; type t; integer n; contains; final :: finish; end type; contains; '// &
+        'subroutine run; block; type(t),save::x; x%n=1; end block; end subroutine; '// &
+        'subroutine finish(a); type(t) a; end subroutine; end module',12,stmt_end_construct)
+    if (has(effect_finalize,'x').or.has(effect_invoke,'finish')) error stop 'saved block object'
+    call inspect('program p; block; integer,allocatable::x(:),y(:); save :: y; end block; end',5,stmt_end_construct)
+    if (has(effect_deallocate,'y').or..not.has(effect_deallocate,'x')) error stop 'separate SAVE'
 
     call inspect('program p; complex z; z%re=1.; end',3,stmt_assignment)
     found=.false.
@@ -115,6 +139,8 @@ program test_completeness
     call inspect('program p; integer i; real x; equivalence(i,x); i=1; end',5,stmt_assignment)
     if (.not.has(effect_define,'i')) error stop 'missing equivalenced definition'
     call report('overlay',has(effect_undefine,'x'),gap=gap_alias)
+    call inspect('program p; integer a,b; real x; equivalence(a,b),(b,x); a=1; end',5,stmt_assignment)
+    if (has(effect_undefine,'b').or..not.has(effect_undefine,'x')) error stop 'transitive overlay'
 
     call inspect('program p; integer,allocatable::a(:); allocate(a(2)); deallocate(a); end',4,stmt_deallocate)
     call report('deallocate',has(effect_undefine,'a'),.true.)
@@ -132,10 +158,50 @@ program test_completeness
     call report('assumed-size',iand(refs(tree%root)%attributes,is_assumed_size)/=0,.true.)
     call idx%requirement(3,regions%items(1),requirement)
     call report('whole-lhs',requirement%compare(facts(tree%root))=='conflict')
+    call report('assignment-c1015',checked(assignment_invalid,assignment_assumed_size),.true.)
     call assignments()
+    call linked_assignment()
     call pointer_assignments()
     call controlled_assignments()
 contains
+    logical function checked(status,reason)
+        integer, intent(in) :: status,reason
+        verdict=idx%assignment(r%statement)
+        checked=verdict%status==status.and.verdict%reason==reason
+        if (.not.checked) print *,r%statement,verdict%status,verdict%reason
+    end function
+
+    subroutine linked_assignment()
+        type(analysis_set), target :: project
+        type(analysis_file), target :: provider
+        logical :: ok
+        integer :: owner
+        call project%reserve(2)
+        call provider%load_string('producer.f90','module m; private; public :: t, assignment(=); '// &
+            'type t; integer n; end type; interface assignment(=); module procedure from_real,put; end interface; '// &
+            'contains; subroutine put(x,n); type(t),intent(out)::x; integer,intent(in)::n; x%n=n; end subroutine; '// &
+            'subroutine from_real(x,n); type(t),intent(out)::x; real,intent(in)::n; x%n=int(n); end subroutine; end module',ok)
+        if (.not.ok) error stop 'assignment source'
+        call project%capture(2,provider,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'assignment capture'
+        call file%load_string('consumer.f90','program p; use m,only:t,assignment(=); type(t) x; x=1; x=1.0; end',ok)
+        if (.not.ok) error stop 'assignment consumer'
+        call project%capture(1,file,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'assignment consumer capture'
+        call project%link(.true.,ok)
+        if (.not.ok) error stop 'assignment link'
+        call project%select_file(1,file,ok)
+        if (.not.ok) error stop 'assignment view'
+        call idx%build(file,lookup=project%imports)
+        call idx%statement_effects(4,r,w)
+        verdict=idx%assignment(4)
+        owner=verdict%specific%project_subroutine
+        if (owner==0.or.verdict%status/=assignment_valid) error stop 'linked assignment specific'
+        verdict=idx%assignment(5)
+        call report('linked-assignment',verdict%status==assignment_valid.and.verdict%specific%project_subroutine/=0.and. &
+            verdict%specific%project_subroutine/=owner.and.has(effect_invoke,'=',evidence=evidence_implicit),.true.)
+    end subroutine
+
     ! Inspect the evidence available to a client before any comparison
     ! between operands. Neither operand in isolation establishes validity.
     subroutine operand(pos,f,b)
@@ -165,31 +231,45 @@ contains
         integer :: j
 
         call inspect('subroutine s(a); integer a(*); a(1)=0; end',3,stmt_assignment)
+        if (.not.checked(assignment_valid,0)) error stop 'element assignment'
         call operand(1,lhs,a)
         call report('element-lhs',lhs%rank==0.and.tree%nodes(tree%root)%kind==reference_node.and. &
             has(effect_define,'a'),.true.)
 
         call inspect('program p; integer a(2); a=1.5; end',3,stmt_assignment)
+        call report('assignment-numeric',checked(assignment_valid,0),.true.)
         call operand(1,lhs,a)
         call operand(2,rhs,b)
         call report('scalar-expansion',lhs%rank==1.and.rhs%rank==0.and.lhs%category==whole.and. &
             rhs%category==floating.and.has(effect_define,'a'),.true.)
         ! Each operand is legal by itself in both of the next assignments.
         call inspect('program p; integer a; a=[1,2]; end',3,stmt_assignment)
+        call report('assignment-rank',checked(assignment_invalid,assignment_rank),.true.)
         call operand(1,lhs,a)
         call operand(2,rhs,b)
         call report('array-to-scalar',lhs%rank==0.and.rhs%rank==1,.true.)
         call inspect('program p; integer a; a=.true.; end',3,stmt_assignment)
+        call report('assignment-types',checked(assignment_invalid,assignment_types),.true.)
         call operand(1,lhs,a)
         call operand(2,rhs,b)
         call report('type-mismatch',lhs%category==whole.and.rhs%category==boolean,.true.)
 
         call inspect('subroutine s(x,y); integer x(:),y(:); x=y; end',3,stmt_assignment)
+        call report('assignment-runtime',checked(assignment_unknown,assignment_shape),.true.)
         call operand(1,lhs,a)
         call operand(2,rhs,b)
         call report('runtime-shape',lhs%rank==1.and.rhs%rank==1.and.a%declared_shape%first>0.and. &
             b%declared_shape%first>0,.true.)
+        call inspect('program p; integer a(2,3),b(3,2); a=b; end',3,stmt_assignment)
+        call report('assignment-extents',checked(assignment_invalid,assignment_shape),.true.)
+        call inspect('program p; integer a(2); a=[1,2,3]; end',3,stmt_assignment)
+        if (.not.checked(assignment_invalid,assignment_shape)) error stop 'constructor extent'
+        call inspect('subroutine s(x); integer,intent(in)::x; x=0; end',3,stmt_assignment)
+        if (.not.checked(assignment_invalid,assignment_destination)) error stop 'INTENT(IN)'
+        call inspect('program p; use absent,only:assignment(=); integer x; x=1; end',4,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_dispatch)) error stop 'missing assignment provider'
         call inspect('program p; integer,allocatable::a(:); a=[1,2]; end',3,stmt_assignment)
+        if (.not.checked(assignment_valid,0)) error stop 'reallocation'
         call operand(1,lhs,a)
         call report('whole-allocatable',iand(a%attributes,is_allocatable)/=0.and.has(effect_allocate,'a').and. &
             has(effect_define,'a'),.true.)
@@ -222,6 +302,7 @@ contains
         integer :: j
         character(*), parameter :: vector='program p; integer,pointer::q(:); integer,target::a(4); '
         call inspect(vector//'q=>a; end',4,stmt_assignment)
+        if (.not.checked(assignment_unchecked,0)) error stop 'pointer assignment is R1034'
         if (regions%count/=2) error stop 'pointer regions'
         call report('pointer-roles',regions%items(1)%role==role_pointer.and.regions%items(2)%role==role_target,.true.)
         call operand(1,lhs,a)
@@ -366,6 +447,9 @@ contains
         call operand(1,f,b)
         call idx%requirement(3,regions%items(1),requirement)
         call report('scalar-mask',requirement%compare(f)=='conflict',.true.)
+        if (.not.checked(assignment_invalid,assignment_rank)) error stop 'scalar WHERE mask'
+        call inspect('program p; integer a(2); logical m(3); where(m) a=0; end',4,stmt_where_stmt)
+        if (.not.checked(assignment_invalid,assignment_shape)) error stop 'nonconforming WHERE mask'
         call inspect(arrays//'w: where(m); a=b; end where W; end',6,stmt_end_construct)
         call idx%form(6,form_detail)
         if (form_detail%link%opening/=4.or..not.form_detail%link%matches) error stop 'matching WHERE name'
@@ -378,7 +462,14 @@ contains
             'end interface; contains; subroutine run(x,mask); type(t) x(2); logical mask(2); where(mask) x=1; '// &
             'end subroutine; elemental subroutine put(x,n); type(t),intent(out)::x; integer,intent(in)::n; '// &
             'x%n=n; end subroutine; end module',12,stmt_where_stmt)
-        call report('where-dispatch',has(effect_invoke,'put',evidence=evidence_implicit),gap=gap_implicit)
+        call report('where-dispatch',has(effect_invoke,'put',evidence=evidence_implicit).and. &
+            event_mask(effect_invoke,'put')==1,.true.,gap_implicit)
+        if (.not.checked(assignment_valid,0)) error stop 'elemental defined assignment'
+        call inspect('module m; type t; integer n; end type; interface assignment(=); module procedure put; '// &
+            'end interface; contains; subroutine run(x,mask); type(t) x(2); logical mask(2); where(mask) x=1; '// &
+            'end subroutine; subroutine put(x,n); type(t),intent(out)::x(2); integer,intent(in)::n; '// &
+            'x%n=n; end subroutine; end module',12,stmt_where_stmt)
+        call report('assignment-elemental',checked(assignment_invalid,assignment_elemental),.true.)
         call inspect(arrays//'f: forall(i=1:2); a(i)=i; end forall F; end',6,stmt_end_construct)
         call idx%form(6,form_detail)
         if (form_detail%link%opening/=4.or..not.form_detail%link%matches) error stop 'matching FORALL name'

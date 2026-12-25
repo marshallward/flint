@@ -7,7 +7,7 @@ module project_reader
     use type_facts, only: kind_default, kind_double
     use flint_processor, only: processor_model, decimal_kind
     use procedure_interfaces, only: procedure_interface
-    use flint_statements, only: stmt_function, stmt_type, stmt_interface, stmt_module, stmt_submodule
+    use flint_statements, only: stmt_function, stmt_type, stmt_interface, stmt_module, stmt_submodule, stmt_subroutine
     use bulk_scanner, only: lower, bucket
     use type_facts, only: type_fact, reference_binding
     use declared_types, only: is_constant, is_pointer
@@ -76,6 +76,8 @@ module project_reader
         procedure :: function_result
         procedure :: specific_result
         procedure :: specific_procedure
+        procedure :: assignment_interface
+        procedure :: assignment_specifics
         procedure :: signature
         procedure :: same_parameter
         procedure :: resolve_selector
@@ -663,6 +665,36 @@ contains
             target = answer%owner
         end associate
     end function
+
+    integer function assignment_interface(self,v,scope) result(owner)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope
+        type(binding_result) :: answer
+        logical :: incomplete
+        owner=-1
+        answer=self%lookup_name(v,scope,'assignment(=)',site_operand,incomplete)
+        if (incomplete) return
+        if (answer%kind==unbound) owner=0
+        if (answer%kind/=procedure_binding.or.answer%owner<=1) return
+        if (self%entries(answer%owner)%unit%kind==stmt_interface) owner=answer%owner
+    end function
+
+    subroutine assignment_specifics(self,owner,ids)
+        class(project_lookup), intent(in) :: self
+        integer, intent(in) :: owner
+        integer, allocatable, intent(out) :: ids(:)
+        integer :: j
+        if (owner<=1.or.owner>size(self%entries)) return
+        if (.not.allocated(self%entries(owner)%specifics)) return
+        associate(candidates=>self%entries(owner)%specifics)
+            if (size(candidates)==0.or.any(candidates<=1)) return
+            do j=1,size(candidates)
+                if (self%entries(candidates(j))%unit%kind/=stmt_subroutine) return
+            end do
+            ids=candidates
+        end associate
+    end subroutine
 
     function signature(self,target) result(sig)
         class(project_lookup), intent(in) :: self
