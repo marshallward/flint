@@ -1,0 +1,20 @@
+probe,reference,grammar,constraint,stage,implementation,baseline,question
+name-limit,6.2.2,R603,C601,Recognize,verified,observed,Does the lexical inquiry accept 63 letters and flag 64?
+zero-label,6.2.5,R611,C603,Recognize,verified,observed,Does label mode distinguish 00001 from 00000?
+reference,10.2.1.1,R911 R1033,,Parse,verified,observed,Does the LHS parse as a reference in a two-operand assignment?
+array-binding,9.5.3,R911 R917,,Bind,verified,observed,Does the reference bind as local array data before inference?
+scalar-element,9.5.3,R917 R921,,Infer,verified,observed,Does the integer array element have scalar integer type?
+element,19.6.5(1),R911 R917 R921 R1033,,Effects,verified,observed,Does a(i)=1 define the selected integer element and read i?
+out-entry,19.6.6(15c),R1521 R1523,,Effects,verified,observed,Does a reordered keyword call undefine only the ordinary scalar OUT actual on entry?
+input-status,19.6.5(3+7),R1210 R1213,,Effects,partial,observed,Does list-directed input record possible definition of an item and definition of IOSTAT?
+namelist-form,8.9,R871 R872,,Parse,verified,observed,Does the declaration preserve a member named x after the group name?
+namelist,19.6.7(4),R871 R872 R1210 R1213,,Effects,open,missing,Does a namelist READ expose a possible definition of the declared group member?
+defined-assignment,10.2.1.4,R1033 R1508,,Effects,open,missing,Does assignment through a module generic expose an implicit invocation of put?
+optional-evaluation,10.1.7(2),R1017 R1520,,Effects,partial,missing,Does an unnecessary function operand expose implicit undefinition of its modified INOUT actual?
+block-final,7.5.6.3(4),R753 R1107 R1110,,Effects,partial,missing,Does END BLOCK expose finalization of its local object and invocation of its finalizer?
+complex-part,9.4.4,R915 R1033,,Effects,partial,observed,Does assignment to the real part retain a selection with a declaration identity?
+overlay,19.6.6(1),R873 R874 R1033,,Effects,partial,missing,Does defining a default integer undefine a totally associated default real?
+deallocate,19.6.6(10),R944,,Effects,partial,observed,Does simple allocatable deallocation report undefinition?
+condition,10.1.9,R1025 R1141,C1007,Infer,verified,observed,Does the condition requirement reject an integer literal in IF?
+assumed-size,10.2.1.1,R825 R1033,C1015,Infer,partial,observed,Does the whole LHS retain the assumed-size attribute needed to check C1015?
+whole-lhs,10.2.1.1,R825 R1033,C1015,Infer,open,missing,Does the expression requirement alone detect the forbidden whole assumed-size assignment?

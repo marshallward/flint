@@ -35,7 +35,7 @@ OUT = build
 CLI = $(OUT)/flint
 LIB = $(OUT)/libflint_scan.so
 FRONTEND = $(OUT)/libflint_frontend.a
-ARCHIVE_TESTS = frontend declarations expressions project lifecycle edits consumers recognition fixed inquiry effects
+ARCHIVE_TESTS = frontend declarations expressions project lifecycle edits consumers recognition fixed inquiry effects completeness
 ARCHIVE_BINS = $(addprefix $(OUT)/test_,$(ARCHIVE_TESTS))
 MOM6 = samples/mom6
 MAX_MS ?= 100
@@ -292,6 +292,7 @@ check-native: cli $(OUT)/test_liminals $(ARCHIVE_BINS) $(OUT)/test_analysis $(OU
 	$(OUT)/test_fixed
 	$(OUT)/test_inquiry
 	$(OUT)/test_effects
+	$(OUT)/test_completeness
 	$(OUT)/test_analysis
 	$(OUT)/dependencies tests/fixtures/geometry.F90
 	$(OUT)/docstrings examples/docstrings.f90
@@ -305,7 +306,11 @@ check-native: cli $(OUT)/test_liminals $(ARCHIVE_BINS) $(OUT)/test_analysis $(OU
 	$(OUT)/test_consumers
 	$(CLI) index tests/fixtures
 
-check-all: check check-integration check-python
+check-all: check check-integration check-python review-completeness
+
+.PHONY: review-completeness
+review-completeness: $(OUT)/test_completeness
+	$(PYTHON) tools/completeness.py --probe $< $(REVIEW_FLAGS)
 
 check-python:
 	cd python && $(PYTHON) -m unittest discover -s tests

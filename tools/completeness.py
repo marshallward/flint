@@ -1,0 +1,98 @@
+"""Check the five-stage review against native witnesses and optionally J3/24-007."""
+import argparse
+import csv
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+STAGES = ('Recognize', 'Parse', 'Bind', 'Infer', 'Effects')
+# The clause prefix is followed by a sequence number of *at least* two
+# digits. In particular C799 precedes C7100 and C1599 precedes C15100.
+LAST = {4: 1, 6: 3, 7: 128, 8: 125, 9: 57, 10: 41, 11: 89, 12: 51,
+        13: 13, 14: 16, 15: 121, 16: 14, 18: 7}
+CONSTRAINTS = [f'C{clause}{i:02d}' for clause, end in LAST.items() for i in range(1, end + 1)]
+
+
+def inventory(name):
+    with (ROOT / 'docs' / name).open(encoding='utf-8', newline='') as stream:
+        return list(csv.DictReader(stream))
+
+
+def draft_links(path, rules):
+    text = path.read_text(encoding='utf-8')
+    # A few productions have several alternatives on separately numbered lines.
+    if set(re.findall(r'^\s*\d+\s+(R\d{3,})\b', text, re.M)) != rules:
+        raise ValueError('draft productions disagree with grammar.csv')
+    rows = re.findall(r'^\s*\d+\s+(C\d{3,})\b(?:[ \t]+\((R[\d R]+)\))?', text, re.M)
+    if [key for key, _ in rows] != CONSTRAINTS:
+        raise ValueError('expected J3/24-007 constraint sequence; use pdftotext -layout')
+    links = {key: value.split() for key, value in rows}
+    referenced = {rule for group in links.values() for rule in group}
+    count = sum(bool(group) for group in links.values())
+    if count != 415 or len(referenced) != 197 or not referenced <= rules:
+        raise ValueError('check constraint headings, including the three rules on C726')
+    print(f'{count} constraints explicitly cite {len(referenced)} productions; '
+          f'{len(links) - count} have no heading reference')
+    return links
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--probe', type=Path, default=ROOT / 'build/test_completeness')
+    parser.add_argument('--draft', type=Path, help='optional pdftotext -layout output for J3/24-007')
+    parser.add_argument('--constraints', type=Path, help='write a constraint worksheet (requires --draft)')
+    args = parser.parse_args()
+    if args.constraints and not args.draft:
+        parser.error('--constraints requires --draft')
+    grammar = inventory('grammar.csv')
+    rules = {row['rule'] for row in grammar}
+    if len(rules) != 502 or len(grammar) != len(rules):
+        raise ValueError('expected 502 distinct productions')
+    print(f'{len(rules)} productions; {len(CONSTRAINTS)} constraints; '
+          f'{len(inventory("intrinsics.csv"))} intrinsic inventory entries')
+    links = draft_links(args.draft, rules) if args.draft else None
+    rows = inventory('completeness.csv')
+    probes = {}
+    for row in rows:
+        key = row['probe']
+        if not key or key in probes or not row['question'] or not row['reference']:
+            raise ValueError(f'check review row {key}')
+        if row['stage'] not in STAGES or row['implementation'] not in {
+                'verified', 'untested', 'partial', 'open', 'unsupported', 'excluded'}:
+            raise ValueError(f'check classification for {key}')
+        ids = set(row['grammar'].split())
+        if not ids or not ids <= rules:
+            raise ValueError(f'check grammar for {key}')
+        c = row['constraint']
+        if c and (c not in CONSTRAINTS or (links and not set(links[c]) <= ids)):
+            raise ValueError(f'check constraint for {key}')
+        probes[key] = row
+
+    output = subprocess.check_output([args.probe.resolve()], text=True)
+    observed = {}
+    for line in output.splitlines():
+        key, answer = line.split()
+        if key in observed or answer not in ('observed', 'missing'):
+            raise ValueError(f'unexpected probe result: {line}')
+        observed[key] = answer
+    if observed.keys() != probes.keys():
+        raise ValueError(f'unmatched probes: {observed.keys() ^ probes.keys()}')
+    for stage in STAGES:
+        group = [k for k in probes if probes[k]['stage'] == stage]
+        missing = [k for k in group if observed[k] == 'missing']
+        print(f'{stage}: {len(group)} questions; missing: {", ".join(missing) or "none"}')
+    changed = [key for key in probes if probes[key]['baseline'] != observed[key]]
+    if changed:
+        raise ValueError(f'review changed observations and update completeness.csv: {changed}')
+    if args.constraints:
+        with args.constraints.open('w', newline='', encoding='utf-8') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(['constraint', 'heading_rules', 'related_probes'])
+            for key, ids in links.items():
+                related = [k for k, row in probes.items() if row['constraint'] == key]
+                writer.writerow([key, ' '.join(ids), ' '.join(related)])
+
+
+if __name__ == '__main__':
+    main()

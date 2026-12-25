@@ -68,6 +68,8 @@ analysis results for a new codebase.
 Maintenance
 ===========
 
+* `Five-stage completeness review <completeness.rst>`_: Fortran 2023
+  requirements, executable evidence, missing answers and corpus baselines.
 * `Tracing a decision through Flint <grammar.rst#tracing-a-decision-through-flint>`_:
   use Flint on its own source to follow name lookup and result inference.
 * `Semantic completeness review <semantic-completeness.rst>`_: standard
