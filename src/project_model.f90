@@ -54,6 +54,7 @@ module project_model
     type object_type
         integer :: category = unknown, rank = -1, kind = 0, site = 0
         integer :: name_token = 0, initializer=0
+        integer :: char_length=-1
         integer(int16) :: storage_bytes=0
         integer(int16) :: attributes = 0
     end type
@@ -74,6 +75,7 @@ module project_model
         logical :: default_kind = .false., double_precision = .false.
         integer(int16) :: attributes = 0
         type(kind_query) :: query
+        integer :: char_length=-1
         integer(int16) :: storage_bytes=0
     end type
 
@@ -135,7 +137,7 @@ contains
         ! Table 18.1 characters use default kind when C_CHAR is negative.
         ! Without a target, only the category and rank are unconditional.
         if (character_parameter(id)) then
-            info = linked_type(string_type, 0)
+            info = linked_type(string_type, 0, char_length=1)
         else
             info = linked_type(whole, parameter_rank(id), default_kind=.true.)
         end if
@@ -160,6 +162,7 @@ contains
         associate(t => self%unit%types%objects(slot))
             info%category = t%category
             info%storage_bytes=t%storage_bytes
+            info%char_length=t%char_length
             info%rank = t%rank
             info%attributes = t%attributes
             info%default_kind = t%kind == default_kind

@@ -1,6 +1,7 @@
 ! Optional facts indexed by expression node. The syntax tree stays reusable
 ! even when a declaration or the meaning of an operator is unknown.
 module expression_types
+    use flint_lexical, only: literal_length
     use intrinsic_catalog, only: ieee_procedure
     use kind_queries, only: kind_query, inquiry, read_query
     use intrinsic_modules, only: parameter_id
@@ -216,6 +217,7 @@ contains
         character(63) :: key
         f%category=spec%category
         f%storage_bytes=spec%storage_bytes
+        f%char_length=spec%char_length
         f%type_name=spec%type_name
         k=spec%selector%first
         if (spec%double_precision) then
@@ -339,6 +341,7 @@ contains
                 return
             case (character_rule)
                 f=type_fact(string_type,0)
+                f%char_length=literal_length(v%text,v%lo,form,.false.)
                 call f%set_kind(kind_default)
             case (integer_rule)
                 f=type_fact(whole,0)
@@ -498,6 +501,7 @@ contains
             type(type_fact) :: f
             f%category=info%category
             f%storage_bytes=info%storage_bytes
+            f%char_length=info%char_length
             f%rank=info%rank
             f%project_definition=info%definition
             if (present(lookup).and.info%query%id/=0) f%kind_value=lookup%query_value(names%processor,owner,info%query,0)
@@ -711,11 +715,11 @@ contains
                 case (reference_node)
                     if (node%parent/=0) then
                         if (tree%nodes(node%parent)%kind==coindexed_node) then
-                            f=section_result(tree,facts,a)
+                            f=section_result(v,tree,facts,a)
                             return
                         end if
                     end if
-                    if (.not.function_call(id,a,f)) f=section_result(tree,facts,a)
+                    if (.not.function_call(id,a,f)) f=section_result(v,tree,facts,a)
                 case (conditional_node)
                     f=conditional_result(v,tree,facts,a)
                 case (array_node,implied_do_node)

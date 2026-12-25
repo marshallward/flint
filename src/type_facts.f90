@@ -46,6 +46,8 @@ module type_facts
         ! Positive selector returned by KIND or SELECTED_*_KIND. Distinct
         ! from the kind of the default integer containing that value.
         integer :: inquiry_value=0
+        ! Number of characters per element. Zero is a known empty string.
+        integer :: char_length=-1
     contains
         procedure :: set_kind
         procedure :: set_selector

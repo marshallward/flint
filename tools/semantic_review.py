@@ -40,6 +40,9 @@ ACTUALS.update(mod='3,2', modulo='3,2', scale='1.,2', set_exponent='1.,2')
 ROUNDING = 'aint anint ceiling floor nint exponent'
 ACTUALS.update(dict.fromkeys(ROUNDING.split(), '1.5'))
 ACTUALS.update(cmplx='1.', logical='.true.', huge='[1]', ieee_is_finite='1.')
+ACTUALS.update(achar='65', char='0', iachar="'x'", ichar="'x'", repeat="'ab',2")
+ACTUALS.update(dict.fromkeys('adjustl adjustr len_trim'.split(), "' x '"))
+ACTUALS.update(dict.fromkeys('lge lgt lle llt scan index verify'.split(), "'ab','b'"))
 
 SPECIFIC_VALUES = {'default integer': '2', 'default real': '0.5', 'default complex': '(1.,2.)',
                    'default character': "'a'", 'double precision real': '0.5d0'}
@@ -47,13 +50,14 @@ SPECIFIC_VALUES = {'default integer': '2', 'default real': '0.5', 'default compl
 # First alternative only, using ACTUALS above. A second alternative with a
 # known result must not conceal a regression in the typed control.
 EXPECTED_CATEGORY = {
-    'integer': 'huge reshape abs count image_index int kind lbound lcobound max maxval min minval num_images product '
+    'integer': 'len len_trim index scan verify iachar ichar '
+               'huge reshape abs count image_index int kind lbound lcobound max maxval min minval num_images product '
                'rank shape size sum this_image ubound ucobound mod modulo ceiling floor nint exponent '
                'selected_char_kind selected_int_kind selected_real_kind selected_logical_kind',
-    'logical': 'all allocated any associated present logical ieee_is_finite ieee_is_nan',
+    'logical': 'all allocated any associated present logical ieee_is_finite ieee_is_nan lge lgt lle llt',
     'real': 'real dble sqrt aimag atan atand atanpi scale set_exponent aint anint ' + UNARY_REAL + ' ' + PAIR_REAL,
     'complex': 'conjg cmplx',
-    'character': 'trim',
+    'character': 'trim adjustl adjustr repeat achar char',
 }
 
 VALID_ARGUMENTS = {'size', 'rank', 'kind', 'shape', 'allocated', 'present', 'lbound', 'ubound',
@@ -63,6 +67,7 @@ VALID_ARGUMENTS.update(PAIR_REAL.split(), 'atan atand atanpi mod modulo scale se
 VALID_ARGUMENTS.update(ROUNDING.split())
 VALID_ARGUMENTS.update('int real dble cmplx logical'.split())
 VALID_ARGUMENTS.update(['min', 'max', 'huge', 'reshape', 'ieee_is_nan', 'ieee_is_finite'])
+VALID_ARGUMENTS.update('trim adjustl adjustr repeat achar char iachar ichar len len_trim index scan verify lge lgt lle llt'.split())
 VALID_ARGUMENTS.update(name for name in ACTUALS if name.startswith('selected_'))
 
 

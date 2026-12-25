@@ -10,10 +10,10 @@ language requirements; several rows share a spelling.
 
 The biggest gap is between identifying a possible intrinsic and knowing
 which procedure a reference denotes. Of 186 standard generic functions,
-176 appear in Flint's callable list. Of these, 97 received an intrinsic
-binding in the expression probes, and 96 supplied a result category.
+176 appear in Flint's callable list. Of these, 113 received an intrinsic
+binding in the expression probes, and 112 supplied a result category.
 Two additional functions from IEEE_ARITHMETIC bind and supply a category.
-For example, ``len('abc')`` parses and ``len`` is listed, yet the
+For example, ``merge(1,2,.true.)`` parses and ``merge`` is listed, yet the
 reference remains unresolved. ``null(mold=p)`` binds but its result
 stays unknown even with ``integer, pointer :: p``.
 
@@ -51,7 +51,7 @@ The sweep checks extraction and parsing. Most unimplemented signatures
 use placeholder names for required arguments. The probes do not enumerate
 all optional combinations, validate a whole program or prove that a
 processor supplies an optional facility. The tool also checks specific
-positive results: category, kind and rank for 98 function controls, and
+positive results: category, kind and rank for 114 function controls, and
 identity and available type facts for 73 constants. It checks the sets
 of bound and typed functions against the inventory, so new answers prompt
 review. ``--details`` adds each source site and the argument controls.
@@ -108,7 +108,7 @@ separate decisions in today's code:
    trailing blank that Fortran already ignored in comparisons.
 2. ``expression_bindings.f90`` considers local declarations, array
    shapes and linked bindings. The typed expression pass separately
-   looks up the full identifier in the 99 modeled entries of the same
+   looks up the full identifier in the 115 modeled entries of the same
    catalog, then checks visibility. A catalog match alone cannot rule
    out a local declaration hiding an intrinsic.
 3. ``argument_association`` maps actuals to dummy slots for both
@@ -155,9 +155,12 @@ The current generic rules have different limits:
    "AINT, ANINT, FLOOR, CEILING, NINT, EXPONENT", "Real operand, elemental rank, default or selected kind", "Representability and general kind expressions"
    "INT, REAL, DBLE, CMPLX, LOGICAL", "Numeric and logical operands, BOZ eligibility, symbolic KIND and positional CMPLX alternatives", "Enumeration forms, target bit patterns and general kind expressions"
    "ALL, ANY, COUNT", "Logical mask, literal DIM bounds, result kind and rank reduction", "Symbolic DIM and general KIND expressions"
-   "SUM, PRODUCT, MAXVAL, MINVAL", "Element category and kind, DIM or MASK association, rank and simple extent checks", "General mask conformance, symbolic DIM, character length"
-   "MIN, MAX", "Variadic keywords, scalar expansion, category, kind and simple extent checks", "General conformance, symbolic kinds and character length"
-   TRIM, "Character kind", "Length and argument eligibility"
+   "SUM, PRODUCT, MAXVAL, MINVAL", "Element characteristics, DIM or MASK association, rank and simple extent checks", "General mask conformance and symbolic DIM"
+   "MIN, MAX", "Variadic keywords, scalar expansion, longest character length, category, kind and simple extent checks", "General conformance and symbolic kinds"
+   "ADJUSTL, ADJUSTR, TRIM, REPEAT", "Kind, rank, literal lengths and copy counts", "Runtime values and general length expressions"
+   "LEN, LEN_TRIM, INDEX, SCAN, VERIFY", "Scalar inquiry or elemental rank, KIND, BACK and argument conformance", "Deferred lengths and symbolic extents"
+   "CHAR, ACHAR, ICHAR, IACHAR", "Elemental rank, KIND and single-character lengths", "Processor-dependent code ranges"
+   "LGE, LGT, LLE, LLT", "Default logical result, character kind and conformance", "Unknown character sets and symbolic extents"
    "SIZE, LBOUND, UBOUND", "Array rank, scalar or vector result, literal DIM bounds and simple KIND checks", "Dynamic availability, symbolic DIM and general constant expressions"
    "LCOBOUND, UCOBOUND", "Vector or scalar with DIM", "Corank, DIM range and coarray eligibility"
    "THIS_IMAGE, NUM_IMAGES, IMAGE_INDEX", "Selected team and coarray forms", "Team identity, cosubscript shape and overload constraints"

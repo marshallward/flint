@@ -1,6 +1,8 @@
 ! Result characteristics computed from child facts. These rules never
 ! look up declarations or change the syntax tree or reference bindings.
 module expression_results
+    use array_specs, only: literal_bound
+    use declarations, only: span
     use flint_processor, only: processor_model
     use expressions, only: expression_tree, type_spec_node, control_node, absent_node, triplet_node, name_node, &
         power, multiply, divide, add, subtract, concat, eq, ne, lt, le, gt, ge, logical_and, logical_or, &
@@ -34,6 +36,7 @@ contains
                 return
             end if
             if (.not.same_kind(f,facts(j))) call f%set_kind(kind_unknown)
+            if (f%char_length/=facts(j)%char_length) f%char_length=-1
             j=tree%nodes(j)%next
         end do
     end function
@@ -63,6 +66,7 @@ contains
                     end if
                     if (.not.same_kind(f,facts(j))) call f%set_kind(kind_unknown)
                     if (f%rank/=facts(j)%rank) f%rank=-1
+                    if (f%char_length/=facts(j)%char_length) f%char_length=-1
                 end if
             end if
             k=tree%nodes(j)%next
@@ -118,7 +122,8 @@ contains
         end do
     end function
 
-    function section_result(tree,facts,base) result(f)
+    function section_result(v,tree,facts,base) result(f)
+        type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
         type(type_fact), intent(in) :: facts(:)
         integer, intent(in) :: base
@@ -129,7 +134,10 @@ contains
         if (f%category==string_type.and.j/=0) then
             if (tree%nodes(j)%kind==triplet_node.and.tree%nodes(j)%next==0) then
                 ! A substring following a section retains the section's rank.
-                if (f%rank==0.or.tree%nodes(base)%kind/=name_node) return
+                if (f%rank==0.or.tree%nodes(base)%kind/=name_node) then
+                    f%char_length=substring_length(v,tree,j,facts(base)%char_length)
+                    return
+                end if
             end if
         end if
         count=0
@@ -147,6 +155,25 @@ contains
             j=tree%nodes(j)%next
         end do
         if (count>0.and.count==facts(base)%rank) f%rank=rank
+    end function
+
+    integer function substring_length(v,tree,triplet,length) result(n)
+        type(semantic_source), intent(in) :: v
+        type(expression_tree), intent(in) :: tree
+        integer, intent(in) :: triplet,length
+        integer :: bounds(2),j
+        n=-1
+        bounds=[1,length]
+        j=tree%nodes(triplet)%child
+        do while(j/=0)
+            associate(node=>tree%nodes(j))
+                if (node%slot<1.or.node%slot>2) return
+                if (.not.literal_bound(v,span(node%first,node%last),bounds(node%slot))) return
+                j=node%next
+            end associate
+        end do
+        if (bounds(1)<1.or.bounds(2)<0) return
+        n=max(0,bounds(2)-bounds(1)+1)
     end function
 
     function binary_result(op,a,b,model) result(f)
@@ -186,6 +213,9 @@ contains
         case (concat)
             if (x/=string_type.or.y/=string_type) return
             f%category=string_type
+            if (min(a%char_length,b%char_length)>=0) then
+                if (a%char_length<=huge(0)-b%char_length) f%char_length=a%char_length+b%char_length
+            end if
             if (same_kind(a,b)) then
                 call f%copy_kind(a)
             end if

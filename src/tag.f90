@@ -541,6 +541,8 @@ contains
                         ',"kind_value":',f%kind_value
                     if (options%show_kinds.and.f%inquiry_value>0) write(output_unit,'(a,i0)',advance='no') &
                         ',"inquiry_value":',f%inquiry_value
+                    if (options%show_kinds.and.f%char_length>=0) write(output_unit,'(a,i0)',advance='no') &
+                        ',"char_length":',f%char_length
                     if (f%rank>=0) write(output_unit,'(a,i0)',advance='no') ',"rank":',f%rank
                     write(output_unit,'(a)',advance='no') '}'
                 else

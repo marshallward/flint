@@ -464,6 +464,11 @@ independent of the model; inspect inferred facts for target values.
 ``facts(i)%inquiry_value`` gives the positive selector returned by
 ``kind`` or a supported ``selected_*_kind`` call, or zero when unavailable.
 The kind of the integer result itself remains in ``kind_value``.
+
+``facts(i)%char_length`` is the number of characters per element, or
+``-1`` if unknown. Zero denotes a known empty string. This length can
+follow a declaration across imports and renames. It is independent of
+the array rank and the storage size of a character.
 The model provides ``select_integer(r)``, ``select_real(p,r,radix)``,
 ``select_logical(bits)`` and ``select_character(name)``; supply lowercase
 character set names and use radix 2 for the binary real table.

@@ -1020,6 +1020,12 @@ reports C interoperability kinds, including target-dependent values
 such as ``c_long``, ``c_size_t`` and ``c_intptr_t`` that the built-in
 profile leaves unknown.
 
+``--kind-values`` includes ``char_length`` for character expressions
+whose element length is known. For example, ``repeat('ab',3)//'!'``
+has length 7. ``adjustl(s)`` preserves the declared length of ``s``;
+``trim(s)`` usually depends on its contents. Flint omits unknown lengths
+and reports zero for an empty string.
+
 ``--kind-values`` distinguishes two numbers. For ``real(8) :: x``,
 ``kind(x)`` returns a default integer: under GNU defaults its
 ``kind_value`` is 4 and its ``inquiry_value`` is 8. The conversion

@@ -1,6 +1,12 @@
 ! Infer characteristics from a resolved procedure and associated arguments.
 ! An unknown result does not undo the binding or alter the expression tree.
 module intrinsic_types
+    use intrinsic_catalog, only: adjust_string, repeat_string, length_result, character_integer, search_result, &
+                                  character_result, lexical_result
+    use flint_lexical, only: lexical_form, describe_atom, literal_length
+    use argument_checks, only: operand
+    use array_specs, only: literal_bound
+    use declarations, only: span
     use intrinsic_catalog, only: huge_result, reshape_result, ieee_predicate
     use argument_checks, only: array_elements
     use type_facts, only: reference_binding
@@ -32,7 +38,9 @@ contains
         type(local_names), intent(in) :: names
         type(type_fact), intent(in) :: facts(:)
         type(type_fact) :: f
-
+        type(lexical_form) :: form
+        integer :: j,n,k
+        logical :: conflict
         if (args%status/=matched) return
         associate(actual=>args%value)
             select case(rule)
@@ -48,6 +56,7 @@ contains
             case(reshape_result)
                 associate(source=>facts(actual(1)),shape=>facts(actual(2)))
                     f%category=source%category
+                    f%char_length=source%char_length
                     f%type_name=source%type_name
                     f%definition=source%definition
                     f%project_definition=source%project_definition
@@ -75,12 +84,53 @@ contains
                 f=type_fact(whole,0)
                 if (rule==bound_result.and.actual(2)==0) f%rank=1
                 call result_kind(actual(3))
-            case (trim_string)
+            case (character_result,character_integer,length_result)
+                f=type_fact(whole,facts(actual(1))%rank)
+                if (rule==length_result) f%rank=0
+                if (rule==character_result) then
+                    f%category=string_type
+                    f%char_length=1
+                end if
+                call result_kind(actual(2))
+            case (search_result,lexical_result)
+                f=type_fact(whole,0)
+                do k=1,3
+                    if (actual(k)==0) cycle
+                    call include_rank(f%rank,facts(actual(k))%rank,conflict)
+                    if (conflict) then
+                        f%rank=-1
+                        exit
+                    end if
+                end do
+                if (rule==lexical_result) f%category=boolean
+                call result_kind(actual(4))
+            case (trim_string,adjust_string,repeat_string)
                 associate(arg=>facts(actual(1)))
                     if (arg%category/=unknown.and.arg%category/=string_type) return
-                    if (arg%rank>0) return
+                    if (rule/=adjust_string.and.arg%rank>0) return
                     f=type_fact(string_type,0)
                     call f%copy_kind(arg)
+                    select case(rule)
+                    case(adjust_string)
+                        f%rank=arg%rank
+                        f%char_length=arg%char_length
+                    case(trim_string)
+                        j=operand(tree,actual(1))
+                        if (arg%char_length==0) f%char_length=0
+                        if (tree%nodes(j)%kind==literal_node) then
+                            call describe_atom(v%text,v%lo,v%hi,tree%nodes(j)%first,tree%nodes(j)%last,form)
+                            f%char_length=literal_length(v%text,v%lo,form,.true.)
+                        end if
+                    case(repeat_string)
+                        j=operand(tree,actual(2))
+                        if (literal_bound(v,span(tree%nodes(j)%first,tree%nodes(j)%last),n)) then
+                            if (n==0) then
+                                f%char_length=0
+                            else if (n>0.and.arg%char_length>=0) then
+                                if (arg%char_length<=huge(n)/n) f%char_length=n*arg%char_length
+                            end if
+                        end if
+                    end select
                 end associate
             case (absolute_value,real_complex_result,real_result,imaginary_part,complex_result)
                 associate(arg=>facts(actual(1)))
@@ -174,6 +224,7 @@ contains
                         if (rule==ordered_reduction.and.any(arg%category==[boolean,cmplx_type,derived])) return
                         f=type_fact(arg%category,0)
                         call f%copy_kind(arg)
+                        f%char_length=arg%char_length
                     end select
                     if (actual(2)/=0) f%rank=max(-1,arg%rank-1)
                     ! Both alternatives reduce a vector to a scalar.
@@ -252,6 +303,11 @@ contains
                     common=arg
                 else
                     if (common%category/=arg%category) return
+                    if (min(common%char_length,arg%char_length)<0) then
+                        common%char_length=-1
+                    else
+                        common%char_length=max(common%char_length,arg%char_length)
+                    end if
                     if (.not.same_kind(common,arg)) then
                         call common%set_kind(kind_unknown)
                     end if
@@ -263,5 +319,6 @@ contains
         end do
         f=type_fact(common%category,rank)
         call f%copy_kind(common)
+        f%char_length=common%char_length
     end function
 end module intrinsic_types

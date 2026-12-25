@@ -15,6 +15,7 @@ module project_summary
     use attribute_objects, only: object_list, attribute_object, read_objects
     use action_syntax, only: call_spec, read_call
     use array_specs, only: array_spec_rank
+    use declared_types, only: declared_length, string_type
     use declarations, only: attr_unknown, attr_public, attr_private, attr_external, attr_intrinsic
     use symbols, only: declared_entity, declared_rank, type_specification, read_specification, &
                        unknown, function_header, argument_lists, numeric_type
@@ -552,6 +553,7 @@ contains
             if (.not. allocated(d%types)) allocate(d%types)
             info%category = spec%category
             info%storage_bytes=spec%storage_bytes
+            info%char_length=spec%char_length
             if (spec%default_kind) info%kind = default_kind
             if (spec%double_precision) info%kind = double_kind
             t = spec%selector%first
@@ -624,6 +626,8 @@ contains
                     if (typed .and. main_file) info%name_token = decl%entities(h)%tokens%first
                     if (typed) then
                         info%rank = declared_rank(view, st, declared_entity(st, s, h), attributes=info%attributes)
+                        if (info%category==string_type) info%char_length=declared_length(view, &
+                            decl%entities(h)%length_spec(),spec%char_length)
                         info%initializer=0
                         if (decl%is_parameter.and.info%category==whole.and.info%rank==0) then
                             associate(init=>decl%entities(h)%initialization)

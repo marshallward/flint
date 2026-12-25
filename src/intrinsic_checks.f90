@@ -1,6 +1,10 @@
 ! Check associated actuals independently of the result rule. Use dummy
 ! requirements for individual operands and check relations after matching.
 module intrinsic_checks
+    use intrinsic_catalog, only: adjust_check, trim_check, repeat_check, length_check, trimmed_check, &
+                                 search_check, lexical_check, code_check, char_check, achar_check
+    use argument_reasons, only: character_required, character_length
+    use type_facts, only: kind_default
     use intrinsic_catalog, only: huge_check, reshape_check
     use argument_checks, only: array_elements
     use array_specs, only: literal_bound
@@ -125,6 +129,10 @@ contains
         ! SELECTED_REAL_KIND permits any nonempty subset, including R
         ! or RADIX alone. There need not be a first operand.
         select case(check)
+        case(adjust_check,trim_check,repeat_check,length_check,trimmed_check,search_check,lexical_check, &
+             code_check,char_check,achar_check)
+            call check_character()
+            return
         case(huge_check)
             answer=check_arguments([dummy_requirement(expression_requirement(category=require_integer_real), &
                 arithmetic_required,source_unknown)],args%value,tree,facts,bindings)
@@ -219,6 +227,81 @@ contains
             call check_elemental()
         end select
     contains
+        subroutine check_character()
+            type(dummy_requirement), parameter :: string=dummy_requirement( &
+                expression_requirement(category=require_character),character_required,source_unknown, &
+                availability=source_availability)
+            type(dummy_requirement), parameter :: scalar=dummy_requirement( &
+                expression_requirement(category=require_character,rank=require_scalar),character_required, &
+                source_unknown,availability=source_availability)
+            integer :: x,y,z,n,ascii
+            x=args%value(1)
+            y=args%value(2)
+            z=args%value(3)
+            select case(check)
+            case(adjust_check)
+                answer=check_arguments([string],args%value,tree,facts,bindings)
+            case(trim_check)
+                answer=check_arguments([scalar],args%value,tree,facts,bindings)
+            case(length_check)
+                answer=check_arguments([dummy_requirement(expression_requirement(category=require_character), &
+                    character_required,source_unknown,allow_assumed_rank=.true.),integer_kind],args%value,tree,facts,bindings)
+                if (facts(x)%char_length<0.and.iand(bindings(x)%attributes,ior(is_pointer,is_allocatable))/=0) &
+                    call answer%uncertain(source_availability)
+            case(trimmed_check,code_check)
+                answer=check_arguments([string,integer_kind],args%value,tree,facts,bindings)
+                if (check==code_check) then
+                    if (facts(x)%char_length<0) call answer%uncertain(character_length)
+                    if (facts(x)%char_length>=0.and.facts(x)%char_length/=1) call answer%reject(character_length)
+                end if
+            case(achar_check,char_check)
+                answer=check_arguments([integer_arg,integer_kind],args%value,tree,facts,bindings)
+                if (check==char_check) then
+                    x=operand(tree,x)
+                    if (literal_bound(v,span(tree%nodes(x)%first,tree%nodes(x)%last),n)) then
+                        if (n<0) then
+                            call answer%reject(value_domain)
+                        else if (model%gnu_order.and.y==0) then
+                            if (n>255) call answer%reject(value_domain)
+                        else if (n>0) then
+                            call answer%uncertain(value_domain)
+                        end if
+                    else
+                        call answer%uncertain(value_domain)
+                    end if
+                end if
+            case(repeat_check)
+                answer=check_arguments([scalar,dummy_requirement(scalar_integer,integer_required,source_unknown, &
+                    availability=source_availability)],args%value,tree,facts,bindings)
+                if (literal_axis(v,tree,y,n)) then
+                    if (n<0) call answer%reject(value_domain)
+                else
+                    call answer%uncertain(value_domain)
+                end if
+            case(search_check,lexical_check)
+                answer=check_arguments([string,string,logical_arg,integer_kind],args%value,tree,facts,bindings)
+                call answer%matching_kind(facts(x),facts(y),kind_mismatch,kind_unknown)
+                call answer%conformable(v,tree,facts,bindings,x,y,shape_mismatch,shape_unknown)
+                if (z/=0) then
+                    call answer%conformable(v,tree,facts,bindings,x,z,shape_mismatch,shape_unknown)
+                    call answer%conformable(v,tree,facts,bindings,y,z,shape_mismatch,shape_unknown)
+                end if
+                if (check==lexical_check.and.facts(x)%kind_form/=kind_default) then
+                    ascii=model%select_character('ascii')
+                    n=facts(x)%kind_value
+                    if (n==0) then
+                        call answer%uncertain(kind_unknown)
+                    else if (n/=ascii.and.n/=model%character_kind) then
+                        if (min(ascii,model%character_kind)>0) then
+                            call answer%reject(kind_mismatch)
+                        else
+                            call answer%uncertain(kind_unknown)
+                        end if
+                    end if
+                end if
+            end select
+        end subroutine
+
         subroutine check_reshape()
             type(dummy_requirement), parameter :: array=dummy_requirement(expression_requirement(rank=require_array), &
                 array_required,array_unknown,availability=source_availability)
@@ -247,7 +330,13 @@ contains
                         call answer%uncertain(derived_compatibility)
                     else
                         call answer%matching_kind(x,y,kind_mismatch,kind_unknown)
-                        if (x%category==string_type) call answer%uncertain(shape_unknown)
+                        if (x%category==string_type) then
+                            if (min(x%char_length,y%char_length)<0) then
+                                call answer%uncertain(character_length)
+                            else if (x%char_length/=y%char_length) then
+                                call answer%reject(character_length)
+                            end if
+                        end if
                     end if
                 end associate
             end if

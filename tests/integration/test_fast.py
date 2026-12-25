@@ -2818,6 +2818,51 @@ end program
                 self.assertNotIn('inquiry_value', nodes[1]['type'])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_character_intrinsics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'strings.f90')
+            path.write_text("""subroutine probe(n)
+integer :: n
+character(6) :: s, t*2, a(2)
+character(kind=4,len=3) :: w
+print *, adjustl(a), adjustr(w), trim('it''s  '), repeat(ncopies=3,string=t)//'!', trim(s)
+print *, repeat(s,0), achar(65,kind=4), char(65), s(2:4), s(3:), a(1)(:2)
+print *, len(a,8), len_trim(a), index(a,substring='b',back=.true.,kind=8)
+print *, scan('hi','h',[.true.,.false.]), verify(set=' ',string=a), ichar(s(1:1)), iachar('''',8)
+print *, lge('a',a), lgt('a','b'), lle('a','b'), llt(string_b='b',string_a='a')
+print *, trim(a), repeat(s,-1), repeat(a,2), len(1), len(s,kind=n), adjustl(1)
+print *, index(s,w), scan(s,'b',back=1), verify(a,'b',[.true.]), iachar('ab'), char(-1)
+print *, repeat(s,n), ichar(trim(s)), reshape(['a'],[2],pad=['xx'])
+end
+""")
+            for source in (path, path.parent):
+                cmd = [os.environ['FLINT_NATIVE'], 'tag', '--kind-values', source]
+                rows = list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+                roots = [t['nodes'][t['root']-1] for r in rows if r['kind'] == 'print'
+                         for t in (e['tree'] for e in r['expressions'])]
+                types = [n['type'] for n in roots]
+                self.assertEqual([t.get('char_length') for t in types[:11]], [6,3,4,7,None,0,1,1,3,4,2])
+                self.assertEqual([types[i]['kind_value'] for i in (1,6,11,13,17)], [4,4,8,8,8])
+                self.assertEqual([t['rank'] for t in types[11:19]], [0,1,1,1,1,0,0,1])
+                self.assertEqual([n.get('argument_status') for n in roots[11:]],
+                                 ['valid']*11 + ['invalid']*11 + ['unknown']*2 + ['invalid'])
+
+            Path(tmp, 'provider.f90').write_text('''module provider
+character(7) :: label, code*1, names(2)
+end module
+''')
+            path.write_text('''program app
+use provider, only: s=>label, code, names
+print *, adjustl(s), code, max(code,s), minval(names), trim(s), repeat(s,1000000000)
+end
+''')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--kind-values', tmp]
+            rows = map(json.loads, subprocess.check_output(cmd).splitlines())
+            types = [t['nodes'][t['root']-1]['type'] for r in rows if r['kind'] == 'print'
+                     for t in (e['tree'] for e in r['expressions'])]
+            self.assertEqual([t.get('char_length') for t in types], [7,1,7,7,None,None])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_linked_selector_and_storage_sizes(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, 'parent.f90').write_text('''module parent

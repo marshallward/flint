@@ -9,6 +9,7 @@ module flint_lexical
     public :: lexical_form, spelling_part, describe_token, describe_atom, defined_operator
     public :: name_rule, label_rule, intrinsic_operator_rule, defined_operator_rule
     public :: integer_rule, real_rule, character_rule, logical_rule, binary_rule, octal_rule, hex_rule
+    public :: literal_length
     integer, parameter :: name_rule=603, label_rule=611, intrinsic_operator_rule=608, defined_operator_rule=609, &
         integer_rule=708, real_rule=714, character_rule=724, logical_rule=725, binary_rule=773, octal_rule=774, hex_rule=775
 
@@ -93,6 +94,35 @@ contains
         end do
         call describe_atom(text,lo,hi,t,stmt(b),form)
     end subroutine
+
+    ! The delimiter is doubled inside a literal. Leave non-ASCII source
+    ! open: its byte count need not be the number of characters.
+    integer function literal_length(text,lo,form,trimmed) result(n)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: lo(:)
+        type(lexical_form), intent(in) :: form
+        logical, intent(in) :: trimmed
+        integer :: i,last,nonblank
+        character :: quote
+        n=-1
+        if (form%rule/=character_rule) return
+        i=lo(form%body%token)+form%body%first
+        last=lo(form%body%token)+form%body%last
+        quote=text(i-1)
+        n=0
+        nonblank=0
+        do while(i<=last)
+            if (iachar(text(i))>127) then
+                n=-1
+                return
+            end if
+            n=n+1
+            if (text(i)/=' ') nonblank=n
+            if (text(i)==quote) i=i+1
+            i=i+1
+        end do
+        if (trimmed) n=nonblank
+    end function
 
     subroutine describe_atom(text,lo,hi,t,last,form)
         character, intent(in) :: text(:)

@@ -13,7 +13,8 @@ module intrinsic_catalog
         count_reduction=15, numeric_reduction=16, ordered_reduction=17, real_result=18, &
         imaginary_part=19, complex_result=20, arithmetic_pair=21, real_pair=22, double_pair=23, angle_result=24, &
         round_real=25, round_integer=26, to_double=27, to_complex=28, to_logical=29, &
-        huge_result=30, reshape_result=31, ieee_predicate=32
+        huge_result=30, reshape_result=31, ieee_predicate=32, adjust_string=33, repeat_string=34, &
+        length_result=35, character_integer=36, search_result=37, character_result=38, lexical_result=39
 
     ! Fixed signatures use bounded stack storage. Variadic arguments stay
     ! in tree order and never index a buffer by a user-supplied suffix.
@@ -34,7 +35,8 @@ module intrinsic_catalog
         image_form=12, mold_form=13, extrema_form=14, shape_form=15, count_form=16, reduction_form=17, z_form=18, &
         xy_form=19, yx_form=20, angle_form=21, ab_form=22, ap_form=23, xs_form=24, xi_form=25, &
         complex_form=26, logical_form=27, char_kind_form=28, int_kind_form=29, logical_kind_form=30, real_kind_form=31, &
-        reshape_form=32
+        reshape_form=32, string_kind_form=33, search_form=34, set_form=35, repeat_form=36, &
+        lexical_form=37, code_form=38, character_form=39
     type(argument_form), parameter :: forms(*)=[ &
         argument_form(1,[character(16)::'a',empty(2:)]), &
         argument_form(1,[character(16)::'x',empty(2:)]), &
@@ -67,7 +69,14 @@ module intrinsic_catalog
         argument_form(1,[character(16)::'r',empty(2:)]), &
         argument_form(1,[character(16)::'bits',empty(2:)]), &
         argument_form(0,[character(16)::'p','r','radix',empty(4:)]), &
-        argument_form(2,[character(16)::'source','shape','pad','order',empty(5:)])]
+        argument_form(2,[character(16)::'source','shape','pad','order',empty(5:)]), &
+        argument_form(1,[character(16)::'string','kind',empty(3:)]), &
+        argument_form(2,[character(16)::'string','substring','back','kind',empty(5:)]), &
+        argument_form(2,[character(16)::'string','set','back','kind',empty(5:)]), &
+        argument_form(2,[character(16)::'string','ncopies',empty(3:)]), &
+        argument_form(2,[character(16)::'string_a','string_b',empty(3:)]), &
+        argument_form(1,[character(16)::'c','kind',empty(3:)]), &
+        argument_form(1,[character(16)::'i','kind',empty(3:)])]
 
     integer, parameter, public :: no_check=0, size_check=1, present_check=2, allocated_check=3, &
         associated_check=4, kind_check=5, rank_check=6, shape_check=7, lbound_check=8, ubound_check=9, &
@@ -77,7 +86,8 @@ module intrinsic_catalog
         remainder_check=26, hypot_check=27, atan_check=28, angle_check=29, nearest_check=30, scale_check=31, &
         dprod_check=32, rounding_check=33, conversion_check=34, cmplx_check=35, logical_conversion_check=36, &
         extrema_check=37, select_char_check=38, select_int_check=39, select_logical_check=40, select_real_check=41, &
-        huge_check=42, reshape_check=43
+        huge_check=42, reshape_check=43, adjust_check=44, trim_check=45, repeat_check=46, length_check=47, &
+        trimmed_check=48, search_check=49, lexical_check=50, code_check=51, char_check=52, achar_check=53
     type intrinsic_entry
         character(32) :: name
         integer :: family

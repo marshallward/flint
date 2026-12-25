@@ -15,6 +15,7 @@ module declared_types
     public :: argument_lists, function_header
     public :: entity_ref, declared_entity, same_name
     public :: declaration_facts, facts_for, declared_shape, declared_rank, type_specification, read_specification
+    public :: declared_length
     integer, parameter, public :: unknown=0, whole=1, floating=2, cmplx_type=3, boolean=4, string_type=5, derived=6
     public :: numeric_type, integer_type, real_type, prefix_result
     integer, parameter :: integer_type=-1,real_type=-2
@@ -43,6 +44,7 @@ module declared_types
         type(span) :: selector
         logical :: default_kind=.false., double_precision=.false.
         integer(int16) :: storage_bytes=0
+        integer :: char_length=-1
         integer(int16) :: attributes=0
     end type
     type declaration_facts
@@ -120,19 +122,33 @@ contains
             spec%double_precision=.true.
         else if (first==last) then
             spec%default_kind=.true.
+            if (spec%category==string_type) spec%char_length=1
         else if (spelling(v%text,v%lo,v%hi,first+1)=='(') then
             params = read_selector(v, first, last)
             if (.not. params%complete) return
             spec%selector = params%kind
+            if (spec%category==string_type) spec%char_length=declared_length(v,params%length,1)
             spec%default_kind = params%kind%first == 0
         else if (spec%category == string_type) then
             ! CHARACTER*len supplies only a length.
             spec%default_kind = .true.
+            spec%char_length=declared_length(v,span(first+2,last),-1)
         else if (last==first+2.and.spelling(v%text,v%lo,v%hi,first+1)=='*') then
             if (literal_bound(v,span(last,last),width)) then
                 if (width>0.and.width<=32) spec%storage_bytes=int(width,int16)
             end if
         end if
+    end function
+
+    integer function declared_length(v,tokens,fallback) result(n)
+        type(semantic_source), intent(in) :: v
+        type(span), intent(in) :: tokens
+        integer, intent(in) :: fallback
+        integer :: value
+        n=fallback
+        if (tokens%first==0) return
+        n=-1
+        if (literal_bound(v,tokens,value)) n=max(0,value)
     end function
 
     ! An omitted RESULT clause makes the function name the result name.
@@ -176,6 +192,8 @@ contains
         else if (ref%entity > 0) then
             associate (s => items(ref%statement)%decl%spec)
                 f%spec = read_specification(v, s%first, s%last)
+                if (f%spec%category==string_type) f%spec%char_length=declared_length(v, &
+                    items(ref%statement)%decl%entities(ref%entity)%length_spec(),f%spec%char_length)
             end associate
         end if
         f%rank=declared_rank(v,items,ref,f%shape,f%attributes)
