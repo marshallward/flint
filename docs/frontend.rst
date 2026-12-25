@@ -571,8 +571,19 @@ still returns syntactic access modes.
   compute selections.
   ``indirect`` records pointer involvement. The operation distinguishes
   association changes from definitions through the pointer.
-* ``guard`` is a composed statement index (zero if absent). ``masked``
-  marks WHERE actions. ``possible`` qualifies the operation **under**
+* ``guard`` is the nearest controlling statement in the composed view
+  (zero if absent). For an event with positive ``depth``,
+  ``result%controls(:event%depth)`` gives the outermost to innermost
+  conditions. Each entry carries a construct ``opening``, a ``statement``
+  and a ``kind``. An ELSE IF body requires ``condition_false`` for
+  earlier tests and ``condition_true`` for its own. The test itself
+  requires only the earlier failures. WHERE uses ``mask_true`` and
+  ``mask_false`` analogously. ``selected_arm`` identifies a SELECT
+  guard and ``loop_iteration`` identifies the DO containing a body.
+  These are structural conditions; they do not prove reachability.
+  Ordinary counted DO headers report initialization and a separate
+  implicit read and definition at ``phase_iteration`` for each increment.
+  ``masked`` marks WHERE actions. ``possible`` qualifies the operation **under**
   the guard and ``phase``. For example, a present ordinary scalar OUT
   argument loses its definition at ``phase_entry``. A definition at
   ``phase_body`` is possible. ``dummy`` is the selected dummy position
@@ -583,7 +594,7 @@ still returns syntactic access modes.
   means no gap was recorded by the current statement rules. These
   experimental rules cannot establish transformation safety. Gaps
   include unsupported statements, missing identities, unmodeled
-  aliases, enclosing control, hidden calls, I/O outcomes, intrinsic
+  aliases, concurrent loop control, hidden calls, I/O outcomes, intrinsic
   procedures and environmental effects. Some statements have no
   events and a nonzero gap mask.
 
@@ -596,14 +607,28 @@ local call edges, including recursion. For linked indexes, collect
 summaries separately while each view is selected, concatenate the
 arrays from the same link, then ``call propagate(units)`` from
 ``flint_flow``. This uses project identities across source files,
-including renamed imports. This projection preserves gaps. It does
-not project storage through dummies or exclude unreachable statements.
+including renamed imports.
+
+For explicitly declared dummies, ``units(i)%arguments(d)`` gives the
+effects on dummy position ``d``. Its ``direct`` mask excludes permissions
+inferred solely from a callee's intent. ``reachable`` adds operations
+through forwarded arguments, using the selected interface's dummy map.
+``selected`` marks operations that can apply to a selection or masked
+subset. For example, if ``relay(a)`` calls ``put(y=a(2))`` and ``put``
+defines ``y``, the definition is reachable on a selection of ``a``.
+Writes to a VALUE copy do not propagate back. These masks describe
+possible operations, with no claim that the entire argument is defined
+on return. Missing bodies, pointer targets, unreachable code and effects
+on other storage still require separate analysis.
 
 For a ``type(flow_cursor) :: cursor``, call ``cursor%advance(idx,result)``
 after each inquiry in source order. ``cursor%previous(i)`` gives a
 primary statement number for a tracked read event or zero when unknown.
 Simple whole-object assignments and direct pointer associations are
-tracked within a straight-line block. A single-line IF assignment
+tracked within a straight-line block. A bare variable in ASSOCIATE
+can supply the original declaration identity through nested names.
+The written name remains available in ``alias``; section, expression
+and pointer selectors still need further evidence. A single-line IF assignment
 preserves unaffected definitions at the join. Labels, other branches, calls, selected
 objects and missing evidence can end the chain. Reset with
 ``call cursor%reset()`` before switching views. See

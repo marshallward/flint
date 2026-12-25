@@ -3,9 +3,11 @@ program test_effects
     use flint_analysis, only: analysis_set
     use flint_flow, only: flow_cursor, procedure_summary, summarize, propagate
     use flint_effects, only: select_index, select_range, select_component, effect_ieee, gap_environment
+    use flint_effects, only: loop_iteration, condition_true, condition_false, mask_true, mask_false, selected_arm, &
+        gap_control, gap_alias
     use flint_effects, only: effect_read, effect_define, effect_undefine, effect_invoke, effect_shape, &
         effect_associate, effect_disassociate, effect_target, effect_allocate, effect_deallocate, effect_io, &
-        effect_sync, effect_invalidate, gap_body, gap_interface, gap_io, gap_statement, phase_entry
+        effect_sync, effect_invalidate, gap_body, gap_interface, gap_io, gap_statement, phase_entry, phase_iteration
     implicit none
     type(analysis_file), target :: file
     type(semantic_index), target :: idx
@@ -65,8 +67,10 @@ program test_effects
     j=find(effect_shape,'a')
     call query(17)
     j=find(effect_allocate,'v')
+    j=find(effect_undefine,'v')
     call query(18)
     j=find(effect_deallocate,'v')
+    j=find(effect_undefine,'v')
     call query(19)
     j=find(effect_define,'buf')
     if (r%events(1)%operation/=effect_io) error stop 'internal file'
@@ -133,6 +137,88 @@ program test_effects
     call query(10)
     if (.not.any(r%events(:r%count)%operation==effect_ieee).or.iand(r%gaps,gap_environment)==0) &
         error stop 'floating environment'
+    call file%load_string('guards.f90','program g; integer i,x,a(4); do i=1,4; if(i==1) then; x=1; '// &
+        'else if(i==2) then; if(x>0) x=2; else; x=3; end if; end do; '// &
+        'where(a>0); a=0; elsewhere(a<0); a=1; elsewhere; a=2; end where; '// &
+        'select case(i); case(1); x=4; case default; x=5; end select; end',ok)
+    if (.not.ok) error stop 'guard input'
+    call idx%build(file)
+    call query(9)
+    if (.not.r%complete().or.r%ncontrols/=3) error stop 'ELSE coverage'
+    if (any(r%controls(:3)%kind/=[loop_iteration,condition_false,condition_false])) error stop 'ELSE'
+    if (any(r%controls(:3)%statement/=[3,4,6])) error stop 'ELSE predicates'
+    call query(7)
+    j=find(effect_define,'x')
+    if (r%events(j)%depth/=4.or.any(r%controls(:4)%kind/=[loop_iteration,condition_false, &
+        condition_true,condition_true])) error stop 'nested action'
+    j=find(effect_read,'x')
+    if (r%events(j)%depth/=3.or.r%events(j)%guard/=6) error stop 'nested condition'
+    call query(6)
+    if (r%ncontrols/=2.or.r%controls(2)%kind/=condition_false) error stop 'ELSE IF evaluation'
+    call query(15)
+    if (.not.r%complete().or.r%ncontrols/=2.or.any(r%controls(:2)%kind/=[mask_false,mask_true])) &
+        error stop 'masked elsewhere'
+    call query(17)
+    if (any(r%controls(:2)%kind/=mask_false)) error stop 'remaining mask'
+    call query(23)
+    if (r%ncontrols/=1.or.r%controls(1)%kind/=selected_arm.or.r%controls(1)%statement/=22) error stop 'default case'
+    call query(5)
+    if (r%ncontrols/=2.or.r%controls(2)%kind/=condition_true) error stop 'control reuse'
+    call query(3)
+    if (.not.r%complete().or.count(r%events(:r%count)%phase==phase_iteration)/=2) error stop 'DO increment'
+    call file%load_string('open.f90','program bad; integer x; if (x>1) then; x=0; end',ok)
+    call idx%build(file)
+    call query(4)
+    if (iand(r%gaps,gap_control)==0) error stop 'unterminated IF'
+    call file%load_string('concurrent.f90','program c; integer a(3),i; do concurrent(i=1:3); a(i)=i; end do; end',ok)
+    if (.not.ok) error stop 'concurrent input'
+    call idx%build(file)
+    do t=3,5
+        call query(t)
+        if (iand(r%gaps,gap_control)==0) error stop 'concurrent locality or termination gap'
+    end do
+    call file%load_string('alias.f90','program aliases; integer x,y,a(2); associate(u=>x); associate(v=>u); '// &
+        'v=3; y=x; end associate; end associate; associate(u=>a(1)); u=0; end associate; end',ok)
+    if (.not.ok) error stop 'association input'
+    call idx%build(file)
+    call query(5)
+    j=find(effect_define,'v')
+    if (.not.r%complete().or.r%ncontrols/=0) error stop 'bare association'
+    associate(o=>r%subjects(r%events(j)%subject))
+        if (o%alias==0.or.o%root%declaration_token==0) error stop 'associate identity'
+        if (idx%spelling(o%root%declaration_token)/='x') error stop 'nested associate'
+    end associate
+    call cursor%reset()
+    call cursor%advance(idx,r)
+    call query(6)
+    call cursor%advance(idx,r)
+    j=find(effect_read,'x')
+    if (cursor%previous(j)/=5) error stop 'associate write'
+    call query(10)
+    if (iand(r%gaps,gap_alias)==0) error stop 'section alias gap'
+    call file%load_string('forward.f90','module m; contains; subroutine relay(a,b,c); integer a(3),b,c; '// &
+        'call sink(z=c,y=a(2),x=b); end subroutine; subroutine sink(x,y,z); integer,intent(in)::x; '// &
+        'integer,intent(inout)::y; integer,value::z; y=x; z=0; end subroutine; end module',ok)
+    if (.not.ok) error stop 'forwarding input'
+    call idx%build(file)
+    call summarize(idx,units)
+    if (size(units)/=2) error stop 'forwarding units'
+    associate(a=>units(1)%arguments)
+        if (size(a)/=3) error stop 'forwarding dummies'
+        if (btest(a(1)%direct,effect_define).or..not.btest(a(1)%reachable,effect_define)) &
+            error stop 'forwarded definition'
+        if (.not.btest(a(1)%selected,effect_define)) error stop 'forwarded element'
+        if (.not.btest(a(2)%reachable,effect_read).or.btest(a(2)%reachable,effect_define)) error stop 'input forwarding'
+        if (btest(a(3)%reachable,effect_define)) error stop 'VALUE write escaped'
+    end associate
+    call file%load_string('recursive.f90','module cycle; contains; recursive subroutine first(x); integer x; '// &
+        'call second(x); end subroutine; recursive subroutine second(y); integer y; '// &
+        'if(y>0) call first(y); y=1; end subroutine; end module',ok)
+    if (.not.ok) error stop 'recursive forwarding input'
+    call idx%build(file)
+    call summarize(idx,units)
+    if (btest(units(1)%arguments(1)%direct,effect_define)) error stop 'permission became a definition'
+    if (.not.btest(units(1)%arguments(1)%reachable,effect_define)) error stop 'recursive dummy propagation'
     block
         type(analysis_set), target :: project
         type(analysis_file), target :: provider
@@ -143,7 +229,7 @@ program test_effects
         if (.not.ok) error stop 'provider'
         call project%capture(2,provider,ok,types=.true.,operands=.false.)
         if (.not.ok) error stop 'capture api'
-        call file%load_string('app.f90','program app; use api,only: put=>show; integer i; call put(i); end',ok)
+        call file%load_string('app.f90','subroutine app(i); use api,only: put=>show; integer i; call put(i); end',ok)
         if (.not.ok) error stop 'app'
         call project%capture(1,file,ok,types=.true.,operands=.false.)
         if (.not.ok) error stop 'capture app'
@@ -160,6 +246,7 @@ program test_effects
         both=[units,other]
         call propagate(both)
         if (.not.btest(both(1)%reachable,effect_io)) error stop 'linked propagation'
+        if (.not.btest(both(1)%arguments(1)%reachable,effect_read)) error stop 'linked dummy propagation'
     end block
 contains
     subroutine query(s)

@@ -3,17 +3,27 @@
 module flint_flow
     use flint_semantics, only: semantic_index, effect_workspace, statement_effects
     use flint_effects, only: effect_read, effect_define, effect_associate, effect_target, effect_invoke, gap_alias, &
-        evidence_direct
-    use declarations, only: attr_volatile, attr_asynchronous
-    use declared_types, only: is_dummy
+        evidence_direct, evidence_interface, phase_body
+    use declarations, only: attr_volatile, attr_asynchronous, span
+    use declared_types, only: is_dummy, argument_lists, same_name
     use flint_statements, only: stmt_assignment, stmt_if_stmt, stmt_program, stmt_function, stmt_subroutine, stmt_interface, &
         stmt_block, stmt_end, stmt_contains, stmt_empty, stmt_equivalence, stmt_common, stmt_volatile, stmt_asynchronous
     implicit none
     private
-    public :: procedure_summary, summarize, propagate, flow_cursor
+    public :: procedure_summary, dummy_effects, summarize, propagate, flow_cursor
+    type dummy_effects
+        integer :: declaration=0, direct=0, reachable=0, selected=0
+    end type
+    type forwarding
+        integer :: from,to,callee
+        logical :: selected
+    end type
     type procedure_summary
         integer :: opening=0, owner=0, direct=0, reachable=0, gaps=0
         integer, allocatable :: callees(:)
+        type(dummy_effects), allocatable :: arguments(:)
+        type(forwarding), allocatable, private :: links(:)
+        integer, private :: nlinks=0
     end type
     type call_edge
         integer :: caller,callee
@@ -29,13 +39,108 @@ module flint_flow
         procedure :: reset
     end type
 contains
+    ! Resolve dummy names once, at declarations in the owning scope.
+    ! A host dummy or a BLOCK-local shadow cannot take the same slot
+    ! merely because it has the same spelling.
+    subroutine dummy_index(idx,unit,units,slots)
+        type(semantic_index), intent(in) :: idx
+        integer, intent(in) :: unit(0:)
+        type(procedure_summary), intent(inout) :: units(:)
+        integer, allocatable, intent(out) :: slots(:)
+        type(span), allocatable :: lists(:)
+        integer :: s,u,i,j,d,t,n
+        associate(v=>idx%context)
+            allocate(slots(0:size(v%hash)),source=0)
+            call argument_lists(v%text,v%lo,v%hi,v%stmt,idx%scopes,lists)
+            do u=1,size(units)
+                associate(a=>lists(units(u)%opening))
+                    n=(a%last-a%first+2)/2
+                    if (a%first==0) n=0
+                    allocate(units(u)%arguments(n))
+                end associate
+            end do
+            do s=1,size(v%stmt)-1
+                if (.not.allocated(idx%scopes(s)%decl)) cycle
+                u=unit(idx%scopes(s)%scope)
+                if (u==0) cycle
+                associate(a=>lists(units(u)%opening),decl=>idx%scopes(s)%decl)
+                    if (a%first==0) cycle
+                    do i=1,size(decl%entities)
+                        t=decl%entities(i)%tokens%first
+                        if (t==0) cycle
+                        do j=a%first,a%last,2
+                            if (.not.same_name(v%text,v%lo,v%hi,v%hash,t,j)) cycle
+                            d=(j-a%first)/2+1
+                            slots(t)=d
+                            units(u)%arguments(d)%declaration=t
+                            exit
+                        end do
+                    end do
+                end associate
+            end do
+        end associate
+    end subroutine
+
+    subroutine project_arguments(r,summary,slots,unit)
+        type(statement_effects), intent(in) :: r
+        type(procedure_summary), intent(inout) :: summary
+        integer, intent(in) :: slots(0:),unit(0:)
+        integer :: i,t,d,v
+        type(forwarding), allocatable :: more(:)
+        do i=1,r%count
+            associate(e=>r%events(i))
+                if (e%subject==0) cycle
+                ! Intent grants permission. Only propagate effects observed
+                ! in a body or imposed by argument evaluation and entry.
+                if (e%evidence==evidence_interface.and.e%phase==phase_body) cycle
+                associate(o=>r%subjects(e%subject))
+                    t=o%root%declaration_token
+                    d=slots(t)
+                    if (d==0.or.d>size(summary%arguments)) cycle
+                    associate(arg=>summary%arguments(d))
+                        if (arg%declaration/=t) cycle
+                        arg%direct=ibset(arg%direct,e%operation)
+                        if (o%selected.or.e%masked) arg%selected=ibset(arg%selected,e%operation)
+                    end associate
+                end associate
+            end associate
+        end do
+        do i=1,r%nsubjects
+            associate(o=>r%subjects(i))
+                if (o%dummy==0.or.o%by_value.or.o%callee==0) cycle
+                t=o%root%declaration_token
+                d=slots(t)
+                if (d==0.or.d>size(summary%arguments)) cycle
+                if (summary%arguments(d)%declaration/=t) cycle
+                if (o%indirect.or.o%image/=0) then
+                    summary%gaps=ior(summary%gaps,gap_alias)
+                    cycle
+                end if
+                v=o%callee
+                if (summary%owner==0) then
+                    if (v>ubound(unit,1)) cycle
+                    v=unit(v)
+                end if
+                if (v==0) cycle
+                if (.not.allocated(summary%links)) allocate(summary%links(4))
+                if (summary%nlinks==size(summary%links)) then
+                    allocate(more(2*summary%nlinks))
+                    more(:summary%nlinks)=summary%links
+                    call move_alloc(more,summary%links)
+                end if
+                summary%nlinks=summary%nlinks+1
+                summary%links(summary%nlinks)=forwarding(d,o%dummy,v,o%selected)
+            end associate
+        end do
+    end subroutine
+
     subroutine summarize(idx,units)
         type(semantic_index), intent(in) :: idx
         type(procedure_summary), allocatable, intent(out) :: units(:)
         type(effect_workspace) :: work
         type(statement_effects) :: r
         type(call_edge), allocatable :: edges(:),more(:)
-        integer, allocatable :: unit(:)
+        integer, allocatable :: unit(:),slots(:)
         integer :: i,j,n,s,u,v,current,shift,ne
         integer, allocatable :: degree(:)
         allocate(unit(0:ubound(idx%scopes,1)),source=0)
@@ -57,6 +162,7 @@ contains
             units(u)%opening=i
             if (associated(idx%lookup)) units(u)%owner=idx%lookup%scope_owner(idx%context,i)
         end do
+        call dummy_index(idx,unit,units,slots)
         do s=1,idx%count()
             call idx%translate(s,current,shift)
             i=idx%scopes(current)%scope
@@ -72,6 +178,7 @@ contains
             end select
             call idx%statement_effects(s,r,work)
             units(u)%gaps=ior(units(u)%gaps,r%gaps)
+            if (size(units(u)%arguments)>0) call project_arguments(r,units(u),slots,unit)
             do j=1,r%count
                 associate(e=>r%events(j))
                     units(u)%direct=ibset(units(u)%direct,e%operation)
@@ -97,6 +204,7 @@ contains
         end do
         do i=1,n
             allocate(units(i)%callees(degree(i)))
+            units(i)%arguments%reachable=units(i)%arguments%direct
         end do
         degree=0
         do i=1,ne
@@ -136,16 +244,17 @@ contains
                 edges(n)=call_edge(i,position(t))
             end do
         end do
-        call closure(units,edges(:n))
+        call closure(units,edges(:n),position)
     end subroutine
 
     ! Monotone union also handles recursive groups. A known operation
     ! in a callee does not discharge the caller's unknown-body gap:
-    ! this projection has no per-dummy or escaping storage identities.
-    subroutine closure(units,edges)
+    ! other storage and unmodeled operations can still escape.
+    subroutine closure(units,edges,position)
         type(procedure_summary), intent(inout) :: units(:)
         type(call_edge), intent(in) :: edges(:)
-        integer :: i,u,v,old,missing
+        integer, optional, intent(in) :: position(:)
+        integer :: i,u,v,old,missing,ops,parts
         logical :: changed
         changed=.true.
         do while(changed)
@@ -158,6 +267,29 @@ contains
                 units(u)%reachable=ior(old,units(v)%reachable)
                 units(u)%gaps=ior(missing,units(v)%gaps)
                 if (old/=units(u)%reachable.or.missing/=units(u)%gaps) changed=.true.
+            end do
+            do u=1,size(units)
+                do i=1,units(u)%nlinks
+                    associate(link=>units(u)%links(i))
+                        v=link%callee
+                        if (present(position)) then
+                            if (v>size(position)) cycle
+                            v=position(v)
+                            if (v==0) cycle
+                        end if
+                        if (link%to>size(units(v)%arguments)) cycle
+                        ops=units(v)%arguments(link%to)%reachable
+                        parts=units(v)%arguments(link%to)%selected
+                        if (link%selected) parts=ops
+                        associate(arg=>units(u)%arguments(link%from))
+                            old=arg%reachable
+                            missing=arg%selected
+                            arg%reachable=ior(old,ops)
+                            arg%selected=ior(missing,parts)
+                            if (old/=arg%reachable.or.missing/=arg%selected) changed=.true.
+                        end associate
+                    end associate
+                end do
             end do
         end do
     end subroutine
@@ -219,7 +351,7 @@ contains
                 if (e%guard/=0.and.(.not.guarded.or.e%guard/=current)) goto 100
                 associate(o=>r%subjects(e%subject))
                     t=o%root%declaration_token
-                    if (o%selected.or.o%alias/=0.or.o%image/=0.or.t==0.or.o%root%object_slot/=0) goto 100
+                    if (o%selected.or.o%image/=0.or.t==0.or.o%root%object_slot/=0) goto 100
                     if (iand(o%root%attributes,is_dummy)/=0) goto 100
                     if (o%indirect.and.e%operation/=effect_associate) then
                         if (self%established(t)<=self%barrier) goto 100

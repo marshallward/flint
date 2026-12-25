@@ -496,6 +496,25 @@ control context and 49,074 involved unsupported statement kinds,
 including specifications. These counts distinguish the current
 statement rules from the much broader expression parsing coverage.
 
+Control context and argument propagation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Repeating the statement measurement after adding nested control paths,
+ordinary DO increments and simple associate identities yielded 472,132
+events and 413,069 subjects. Of 168,482 statements, 66,764 had no
+recorded gap, including 39,152 with at least one event. The other
+27,612 include construct boundaries such as END IF. Control gaps fell
+from 91,526 to 970. A known control path says which tests govern an
+action; it does not establish that the action executes. The median
+was 924 ms and peak memory 76,132 KiB. As above, this excludes
+the optional summary and data-flow passes.
+
+The native tests also exercise propagation through renamed imports,
+recursive calls and reordered keywords. They distinguish changes to a
+VALUE copy from changes to a caller's object, and an element definition
+from a guaranteed definition of an entire array. Unresolved calls and
+general storage overlap still preclude relying on absent effects.
+
 Implementation order and acceptance tests
 -----------------------------------------
 

@@ -51,6 +51,7 @@ module expression_types
     type association_table
         type(association_name), allocatable :: names(:)
         type(type_fact), allocatable :: values(:)
+        type(span), allocatable :: sources(:)
         integer :: count=0
     end type
 contains
@@ -135,6 +136,9 @@ contains
             end do
             table%count = k - 1
         end do
+        ! Effects can follow a selector in its original scope. Binding-only
+        ! builds still collect just the association names.
+        call move_alloc(sources,table%sources)
     contains
         ! 11.1.10.3: retain the selector's type and kind. RANK DEFAULT
         ! keeps the original attributes; RANK(*) is rank-one assumed-size.
