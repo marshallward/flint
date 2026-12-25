@@ -6,7 +6,7 @@ module tagging
     use flint_semantics, only: coshape_spec, expression_requirement
     use flint_semantics, only: coverage_label, parse_label, require_any, requirement_category, requirement_rank
     use flint_semantics, only: kind_unknown, kind_default
-    use json_output, only: quoted
+    use json_output, only: quoted, json_buffer
     use grammar_output, only: show_grammar, show_shape, show_format, show_header
     use flint_lexical, only: lexical_form, spelling_part
     use tag_reports, only: tag_options, tag_expanded, list_features, report_feature
@@ -78,6 +78,7 @@ contains
         type(dependency_cursor) :: cursor
         character(6), parameter :: slots(3)=[character(6)::'lower','upper','stride']
         character(:), allocatable :: json_path
+        type(json_buffer) :: out
         integer :: s,i,j,line,left,right,first,last,used,exp,u,scope,main
         character(65536) :: buffer
         character :: marker
@@ -293,8 +294,10 @@ contains
             if (json.and.options%types.and..not.options%access) then
                 if (items(s)%kind==stmt_call.or.items(s)%action_kind==stmt_call) call show_arguments(idx%call_binding(s))
             end if
-            if (json) write(output_unit,'(a)',advance='no') &
-                ',"expression_coverage":"'//trim(coverage_label(regions%coverage))//'","expressions":['
+            if (json) then
+                call out%string(',"expression_coverage":',trim(coverage_label(regions%coverage)))
+                call out%put(',"expressions":[')
+            end if
             do k=1,regions%count
                 associate(r=>regions%items(k)%tokens,role=>role_label(regions%items(k)%role))
                     a=regions%items(k)%associate_name
@@ -307,25 +310,26 @@ contains
                         call idx%bind(s, tree, binding_kinds)
                     end if
                     if (json) then
-                        if (k>1) write(output_unit,'(a)',advance='no') ','
-                        write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"role":"'//trim(role)// &
-                            '","first":',r%first,',"last":',r%last,',"span":'
-                        call offsets(r)
+                        if (k>1) call out%put(',')
+                        call out%string('{"role":',trim(role))
+                        call out%put(',"first":',r%first)
+                        call out%put(',"last":',r%last)
+                        call out%pair(',"span":',view%source_lo(r%first),view%source_hi(r%last))
                         if (options%grammar) call show_requirement(k)
-                        if (regions%items(k)%data_set/=0) write(output_unit,'(a,i0)',advance='no') &
-                            ',"data_set":',regions%items(k)%data_set
-                        if (regions%items(k)%implied_index/=0) write(output_unit,'(a,i0)',advance='no') &
-                            ',"implied_index":',regions%items(k)%implied_index
-                        if (a/=0) write(output_unit,'(a,i0,a)',advance='no') ',"associate_token":',a, &
-                            ',"associate_name":'//quoted(token(a))
-                        write(output_unit,'(a)',advance='no') ',"tokens":['
+                        if (regions%items(k)%data_set/=0) call out%put(',"data_set":',regions%items(k)%data_set)
+                        if (regions%items(k)%implied_index/=0) call out%put(',"implied_index":',regions%items(k)%implied_index)
+                        if (a/=0) then
+                            call out%put(',"associate_token":',a)
+                            call out%string(',"associate_name":',token(a))
+                        end if
+                        call out%put(',"tokens":[')
                         do t=r%first,r%last
-                            if (t>r%first) write(output_unit,'(a)',advance='no') ','
-                            write(output_unit,'(a)',advance='no') quoted(token(t))
+                            if (t>r%first) call out%put(',')
+                            call out%string('',token(t))
                         end do
-                        write(output_unit,'(a)',advance='no') ']'
+                        call out%put(']')
                         if (options%trees) call tree_record()
-                        write(output_unit,'(a)',advance='no') '}'
+                        call out%put('}')
                     else
                         title=trim(role)
                         if (a/=0) title=title//'['//token(a)//']'
@@ -347,7 +351,7 @@ contains
                 end associate
             end do
             if (json) then
-                write(output_unit,'(a)',advance='no') ']'
+                call out%put(']')
             end if
         end subroutine
 
@@ -363,7 +367,7 @@ contains
             character(:), allocatable :: dependency
             if (max(b%object_owner,b%project_function,b%project_subroutine)==0) return
             call idx%provider(b,file,dependency)
-            if (allocated(dependency)) write(output_unit,'(a)',advance='no') ',"dependency_path":'//quoted(dependency)
+            if (allocated(dependency)) call out%string(',"dependency_path":',dependency)
         end subroutine
 
         subroutine identity(b)
@@ -371,22 +375,20 @@ contains
             integer :: t
             call show_provider(b)
             t=original(b%declaration_token)
-            if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"declaration_token":',t
-            if (b%object_owner/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') &
-                ',"project_object":[',b%object_owner,',',b%object_slot,']'
-            if (b%object_owner==0.and.b%object_slot>0) write(output_unit,'(a)',advance='no') &
-                ',"module_parameter":'//quoted(trim(b%module_parameter()))
-            if (b%project_function/=0) write(output_unit,'(a,i0)',advance='no') ',"project_function":',b%project_function
-            if (b%project_subroutine/=0) write(output_unit,'(a,i0)',advance='no') ',"project_subroutine":',b%project_subroutine
+            if (t/=0) call out%put(',"declaration_token":',t)
+            if (b%object_owner/=0) call out%pair(',"project_object":',b%object_owner,b%object_slot)
+            if (b%object_owner==0.and.b%object_slot>0) call out%string(',"module_parameter":',trim(b%module_parameter()))
+            if (b%project_function/=0) call out%put(',"project_function":',b%project_function)
+            if (b%project_subroutine/=0) call out%put(',"project_subroutine":',b%project_subroutine)
             if (b%local_subroutine/=0) then
                 t=original(scopes(b%local_subroutine)%name)
-                if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"subroutine_token":',t
+                if (t/=0) call out%put(',"subroutine_token":',t)
             end if
             if (b%local_function/=0) then
                 t=original(scopes(b%local_function)%name)
-                if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"function_token":',t
+                if (t/=0) call out%put(',"function_token":',t)
             end if
-            if (b%kind==intrinsic_binding) write(output_unit,'(a)',advance='no') ',"intrinsic":true'
+            if (b%kind==intrinsic_binding) call out%put(',"intrinsic":true')
         end subroutine
 
         subroutine show_resolution(t)
@@ -395,11 +397,13 @@ contains
             info=idx%resolve_name(s,token(t))
             select case(info%status)
             case(name_unavailable,name_unverified,name_ambiguous)
-                write(output_unit,'(a)',advance='no') ',"resolution":'//quoted(trim(resolution_label(info%status)))
-                if (allocated(info%module_name)) write(output_unit,'(a)',advance='no') &
-                    ',"module_name":'//quoted(info%module_name)//',"remote_name":'//quoted(info%remote_name)
+                call out%string(',"resolution":',trim(resolution_label(info%status)))
+                if (allocated(info%module_name)) then
+                    call out%string(',"module_name":',info%module_name)
+                    call out%string(',"remote_name":',info%remote_name)
+                end if
             end select
-            if (info%incomplete) write(output_unit,'(a)',advance='no') ',"incomplete_lookup":true'
+            if (info%incomplete) call out%put(',"incomplete_lookup":true')
         end subroutine
 
         subroutine show_dependencies()
@@ -410,12 +414,18 @@ contains
             if (options%unresolved.and.uses%unresolved==0.and..not.gap) return
             d=uses%destination
             if (json) then
-                write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"path":'//json_path//',"statement":',s,',"line":',line, &
-                    ',"kind":"'//trim(stmt_label(items(s)%kind))// &
-                    '","expression_coverage":"'//trim(coverage_label(regions%coverage))//'"'
-                if (.not.uses%parsed) write(output_unit,'(a)',advance='no') ',"parse_incomplete":true'
-                call show_control(regions)
-                write(output_unit,'(a)',advance='no') ',"accesses":['
+                call out%put('{"path":')
+                call out%put(json_path)
+                call out%put(',"statement":',s)
+                call out%put(',"line":',line)
+                call out%string(',"kind":',trim(stmt_label(items(s)%kind)))
+                call out%string(',"expression_coverage":',trim(coverage_label(regions%coverage)))
+                if (.not.uses%parsed) call out%put(',"parse_incomplete":true')
+                if (regions%image_control/=0.or.regions%all_images/=0) then
+                    call out%drain()
+                    call show_control(regions)
+                end if
+                call out%put(',"accesses":[')
             else
                 if (uses%count==0.and..not.gap) return
                 write(output_unit,'(a,i0,a,i0,a)',advance='no') path//':',line,': #',s,':'
@@ -429,24 +439,26 @@ contains
                 associate(x=>uses%items(k))
                     if (options%unresolved.and.x%reason==0) cycle
                     t=x%token-shift
-                    label=trim(access_label(x%mode))
-                    reason=trim(reason_label(x%reason))
                     if (json) then
-                        if (n>0) write(output_unit,'(a)',advance='no') ','
-                        write(output_unit,'(a,i0,a)',advance='no') '{"name":'//quoted(token(t))//',"token":',t, &
-                            ',"access":"'//label//'","role":"'//trim(role_label(x%role))//'","span":'
-                        call offsets(span(t,t))
+                        if (n>0) call out%put(',')
+                        call out%string('{"name":',token(t))
+                        call out%put(',"token":',t)
+                        call out%string(',"access":',trim(access_label(x%mode)))
+                        call out%string(',"role":',trim(role_label(x%role)))
+                        call out%pair(',"span":',view%source_lo(t),view%source_hi(t))
                         call identity(x%binding)
                         if (x%needs_lookup) call show_resolution(t)
-                        if (x%image_token/=0) write(output_unit,'(a,i0)',advance='no') ',"image_token":',x%image_token-shift
+                        if (x%image_token/=0) call out%put(',"image_token":',x%image_token-shift)
                         a=original(x%alias)
-                        if (a/=0) write(output_unit,'(a,i0)',advance='no') ',"associate_token":',a
+                        if (a/=0) call out%put(',"associate_token":',a)
                         a=original(x%index)
-                        if (a/=0) write(output_unit,'(a,i0)',advance='no') ',"index_token":',a
-                        if (x%previous/=0) write(output_unit,'(a,i0)',advance='no') ',"previous_write":',x%previous
-                        if (reason/='') write(output_unit,'(a)',advance='no') ',"reason":"'//reason//'"'
-                        write(output_unit,'(a)',advance='no') '}'
+                        if (a/=0) call out%put(',"index_token":',a)
+                        if (x%previous/=0) call out%put(',"previous_write":',x%previous)
+                        if (x%reason/=0) call out%string(',"reason":',trim(reason_label(x%reason)))
+                        call out%put('}')
                     else
+                        label=trim(access_label(x%mode))
+                        reason=trim(reason_label(x%reason))
                         if (d>0.and..not.options%unresolved) then
                             if (k==d) then
                                 if (reason/='') write(output_unit,'(a)',advance='no') ' [target:'//reason//']'
@@ -466,20 +478,23 @@ contains
                 write(output_unit,'()')
                 return
             end if
-            write(output_unit,'(a)',advance='no') ']'
+            call out%put(']')
             if (.not.options%unresolved.and.d>0) then
-                write(output_unit,'(a)',advance='no') ',"dependencies":['
+                call out%put(',"dependencies":[')
                 n=0
                 do k=1,uses%count
                     if (k==d.or.uses%items(k)%mode==write_value) cycle
-                    if (n>0) write(output_unit,'(a)',advance='no') ','
-                    write(output_unit,'(a,i0,a,i0,a)',advance='no') '{"from":',uses%items(k)%token-shift, &
-                        ',"to":',uses%items(d)%token-shift,',"kind":"'//trim(dependency_kind(uses%items(k)))//'"}'
+                    if (n>0) call out%put(',')
+                    call out%put('{"from":',uses%items(k)%token-shift)
+                    call out%put(',"to":',uses%items(d)%token-shift)
+                    call out%string(',"kind":',trim(dependency_kind(uses%items(k))))
+                    call out%put('}')
                     n=n+1
                 end do
-                write(output_unit,'(a)',advance='no') ']'
+                call out%put(']')
             end if
-            print '(a)', '}'
+            call out%put('}')
+            call out%finish()
         end subroutine
 
         function binding(i,resolved) result(label)
@@ -509,27 +524,25 @@ contains
         subroutine show_access(id)
             integer, intent(in) :: id
             integer :: t
-            character(:), allocatable :: label
-            label=trim(access_label(access(id)))
             if (.not.json) then
-                write(output_unit,'(a)',advance='no') ' ['//label//']'
+                write(output_unit,'(a)',advance='no') ' ['//trim(access_label(access(id)))//']'
                 return
             end if
-            write(output_unit,'(a)',advance='no') ',"access":"'//label//'","span":'
+            call out%string(',"access":',trim(access_label(access(id))))
             t=tree%nodes(id)%token-shift
-            call offsets(span(t,t))
+            call out%pair(',"span":',view%source_lo(t),view%source_hi(t))
             call identity(bindings(access_part(tree,id)))
             t=image_token(tree,id)
-            if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"image_token":',t-shift
+            if (t/=0) call out%put(',"image_token":',t-shift)
         end subroutine
 
         subroutine show_arguments(binding)
             type(reference_binding), intent(in) :: binding
             if (.not.options%access) call show_provider(binding)
-            if (binding%argument_status/=arguments_unchecked) write(output_unit,'(a)',advance='no') &
-                ',"argument_status":'//quoted(trim(argument_status_label(binding%argument_status)))
-            if (binding%argument_reason/=0) write(output_unit,'(a)',advance='no') &
-                ',"argument_reason":'//quoted(trim(argument_reason_label(binding%argument_reason)))
+            if (binding%argument_status/=arguments_unchecked) &
+                call out%string(',"argument_status":',trim(argument_status_label(binding%argument_status)))
+            if (binding%argument_reason/=0) &
+                call out%string(',"argument_reason":',trim(argument_reason_label(binding%argument_reason)))
         end subroutine
 
         subroutine show_type(id)
@@ -550,28 +563,25 @@ contains
                 if (tree%nodes(tree%nodes(id)%parent)%kind==type_spec_node) return
             end if
             associate(f=>facts(id))
-                label=trim(type_label(f%category))
                 if (json) then
                     call show_arguments(bindings(id))
                     alias=original(f%index_token)
-                    if (alias/=0) write(output_unit,'(a,i0)',advance='no') ',"index_token":',alias
+                    if (alias/=0) call out%put(',"index_token":',alias)
                     alias=f%associate_token
                     if (alias/=0.and.allocated(joined%stmt)) alias=mapping%original_token(alias)
-                    if (alias/=0) write(output_unit,'(a,i0)',advance='no') ',"associate_token":',alias
-                    write(output_unit,'(a)',advance='no') ',"type":{"category":"'//label//'"'
-                    if (f%type_name/=0) write(output_unit,'(a)',advance='no') ',"name":'//quoted(type_spelling(f%type_name))
-                    if (f%type_name==0.and.f%project_definition/=0) write(output_unit,'(a)',advance='no') &
-                        ',"name":'//quoted(lookup%type_name(f%project_definition))
-                    if (f%kind_form/=kind_unknown) write(output_unit,'(a)',advance='no') ',"kind":'//quoted(trim(f%kind))
-                    if (options%show_kinds.and.f%kind_value>0) write(output_unit,'(a,i0)',advance='no') &
-                        ',"kind_value":',f%kind_value
-                    if (options%show_kinds.and.f%inquiry_value>0) write(output_unit,'(a,i0)',advance='no') &
-                        ',"inquiry_value":',f%inquiry_value
-                    if (options%show_kinds.and.f%char_length>=0) write(output_unit,'(a,i0)',advance='no') &
-                        ',"char_length":',f%char_length
-                    if (f%rank>=0) write(output_unit,'(a,i0)',advance='no') ',"rank":',f%rank
-                    write(output_unit,'(a)',advance='no') '}'
+                    if (alias/=0) call out%put(',"associate_token":',alias)
+                    call out%string(',"type":{"category":',trim(type_label(f%category)))
+                    if (f%type_name/=0) call out%string(',"name":',type_spelling(f%type_name))
+                    if (f%type_name==0.and.f%project_definition/=0) &
+                        call out%string(',"name":',lookup%type_name(f%project_definition))
+                    if (f%kind_form/=kind_unknown) call out%string(',"kind":',trim(f%kind))
+                    if (options%show_kinds.and.f%kind_value>0) call out%put(',"kind_value":',f%kind_value)
+                    if (options%show_kinds.and.f%inquiry_value>0) call out%put(',"inquiry_value":',f%inquiry_value)
+                    if (options%show_kinds.and.f%char_length>=0) call out%put(',"char_length":',f%char_length)
+                    if (f%rank>=0) call out%put(',"rank":',f%rank)
+                    call out%put('}')
                 else
+                    label=trim(type_label(f%category))
                     if (f%category==derived.and.f%type_name/=0) then
                         label='type('//type_spelling(f%type_name)//')'
                     else if (f%project_definition/=0) then
@@ -681,47 +691,51 @@ contains
             integer, intent(in) :: t
             type(lexical_form) :: form
             call idx%lexical(t,form)
-            write(output_unit,'(a,i0)',advance='no') ',"rule":',form%rule
-            if (form%constraint/=0) write(output_unit,'(a,i0)',advance='no') ',"constraint":',form%constraint
-            if (form%extension) write(output_unit,'(a)',advance='no') ',"extension":true'
-            if (form%radix/=0) write(output_unit,'(a,i0)',advance='no') ',"radix":',form%radix
-            if (form%kind_param%token/=0) write(output_unit,'(a)',advance='no') &
-                ',"kind_param":'//quoted(part_text(form%kind_param))
-            if (form%exponent%token/=0) write(output_unit,'(a)',advance='no') &
-                ',"exponent_letter":'//quoted(part_text(form%exponent_letter))//',"exponent":'//quoted(part_text(form%exponent))
+            call out%put(',"rule":',form%rule)
+            if (form%constraint/=0) call out%put(',"constraint":',form%constraint)
+            if (form%extension) call out%put(',"extension":true')
+            if (form%radix/=0) call out%put(',"radix":',form%radix)
+            if (form%kind_param%token/=0) call out%string(',"kind_param":',part_text(form%kind_param))
+            if (form%exponent%token/=0) then
+                call out%string(',"exponent_letter":',part_text(form%exponent_letter))
+                call out%string(',"exponent":',part_text(form%exponent))
+            end if
         end subroutine
 
         subroutine tree_record()
             integer :: i,c,rule
-            write(output_unit,'(a)',advance='no') ',"parse":"'//trim(parse_label(tree%status))//'"'
+            call out%string(',"parse":',trim(parse_label(tree%status)))
             if (tree%root==0) return
-            write(output_unit,'(a,i0,a)',advance='no') ',"tree":{"root":',tree%root,',"nodes":['
+            call out%put(',"tree":{"root":',tree%root)
+            call out%put(',"nodes":[')
             do i=1,tree%count
                 associate(n=>tree%nodes(i))
-                    if (i>1) write(output_unit,'(a)',advance='no') ','
-                    write(output_unit,'(a,i0,a,i0,a,i0)',advance='no') '{"kind":"'//trim(node_label(n%kind))// &
-                        '","first":',n%first-shift,',"last":',n%last-shift,',"token":',n%token-shift
-                    if (n%kind==reference_node) write(output_unit,'(a)',advance='no') ',"binding":"'//trim(binding(i))//'"'
+                    if (i>1) call out%put(',')
+                    call out%string('{"kind":',trim(node_label(n%kind)))
+                    call out%put(',"first":',n%first-shift)
+                    call out%put(',"last":',n%last-shift)
+                    call out%put(',"token":',n%token-shift)
+                    if (n%kind==reference_node) call out%string(',"binding":',trim(binding(i)))
                     if (n%kind==literal_node) call literal_record(n%first)
                     rule=n%rule()
                     if (options%types.and.n%kind==name_node) then
                         if (bindings(i)%kind==complex_part_binding) rule=915
                         if (bindings(i)%kind==type_parameter_binding) rule=916
                     end if
-                    if (rule/=0) write(output_unit,'(a,i0)',advance='no') ',"rule":',rule
+                    if (rule/=0) call out%put(',"rule":',rule)
                     if (options%types) call show_type(i)
-                    if (n%slot/=0) write(output_unit,'(a)',advance='no') ',"slot":"'//trim(slots(n%slot))//'"'
+                    if (n%slot/=0) call out%string(',"slot":',trim(slots(n%slot)))
                     c=n%child
-                    write(output_unit,'(a)',advance='no') ',"children":['
+                    call out%put(',"children":[')
                     do while(c/=0)
-                        if (c/=n%child) write(output_unit,'(a)',advance='no') ','
-                        write(output_unit,'(i0)',advance='no') c
+                        if (c/=n%child) call out%put(',')
+                        call out%put('',c)
                         c=tree%nodes(c)%next
                     end do
-                    write(output_unit,'(a)',advance='no') ']}'
+                    call out%put(']}')
                 end associate
             end do
-            write(output_unit,'(a)',advance='no') ']}'
+            call out%put(']}')
         end subroutine
 
         ! Expose the declarator and the semantic range of its shape,
@@ -751,17 +765,14 @@ contains
             type(expression_requirement) :: e
             call idx%requirement(s,regions%items(k),e)
             if (e%rule==0) return
-            write(output_unit,'(a,i0)',advance='no') ',"requires":{"rule":',e%rule
-            if (e%category/=require_any) write(output_unit,'(a)',advance='no') &
-                ',"category":"'//trim(requirement_category(e%category))//'"'
-            if (e%rank/=require_any) write(output_unit,'(a)',advance='no') &
-                ',"rank":"'//trim(requirement_rank(e%rank))//'"'
-            if (e%variable) write(output_unit,'(a)',advance='no') ',"variable":true'
-            if (e%constant) write(output_unit,'(a)',advance='no') ',"constant":true'
-            if (e%default_kind) write(output_unit,'(a)',advance='no') ',"default_kind":true'
-            if (options%types.and.tree%root>0) write(output_unit,'(a)',advance='no') &
-                ',"type_check":"'//trim(e%compare(facts(tree%root)))//'"'
-            write(output_unit,'(a)',advance='no') '}'
+            call out%put(',"requires":{"rule":',e%rule)
+            if (e%category/=require_any) call out%string(',"category":',trim(requirement_category(e%category)))
+            if (e%rank/=require_any) call out%string(',"rank":',trim(requirement_rank(e%rank)))
+            if (e%variable) call out%put(',"variable":true')
+            if (e%constant) call out%put(',"constant":true')
+            if (e%default_kind) call out%put(',"default_kind":true')
+            if (options%types.and.tree%root>0) call out%string(',"type_check":',trim(e%compare(facts(tree%root))))
+            call out%put('}')
         end subroutine
 
         subroutine record()
@@ -840,7 +851,8 @@ contains
                 end if
             end associate
             if (options%expressions) call show_regions()
-            print '(a)', '}'
+            call out%put('}')
+            call out%finish()
         end subroutine
     end subroutine
 end module

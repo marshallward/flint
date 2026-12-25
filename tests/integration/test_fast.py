@@ -1573,6 +1573,25 @@ end module
             self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 2)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_buffered_tag_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'long.f90')
+            literal = "'" + 'a' * 18000 + '"\t\\' + "'"
+            names = ['x'] * 300
+            path.write_text("program p\ninteger :: x\nprint *, " + literal +
+                            "\nprint *, " + ','.join(names) + "\nend program\n")
+            def rows(mode):
+                output = subprocess.check_output([os.environ['FLINT_NATIVE'], 'tag', mode, '--json', path])
+                return list(map(json.loads, output.splitlines()))
+
+            access = rows('--access')
+            self.assertEqual(access[2]['expressions'][0]['tokens'], [literal])
+            self.assertEqual([e['tokens'][0] for e in access[3]['expressions']], names)
+            deps = rows('--dependencies')
+            self.assertEqual([a['name'] for a in deps[3]['accesses']], names)
+            self.assertEqual([r['line'] for r in deps], [1, 2, 3, 4, 5])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_direct_dependencies(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'deps.F90')
