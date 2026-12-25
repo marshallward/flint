@@ -20,7 +20,7 @@ module expression_types
     use type_facts, only: type_fact, reference_binding, selector
     use type_facts, only: kind_default, kind_double, kind_unknown, arguments_valid
     use declared_types, only: is_constant, is_assumed_type, is_unlimited, is_assumed_size, is_assumed_rank, &
-                             is_dummy, is_optional, is_polymorphic
+                             is_dummy, is_optional, is_polymorphic, is_pointer, is_procedure
     use control_syntax, only: control_header, read_control
     use expression_results, only: sequence_result, conditional_result, elemental_rank, section_result, &
                                  binary_result, complex_result
@@ -627,12 +627,14 @@ contains
                 if (binding%project_function==0) return
                 call lookup%specific_result(binding%project_function,elemental,info)
                 f=linked_fact(info,binding%project_function)
+                binding%attributes=iand(info%attributes,ior(is_procedure,is_pointer))
             else
                 binding%local_function=names%local_specific(v,st,t,scope,stmt_function,candidates)
                 if (allocated(candidates)) binding%local_function=choose_specific(v,tree,base,facts,names,lookup,candidates)
                 if (binding%local_function==0) return
                 ref=names%specific_result(v,st,binding%local_function,elemental)
                 f=declared(ref)
+                binding%attributes=iand(ref%attributes,ior(is_procedure,is_pointer))
             end if
             binding%kind=procedure_binding
             if (present(bindings)) then

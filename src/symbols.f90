@@ -613,7 +613,8 @@ contains
         if (target==0) return
         call function_header(v,items(target),target,j,spec,elemental)
         ref=self%find(v%text,v%lo,v%hi,v%hash,j,target,.false.)
-        if (ref%callable) ref=entity_ref()
+        ! A procedure pointer can itself be the declared result.
+        if (ref%callable.and.iand(ref%attributes,is_pointer)==0) ref=entity_ref()
     end function
 
     integer function local_specific(self,v,items,t,scope,kind,candidates) result(target)

@@ -10,7 +10,7 @@ module project_reader
     use flint_statements, only: stmt_function, stmt_type, stmt_interface, stmt_module, stmt_submodule
     use bulk_scanner, only: lower, bucket
     use type_facts, only: type_fact, reference_binding
-    use declared_types, only: is_constant
+    use declared_types, only: is_constant, is_pointer
     use macro_records, only: snapshot_id
     use semantic_views, only: semantic_source
     use binding_maps, only: binding_map, binding_result, unbound, data_binding, procedure_binding, &
@@ -700,7 +700,9 @@ contains
             elemental = e%unit%types%elemental
             slot = e%unit%types%result_slot
             if (slot == 0) return
-            if (e%unit%facts(slot)%indirect) return
+            if (e%unit%facts(slot)%indirect) then
+                if (iand(e%unit%types%objects(slot)%attributes,is_pointer)==0) return
+            end if
             info = e%type_of(slot)
         end associate
     end subroutine

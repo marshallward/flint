@@ -9,7 +9,7 @@ submodule (flint_semantics) statement_effect_analysis
     use expression_access, only: read_value, write_value, base, call_site, actual, uncertain, allocate_object, &
         deallocate_object, pointer_access=>pointer, target_access=>target, update
     use expressions, only: keyword_node, conditional_node, defined_unary, defined_binary, implied_do_node, &
-        power, multiply, divide
+        power, multiply, divide, array_node
     use flint_roles, only: role_condition, role_mask, role_lhs, role_nullify, role_input, role_unit, role_iomsg, &
         role_errmsg, role_newunit, role_id, role_iostat, role_stat, role_source, role_loop_variable, role_target, &
         role_association
@@ -21,7 +21,7 @@ submodule (flint_semantics) statement_effect_analysis
     use type_facts, only: selector
     use expression_types, only: visible_intrinsic
     use intrinsic_catalog, only: intrinsic_id, procedures, size_check, shape_check, lbound_check, ubound_check, &
-        present_check, allocated_check, associated_check, rank_check, forms, contextual
+        present_check, allocated_check, associated_check, rank_check, forms, contextual, elemental_function
     use intrinsic_arguments, only: argument_map, match_arguments, matched
     use flint_effects, only: select_component, select_index, select_range, select_vector, select_image, &
         select_indirect, select_unknown
@@ -413,7 +413,8 @@ contains
         type(loop_control) :: loop
         type(control_header) :: header
         type(action_contract) :: action
-        logical :: masked,outer_mask,conditional,has_source,ieee,optional_actual,async,sync_possible
+        logical :: masked,outer_mask,conditional,has_source,optional_actual,async,sync_possible
+        logical :: escape_mask,masked_ieee,unmasked_ieee
         if (.not.self%typed.or..not.self%trees) error stop 'statement_effects requires trees and types'
         result%statement=s
         result%count=0
@@ -445,6 +446,7 @@ contains
             end select
         end if
         role=0
+        escape_mask=.false.
         position=0
         association=0
         optional_actual=.false.
@@ -566,7 +568,9 @@ contains
                 cycle
             end if
             conditional=.false.
-            ieee=.false.
+            if (masked) call evaluation_masks()
+            masked_ieee=.false.
+            unmasked_ieee=.false.
             do i=1,work%tree%count
                 select case(work%tree%nodes(i)%kind)
                 case(conditional_node,implied_do_node)
@@ -575,19 +579,33 @@ contains
                 case(defined_unary,defined_binary)
                     call gap(gap_body)
                 case(add,subtract,multiply,divide,power)
-                    if (work%facts(i)%category==floating.or.work%facts(i)%category==cmplx_type) ieee=.true.
+                    if (work%facts(i)%category/=floating.and.work%facts(i)%category/=cmplx_type) cycle
+                    if (masked) escape_mask=work%unmasked(i)
+                    if (escape_mask) then
+                        unmasked_ieee=.true.
+                    else
+                        masked_ieee=.true.
+                    end if
                 end select
             end do
-            if (ieee) then
+            escape_mask=.false.
+            if (masked_ieee.or.unmasked_ieee) then
                 subject=0
                 source=evidence_implicit
-                call emit(effect_ieee,.true.)
+                if (masked_ieee) call emit(effect_ieee,.true.)
+                if (unmasked_ieee) then
+                    escape_mask=.true.
+                    call emit(effect_ieee,.true.)
+                    escape_mask=.false.
+                end if
                 call gap(gap_environment)
             end if
             do i=1,work%tree%count
                 if (work%tree%nodes(i)%kind/=name_node) cycle
                 if (work%access(i)==base.or.work%refs(i)%kind==complex_part_binding) cycle
+                if (masked) escape_mask=work%unmasked(i)
                 call occurrence(i)
+                escape_mask=.false.
                 optional_actual=.false.
             end do
             conditional=.false.
@@ -784,6 +802,63 @@ contains
             source=previous_source
         end subroutine
 
+        ! 10.2.3.2(9-11): evaluate a constructor or nonelemental call
+        ! and its entire subtree outside WHERE. Its parent still consumes
+        ! the result under the original mask. Walk only masked regions.
+        subroutine evaluation_masks()
+            type(procedure_interface), pointer :: sig
+            integer :: id,p,key
+            logical :: known
+            associate(tree=>work%tree,n=>work%tree%nodes)
+                if (allocated(work%unmasked)) then
+                    if (size(work%unmasked)<tree%count) deallocate(work%unmasked)
+                end if
+                if (.not.allocated(work%unmasked)) allocate(work%unmasked(size(n)))
+                id=tree%root
+                do
+                    p=n(id)%parent
+                    work%unmasked(id)=.false.
+                    if (p/=0) work%unmasked(id)=work%unmasked(p)
+                    if (.not.work%unmasked(id)) then
+                        select case(n(id)%kind)
+                        case(array_node)
+                            work%unmasked(id)=.true.
+                        case(reference_node)
+                            known=.true.
+                            associate(b=>work%refs(id))
+                                select case(b%kind)
+                                case(data_binding)
+                                case(intrinsic_binding)
+                                    key=catalog_key(id)
+                                    known=key/=0
+                                    if (known) known=procedures(key)%rule/=no_rule
+                                    if (known) work%unmasked(id)=.not.elemental_function(procedures(key))
+                                case(procedure_binding)
+                                    sig=>self%signature(b)
+                                    known=associated(sig)
+                                    if (known) work%unmasked(id)=.not.sig%elemental
+                                case default
+                                    known=.false.
+                                end select
+                            end associate
+                            if (.not.known) call gap(gap_control)
+                        case(defined_unary,defined_binary)
+                            call gap(gap_control)
+                        end select
+                    end if
+                    if (n(id)%child/=0) then
+                        id=n(id)%child
+                        cycle
+                    end if
+                    do while(n(id)%next==0)
+                        id=n(id)%parent
+                        if (id==0) return
+                    end do
+                    id=n(id)%next
+                end do
+            end associate
+        end subroutine
+
         subroutine emit(op,possible)
             integer, intent(in) :: op
             logical, optional, intent(in) :: possible
@@ -795,6 +870,19 @@ contains
                 event%guard=outer
                 event%masked=outer_mask
                 event%depth=depth
+            end if
+            if (escape_mask.and.event%masked) then
+                do while(event%depth>0)
+                    select case(result%controls(event%depth)%kind)
+                    case(mask_true,mask_false)
+                        event%depth=event%depth-1
+                    case default
+                        exit
+                    end select
+                end do
+                event%masked=.false.
+                event%guard=0
+                if (event%depth>0) event%guard=result%controls(event%depth)%statement
             end if
             call result%append(event)
         end subroutine

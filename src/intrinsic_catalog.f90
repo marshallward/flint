@@ -4,7 +4,7 @@ module intrinsic_catalog
     implicit none
     private
     public :: intrinsic_id, intrinsic_name, procedures, modeled_count, intrinsic_entry
-    public :: argument_form, forms, max_dummies, module_function
+    public :: argument_form, forms, max_dummies, module_function, elemental_function
     integer, parameter, public :: generic_function=1, generic_subroutine=2, specific_function=3, &
         environment_procedure=4, c_procedure=5, other_callable=6, ieee_procedure=7
     integer, parameter, public :: no_rule=0, logical_inquiry=1, absolute_value=2, real_complex_result=3, &
@@ -96,6 +96,21 @@ module intrinsic_catalog
     include 'intrinsics.inc'
     integer, parameter :: modeled_count=count(procedures%rule/=no_rule)
 contains
+    ! Only modeled functions have a known evaluation class. The result
+    ! rules below are shared solely by elemental specifics.
+    pure logical function elemental_function(self)
+        type(intrinsic_entry), intent(in) :: self
+        select case(self%rule)
+        case(absolute_value,real_complex_result,to_real,to_integer,extremum,real_result,imaginary_part, &
+             complex_result,arithmetic_pair,real_pair,double_pair,angle_result,round_real,round_integer, &
+             to_double,to_complex,to_logical,ieee_predicate,adjust_string,character_integer,search_result, &
+             character_result,lexical_result)
+            elemental_function=.true.
+        case default
+            elemental_function=.false.
+        end select
+    end function
+
     pure integer function module_function(provider,name) result(id)
         character(*), intent(in) :: provider,name
         id=0

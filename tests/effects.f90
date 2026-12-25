@@ -173,6 +173,30 @@ program test_effects
     if (r%ncontrols/=2.or.r%controls(2)%kind/=condition_true) error stop 'control reuse'
     call query(3)
     if (.not.r%complete().or.count(r%events(:r%count)%phase==phase_iteration)/=2) error stop 'DO increment'
+    call file%load_string('masked.f90','program p; integer a(2),b(2),c(2),i; logical m(2); '// &
+        'do i=1,2; if(i>0) then; where(m); where(b>sum(c)); a=abs(b)+sum(c); end where; '// &
+        'elsewhere; a=[c(2),c(1)]+b; end where; end if; end do; '// &
+        'where(m) a=total(b)+each(c); where(m) a=external_fn(c); contains; '// &
+        'integer function total(x); integer x(2); total=sum(x); end function; '// &
+        'elemental integer function each(x); integer,intent(in)::x; each=x; end function; end',ok)
+    if (.not.ok) error stop 'masked input'
+    call idx%build(file)
+    call query(8)
+    call check_mask(effect_read,'c',2,5,.false.)
+    call check_mask(effect_invoke,'sum',2,5,.false.)
+    call check_mask(effect_read,'b',4,7,.true.)
+    call check_mask(effect_define,'a',4,7,.true.)
+    call query(7)
+    call check_mask(effect_read,'c',2,5,.false.)
+    call check_mask(effect_read,'b',3,6,.true.)
+    call query(11)
+    call check_mask(effect_read,'c',2,5,.false.)
+    call check_mask(effect_read,'b',3,10,.true.)
+    call query(15)
+    call check_mask(effect_invoke,'total',0,0,.false.)
+    call check_mask(effect_invoke,'each',1,15,.true.)
+    call query(16)
+    if (iand(r%gaps,gap_control)==0) error stop 'unknown elementality'
     call file%load_string('open.f90','program bad; integer x; if (x>1) then; x=0; end',ok)
     call idx%build(file)
     call query(4)
@@ -494,6 +518,19 @@ contains
         call idx%statement_effects(s,r,w)
     end subroutine
 
+    subroutine check_mask(op,name,depth,guard,masked)
+        integer, intent(in) :: op,depth,guard
+        character(*), intent(in) :: name
+        logical, intent(in) :: masked
+        integer :: k
+        k=find(op,name)
+        associate(e=>r%events(k))
+            if (e%depth/=depth.or.e%guard/=guard.or.(e%masked.neqv.masked)) then
+                print *,r%statement,name,e%depth,e%guard,e%masked
+                error stop 'WHERE evaluation'
+            end if
+        end associate
+    end subroutine
     integer function find(op,name) result(k)
         integer, intent(in) :: op
         character(*), intent(in) :: name

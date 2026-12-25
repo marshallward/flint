@@ -446,6 +446,14 @@ number, including for a CALL inside a single-line IF. This inquiry leaves
 the individual argument regions intact. With access regions enabled,
 the callee name's binding carries the same information.
 
+For a resolved function, ``local_function`` or ``project_function``
+identifies the invoked procedure. On the call node, ``attributes`` can
+also carry positive ``is_pointer`` and ``is_procedure`` evidence about
+its result. For example, in ``q=>get()`` these bits can establish that
+``get`` returns a procedure pointer. The interface returned by
+``idx%signature`` still describes ``get``. Compatibility with ``q``
+requires a separate check.
+
 For a resolved user procedure, inspect its explicit interface::
 
     ! idx is a typed semantic_index declared with TARGET.
@@ -598,7 +606,11 @@ still returns syntactic access modes.
   unspecified. The header reports initialization, iteration end and
   reduction effects on the corresponding subjects. ``gap_control``
   remains because iteration independence has not been established.
-  ``masked`` marks WHERE actions. ``possible`` qualifies the operation **under**
+  ``masked`` marks evaluation under WHERE control. A nonelemental call
+  and its arguments, or an array constructor and its elements, are
+  evaluated outside the WHERE masks. Their events retain enclosing
+  loop and IF conditions. For unresolved evaluation classes check
+  ``gap_control`` before relying on the mask. ``possible`` qualifies the operation **under**
   the guard and ``phase``. For example, a present ordinary scalar OUT
   argument loses its definition at ``phase_entry``. A definition at
   ``phase_body`` is possible. ``dummy`` is the selected dummy position

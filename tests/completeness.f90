@@ -9,6 +9,7 @@ program test_completeness
     use flint_effects, only: effect_allocate, effect_deallocate, effect_associate, effect_disassociate, effect_target, &
         select_vector, mask_true
     use flint_flow, only: flow_cursor
+    use flint_analysis, only: analysis_set
     use symbols, only: procedure_binding
     use declarations, only: attr_volatile
     use flint_roles, only: role_pointer, role_target
@@ -302,11 +303,41 @@ contains
         call report('factory-binding',preliminary(2)==procedure_binding,.true.)
         call operand(2,rhs,b)
         if (b%local_function/=5) error stop 'procedure pointer factory identity'
-        call report('procedure-result',iand(b%attributes,is_procedure)/=0.and.iand(b%attributes,is_pointer)/=0)
+        call report('procedure-result',iand(b%attributes,is_procedure)/=0.and.iand(b%attributes,is_pointer)/=0,.true.)
+        call linked_factory()
         call inspect('program p; procedure(),pointer::q; q=>f; contains; elemental subroutine f(n); '// &
             'integer,intent(in)::n; end subroutine; end',3,stmt_assignment)
         call idx%header(5,h)
         call report('elemental-header',h%elemental,.true.)
+    end subroutine
+
+    subroutine linked_factory()
+        type(analysis_set), target :: project
+        type(analysis_file), target :: provider
+        type(type_fact) :: f
+        type(reference_binding) :: b
+        logical :: ok
+        call project%reserve(2)
+        call provider%load_string('producer.f90','module producer; contains; subroutine f; end subroutine; '// &
+            'function get() result(ptr); procedure(f),pointer::ptr; ptr=>f; end function; end module',ok)
+        if (.not.ok) error stop 'factory source'
+        call project%capture(2,provider,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'factory capture'
+        call file%load_string('consumer.f90','program p; use producer,only:f,make=>get; '// &
+            'procedure(f),pointer::q; q=>make(); end',ok)
+        if (.not.ok) error stop 'consumer source'
+        call project%capture(1,file,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'consumer capture'
+        call project%link(.true.,ok)
+        if (.not.ok) error stop 'factory link'
+        call project%select_file(1,file,ok)
+        if (.not.ok) error stop 'consumer view'
+        call idx%build(file,lookup=project%imports)
+        call idx%regions(4,regions,access=.true.)
+        call idx%statement_effects(4,r,w)
+        call operand(2,f,b)
+        if (b%project_function==0.or.iand(b%attributes,is_procedure)==0.or.iand(b%attributes,is_pointer)==0) &
+            error stop 'linked procedure pointer result'
     end subroutine
 
     subroutine controlled_assignments()

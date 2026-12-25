@@ -8,10 +8,10 @@ and corpus measurements use ``d3128ec``. The `assignment review
 all 27 numbered constraints and selected prose requirements.
 
 **Current result:** 70 questions across Recognize, Parse, Bind, Infer
-and Effects. The probes observed 59 requested answers, found eight
-missing and contradicted three. All three contradictions involve WHERE
-expressions that Flint marked as masked without recording a coverage
-gap. See `mask evaluation <assignment-review.rst#where-evaluation>`_.
+and Effects. The probes observed 63 requested answers, found seven
+missing and contradicted none. The first implementation pass corrected
+three `WHERE evaluation cases <assignment-review.rst#where-evaluation>`_
+and retained procedure pointer result attributes.
 
 The most important finding is that **the evidence needed to answer a
 question can already exist in another stage**. For example, Flint knows

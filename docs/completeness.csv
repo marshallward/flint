@@ -52,13 +52,13 @@ procedure-target,10.2.2.2,R1041,C1033,Effects,partial,observed,Is an internal pr
 procedure-base,10.2.2.2,R1040 R911,C1030,Infer,partial,observed,Is the base of the procedure component a scalar in the component tree?
 procedure-component,10.2.2.2,R1040,C1031,Infer,partial,observed,Does the selected procedure component retain both procedure and pointer attributes?
 factory-binding,10.2.2.2,R1041 R1520,C1032,Bind,verified,observed,Does the function reference on the RHS bind as a procedure before result inference?
-procedure-result,10.2.2.2,R1041 R1520,C1032,Infer,open,missing,Does a function reference used as a procedure target carry both result attributes?
+procedure-result,10.2.2.2,R1041 R1520,C1032,Infer,verified,observed,Does a function reference used as a procedure target carry both result attributes?
 elemental-header,10.2.2.2,R1041 R1530,C1034,Parse,partial,observed,Does the target procedure header retain the prohibited ELEMENTAL prefix?
 where-mask,10.2.3.2(1+12),R1042 R1046 R1047,,Effects,verified,observed,Are the array read and write masked while the mask input itself is unmasked?
 where-elemental,10.2.3.2(10),R1042 R1046 R1520,,Effects,verified,observed,Are ABS and its input masked when used directly in WHERE?
-where-reduction,10.2.3.2(9),R1042 R1046 R1520,,Effects,partial,contradicted,Does SUM read its argument without the mask while the assignment remains masked?
-where-nested,10.2.3.2(9+10),R1042 R1046 R1520,,Effects,partial,contradicted,Does ABS inside SUM escape the WHERE mask with its input?
-where-constructor,10.2.3.2(11),R777 R1042 R1046,,Effects,partial,contradicted,Are reads in the array constructor evaluated without the WHERE mask?
+where-reduction,10.2.3.2(9),R1042 R1046 R1520,,Effects,verified,observed,Does SUM read its argument without the mask while the assignment remains masked?
+where-nested,10.2.3.2(9+10),R1042 R1046 R1520,,Effects,verified,observed,Does ABS inside SUM escape the WHERE mask with its input?
+where-constructor,10.2.3.2(11),R777 R1042 R1046,,Effects,verified,observed,Are reads in the array constructor evaluated without the WHERE mask?
 scalar-mask,10.2.3.1(2),R1042 R1047,,Infer,verified,observed,Does the mask requirement reject a scalar logical literal?
 where-name,10.2.3.1,R1043 R1050,C1036,Parse,partial,observed,Does the link report a mismatched END WHERE name?
 where-label,10.2.3.1,R1045 R611 R1159,C1037,Recognize,partial,observed,Does the labeled assignment retain the WHERE parent and label position?

@@ -4,15 +4,14 @@ Assignment semantics: Fortran 2023 clause 10.2
 Review of ``d92b76e`` against `J3/24-007
 <https://j3-fortran.org/doc/year/24/24-007.pdf>`_. The 51 additional
 `native probes <../tests/completeness.f90>`_ found 46 requested answers,
-two missing answers and three contradictions. Reproduce them with
+two missing answers and three contradictions. Run the current probes with
 ``make review-completeness``. See the `review table <completeness.csv>`_
 for the exact question, stage, production and constraint for each case.
 
-**The highest priority is WHERE evaluation.** Three valid examples
-produce incorrect masking evidence with zero recorded gaps. Separately,
-Flint retains useful evidence for several invalid assignments without
-issuing a legality verdict. Those cases have different implications
-for clients.
+**Follow-up:** the three WHERE contradictions and the missing procedure
+pointer attributes are corrected. Masked defined assignment remains open.
+Several invalid assignments expose useful evidence without a legality
+verdict.
 
 WHERE evaluation
 ----------------
@@ -26,7 +25,7 @@ The table concerns evaluation of the right side.
 
    * - Statement
      - Required by 10.2.3.2 paragraphs 9–12
-     - Observed
+     - Original observation
    * - ``where(m) a=b``
      - Select elements of ``b`` under the mask.
      - Masked read.
@@ -47,20 +46,17 @@ For example, with ``m=[.true.,.false.]`` and ``b=[2,7]``, the first
 element of ``a`` in the SUM example receives 9. Dropping the read of
 ``b(2)`` because ``m(2)`` is false would change the answer.
 
-``statement_effects.f90`` establishes the mask for the action. Its
-event emitter treats the condition and mask regions specially, but
-ordinary occurrences within a right-hand expression inherit the same
-control path. The distinction must be made within the expression tree.
-The probes check both ``masked`` and ``depth``: clearing the flag alone
-would still leave the mask on the event's path.
+``statement_effects.f90`` now walks masked expression trees using
+reusable workspace. It uses the intrinsic catalog or the selected user
+interface to distinguish elemental calls. Constructors and nonelemental
+calls remove the WHERE masks throughout their subtrees. Sibling
+expressions and use of the result retain their own conditions. Unresolved
+references can leave ``gap_control``.
 
-A correction needs to preserve surrounding IF and loop conditions,
-remove WHERE masks for evaluation of the appropriate subtrees and
-restore the mask for use of the result. It should use the resolved
-procedure's elemental characteristic, including for user procedures
-and intrinsic renames. If this characteristic is unknown, retain
-uncertainty. Add nested constructs and mask expressions to the tests
-before treating the rule as covered.
+The probes check both ``masked`` and ``depth``: clearing the flag alone
+would still leave the mask on the event's path. Additional tests exercise
+nested WHERE masks, ELSEWHERE, IF and DO, including the remaining
+``guard`` after removing masks.
 
 Intrinsic and defined assignment
 --------------------------------
@@ -128,19 +124,17 @@ The operands and their declarations supply additional evidence:
      - Verify the complete base and declared component restrictions.
    * - C1032–C1034
      - An internal procedure can be a target without being called.
-       A header exposes ELEMENTAL. The factory case below loses
+       A header exposes ELEMENTAL. The factory case below now retains
        result attributes.
      - Check the permitted procedure class and interface characteristics
        of the actual target.
 
 In ``q=>get()`` the preliminary binding identifies a procedure and
 inference selects the local function ``get``. The function declares
-``procedure(f),pointer::ptr`` as its result. The reference returns
-neither POINTER nor procedure attributes. In ``expression_types.f90``,
-``function_call`` computes a result type and stores a call binding.
-The direct procedure pointer declaration and component cases both
-retain the attributes. A client needs **result characteristics separate
-from the identity of the invoked procedure**. An unknown result must
+``procedure(f),pointer::ptr`` as its result. The original inquiry lost
+both attributes. ``function_call`` now preserves both on the reference
+while retaining the identity of ``get``. The tests cover a local function
+and a renamed import from a second source file. An unknown result must
 not be interpreted as proof of an ineligible target.
 
 The flow probe for ``q(1:2)=>a`` verifies only that a subsequent

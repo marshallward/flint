@@ -89,7 +89,7 @@ module flint_effects
         type(type_fact), allocatable :: facts(:)
         type(reference_binding), allocatable :: refs(:)
         integer, allocatable :: access(:), slots(:)
-        logical, allocatable :: selectors(:)
+        logical, allocatable :: selectors(:), unmasked(:)
         type(snapshot_id) :: snapshot=initial_snapshot
         integer, allocatable :: arm(:)
         type(snapshot_id) :: storage_snapshot=initial_snapshot
