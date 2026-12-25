@@ -1,22 +1,31 @@
 ! Two optional consumers of statement effects. The file summary retains
-! operation sets, never expression trees. Flow is local to one basic block.
+! operation sets, never expression trees. Flow also handles structured IF joins.
 module flint_flow
     use flint_semantics, only: semantic_index, effect_workspace, statement_effects
     use flint_effects, only: effect_read, effect_define, effect_associate, effect_target, effect_invoke, gap_alias, &
         evidence_direct, evidence_interface, phase_body
     use flint_effects, only: subscript_range, select_component, select_index, select_range
-    use flint_effects, only: locality_shared
+    use flint_effects, only: locality_shared, condition_true, condition_false
+    use flint_effects, only: effect_pending, effect_wait, effect_undefine, gap_io
+    use flint_statements, only: stmt_read, stmt_write, stmt_wait
+    use flint_statements, only: stmt_if, stmt_branch, stmt_end_construct
     use declarations, only: attr_volatile, attr_asynchronous, span
-    use declared_types, only: is_dummy, argument_lists, same_name
+    use declared_types, only: is_dummy, is_constant, argument_lists, same_name
+    use flint_statements, only: stmt_module, stmt_submodule
     use flint_statements, only: stmt_assignment, stmt_if_stmt, stmt_program, stmt_function, stmt_subroutine, stmt_interface, &
         stmt_block, stmt_end, stmt_contains, stmt_empty, stmt_equivalence, stmt_common, stmt_volatile, stmt_asynchronous
     implicit none
     private
-    public :: procedure_summary, dummy_effects, summarize, propagate, flow_cursor
+    public :: procedure_summary, dummy_effects, storage_effects, summarize, propagate, flow_cursor
     public :: overlap
+    public :: transfer_cursor
     integer, parameter, public :: overlap_unknown=0, overlap_disjoint=1, overlap_shared=2
     type dummy_effects
         integer :: declaration=0, direct=0, reachable=0, selected=0
+    end type
+    type storage_effects
+        ! Linked (owner,slot), or (0,declaration token) in one file.
+        integer :: owner=0, slot=0, direct=0, reachable=0, selected=0
     end type
     type forwarding
         integer :: from,to,callee
@@ -26,11 +35,29 @@ module flint_flow
         integer :: opening=0, owner=0, direct=0, reachable=0, gaps=0
         integer, allocatable :: callees(:)
         type(dummy_effects), allocatable :: arguments(:)
+        type(storage_effects), allocatable :: storage(:)
+        integer :: nstorage=0
+        integer, allocatable, private :: buckets(:)
         type(forwarding), allocatable, private :: links(:)
         integer, private :: nlinks=0
     end type
     type call_edge
         integer :: caller,callee
+    end type
+    type arm_change
+        integer :: statement,token
+    end type
+    type transfer
+        integer :: statement,unit,id
+    end type
+    type transfer_cursor
+        integer :: count=0
+        integer, allocatable :: candidates(:)
+        integer, private :: last=0,n=0
+        type(transfer), allocatable, private :: pending(:)
+    contains
+        procedure :: advance=>advance_transfer
+        procedure :: reset=>reset_transfer
     end type
     type flow_cursor
         ! previous(:count) parallels the supplied result's events.
@@ -39,11 +66,135 @@ module flint_flow
         logical, private :: unsafe=.false.
         integer, allocatable, private :: writer(:), association(:), established(:)
         type(subscript_range), allocatable, private :: extent(:)
+        type(arm_change), allocatable, private :: changes(:)
+        integer, private :: nchanges=0
     contains
         procedure :: advance
         procedure :: reset
     end type
 contains
+    subroutine reset_transfer(self)
+        class(transfer_cursor), intent(inout) :: self
+        self%count=0
+        self%last=0
+        self%n=0
+    end subroutine
+
+    ! Possible matches on a straight-line successful path. A changed
+    ! ID loses its name but remains eligible for a unit-wide WAIT.
+    subroutine advance_transfer(self,idx,r)
+        class(transfer_cursor), intent(inout) :: self
+        type(semantic_index), intent(in) :: idx
+        type(statement_effects), intent(in) :: r
+        type(transfer), allocatable :: more(:)
+        integer :: i,j,k,s,current,shift,kind,t
+        logical :: waiting
+        s=r%statement
+        call idx%translate(s,current,shift)
+        if (self%last+1/=current) call self%reset()
+        self%last=current
+        self%count=0
+        kind=idx%items(s)%kind
+        if (r%ncontrols/=0.or.idx%scopes(current)%code/=idx%context%stmt(current)+1) goto 100
+        if (iand(r%gaps,not(gap_io))/=0) goto 100
+        if (r%count==0) goto 100
+        select case(kind)
+        case(stmt_read,stmt_write,stmt_wait)
+            if (r%unit_number<0) goto 100
+        case(stmt_assignment)
+        case default
+            goto 100
+        end select
+        waiting=any(r%events(:r%count)%operation==effect_wait)
+        if (waiting.and.self%n>0) then
+            if (r%transfer_id<0) goto 100
+            if (allocated(self%candidates)) then
+                if (size(self%candidates)<self%n) deallocate(self%candidates)
+            end if
+            if (.not.allocated(self%candidates)) allocate(self%candidates(max(8,self%n)))
+            k=0
+            do i=1,self%n
+                associate(p=>self%pending(i))
+                    if (p%unit==r%unit_number.and.(r%transfer_id==0.or.r%transfer_id==p%id)) then
+                        self%count=self%count+1
+                        self%candidates(self%count)=p%statement
+                    else
+                        k=k+1
+                        if (k/=i) self%pending(k)=p
+                    end if
+                end associate
+            end do
+            self%n=k
+        end if
+        do i=1,r%count
+            associate(e=>r%events(i))
+                if (e%operation==effect_invoke) goto 100
+                if (e%operation/=effect_define.and.e%operation/=effect_undefine) cycle
+                if (e%subject==0) goto 100
+                t=r%subjects(e%subject)%root%declaration_token
+                do j=1,self%n
+                    if (self%pending(j)%id==t) self%pending(j)%id=0
+                end do
+            end associate
+        end do
+        if (.not.any(r%events(:r%count)%operation==effect_pending)) return
+        if (.not.allocated(self%pending)) allocate(self%pending(8))
+        if (self%n==size(self%pending)) then
+            allocate(more(2*self%n))
+            more(:self%n)=self%pending
+            call move_alloc(more,self%pending)
+        end if
+        self%n=self%n+1
+        self%pending(self%n)=transfer(s,r%unit_number,r%transfer_id)
+        return
+100     call self%reset()
+    end subroutine
+
+    ! Keep positions stable across growth: forwarding links use a
+    ! negative position for a module object, positive for a dummy.
+    integer function storage_index(summary,owner,slot) result(d)
+        type(procedure_summary), intent(inout) :: summary
+        integer, intent(in) :: owner,slot
+        type(storage_effects), allocatable :: more(:)
+        integer :: i,j
+        if (.not.allocated(summary%storage)) then
+            allocate(summary%storage(4))
+            allocate(summary%buckets(8),source=0)
+        end if
+        j=locate(owner,slot)
+        d=summary%buckets(j)
+        if (d/=0) return
+        if (summary%nstorage==size(summary%storage)) then
+            allocate(more(2*summary%nstorage))
+            more(:summary%nstorage)=summary%storage
+            call move_alloc(more,summary%storage)
+            deallocate(summary%buckets)
+            allocate(summary%buckets(2*size(summary%storage)),source=0)
+            do i=1,summary%nstorage
+                j=locate(summary%storage(i)%owner,summary%storage(i)%slot)
+                summary%buckets(j)=i
+            end do
+            j=locate(owner,slot)
+        end if
+        d=summary%nstorage+1
+        summary%nstorage=d
+        summary%buckets(j)=d
+        summary%storage(d)=storage_effects(owner,slot)
+    contains
+        integer function locate(a,b) result(p)
+            integer, intent(in) :: a,b
+            integer :: k,n
+            n=size(summary%buckets)
+            p=1+iand(ieor(ishftc(a,5),ieor(a,b)),n-1)
+            do
+                k=summary%buckets(p)
+                if (k==0) return
+                if (summary%storage(k)%owner==a.and.summary%storage(k)%slot==b) return
+                p=1+iand(p,n-1)
+            end do
+        end function
+    end function
+
     ! Compare two designators in one statement, before application of
     ! masks. Distinct names alone do not disprove storage association.
     integer function overlap(idx,r,left,right) result(answer)
@@ -57,6 +208,12 @@ contains
         associate(a=>r%subjects(left),b=>r%subjects(right))
             if (a%construct/=b%construct.or.a%local_token/=b%local_token) return
             if (a%indirect.or.b%indirect.or.a%image/=0.or.b%image/=0) return
+            if (a%storage_group/=0.and.a%storage_group==b%storage_group) then
+                if (.not.a%selected.and..not.b%selected.and.a%rank==0.and.b%rank==0) then
+                    answer=overlap_shared
+                    return
+                end if
+            end if
             if (a%root%object_owner/=0) then
                 if (a%root%object_owner/=b%root%object_owner.or.a%root%object_slot/=b%root%object_slot) return
             else
@@ -88,7 +245,8 @@ contains
                             end if
                         end associate
                     else
-                        relation=intersection(x%bounds,y%bounds)
+                        relation=overlap_unknown
+                        if (x%origin==y%origin) relation=intersection(x%bounds,y%bounds)
                         if (relation==overlap_disjoint) then
                             answer=relation
                             return
@@ -186,6 +344,15 @@ contains
             do s=1,size(v%stmt)-1
                 if (.not.allocated(idx%scopes(s)%decl)) cycle
                 u=unit(idx%scopes(s)%scope)
+                if (.not.associated(idx%lookup)) then
+                    select case(idx%scopes(idx%scopes(s)%scope)%kind)
+                    case(stmt_module,stmt_submodule)
+                        do i=1,size(idx%scopes(s)%decl%entities)
+                            t=idx%scopes(s)%decl%entities(i)%tokens%first
+                            if (t>0) slots(t)=-1
+                        end do
+                    end select
+                end if
                 if (u==0) cycle
                 associate(a=>lists(units(u)%opening),decl=>idx%scopes(s)%decl)
                     if (a%first==0) cycle
@@ -205,7 +372,8 @@ contains
         end associate
     end subroutine
 
-    subroutine project_arguments(r,summary,slots,unit)
+    subroutine project_arguments(idx,r,summary,slots,unit)
+        type(semantic_index), intent(in) :: idx
         type(statement_effects), intent(in) :: r
         type(procedure_summary), intent(inout) :: summary
         integer, intent(in) :: slots(0:),unit(0:)
@@ -220,7 +388,15 @@ contains
                 associate(o=>r%subjects(e%subject))
                     if (o%locality/=0.and.o%locality/=locality_shared) cycle
                     t=o%root%declaration_token
-                    d=slots(t)
+                    d=position(e%subject)
+                    if (d<0) then
+                        associate(item=>summary%storage(-d))
+                            item%direct=ibset(item%direct,e%operation)
+                            item%reachable=item%direct
+                            if (o%selected.or.e%masked) item%selected=ibset(item%selected,e%operation)
+                        end associate
+                        cycle
+                    end if
                     if (d==0.or.d>size(summary%arguments)) cycle
                     associate(arg=>summary%arguments(d))
                         if (arg%declaration/=t) cycle
@@ -235,9 +411,11 @@ contains
                 if (o%locality/=0.and.o%locality/=locality_shared) cycle
                 if (o%dummy==0.or.o%by_value.or.o%callee==0) cycle
                 t=o%root%declaration_token
-                d=slots(t)
+                d=position(i)
                 if (d==0.or.d>size(summary%arguments)) cycle
-                if (summary%arguments(d)%declaration/=t) cycle
+                if (d>0) then
+                    if (summary%arguments(d)%declaration/=t) cycle
+                end if
                 if (o%indirect.or.o%image/=0) then
                     summary%gaps=ior(summary%gaps,gap_alias)
                     cycle
@@ -258,6 +436,28 @@ contains
                 summary%links(summary%nlinks)=forwarding(d,o%dummy,v,o%selected)
             end associate
         end do
+    contains
+        integer function position(subject) result(pos)
+            integer, intent(in) :: subject
+            pos=0
+            associate(o=>r%subjects(subject),b=>r%subjects(subject)%root)
+                if (iand(b%attributes,is_constant)/=0) return
+                pos=slots(b%declaration_token)
+                if (pos>0) return
+                if (associated(idx%lookup)) then
+                    if (b%object_slot==0) return
+                    if (.not.idx%lookup%module_scope(b%object_owner)) return
+                else if (pos==0) then
+                    return
+                end if
+                pos=0
+                if (o%indirect.or.o%image/=0) then
+                    summary%gaps=ior(summary%gaps,gap_alias)
+                    return
+                end if
+                pos=-storage_index(summary,b%object_owner,merge(b%object_slot,b%declaration_token,b%object_owner/=0))
+            end associate
+        end function
     end subroutine
 
     subroutine summarize(idx,units)
@@ -304,7 +504,7 @@ contains
             end select
             call idx%statement_effects(s,r,work)
             units(u)%gaps=ior(units(u)%gaps,r%gaps)
-            if (size(units(u)%arguments)>0) call project_arguments(r,units(u),slots,unit)
+            call project_arguments(idx,r,units(u),slots,unit)
             do j=1,r%count
                 associate(e=>r%events(j))
                     units(u)%direct=ibset(units(u)%direct,e%operation)
@@ -380,7 +580,7 @@ contains
         type(procedure_summary), intent(inout) :: units(:)
         type(call_edge), intent(in) :: edges(:)
         integer, optional, intent(in) :: position(:)
-        integer :: i,u,v,old,missing,ops,parts
+        integer :: i,u,v,old,missing,ops,parts,j,d
         logical :: changed
         changed=.true.
         do while(changed)
@@ -393,6 +593,14 @@ contains
                 units(u)%reachable=ior(old,units(v)%reachable)
                 units(u)%gaps=ior(missing,units(v)%gaps)
                 if (old/=units(u)%reachable.or.missing/=units(u)%gaps) changed=.true.
+                if (u==v) cycle
+                do j=1,units(v)%nstorage
+                    associate(item=>units(v)%storage(j))
+                        if (item%reachable==0) cycle
+                        d=storage_index(units(u),item%owner,item%slot)
+                        call combine(units(u)%storage(d),item%reachable,item%selected)
+                    end associate
+                end do
             end do
             do u=1,size(units)
                 do i=1,units(u)%nlinks
@@ -407,6 +615,10 @@ contains
                         ops=units(v)%arguments(link%to)%reachable
                         parts=units(v)%arguments(link%to)%selected
                         if (link%selected) parts=ops
+                        if (link%from<0) then
+                            call combine(units(u)%storage(-link%from),ops,parts)
+                            cycle
+                        end if
                         associate(arg=>units(u)%arguments(link%from))
                             old=arg%reachable
                             missing=arg%selected
@@ -418,12 +630,21 @@ contains
                 end do
             end do
         end do
+    contains
+        subroutine combine(item,mask,subset)
+            type(storage_effects), intent(inout) :: item
+            integer, intent(in) :: mask,subset
+            if (iand(mask,not(item%reachable))/=0.or.iand(subset,not(item%selected))/=0) changed=.true.
+            item%reachable=ior(item%reachable,mask)
+            item%selected=ior(item%selected,subset)
+        end subroutine
     end subroutine
 
     subroutine reset(self)
         class(flow_cursor), intent(inout) :: self
         if (allocated(self%writer)) deallocate(self%writer,self%association,self%established,self%extent)
         self%last=0
+        self%nchanges=0
         self%barrier=0
         self%unsafe=.false.
     end subroutine
@@ -432,9 +653,10 @@ contains
         class(flow_cursor), intent(inout) :: self
         type(semantic_index), intent(in) :: idx
         type(statement_effects), intent(in) :: r
-        integer :: s,current,shift,i,t,dest,ptr,target,n
+        integer :: s,current,shift,i,t,dest,ptr,target,n,parent,kind
         type(subscript_range) :: part
-        logical :: guarded
+        type(arm_change), allocatable :: more(:)
+        logical :: guarded,boundary
         s=r%statement
         call idx%translate(s,current,shift)
         if (current/=self%last+1) call self%reset()
@@ -444,12 +666,32 @@ contains
         end if
         if (.not.allocated(self%previous)) allocate(self%previous(max(8,r%count*2)))
         self%previous(:r%count)=0
-        guarded=idx%items(s)%kind==stmt_if_stmt.and.idx%items(s)%action_kind==stmt_assignment
-        if ((idx%items(s)%kind/=stmt_assignment.and..not.guarded).or.iand(r%gaps,not(gap_alias))/=0.or. &
-            idx%scopes(current)%code/=idx%context%stmt(current)+1) then
-            self%barrier=s
-            return
+        kind=idx%items(s)%kind
+        guarded=kind==stmt_if_stmt.and.idx%items(s)%action_kind==stmt_assignment
+        parent=idx%scopes(current)%parent
+        boundary=kind==stmt_if
+        if (kind==stmt_branch.or.kind==stmt_end_construct) then
+            if (parent==0) goto 100
+            if (idx%scopes(parent)%kind/=stmt_if) goto 100
+            boundary=.true.
+            ! An arm's assignments do not dominate the next arm or
+            ! the join. Kill only changed facts. An earlier arm may
+            ! already have killed a fact, in which case it stays unknown.
+            do while(self%nchanges>0)
+                associate(change=>self%changes(self%nchanges))
+                    if (change%statement<=parent) exit
+                    t=change%token
+                    if (t>0) self%writer(t)=0
+                    if (t<0) self%established(-t)=0
+                end associate
+                self%nchanges=self%nchanges-1
+            end do
         end if
+        if ((kind/=stmt_assignment.and..not.guarded.and..not.boundary).or.iand(r%gaps,not(gap_alias))/=0.or. &
+            idx%scopes(current)%code/=idx%context%stmt(current)+1) goto 100
+        do i=1,r%ncontrols
+            if (r%controls(i)%kind/=condition_true.and.r%controls(i)%kind/=condition_false) goto 100
+        end do
         if (.not.allocated(self%writer)) then
             n=size(idx%context%hash)
             allocate(self%writer(n),self%association(n),self%established(n),source=0)
@@ -477,7 +719,7 @@ contains
         do i=1,r%count
             associate(e=>r%events(i))
                 if (e%possible.or.e%subject==0.or.e%evidence/=evidence_direct) goto 100
-                if (e%guard/=0.and.(.not.guarded.or.e%guard/=current)) goto 100
+                if (boundary.and.e%operation/=effect_read) goto 100
                 associate(o=>r%subjects(e%subject))
                     t=o%root%declaration_token
                     if (o%image/=0.or.t==0.or.o%root%object_slot/=0) goto 100
@@ -487,6 +729,7 @@ contains
                         if (o%last/=o%first.or.o%indirect) goto 100
                         associate(step=>r%selections(o%first))
                             if (step%kind/=select_index.and.step%kind/=select_range) goto 100
+                            if (step%origin/=0) goto 100
                             part=step%bounds
                         end associate
                         if (part%stride==0.or.part%empty()) goto 100
@@ -515,6 +758,7 @@ contains
                 end associate
             end associate
         end do
+        if (boundary) return
         ! Merge the taken and skipped paths of a single-line IF. A
         ! changed destination has no unique writer at the join. Other
         ! definitions survive, including an unchanged pointer target.
@@ -530,8 +774,19 @@ contains
         else
             goto 100
         end if
+        if (.not.guarded.and.r%ncontrols>0) then
+            if (.not.allocated(self%changes)) allocate(self%changes(16))
+            if (self%nchanges==size(self%changes)) then
+                allocate(more(2*self%nchanges))
+                more(:self%nchanges)=self%changes
+                call move_alloc(more,self%changes)
+            end if
+            self%nchanges=self%nchanges+1
+            self%changes(self%nchanges)=arm_change(current,merge(-ptr,dest,ptr/=0))
+        end if
         return
 100     self%previous(:r%count)=0
+        self%nchanges=0
         self%barrier=s
     end subroutine
 end module

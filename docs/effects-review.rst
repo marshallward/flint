@@ -538,6 +538,26 @@ pointer writes, ASSOCIATE selectors, DO CONCURRENT locality, local FINAL
 procedures and asynchronous input. General storage association, dynamic
 finalization and matching a WAIT to pending transfers remain open.
 
+Named storage and control-flow joins
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Combining the 247 MOM6 file results under a single link yielded 2,625
+procedure summaries. Before propagation, 257 summaries held 563 module
+storage entries. After propagation, 1,398 summaries held 9,937 entries.
+An entry counts a procedure and object pair, including objects passed
+to dummies. It does not count writes or distinct global variables.
+The bounds-checked probe also advanced both flow and transfer cursors.
+The separate statement scan retained 67,999 statements without recorded
+gaps and 484,578 events. Its median was 942 ms with a measured peak of
+75,892 KiB. Storage propagation and both cursors are outside that timing.
+
+The tests cover renamed module objects, forwarding a module array
+element, block IF joins, relative offsets from a named constant, bare
+EQUIVALENCE groups, local parent finalizers under TYPE IS and candidate
+WAIT matches by literal unit and ID. Unknown offsets, general COMMON
+layouts, unrestricted dynamic dispatch, arbitrary branches and pending
+transfers across calls still require more evidence.
+
 Implementation order and acceptance tests
 -----------------------------------------
 

@@ -44,6 +44,8 @@ module flint_effects
         integer :: kind=0
         type(span) :: tokens
         type(subscript_range) :: bounds
+        ! Nonzero for offsets relative to a named integer constant.
+        integer :: origin=0
     end type
     type effect_subject
         type(reference_binding) :: root
@@ -57,6 +59,7 @@ module flint_effects
         logical :: selected=.false., indirect=.false., selector=.false.
         integer :: rank=-1
         integer :: locality=0, local_token=0, construct=0
+        integer :: storage_group=0
     end type
     type effect_event
         integer :: operation=0, subject=0, phase=phase_evaluate, evidence=evidence_direct
@@ -72,6 +75,7 @@ module flint_effects
         integer :: nselections=0
         type(effect_control), allocatable :: controls(:)
         integer :: ncontrols=0
+        integer :: unit_number=-1, transfer_id=0
     contains
         procedure :: complete
         procedure :: add_subject
@@ -88,6 +92,8 @@ module flint_effects
         logical, allocatable :: selectors(:)
         type(snapshot_id) :: snapshot=initial_snapshot
         integer, allocatable :: arm(:)
+        type(snapshot_id) :: storage_snapshot=initial_snapshot
+        integer, allocatable :: groups(:)
     end type
 contains
     pure logical function empty(self)

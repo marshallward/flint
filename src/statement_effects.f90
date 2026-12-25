@@ -17,7 +17,7 @@ submodule (flint_semantics) statement_effect_analysis
         stmt_select, stmt_guard, stmt_forall, stmt_forall_stmt, stmt_critical, stmt_change, stmt_end_construct, &
         stmt_allocate, stmt_deallocate, stmt_read, stmt_write, stmt_endfile, stmt_lock, stmt_notify_wait
     use binding_maps, only: intrinsic_binding
-    use declared_types, only: derived, unknown, string_type, floating, cmplx_type, is_constant
+    use declared_types, only: derived, unknown, whole, string_type, floating, cmplx_type, is_constant
     use type_facts, only: selector
     use expression_types, only: visible_intrinsic
     use intrinsic_catalog, only: intrinsic_id, procedures, size_check, shape_check, lbound_check, ubound_check, &
@@ -44,8 +44,64 @@ submodule (flint_semantics) statement_effect_analysis
     use intrinsic_actions, only: action_contract, intrinsic_contract, map_action, input, output, update_value, &
         message, status, move_from, move_to, callback, partial_update
     use declared_types, only: same_name
+    use symbols, only: entity_ref
+    use specification_syntax, only: equivalence_object, next_equivalence, next_storage_object
+    use flint_statements, only: stmt_equivalence
+    use flint_roles, only: role_wait_id
+    use declarations, only: attribute_kind, attr_extends
     implicit none
 contains
+    ! A bare EQUIVALENCE object starts at the group's first storage
+    ! unit. Selected objects require offsets; retain the alias gap but
+    ! never join their bases on the strength of a shared group alone.
+    subroutine storage_groups(idx,work)
+        class(semantic_index), intent(in) :: idx
+        type(effect_workspace), intent(inout) :: work
+        type(equivalence_object) :: object
+        type(entity_ref) :: ref
+        type(span) :: group
+        integer :: s,cursor,k,t,first,a,b,scope
+        if (work%storage_snapshot%matches(idx%context%snapshot)) return
+        work%storage_snapshot=idx%context%snapshot
+        if (allocated(work%groups)) deallocate(work%groups)
+        associate(v=>idx%context)
+            do s=1,ubound(idx%scopes,1)
+                if (idx%scopes(s)%kind/=stmt_equivalence) cycle
+                if (.not.allocated(work%groups)) allocate(work%groups(size(v%hash)),source=0)
+                scope=idx%scopes(s)%scope
+                cursor=idx%scopes(s)%code+1
+                do while(next_equivalence(v,cursor,v%stmt(s+1),group))
+                    first=0
+                    k=group%first+1
+                    do while(next_storage_object(v,k,group%last-1,object))
+                        t=object%tokens%first
+                        ref=idx%names%find(v%text,v%lo,v%hi,v%hash,t,scope,.false.)
+                        t=ref%name
+                        if (t==0) cycle
+                        if (work%groups(t)==0) work%groups(t)=t
+                        if (object%count/=0) cycle
+                        if (first==0) first=t
+                        a=representative(first)
+                        b=representative(t)
+                        work%groups(max(a,b))=min(a,b)
+                    end do
+                end do
+            end do
+            if (.not.allocated(work%groups)) return
+            do t=1,size(work%groups)
+                if (work%groups(t)/=0) work%groups(t)=representative(t)
+            end do
+        end associate
+    contains
+        integer function representative(token) result(p)
+            integer, intent(in) :: token
+            p=token
+            do while(work%groups(p)/=p)
+                p=work%groups(p)
+            end do
+        end function
+    end subroutine
+
     ! Branch headers share a parent with the statements they govern. Save
     ! each immediate parent's active arm, before installing a new arm. Thus
     ! an ELSE IF also links back to the condition that had to fail first.
@@ -234,18 +290,21 @@ contains
 
     ! The tree already distinguishes triplet operands, including omitted
     ! bounds. Leave omitted endpoints symbolic until shape evidence exists.
-    subroutine add_subscript(v,tree,node,which,result)
+    subroutine add_subscript(v,tree,node,which,result,refs,facts)
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
+        type(reference_binding), intent(in) :: refs(:)
+        type(type_fact), intent(in) :: facts(:)
         integer, intent(in) :: node,which
         type(statement_effects), intent(inout) :: result
-        integer :: c,k,values(3)
+        integer :: c,k,values(3),origin(3)
         logical :: known(3)
+        origin=0
         associate(n=>tree%nodes)
             call result%select_part(which,n(node)%first,n(node)%last)
             select case(which)
             case(select_index)
-                if (.not.literal_bound(v,span(n(node)%first,n(node)%last),values(1))) return
+                if (.not.endpoint(node,1)) return
                 values(2)=values(1)
                 values(3)=1
             case(select_range)
@@ -255,15 +314,40 @@ contains
                 do while(c/=0)
                     k=n(c)%slot
                     if (k<1.or.k>3) return
-                    known(k)=literal_bound(v,span(n(c)%first,n(c)%last),values(k))
+                    known(k)=endpoint(c,k)
                     c=n(c)%next
                 end do
                 if (.not.all(known)) return
+                if (origin(1)/=origin(2).or.origin(3)/=0) return
             case default
                 return
             end select
             result%selections(result%nselections)%bounds=subscript_range(values(1),values(2),values(3))
+            result%selections(result%nselections)%origin=origin(1)
         end associate
+    contains
+        ! Compare offsets only when the base is immutable. This also
+        ! works for ASSOCIATE selectors evaluated in an earlier statement.
+        logical function endpoint(j,axis) result(ok)
+            integer, intent(in) :: j,axis
+            integer :: a,b
+            associate(n=>tree%nodes)
+                ok=literal_bound(v,span(n(j)%first,n(j)%last),values(axis))
+                if (ok.or.axis==3) return
+                a=j
+                values(axis)=0
+                if (n(j)%kind==add.or.n(j)%kind==subtract) then
+                    a=n(j)%child
+                    b=n(a)%next
+                    if (.not.literal_bound(v,span(n(b)%first,n(b)%last),values(axis))) return
+                    if (n(j)%kind==subtract) values(axis)=-values(axis)
+                end if
+                if (n(a)%kind/=name_node.or.facts(a)%category/=whole.or.facts(a)%rank/=0) return
+                if (iand(refs(a)%attributes,is_constant)==0) return
+                origin(axis)=refs(a)%declaration_token
+                ok=origin(axis)>0
+            end associate
+        end function
     end subroutine
 
     ! Infer at the opening, outside the alias's own visibility interval.
@@ -282,7 +366,7 @@ contains
         do k=idx%aliases%count,1,-1
             if (idx%aliases%names(k)%token/=t) cycle
             opening=idx%aliases%names(k)%opening
-            if (idx%scopes(opening)%kind/=stmt_associate) return
+            if (idx%scopes(opening)%kind/=stmt_associate.and.idx%scopes(opening)%kind/=stmt_select) return
             associate(tokens=>idx%aliases%sources(k))
                 if (tokens%first==0) return
                 call read_expression(idx%context,tokens,tree)
@@ -308,7 +392,7 @@ contains
                     else if (facts(c)%rank/=0) then
                         return
                     end if
-                    call add_subscript(idx%context,tree,c,which,result)
+                    call add_subscript(idx%context,tree,c,which,result,ref,facts)
                     c=tree%nodes(c)%next
                 end do
                 obj%selected=.true.
@@ -335,8 +419,11 @@ contains
         result%count=0
         result%nsubjects=0
         result%nselections=0
+        result%unit_number=-1
+        result%transfer_id=0
         result%gaps=0
         call self%translate(s,current,shift)
+        call storage_groups(self,work)
         call self%regions(s,work%regions,access=.true.)
         if (.not.work%regions%complete()) call gap(gap_syntax)
         kind=self%items(s)%kind
@@ -411,6 +498,14 @@ contains
             call emit(effect_io)
             if (kind==stmt_wait) call emit(effect_wait)
             do k=1,work%regions%count
+                associate(reg=>work%regions%items(k))
+                    if (reg%role==role_unit) then
+                        if (literal_bound(self%context,span(reg%tokens%first+shift,reg%tokens%last+shift),i)) &
+                            result%unit_number=max(-1,i)
+                    else if (reg%role==role_id.or.reg%role==role_wait_id) then
+                        result%transfer_id=-1
+                    end if
+                end associate
                 if (work%regions%items(k)%role/=role_asynchronous) cycle
                 if (kind/=stmt_read.and.kind/=stmt_write) cycle
                 async=.true.
@@ -624,12 +719,13 @@ contains
 
         ! Retain candidate FINAL procedures as implicit calls. Local type
         ! bodies provide concrete names and often ranks; dynamic types,
-        ! parent components and finalization order still require a gap.
+        ! component lifetimes and finalization order still require a gap.
         subroutine finalize(f)
             type(type_fact), intent(in) :: f
             type(statement_form) :: form
             type(reference_binding) :: binding
             type(procedure_interface), pointer :: sig
+            type(entity_ref) :: parent_type
             integer :: def,j,l,t,scope,saved,previous_source
             saved=subject
             previous_source=source
@@ -637,7 +733,7 @@ contains
             call emit(effect_finalize,.true.)
             call gap(gap_implicit)
             def=f%definition
-            if (def>0.and.def<=ubound(self%scopes,1)) then
+            do while(def>0.and.def<=ubound(self%scopes,1))
                 scope=self%scopes(def)%scope
                 do j=def+1,self%scopes(def)%closing-1
                     if (self%scopes(j)%scope/=def.or.self%scopes(j)%kind/=stmt_final) cycle
@@ -665,7 +761,25 @@ contains
                         call gap(gap_body)
                     end do
                 end do
-            end if
+                ! The parent component also undergoes finalization.
+                ! An extensible parent must already have been defined;
+                ! decreasing openings bound even malformed ancestry.
+                call read_form(self%context,self%scopes,def,form)
+                if (.not.form%complete) exit
+                parent_type=entity_ref()
+                do l=1,form%count
+                    if (form%parts(l)%rule/=728.or.form%parts(l)%value%first==0) cycle
+                    t=form%parts(l)%tokens%first
+                    associate(v=>self%context)
+                        if (attribute_kind(selector(v,v%lo(t),v%hi(t)))/=attr_extends) cycle
+                        t=form%parts(l)%value%first
+                        parent_type=self%names%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.,derived=.true.)
+                    end associate
+                    exit
+                end do
+                if (parent_type%statement>=def) exit
+                def=parent_type%statement
+            end do
             subject=saved
             source=previous_source
         end subroutine
@@ -726,6 +840,12 @@ contains
                 alloc=iand(b(part)%attributes,is_allocatable)/=0
                 if (mode/=call_site) call selections(path,root)
                 obj%last=result%nselections
+                if (allocated(work%groups).and.obj%root%declaration_token>0) then
+                    obj%storage_group=work%groups(obj%root%declaration_token)
+                    if (obj%storage_group/=0) call gap(gap_alias)
+                end if
+                if ((role==role_id.or.role==role_wait_id).and.tree%count==1.and..not.obj%indirect.and. &
+                    obj%storage_group==0.and.obj%root%declaration_token>0) result%transfer_id=obj%root%declaration_token
                 if (obj%indirect.or.obj%image/=0) call gap(gap_alias)
                 if (mode/=call_site.and.obj%root%declaration_token==0.and.obj%root%object_slot==0) call gap(gap_identity)
                 call result%add_subject(obj)
@@ -921,7 +1041,7 @@ contains
                         if (work%facts(c)%rank==0) which=select_index
                         if (work%facts(c)%rank==1) which=select_vector
                         if (n(c)%kind==triplet_node) which=select_range
-                        call add_subscript(self%context,work%tree,c,which,result)
+                        call add_subscript(self%context,work%tree,c,which,result,work%refs,work%facts)
                         c=n(c)%next
                     end do
                 case default

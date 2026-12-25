@@ -569,7 +569,10 @@ still returns syntactic access modes.
   components, indices, triplets, vectors, images and pointer steps.
   Each step retains its token span. Literal indices and explicit literal
   triplets also supply ``bounds%lower``, ``bounds%upper`` and signed
-  ``bounds%stride``. Zero stride means unknown. ``bounds%empty()``
+  ``bounds%stride``. With nonzero ``origin``, the endpoints are offsets
+  from the named integer constant declared at that token. For example,
+  ``n:n+6:2`` supplies offsets 0 and 6 and stride 2. Zero stride means
+  unknown. ``bounds%empty()``
   tests for a known empty selection. ``selector`` marks reads used to
   compute selections.
   ``indirect`` records pointer involvement. The operation distinguishes
@@ -612,11 +615,14 @@ still returns syntactic access modes.
 
 For I/O, distinguish ``phase_error``, ``phase_eof`` and ``phase_eor``.
 ``effect_pending`` records possible asynchronous transfer;
-``phase_completion`` describes a deferred outcome. ``effect_wait``
-does not identify which earlier transfers finished. For finalization,
+``phase_completion`` describes a deferred outcome. ``unit_number`` is
+a nonnegative literal unit or -1. ``transfer_id`` is the declaration
+token of a simple ID variable, zero if absent or -1 if unresolved.
+For finalization,
 ``effect_finalize`` can be accompanied by possible implicit invocations
-whose tokens point into a local FINAL declaration. Dynamic dispatch,
-component cleanup and scope exit remain incomplete.
+whose tokens point into a local FINAL declaration. This includes
+local parent types and types identified by TYPE IS. General dynamic
+dispatch, component cleanup and scope exit remain incomplete.
 
 Intrinsic inquiries distinguish ``effect_type`` and ``effect_length``
 from shape and value reads. Standard generic subroutine calls use
@@ -631,6 +637,11 @@ subject indices from the same inquiry. The answer describes selections
 before masking: ``overlap_shared``, ``overlap_disjoint`` or
 ``overlap_unknown``. For example, ``a(1:9:2)`` and ``a(10:2:-2)``
 are disjoint. Distinct declaration names alone leave overlap unknown.
+``storage_group`` identifies a shared starting position for bare
+EQUIVALENCE objects, following transitive associations. Whole scalars
+in the same group overlap. A selected object such as ``a(2)`` does
+not establish that the base starts at the same position. The alias
+gap remains for storage-associated objects.
 Vector subscripts, indirect targets and unresolved bounds can also
 leave the answer unknown. Work on unequal strides is bounded.
 
@@ -657,6 +668,26 @@ possible operations, with no claim that the entire argument is defined
 on return. Missing bodies, pointer targets, unreachable code and effects
 on other storage still require separate analysis.
 
+``units(i)%storage(:units(i)%nstorage)`` records named module storage
+when ``nstorage`` is positive. Each entry has ``direct``, ``reachable``
+and ``selected`` operation masks. A linked entry's ``owner`` and
+``slot`` are the binding's ``object_owner`` and ``object_slot``;
+renames preserve this pair. In a standalone file ``owner`` is zero
+and ``slot`` is a declaration token. The same entry can include both
+a direct read and a definition through a forwarded argument. A zero
+mask can occur for a forwarded object whose callee has no known effects.
+Missing bodies and unresolved targets still leave gaps.
+
+For asynchronous I/O, advance a ``type(transfer_cursor)`` from
+``flint_flow`` with ``call io%advance(idx,result)`` in statement order.
+On WAIT, ``io%candidates(:io%count)`` gives possible initiating
+statement numbers when ``count`` is positive. Matching assumes a
+successful straight-line path, literal units and, for a specific
+WAIT, an unchanged simple ID variable. Unit-wide WAIT consumes all
+tracked candidates on that unit. Unsupported statements, branches
+and gaps can discard history. Zero matches cannot prove that no
+transfer is pending. Call ``io%reset()`` before switching views.
+
 For a ``type(flow_cursor) :: cursor``, call ``cursor%advance(idx,result)``
 after each inquiry in source order. ``cursor%previous(i)`` gives a
 primary statement number for a tracked read event or zero when unknown.
@@ -667,8 +698,10 @@ The written name remains available in ``alias``. A simple array selector
 retains the bounds from the ASSOCIATE opening. The cursor can also
 track a single literal index or triplet, including a write through a
 pointer associated with that section. It reports the last write only
-when that write covers the entire read. A single-line IF assignment
-preserves unaffected definitions at the join. Labels, other branches,
+when that write covers the entire read. Single-line and block IF
+preserve unaffected definitions at the join. A definition in an arm
+can reach a later read in that arm; changing an object in any arm
+discards its unique writer at the join. Labels, other branches,
 calls, more complex selections and missing evidence can end the chain. Reset with
 ``call cursor%reset()`` before switching views. See
 `tests/effects.f90 <../tests/effects.f90>`_ for executable examples and

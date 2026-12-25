@@ -7,7 +7,7 @@ module project_reader
     use type_facts, only: kind_default, kind_double
     use flint_processor, only: processor_model, decimal_kind
     use procedure_interfaces, only: procedure_interface
-    use flint_statements, only: stmt_function, stmt_type, stmt_interface
+    use flint_statements, only: stmt_function, stmt_type, stmt_interface, stmt_module, stmt_submodule
     use bulk_scanner, only: lower, bucket
     use type_facts, only: type_fact, reference_binding
     use declared_types, only: is_constant
@@ -71,6 +71,7 @@ module project_reader
         procedure :: resolve_name
         procedure :: local_object
         procedure :: object_origin
+        procedure :: module_scope
         procedure :: provider
         procedure :: function_result
         procedure :: specific_result
@@ -330,6 +331,17 @@ contains
         if (self%owner(local) /= self%definitions(statement)) local = 0
         definition = max(0, self%definitions(statement))
     end subroutine
+
+    logical function module_scope(self,owner) result(found)
+        class(project_lookup), intent(in) :: self
+        integer, intent(in) :: owner
+        found=.false.
+        if (.not.allocated(self%entries)) return
+        if (owner<=1.or.owner>size(self%entries)) return
+        associate(k=>self%entries(owner)%unit%kind)
+            found=k==stmt_module.or.k==stmt_submodule
+        end associate
+    end function
 
     ! Join a local declarator to the same slot a USE client would see.
     ! Check the statement too: a spelling match alone is insufficient.

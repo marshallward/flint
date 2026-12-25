@@ -1,7 +1,7 @@
 program test_effects
     use flint_semantics, only: analysis_file, semantic_index, statement_effects, effect_workspace
     use flint_analysis, only: analysis_set
-    use flint_flow, only: flow_cursor, procedure_summary, summarize, propagate
+    use flint_flow, only: flow_cursor, transfer_cursor, procedure_summary, summarize, propagate
     use flint_flow, only: overlap, overlap_shared, overlap_disjoint, overlap_unknown
     use flint_effects, only: select_index, select_range, select_component, effect_ieee, gap_environment
     use flint_effects, only: locality_init, locality_local, locality_reduce, locality_shared, locality_index, &
@@ -231,6 +231,44 @@ program test_effects
     if (cursor%previous(j)/=0) error stop 'outside pointer section'
     call query(14)
     if (overlap(idx,r,1,2)/=overlap_shared) error stop 'associate section'
+    call file%load_string('offset.f90','program offsets; integer,parameter::n=3,m=3; integer a(20); '// &
+        'a(n:n+6:2)=a(n+7:n+1:-2); a(n+1)=a(n+1); a(n)=a(m); a(n)=a(3); end',ok)
+    if (.not.ok) error stop 'symbolic input'
+    call idx%build(file)
+    do t=4,7
+        call query(t)
+        j=find(effect_read,'a')
+        select case(t)
+        case(4)
+            if (overlap(idx,r,1,r%events(j)%subject)/=overlap_disjoint) error stop 'symbolic parity'
+        case(5)
+            if (overlap(idx,r,1,r%events(j)%subject)/=overlap_shared) error stop 'same offset'
+        case default
+            if (overlap(idx,r,1,r%events(j)%subject)/=overlap_unknown) error stop 'unrelated origins'
+        end select
+    end do
+    call file%load_string('join.f90','program join; integer x,y,z; logical flag; x=1; y=2; if(flag)then; '// &
+        'y=x; z=y; else; z=y; end if; z=x+y; end',ok)
+    if (.not.ok) error stop 'join input'
+    call idx%build(file)
+    call cursor%reset()
+    do t=4,12
+        call query(t)
+        call cursor%advance(idx,r)
+        select case(t)
+        case(8)
+            j=find(effect_read,'y')
+            if (cursor%previous(j)/=7) error stop 'within IF arm'
+        case(10)
+            j=find(effect_read,'y')
+            if (cursor%previous(j)==7) error stop 'definition crossed ELSE'
+        case(12)
+            j=find(effect_read,'x')
+            if (cursor%previous(j)/=4) error stop 'unchanged IF input'
+            j=find(effect_read,'y')
+            if (cursor%previous(j)/=0) error stop 'ambiguous IF output'
+        end select
+    end do
     call file%load_string('iteration.f90','program locality; integer i,x,v,total,a(4); '// &
         'do concurrent(i=1:4,i>1) local(x) local_init(v) shared(a) reduce(+:total); '// &
         'x=v+a(i); total=total+x; end do; end',ok)
@@ -266,6 +304,44 @@ program test_effects
     if (.not.r%events(j)%possible.or.r%events(j)%evidence/=evidence_implicit) error stop 'implicit invocation'
     call summarize(idx,units)
     if (.not.btest(units(1)%reachable,effect_io)) error stop 'finalization call edge'
+    call file%load_string('dynamic.f90','module dyn; type base; integer y; contains; final :: finish; end type; '// &
+        'type,extends(base)::resource; integer x; contains; final :: cleanup; '// &
+        'end type; contains; subroutine release(a); class(*),allocatable::a; select type(a); '// &
+        'type is(resource); deallocate(a); end select; end subroutine; subroutine cleanup(x); '// &
+        'type(resource) x; print *,x%x; end subroutine; subroutine finish(x); type(base) x; end subroutine; end module',ok)
+    if (.not.ok) error stop 'guarded finalization'
+    call idx%build(file)
+    call query(17)
+    j=find(effect_invoke,'finish')
+    j=find(effect_invoke,'cleanup')
+    if (r%events(j)%depth==0) error stop 'unguarded finalization'
+    call file%load_string('groups.f90','program overlay; integer a,b,c,d,x(3); equivalence(a,b),(b,c),(x(2),d); '// &
+        'a=c; d=x(1); end',ok)
+    if (.not.ok) error stop 'storage groups'
+    call idx%build(file)
+    call query(4)
+    if (overlap(idx,r,1,2)/=overlap_shared.or.iand(r%gaps,gap_alias)==0) error stop 'transitive equivalence'
+    call query(5)
+    if (overlap(idx,r,1,2)/=overlap_unknown) error stop 'equivalence offset ignored'
+    block
+        type(transfer_cursor) :: io
+        call file%load_string('pending.f90','program pending; integer,asynchronous::a,b; integer i,j; '// &
+            "read(10,asynchronous='yes',id=i) a; read(10,asynchronous='yes',id=j) b; "// &
+            "wait(11); wait(10,id=j); wait(10); read(10,asynchronous='yes',id=i) a; i=5; wait(10,id=i); end",ok)
+        if (.not.ok) error stop 'pending input'
+        call idx%build(file)
+        do t=4,11
+            call query(t)
+            call io%advance(idx,r)
+            select case(t)
+            case(7,8)
+                if (io%count/=1) error stop 'pending transfer count'
+                if (io%candidates(1)/=12-t) error stop 'pending transfer origin'
+            case default
+                if (io%count/=0) error stop 'incorrect pending transfer'
+            end select
+        end do
+    end block
     call file%load_string('io.f90','program io; integer,asynchronous::a(4); integer ios,id,n; character(64) msg; '// &
         "read(10,asynchronous='yes',id=id,iostat=ios,iomsg=msg) a; wait(10,id=id); "// &
         'inquire(unit=10,number=n,iostat=ios); n=kind(a); n=len(msg); n=sum(a); n=abs(ios); '// &
@@ -355,17 +431,40 @@ program test_effects
     call summarize(idx,units)
     if (btest(units(1)%arguments(1)%direct,effect_define)) error stop 'permission became a definition'
     if (.not.btest(units(1)%arguments(1)%reachable,effect_define)) error stop 'recursive dummy propagation'
+    call file%load_string('state.f90','module state; integer a(4),b,c,d,e,f; integer,parameter::n=1; contains; '// &
+        'subroutine top; call step; end subroutine; subroutine step; integer b; b=n; c=d+e+f; '// &
+        'call put(a(2)); end subroutine; subroutine put(x); integer x; x=3; end subroutine; end module',ok)
+    if (.not.ok) error stop 'module state'
+    call idx%build(file)
+    call summarize(idx,units)
+    if (units(1)%nstorage/=5.or.units(2)%nstorage/=5.or.units(3)%nstorage/=0) error stop 'module identities'
+    do t=1,units(1)%nstorage
+        associate(g=>units(1)%storage(t))
+            if (g%direct/=0.or.g%owner/=0) error stop 'module direct'
+            select case(idx%spelling(g%slot))
+            case('a')
+                if (.not.btest(g%selected,effect_define)) error stop 'selected module dummy'
+            case('c')
+                if (.not.btest(g%reachable,effect_define)) error stop 'module assignment'
+            case('d','e','f')
+                if (.not.btest(g%reachable,effect_read)) error stop 'module read'
+            case default
+                error stop 'local shadow or constant escaped'
+            end select
+        end associate
+    end do
     block
         type(analysis_set), target :: project
         type(analysis_file), target :: provider
         type(procedure_summary), allocatable :: other(:),both(:)
         call project%reserve(2)
-        call provider%load_string('api.f90','module api; contains; subroutine show(x); '// &
-            'integer,intent(in)::x; print *,x; end subroutine; end module',ok)
+        call provider%load_string('api.f90','module api; integer saved; contains; subroutine show(x); '// &
+            'integer,intent(in)::x; saved=x; print *,x; end subroutine; end module',ok)
         if (.not.ok) error stop 'provider'
         call project%capture(2,provider,ok,types=.true.,operands=.false.)
         if (.not.ok) error stop 'capture api'
-        call file%load_string('app.f90','subroutine app(i); use api,only: put=>show; integer i; call put(i); end',ok)
+        call file%load_string('app.f90','subroutine app(i); use api,only: put=>show,old=>saved; '// &
+            'integer i; i=old; call put(i); end',ok)
         if (.not.ok) error stop 'app'
         call project%capture(1,file,ok,types=.true.,operands=.false.)
         if (.not.ok) error stop 'capture app'
@@ -383,6 +482,11 @@ program test_effects
         call propagate(both)
         if (.not.btest(both(1)%reachable,effect_io)) error stop 'linked propagation'
         if (.not.btest(both(1)%arguments(1)%reachable,effect_read)) error stop 'linked dummy propagation'
+        if (both(1)%nstorage/=1.or.both(2)%nstorage/=1) error stop 'linked rename identity'
+        associate(g=>both(1)%storage(1))
+            if (g%owner==0.or..not.btest(g%direct,effect_read)) error stop 'linked module read'
+            if (btest(g%direct,effect_define).or..not.btest(g%reachable,effect_define)) error stop 'linked module write'
+        end associate
     end block
 contains
     subroutine query(s)
