@@ -74,5 +74,7 @@ Maintenance
   procedures, intrinsic modules and remaining semantic checks.
 * `Native frontend review <semantic-review.rst>`_: expression types,
   project bindings and scope.
+* `Effects review <effects-review.rst>`_: Fortran definition contexts,
+  storage identity, procedure effects and MOM6 measurements.
 * `Releasing Flint <releasing.rst>`_: tag the source, verify the builds
   and publish to GitHub and PyPI.

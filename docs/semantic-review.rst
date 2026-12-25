@@ -63,6 +63,9 @@ Ownership and identity
 Where Effects still needs evidence
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+The `Effects review <effects-review.rst>`_ maps the Fortran 2023 rules
+to these inquiries and measures the current cost on MOM6.
+
 ``access.f90`` records syntactic reads, writes and actual arguments.
 ``previous_write`` only connects local scalar assignments in a straight
 line. A successful argument check does not establish whether a procedure
