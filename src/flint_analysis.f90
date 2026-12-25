@@ -162,13 +162,14 @@ contains
         allocate(self%summaries(n))
     end subroutine reserve
 
-    subroutine capture(self, i, file, ok, types, operands, statements)
+    subroutine capture(self, i, file, ok, types, operands, statements, dependency_path)
         class(analysis_set), intent(inout) :: self
         integer, intent(in) :: i
         type(analysis_file), intent(in) :: file
         logical, intent(out) :: ok
         logical, intent(in) :: types, operands
         type(statement), allocatable, optional, intent(out) :: statements(:)
+        character(*), optional, intent(in) :: dependency_path
         type(project_map) :: map
         ! Linked units borrow the summaries. Replacing a slot would leave
         ! the reader pointing into the previous declaration tables.
@@ -177,23 +178,21 @@ contains
         if (i < 1 .or. i > size(self%summaries)) return
         if (self%bindings_linked .or. allocated(self%imports)) return
         if (.not. allocated(file%source%index%view%stmt)) return
+        if (present(dependency_path)) then
+            if (.not.types.or.len_trim(dependency_path)==0) return
+        end if
         if (present(statements)) then
             if (.not. types .or. allocated(file%joined%stmt)) return
             call summarize(file%source%index%view, self%summaries(i), ok, map, types=.true., declarations_only=.true.)
             if (ok) call move_alloc(map%st, statements)
-            return
+        else if (.not.types) then
+            call summarize(file%source%index%view, self%summaries(i), ok, history=file%source%history, operands=operands)
+        else if (allocated(file%joined%stmt)) then
+            call summarize(file%joined, self%summaries(i), ok, types=.true., declarations_only=.true.)
+        else
+            call summarize(file%source%index%view, self%summaries(i), ok, types=.true., declarations_only=.true.)
         end if
-        associate(view => file%source%index%view)
-            if (types) then
-                if (allocated(file%joined%stmt)) then
-                    call summarize(file%joined, self%summaries(i), ok, types=.true., declarations_only=.true.)
-                else
-                    call summarize(view, self%summaries(i), ok, types=.true., declarations_only=.true.)
-                end if
-            else
-                call summarize(view, self%summaries(i), ok, history=file%source%history, operands=operands)
-            end if
-        end associate
+        if (ok.and.present(dependency_path)) self%summaries(i)%dependency_path=dependency_path
     end subroutine capture
 
     subroutine link(self, types, ok)

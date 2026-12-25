@@ -2,7 +2,7 @@
 program test_lifecycle
     use flint_analysis, only: analysis_file, analysis_set, analysis_request, document, read_document
     use flint_source, only: source_file, index_file, metrics
-    use flint_semantics, only: semantic_index
+    use flint_semantics, only: semantic_index, reference_binding, region_list, expression_tree, data_binding
     implicit none
     character(*), parameter :: code = 'program p; print *, 1; end'
     character(*), parameter :: path = 'tests/fixtures/demo.f90'
@@ -10,6 +10,13 @@ program test_lifecycle
     type(analysis_file), target :: file
     type(semantic_index), target :: idx
     type(analysis_set), target :: project
+    type(reference_binding) :: binding
+    type(reference_binding), allocatable :: bindings(:)
+    type(region_list) :: regions
+    type(expression_tree) :: tree
+    integer, allocatable :: kinds(:)
+    character(:), allocatable :: dependency
+    integer :: provider
     type(document) :: doc
     type(metrics) :: stats
     character, allocatable :: bytes(:)
@@ -63,4 +70,35 @@ program test_lifecycle
     if (ok) error stop 'Selected physical view'
     call file%load('memory.f90', ok, snapshot=bytes)
     if (ok) error stop 'Reused moved snapshot'
+
+    ! The summary owns the provider label after the source has been released.
+    call project%reserve(2)
+    call file%load_string('api.f90','module api; real :: values(2); contains; subroutine run; end; end module',ok)
+    if (.not.ok) error stop 'Load provider'
+    dependency='lib/api.f90'
+    call project%capture(2,file,ok,types=.true.,operands=.false.,dependency_path=dependency)
+    if (.not.ok) error stop 'Capture provider'
+    dependency='overwritten'
+    call file%load_string('app.f90','program app; use api, only: go=>run, a=>values; call go; print *,a(1); end',ok)
+    if (.not.ok) error stop 'Load client'
+    call project%capture(1,file,ok,types=.true.,operands=.false.)
+    if (.not.ok) error stop 'Capture client'
+    call project%link(.true.,ok)
+    if (.not.ok) error stop 'Link dependency'
+    call project%select_file(1,file,ok)
+    if (.not.ok) error stop 'Select client'
+    call idx%build(file,types=.false.,lookup=project%imports)
+    call idx%regions(4,regions)
+    call idx%parse(4,regions%items(1),tree)
+    call idx%bind(4,tree,bindings)
+    call idx%bind(4,tree,kinds)
+    if (kinds(tree%root)/=data_binding) error stop 'Imported array needs no inference'
+    if (bindings(tree%root)%kind/=data_binding) error stop 'Linked compact and record bindings disagree'
+    call idx%build(file,lookup=project%imports)
+    binding=idx%call_binding(3)
+    call idx%provider(binding,provider,dependency)
+    if (provider/=2.or..not.allocated(dependency)) error stop 'Missing provider'
+    if (dependency/='lib/api.f90') error stop 'Provider label'
+    call idx%provider(reference_binding(),provider,dependency)
+    if (provider/=0.or.allocated(dependency)) error stop 'Stale provider'
 end program test_lifecycle

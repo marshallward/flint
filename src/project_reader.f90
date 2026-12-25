@@ -9,7 +9,7 @@ module project_reader
     use procedure_interfaces, only: procedure_interface
     use flint_statements, only: stmt_function, stmt_type, stmt_interface
     use bulk_scanner, only: lower, bucket
-    use type_facts, only: type_fact
+    use type_facts, only: type_fact, reference_binding
     use declared_types, only: is_constant
     use macro_records, only: snapshot_id
     use semantic_views, only: semantic_source
@@ -23,10 +23,17 @@ module project_reader
     private
     public :: project_lookup, file_bindings
 
-    ! Scoped spellings repeat across dummies, literals and declarations.
-    ! Keep the cache private to one link, including unsuccessful queries.
     type kind_lookup
-        integer :: scope=0, owner=0, slot=0
+        integer :: owner=0, slot=0
+    end type
+
+    ! Bind and Infer ask about the same designator in different passes.
+    ! Keep only linked identities here: never cache tokens, inferred types,
+    ! actual arguments or processor-dependent generic selections.
+    type name_lookup
+        type(binding_result) :: answer
+        integer :: unit=0, form=0, via=0
+        logical :: incomplete=.false.
         character(63) :: name=''
     end type
 
@@ -34,19 +41,23 @@ module project_reader
     ! export cache. Only the active view needs a statement-to-unit map.
     type project_lookup
         private
+        class(project_file), pointer :: files(:)=>null()
         type(project_unit), allocatable :: entries(:)
         type(lookup_cache), allocatable :: cache
         integer, allocatable :: base(:),owner(:),definitions(:)
         type(snapshot_id) :: snapshot
-        type(kind_lookup), allocatable :: kinds(:)
+        type(name_lookup), allocatable :: recent(:)
     contains
         procedure, private :: scope_owner
         procedure, private :: lookup_name
+        procedure, private :: lookup_unit
         procedure :: link => link_types
         procedure :: select_view
         procedure :: imported_object
+        procedure :: imported_reference
         procedure :: local_object
         procedure :: object_origin
+        procedure :: provider
         procedure :: function_result
         procedure :: specific_result
         procedure :: specific_procedure
@@ -72,6 +83,7 @@ contains
         integer :: i,n
         call collect_project(files, external, self%entries, ok, bindings_only=.true., saved_cache=self%cache)
         if (.not. ok) return
+        self%files=>files
         allocate(self%base(size(files)+1))
         n = 1
         do i=1,size(files)
@@ -123,6 +135,24 @@ contains
         ok = .true.
     end subroutine
 
+    ! Object owners and selected specifics identify the defining unit
+    ! even when USE association passes through several other modules.
+    subroutine provider(self,binding,file,dependency_path)
+        class(project_lookup), intent(in) :: self
+        type(reference_binding), intent(in) :: binding
+        integer, intent(out) :: file
+        character(:), allocatable, optional, intent(out) :: dependency_path
+        integer :: unit
+        file=0
+        unit=max(binding%project_function,binding%project_subroutine)
+        if (unit==0) unit=binding%object_owner
+        if (unit<=1.or..not.associated(self%files)) return
+        if (unit>size(self%entries)) return
+        file=self%entries(unit)%file
+        if (file==0.or..not.present(dependency_path)) return
+        if (allocated(self%files(file)%dependency_path)) dependency_path=self%files(file)%dependency_path
+    end subroutine
+
     ! Translate a view-local scope into a linked unit. Zero means the
     ! reader has no matching view or the scope has no project entry.
     integer function scope_owner(self, view, scope) result(owner)
@@ -147,15 +177,80 @@ contains
         logical, intent(out) :: incomplete
         integer, optional, intent(out) :: import_scope
         type(binding_result) :: answer
-        character(:), allocatable :: source, symbol
         integer :: idx
 
         incomplete = .true.
         if (present(import_scope)) import_scope = 0
         idx = self%scope_owner(view, scope)
         if (idx == 0) return
-        answer = resolve(self%entries, self%cache, idx, name, form, source, symbol, import_scope, incomplete)
+        answer=self%lookup_unit(idx,name,form,incomplete,import_scope)
     end function lookup_name
+
+    ! The cache key uses the linked scope, never a view's statement
+    ! number. Both caller references and provider selectors use it.
+    function lookup_unit(self,idx,name,form,incomplete,import_scope) result(answer)
+        class(project_lookup), intent(inout) :: self
+        integer, intent(in) :: idx,form
+        character(*), intent(in) :: name
+        logical, intent(out) :: incomplete
+        integer, optional, intent(out) :: import_scope
+        type(binding_result) :: answer
+        character(:), allocatable :: source,symbol
+        integer :: h,via
+        if (len_trim(name)>63) then
+            answer = resolve(self%entries, self%cache, idx, name, form, source, symbol, import_scope, incomplete)
+            return
+        end if
+        if (.not.allocated(self%recent)) allocate(self%recent(256))
+        h=1+modulo(ieor(idx,bucket(name,size(self%recent))-1)+31*form,size(self%recent))
+        associate(item=>self%recent(h))
+            if (item%unit==idx.and.item%form==form.and.item%name==name) then
+                answer=item%answer
+                incomplete=item%incomplete
+                if (present(import_scope)) import_scope=item%via
+                return
+            end if
+            answer=resolve(self%entries,self%cache,idx,name,form,source,symbol,via,incomplete)
+            item=name_lookup(answer,idx,form,via,incomplete,name)
+            if (present(import_scope)) import_scope=via
+        end associate
+    end function lookup_unit
+
+    ! Only classify a visible import when its declaration settles the
+    ! parentheses. Generic dispatch and component lookup still need Infer.
+    integer function imported_reference(self,v,scope,t) result(kind)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,t
+        character(v%hi(t)-v%lo(t)) :: name
+        type(binding_result) :: answer
+        logical :: incomplete
+        integer :: via
+        kind=unbound
+        name=transfer(v%text(v%lo(t)+1:v%hi(t)),name)
+        answer=self%lookup_name(v,scope,lower(name),site_operand,incomplete,via)
+        if (incomplete.or.via==0) return
+        select case(answer%kind)
+        case(data_binding)
+            if (answer%owner>1) then
+                associate(d=>self%entries(answer%owner)%unit)
+                    if (.not.allocated(d%types)) return
+                    if (d%types%objects(answer%entity)%rank>0) kind=data_binding
+                end associate
+            else if (answer%owner==0) then
+                associate(info=>parameter_type(answer%entity))
+                    if (info%rank>0) kind=data_binding
+                end associate
+            end if
+        case(procedure_binding)
+            if (answer%owner<=1) return
+            associate(e=>self%entries(answer%owner))
+                if (e%unit%kind==stmt_function.and..not.e%unit%abstract.and.e%parent>1) kind=procedure_binding
+            end associate
+        case(intrinsic_binding)
+            if (answer%entity>0) kind=intrinsic_binding
+        end select
+    end function
 
     ! Keep the local definition (and its original component spellings)
     ! only if it agrees with the linked declaration. An opaque or ambiguous
@@ -414,19 +509,17 @@ contains
         integer, intent(in) :: scope,depth
         type(kind_query), intent(in) :: q
         type(binding_result) :: answer
-        character(:), allocatable :: via,remote
         logical :: incomplete
         type(linked_type) :: info
         type(type_fact) :: f
         integer :: owner
         value=0
         if (q%id==0.or.scope<=1.or.depth>32) return
-        answer=resolve(self%entries,self%cache,scope,trim(procedures(q%id)%name),site_designator,via,remote, &
-                       incomplete=incomplete)
+        answer=self%lookup_unit(scope,trim(procedures(q%id)%name),site_designator,incomplete)
         if (incomplete.or.(answer%kind/=intrinsic_binding.and.answer%kind/=unbound)) return
         value=q%value(model)
         if (procedures(q%id)%check/=kind_check.or.q%name=='') return
-        answer=resolve(self%entries,self%cache,scope,trim(q%name),site_operand,via,remote,incomplete=incomplete)
+        answer=self%lookup_unit(scope,trim(q%name),site_operand,incomplete)
         if (incomplete.or.answer%kind/=data_binding.or.answer%entity<=0) return
         owner=answer%owner
         if (owner==0) then
@@ -447,35 +540,23 @@ contains
         end if
     end function
 
-        function parameter_at(self,scope,name) result(item)
-            class(project_lookup), intent(inout) :: self
-            integer, intent(in) :: scope
-            character(*), intent(in) :: name
-            type(kind_lookup) :: item
-            type(binding_result) :: answer
-            character(:), allocatable :: via,remote
-            integer :: h
-            logical :: incomplete
-            if (.not.allocated(self%kinds)) allocate(self%kinds(256))
-            h=1+modulo(ieor(scope,bucket(name,size(self%kinds))),size(self%kinds))
-            item=self%kinds(h)
-            if (item%scope==scope.and.item%name==name) return
-            item=kind_lookup(scope=scope,name=name)
-            answer=resolve(self%entries,self%cache,scope,name,site_operand,via,remote,incomplete=incomplete)
-            if (.not.incomplete.and.answer%kind==data_binding.and.answer%entity>0) then
-                if (answer%owner==0) then
-                    item%slot=answer%entity
-                else
-                    associate(info=>self%entries(answer%owner)%type_of(answer%entity))
-                        if (iand(info%attributes,is_constant)/=0) then
-                            item%owner=answer%owner
-                            item%slot=answer%entity
-                        end if
-                    end associate
-                end if
-            end if
-            self%kinds(h)=item
-        end function
+    function parameter_at(self,scope,name) result(item)
+        class(project_lookup), intent(inout) :: self
+        integer, intent(in) :: scope
+        character(*), intent(in) :: name
+        type(kind_lookup) :: item
+        type(binding_result) :: answer
+        logical :: incomplete
+        answer=self%lookup_unit(scope,name,site_operand,incomplete)
+        if (incomplete.or.answer%kind/=data_binding.or.answer%entity<=0) return
+        if (answer%owner/=0) then
+            associate(d=>self%entries(answer%owner)%unit)
+                if (.not.allocated(d%types)) return
+                if (iand(d%types%objects(answer%entity)%attributes,is_constant)==0) return
+            end associate
+        end if
+        item=kind_lookup(answer%owner,answer%entity)
+    end function
 
     ! Resolve only a visible specific. An explicit result object belongs
     ! to the provider, and its slot never identifies the procedure itself.

@@ -112,6 +112,7 @@ module flint_semantics
         procedure :: entity_count
         procedure :: declarator
         procedure :: declaration
+        procedure :: provider
         procedure :: regions
         procedure :: format
         procedure :: header
@@ -145,13 +146,14 @@ module flint_semantics
 contains
     ! Reuse the classification already done by the summary pass. This is
     ! the primary (uncomposed) declaration view, without expression trees.
-    subroutine capture_declarations(self,file,project,i,ok)
+    subroutine capture_declarations(self,file,project,i,ok,dependency_path)
+        character(*), optional, intent(in) :: dependency_path
         class(semantic_index), target, intent(out) :: self
         type(analysis_file), target, intent(in) :: file
         type(analysis_set), intent(inout) :: project
         integer, intent(in) :: i
         logical, intent(out) :: ok
-        call project%capture(i,file,ok,types=.true.,operands=.false.,statements=self%items)
+        call project%capture(i,file,ok,types=.true.,operands=.false.,statements=self%items,dependency_path=dependency_path)
         if (.not.ok) return
         self%file=>file
         self%context=>file%source%index%view
@@ -333,6 +335,15 @@ contains
         t=self%scopes(current)%decl%entities(k)%tokens%first
         shape = self%scopes(current)%decl%shape(k)
         if (present(coshape)) call read_coshape(self%context, self%scopes(current)%decl%coshape(k), coshape)
+    end subroutine
+
+    subroutine provider(self,binding,file,dependency_path)
+        class(semantic_index), intent(in) :: self
+        type(reference_binding), intent(in) :: binding
+        integer, intent(out) :: file
+        character(:), allocatable, optional, intent(out) :: dependency_path
+        file=0
+        if (associated(self%lookup)) call self%lookup%provider(binding,file,dependency_path)
     end subroutine
 
     subroutine declaration(self,binding,file,t)
@@ -533,9 +544,9 @@ contains
         associate (a => self%aliases)
             if (a%count > 0) then
                 call bind_references(self%context, tree, self%scopes, scope, self%names, bindings, &
-                                     aliases=a%names(:a%count), kinds=kinds)
+                                     aliases=a%names(:a%count), kinds=kinds,lookup=self%lookup)
             else
-                call bind_references(self%context, tree, self%scopes, scope, self%names, bindings, kinds=kinds)
+                call bind_references(self%context,tree,self%scopes,scope,self%names,bindings,kinds=kinds,lookup=self%lookup)
             end if
         end associate
     end subroutine classify_references

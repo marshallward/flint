@@ -35,11 +35,11 @@ contains
         type(metrics), allocatable :: stats(:)
         type(document), allocatable :: docs(:)
         type(analysis_set), target :: project
-        logical :: bind_names,linked_ok,project_types
+        logical :: bind_names,linked_ok,project_types,summary_failed
         type(cli_options) :: cli
         logical :: generated, valid, failed, printed_tree
         character(:), allocatable :: label
-        integer :: i, log_unit, workers, status, omissions, targets
+        integer :: i, log_unit, workers, status, omissions, inputs
         type(header_cache), target :: cache
         type(analysis_request) :: request
         type(selection) :: policy_includes
@@ -67,10 +67,19 @@ contains
         else
             call filter(cli%omit)
         end if
-        if (cli%dependencies%n>0) then
-            call add_dependencies(cli%dependencies,cli%explicit_files,cli%roots,cli%omit,targets,failed)
-            if (failed) call exit_status(2)
+        if (any(cli%action==[cmd_check,cmd_generate])) then
+            call source_directories(cli%config,cli%action==cmd_generate)
+            if (nfiles==0.or.failed) then
+                write(error_unit,'(a)') 'flint: unable to select Fortran sources'
+                call exit_status(2)
+            end if
+            allocate(docs(nfiles))
+            if (cli%jobs>0) call omp_set_num_threads(min(cli%jobs,nfiles))
         end if
+        ! Only linking and navigation consume the suffix of dependency
+        ! files. All output workspaces are sized by the primary count.
+        call add_dependencies(cli%dependencies,cli%explicit_files,cli%roots,cli%omit,inputs,failed)
+        if (cli%dependencies%n>0.and.failed) call exit_status(2)
         if (cli%action==cmd_navigate.or.cli%action==cmd_macros) then
             if (failed) call exit_status(2)
             if (nfiles==0) then
@@ -82,7 +91,7 @@ contains
             else
                 cli%config%cache=>cache
                 cache%pinned=.true.
-                call navigate(files(:nfiles),cli%config,cli%navigation,cli%query,cli%graph%depth,cli%ascii,cli%json, &
+                call navigate(files(:inputs),cli%config,cli%navigation,cli%query,cli%graph%depth,cli%ascii,cli%json, &
                     status,cli%roots,cli%omit)
             end if
             call exit_status(status)
@@ -102,16 +111,6 @@ contains
             call report_index(stats,cli%config%enabled,cli%extended,cli%json)
             stop
         end if
-        if (any(cli%action==[cmd_check,cmd_generate])) then
-            call source_directories(cli%config,cli%action==cmd_generate)
-            if (nfiles==0.or.failed) then
-                write(error_unit,'(a)') 'flint: unable to select Fortran sources'
-                call exit_status(2)
-            end if
-            allocate(docs(nfiles))
-            if (cli%jobs>0) call omp_set_num_threads(min(cli%jobs,nfiles))
-        end if
-        if (cli%dependencies%n==0) targets=nfiles
         allocate(results(nfiles))
         do i = 1, nfiles
             call move_alloc(files(i)%value,results(i)%path)
@@ -131,14 +130,16 @@ contains
             ! Keep source bytes and include probes, not project-wide token tables.
             cache%pinned=.true.
             cli%config%cache=>cache
-            call project%reserve(nfiles)
-            workers=min(nfiles,omp_get_max_threads(),omp_get_num_procs(),6)
-            !$omp parallel do schedule(dynamic) num_threads(workers)
-            do i=1,nfiles
-                call summarize_path(i)
+            call project%reserve(inputs)
+            workers=min(inputs,omp_get_max_threads(),omp_get_num_procs(),6)
+            summary_failed=.false.
+            !$omp parallel do schedule(dynamic) num_threads(workers) private(valid) reduction(.or.:summary_failed)
+            do i=1,inputs
+                call summarize_path(i,valid)
+                summary_failed=summary_failed.or..not.valid
             end do
             !$omp end parallel do
-            if (any(results%failed)) call exit_status(2)
+            if (summary_failed) call exit_status(2)
             call project%link(project_types,linked_ok)
             if (project_types.and..not.linked_ok) call exit_status(2)
             if (bind_names) request%capture_headers=.false.
@@ -155,7 +156,7 @@ contains
             ! Keep printed locations in input order; summary mode parallelizes files.
             !$omp parallel do schedule(dynamic) if(len(cli%query)==0 .and. &
             !$omp     .not.any(cli%action==[cmd_outline,cmd_lexemes,cmd_format,cmd_tag]))
-            do i = 1, targets
+            do i = 1, nfiles
                 call inspect(results(i),i)
             end do
             !$omp end parallel do
@@ -212,19 +213,29 @@ contains
             !$omp end ordered
         end subroutine
 
-        subroutine summarize_path(i)
+        subroutine summarize_path(i,loaded)
             integer, intent(in) :: i
+            logical, intent(out) :: loaded
             type(analysis_file) :: file
             logical :: ok
-            if (project_types) then
-                call file%load(results(i)%path,ok,cli%config,request,includes=policy_includes)
-            else
-                call file%load(results(i)%path,ok,cli%config,request)
+            if (i>nfiles) then
+                call file%load(files(i)%value,loaded,cli%config,request,includes=policy_includes)
+                if (.not.loaded) return
+                call project%capture(i,file,loaded,types=.true.,operands=.false.,dependency_path=files(i)%value)
+                if (.not.loaded) write(error_unit,'(a)') 'flint: cannot summarize dependency: '//files(i)%value
+                return
             end if
-            results(i)%failed=.not.ok
-            if (.not.ok) return
+            if (project_types) then
+                call file%load(results(i)%path,loaded,cli%config,request,includes=policy_includes)
+            else
+                call file%load(results(i)%path,loaded,cli%config,request)
+            end if
+            if (.not.loaded) return
             call project%capture(i,file,ok,project_types,cli%style%enabled(addition))
-            if (i<=targets) call file%take_snapshot(results(i)%snapshot)
+            ! An unfinished primary can still be reported from its snapshot.
+            ! The linker skips its incomplete summary. Explicit dependencies
+            ! above must supply a usable summary because that is their only role.
+            call file%take_snapshot(results(i)%snapshot)
         end subroutine
 
         subroutine emit_format(info,file,plan)

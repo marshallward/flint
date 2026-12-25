@@ -137,11 +137,33 @@ while querying. Rebuild indexes in place; intrinsic assignment of objects
 containing internal pointers does not rebase those pointers. For a linked
 type lookup or formatting pass, ``flint_analysis`` also provides
 ``analysis_set``. The CLI captures one summary per file, links the set
-once and reconstructs each file from its retained snapshot.
+once and reconstructs each report target from its retained snapshot.
+Dependency sources supply summaries only and need no retained source bytes.
 Call ``reserve(n)`` before capture. After a successful link, another
 capture or link returns ``ok=.false.`` and preserves the existing set.
 Finish using its readers before calling ``reserve`` to start a new set.
 ``select_file`` requires a typed link and a matching semantic view.
+
+For a typed link, mark external sources when capturing them::
+
+    call project%reserve(2)
+    call project%capture(1, client, ok, types=.true., operands=.false.)
+    if (.not.ok) error stop 'client'
+    call project%capture(2, library, ok, types=.true., operands=.false., &
+                         dependency_path='lib/fields.f90')
+    if (.not.ok) error stop 'library'
+    call project%link(.true., ok)
+    if (.not.ok) error stop 'link'
+    call project%select_file(1, client, ok)
+    if (.not.ok) error stop 'view'
+    call idx%build(client, lookup=project%imports)
+
+The path is a copied label on the summary. It does not participate in
+Fortran lookup or grant permission to edit a file. The native caller
+chooses which files to report or change. A linked ``idx%bind`` can
+distinguish imported arrays and specific functions before inference,
+even with ``types=.false.`` on the index. Generic selection still needs
+the actual argument facts.
 
 Run ``make check-native`` for all native tests. To check a single area,
 build and run its program, for example ``make build/test_lifecycle``
@@ -362,6 +384,14 @@ token. A zero ``t`` means unknown. Use token numbers only with their
 own view. ``call idx%location(t,line,column,exact)`` returns zero locations
 for tokens outside the primary source. ``exact`` tests whether the physical
 bytes spell the token verbatim; it does not establish edit safety.
+
+``call idx%provider(binding,file,dependency_path)`` looks up the file
+owning a linked object or selected procedure after inference. ``file``
+is a one-based summary index, or zero without a linked identity. The
+optional last argument is a deferred-length allocatable character variable.
+It is allocated only for an external provider. Renames and re-exports
+identify the defining file. The label names the compilation source,
+which can itself contain included declarations.
 
 Procedure interfaces and argument checks
 ----------------------------------------

@@ -914,6 +914,13 @@ even if the provider is missing.
 linked project. Repeat the option for additional libraries or their
 prerequisites. On ``tag`` it implies ``--types``. Only the primary
 sources produce statements, access reports and unresolved-name reports.
+Typed JSON identifies references to external objects and selected
+procedures with ``dependency_path``. It names the defining source even
+through a re-export. For ``CALL`` the field is on the statement; with
+``--access`` or ``--dependencies`` look on the corresponding name access.
+An absent field alone does not establish that a reference is local:
+unresolved names have no known provider.
+
 ``calls``, ``callers``, ``uses`` and ``extends`` can follow links into
 dependencies and show their source locations. For example::
 
@@ -929,8 +936,9 @@ target. Overlapping paths and symlink aliases are compared by canonical
 path. At least one project source must remain.
 
 Supply source or an interface-only Fortran module. Compiled ``.mod``
-files and binary libraries are unsupported. Missing dependency paths
-and empty source directories are errors. Missing modules in otherwise
+files and binary libraries are unsupported. Missing dependency paths,
+empty source directories and dependency files that cannot be summarized
+(for example, an unclosed module) are errors. Missing modules in otherwise
 readable source can still leave references unresolved. Flint does not
 search installed libraries or choose between competing module definitions
 by option order.
@@ -1546,6 +1554,7 @@ For semantic coverage, run the same inputs through ``tag --kind-values``::
 
     python tools/corpus.py --semantic --corpus flint --corpus mom6
     python tools/corpus.py --semantic --stdlib /path/to/generated/stdlib > coverage.jsonl
+    python tools/corpus.py --semantic --linked --corpus mom6 --corpus stdlib
 
 This mode skips timing and emits one JSON object per corpus. By default
 it includes Flint's ``src`` and surveys stdlib source, tests and examples
@@ -1558,6 +1567,13 @@ reference roots with unknown category, grouped by reported binding.
 fields by category. Both kind counts exclude unknown and derived categories.
 The first kind count tracks symbolic selectors, the second numeric values.
 For example, GNU ``complex*16`` contributes to the first count only.
+
+``--linked`` keeps the same report targets. For MOM6 it adds the
+``config_src/external`` stubs, FMS2 interfaces and selected FMS platform,
+MPP and time manager sources. For stdlib it links tests and examples
+against the generated source modules. These runs append ``/linked`` to
+the affected corpus labels. ``dependency_bindings`` counts occurrences
+with a known dependency path, grouped by defining file.
 
 The ``top_`` lists show up to ten case-folded spellings per group.
 ``top_containing_unresolved`` counts each spelling once per unknown

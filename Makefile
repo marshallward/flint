@@ -196,7 +196,7 @@ $(OUT)/region_model.o: $(OUT)/flint_roles.o $(OUT)/control_syntax.o $(OUT)/array
 $(OUT)/declaration_regions.o: $(OUT)/region_model.o
 $(OUT)/regions.o: $(OUT)/declaration_regions.o $(OUT)/concurrent.o
 $(OUT)/expressions.o: $(OUT)/declarations.o $(OUT)/semantic_views.o $(OUT)/flint_lexical.o
-$(OUT)/expression_bindings.o: $(OUT)/expressions.o $(OUT)/regions.o $(OUT)/symbols.o $(OUT)/type_facts.o
+$(OUT)/expression_bindings.o: $(OUT)/expressions.o $(OUT)/regions.o $(OUT)/symbols.o $(OUT)/type_facts.o $(OUT)/project_reader.o
 $(OUT)/flint_processor.o: $(OUT)/intrinsic_modules.o
 $(OUT)/type_facts.o: $(OUT)/declared_types.o $(OUT)/binding_maps.o $(OUT)/flint_processor.o
 $(OUT)/argument_association.o: $(OUT)/expressions.o $(OUT)/project_names.o $(OUT)/type_facts.o

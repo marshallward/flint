@@ -1,6 +1,7 @@
 ! Preliminary binding uses declaration shape and lexical visibility. It
-! does not evaluate selectors or require type facts or project lookup.
+! does not evaluate selectors. A linked reader can supply import identities.
 module expression_bindings
+    use project_reader, only: project_lookup
     use iso_fortran_env, only: int16
     use control_syntax, only: control_header, read_control
     use declarations, only: span
@@ -158,7 +159,8 @@ contains
 
     ! Bind bare names with lists only. A component needs its base type;
     ! a local declaration of the same spelling is not evidence for it.
-    subroutine bind_references(v, tree, st, scope, names, bindings, linked, aliases, kinds)
+    subroutine bind_references(v, tree, st, scope, names, bindings, linked, aliases, kinds, lookup)
+        type(project_lookup), optional, intent(inout) :: lookup
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
         type(statement), intent(in) :: st(0:)
@@ -225,14 +227,16 @@ contains
                 end if
             end if
             ref = names%find(v%text, v%lo, v%hi, v%hash, t, scope, host=.false.)
-            if (ref%statement == 0) return
-            if (ref%callable) then
-                category = procedure_binding
-                return
+            if (ref%statement/=0) then
+                if (ref%callable) then
+                    category = procedure_binding
+                    return
+                end if
+                ! A scalar type declaration alone can also type an external.
+                shape = declared_shape(st, ref)
+                if (shape%first /= 0) category = data_binding
             end if
-            ! A scalar type declaration alone can also type an external.
-            shape = declared_shape(st, ref)
-            if (shape%first /= 0) category = data_binding
+            if (category==unbound.and.present(lookup)) category=lookup%imported_reference(v,scope,t)
         end function reference_kind
     end subroutine bind_references
 end module expression_bindings

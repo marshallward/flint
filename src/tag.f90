@@ -356,9 +356,19 @@ contains
             if (t/=0.and.allocated(joined%stmt)) id=mapping%original_token(t)
         end function
 
+        subroutine show_provider(b)
+            type(reference_binding), intent(in) :: b
+            integer :: file
+            character(:), allocatable :: dependency
+            if (max(b%object_owner,b%project_function,b%project_subroutine)==0) return
+            call idx%provider(b,file,dependency)
+            if (allocated(dependency)) write(output_unit,'(a)',advance='no') ',"dependency_path":'//quoted(dependency)
+        end subroutine
+
         subroutine identity(b)
             type(reference_binding), intent(in) :: b
             integer :: t
+            call show_provider(b)
             t=original(b%declaration_token)
             if (t/=0) write(output_unit,'(a,i0)',advance='no') ',"declaration_token":',t
             if (b%object_owner/=0) write(output_unit,'(a,i0,a,i0,a)',advance='no') &
@@ -500,6 +510,7 @@ contains
 
         subroutine show_arguments(binding)
             type(reference_binding), intent(in) :: binding
+            if (.not.options%access) call show_provider(binding)
             if (binding%argument_status/=arguments_unchecked) write(output_unit,'(a)',advance='no') &
                 ',"argument_status":'//quoted(trim(argument_status_label(binding%argument_status)))
             if (binding%argument_reason/=0) write(output_unit,'(a)',advance='no') &

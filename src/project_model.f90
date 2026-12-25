@@ -106,6 +106,8 @@ module project_model
         type(snapshot_id) :: snapshot
         type(unit_model), allocatable :: units(:)
         logical :: complete = .false.
+        ! One label per external source, independent of its exported names.
+        character(:), allocatable :: dependency_path
     end type
 
     type call_ref

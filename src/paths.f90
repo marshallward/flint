@@ -167,16 +167,16 @@ contains
     ! Place report targets first and link-only sources last. A dependency
     ! overrides directory discovery, but never an explicitly named file.
     ! Canonical keys are for identity only; retain paths as supplied.
-    subroutine add_dependencies(dependencies,explicit,roots,omit,targets,failed)
+    subroutine add_dependencies(dependencies,explicit,roots,omit,inputs,failed)
         type(names), intent(in) :: dependencies,explicit
         type(exclusions), intent(inout) :: roots
         type(exclusions), intent(in) :: omit
-        integer, intent(out) :: targets
+        integer, intent(out) :: inputs
         logical, intent(inout) :: failed
         type(names) :: providers,seen,requested
-        integer :: i,j,before,primary
+        integer :: i,j,before,primary,targets
         character(:), allocatable :: key
-        targets=nfiles
+        inputs=nfiles
         if (dependencies%n==0.or.failed) return
         primary=nfiles
         do i=1,explicit%n
@@ -219,7 +219,8 @@ contains
             if (i<=primary) targets=j
             if (i/=j) call move_alloc(files(i)%value,files(j)%value)
         end do
-        nfiles=j
+        inputs=j
+        nfiles=targets
         if (targets==0) then
             write(error_unit,'(a)') 'flint: no project sources selected outside dependencies'
             failed=.true.

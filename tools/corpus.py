@@ -102,6 +102,8 @@ def semantic_counts(records):
 
     for row in records:
         files.add(row['path'])
+        if 'dependency_path' in row:
+            counts['dependency_bindings'][row['dependency_path']] += 1
         coverage = row['expression_coverage']
         counts['statements'][coverage] += 1
         arguments(row, 'subroutine')
@@ -120,6 +122,8 @@ def semantic_counts(records):
             nodes = tree['nodes']
             root = nodes[tree['root'] - 1]
             for node in nodes:
+                if 'dependency_path' in node:
+                    counts['dependency_bindings'][node['dependency_path']] += 1
                 if node['kind'] == 'reference':
                     counts['references'][node['binding']] += 1
                     arguments(node, 'function' if node['binding'] == 'procedure' else '')
@@ -185,6 +189,9 @@ def semantic_survey(cli, name, flags, root=None):
     if root:
         for location in report['examples'].values():
             location[0] = str(Path(location[0]).relative_to(root))
+        if 'dependency_bindings' in report:
+            report['dependency_bindings'] = {str(Path(p).relative_to(root)): n
+                                             for p, n in report['dependency_bindings'].items()}
     print(json.dumps({'corpus': name, **report}), flush=True)
 
 
@@ -196,16 +203,29 @@ def main():
     parser.add_argument('--corpus', action='append', choices=['mom6','lapack','lfortran','stdlib','flint'])
     parser.add_argument('--semantic', action='store_true',
                         help='stream tag --kind-values and emit one coverage summary per corpus instead of timings')
+    parser.add_argument('--linked', action='store_true',
+                        help='include MOM6 configuration and selected FMS sources, and stdlib providers (--semantic)')
     args = parser.parse_args()
     if args.runs < 0:
         parser.error('--runs must be nonnegative')
+    if args.linked and not args.semantic:
+        parser.error('--linked requires --semantic')
     cases = {
         'mom6': ['-Isamples/mom6/src/framework', '-Isamples/mom6/config_src/memory/dynamic_symmetric',
                  '--exclude', 'samples/mom6/src/parameterizations/CVmix', 'samples/mom6/src'],
         'lapack': ['samples/lapack/SRC'],
     }
+    if args.linked:
+        # Keep the population of reported files the same as the isolated run.
+        cases['mom6'].extend(['-Isamples/fms/include', '-Isamples/fms/mpp/include'])
+        for path in ('mom6/config_src/external', 'mom6/config_src/infra/FMS2',
+                     'fms/time_manager/time_manager.F90', 'fms/mpp/mpp.F90', 'fms/platform/platform.F90'):
+            cases['mom6'].extend(['--dependency', Path('samples', path)])
+
     def run(name, flags, root=None):
         if args.semantic:
+            if args.linked and '--dependency' in flags:
+                name += '/linked'
             semantic_survey(args.cli, name, flags, root)
         else:
             survey(args.cli, name, flags, args.runs)
@@ -227,7 +247,10 @@ def main():
             if not any((root / 'src').rglob('temp/*.[fF]90')):
                 parser.error('expected generated stdlib Fortran in src/**/temp/')
             for folder in ('src', 'test', 'example'):
-                run('stdlib/' + folder, ['-I' + str(root / 'include'), root / folder], root)
+                flags = ['-I' + str(root / 'include'), root / folder]
+                if args.linked and folder != 'src':
+                    flags.extend(['--dependency', root / 'src'])
+                run('stdlib/' + folder, flags, root)
 
 
 if __name__ == '__main__':

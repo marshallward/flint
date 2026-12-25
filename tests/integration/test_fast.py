@@ -2855,20 +2855,45 @@ end program
             expected = [r for r in baseline if r['path'] == str(client)]
             self.assertEqual(expected[3]['argument_status'], 'valid')
             self.assertNotIn('argument_status', tag(client)[3])
+            self.assertNotIn('dependency_path', expected[3])
+            expected[3]['dependency_path'] = str(api)
+            expr = expected[2]['expressions'][0]['tree']
+            expr['nodes'][expr['root']-1]['dependency_path'] = str(api)
             alias = root / 'alias.f90'
             alias.symlink_to(api)
             self.assertEqual(tag(client, '--dependency', api, '--dependency='+str(kinds)), expected)
             self.assertEqual(tag('--dependency', lib, root, '--dependency', alias), expected)
             self.assertEqual(tag(client, '--dependency', lib, '--exclude', api), tag(client, '--dependency', kinds))
             self.assertEqual({r['path'] for r in tag(client, api, '--dependency', lib)}, {str(client), str(api)})
+            summary = subprocess.check_output([cli, 'tag', '--dependencies', '--json', '-DWIDTH=8',
+                                               '--dependency', lib, client])
+            providers = {a['name']: a['dependency_path'] for r in map(json.loads, summary.splitlines())
+                         for a in r['accesses'] if 'dependency_path' in a}
+            self.assertEqual(providers, {'v': str(api), 'run': str(api)})
             query = subprocess.check_output([cli, 'calls', 'app', '--dependency', lib, '-DWIDTH=8', client], text=True)
             self.assertIn('library::work', query)
             self.assertIn(str(api), query)
+            bridge = root / 'bridge.f90'
+            bridge.write_text('module bridge\nuse library, only: start=>work, data=>field\nend module\n')
+            client.write_text('program app\nuse bridge\nprint *, data(1)\ncall start(1.0_8)\nend program\n')
+            linked = tag(client, '--dependency', lib, '--dependency', bridge)
+            self.assertEqual(linked[3]['dependency_path'], str(api))
+            self.assertEqual(linked[3]['argument_status'], 'valid')
+            tree = linked[2]['expressions'][0]['tree']
+            self.assertEqual(tree['nodes'][tree['root']-1]['dependency_path'], str(api))
+            duplicate = root / 'duplicate.f90'
+            duplicate.write_text(api.read_text())
+            ambiguous = tag(client, '--dependency', lib, '--dependency', bridge, '--dependency', duplicate,
+                            '-I' + str(lib))
+            self.assertNotIn('dependency_path', ambiguous[3])
+            self.assertNotIn('argument_status', ambiguous[3])
             empty = root / 'empty'
             empty.mkdir()
             binary = root / 'netcdf.mod'
             binary.write_bytes(b'not Fortran')
-            for path in (empty, binary, root / 'missing'):
+            unfinished = root / 'unfinished.f90'
+            unfinished.write_text('module unfinished\ninteger :: n\n')
+            for path in (empty, binary, unfinished, root / 'missing'):
                 run = subprocess.run([cli, 'tag', client, '--dependency', path], capture_output=True)
                 self.assertEqual(run.returncode, 2)
                 self.assertIn(str(path).encode(), run.stderr)
