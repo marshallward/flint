@@ -2,6 +2,7 @@ module tagging
     use iso_fortran_env, only: output_unit
     use syntax, only: statement
     use flint_semantics, only: semantic_index, analysis_file, dependency_cursor
+    use flint_semantics, only: assignment_check, assignment_reason_label, assignment_workspace
     use flint_semantics, only: name_resolution, resolution_label, name_unavailable, name_unverified, name_ambiguous
     use flint_semantics, only: coshape_spec, expression_requirement
     use flint_semantics, only: coverage_label, parse_label, require_any, requirement_category, requirement_rank
@@ -76,6 +77,7 @@ contains
         logical, allocatable :: selectors(:)
         type(statement_access) :: uses
         type(dependency_cursor) :: cursor
+        type(assignment_workspace) :: assignments
         character(6), parameter :: slots(3)=[character(6)::'lower','upper','stride']
         character(:), allocatable :: json_path
         type(json_buffer) :: out
@@ -132,6 +134,10 @@ contains
                     cycle
                 end if
             end if
+            if (options%assignments) then
+                if (items(s)%kind==stmt_assignment.or.items(s)%action_kind==stmt_assignment) call show_assignment()
+                cycle
+            end if
             if (options%features) then
                 call show_features()
                 cycle
@@ -186,6 +192,22 @@ contains
         end do
         if (used > 0) print '(a)',buffer(:used-1)
     contains
+        subroutine show_assignment()
+            type(assignment_check) :: check
+            check=idx%assignment(s,assignments)
+            call out%put('{"path":')
+            call out%put(json_path)
+            call out%put(',"statement":',s)
+            call out%put(',"line":',line)
+            call out%string(',"status":',trim(argument_status_label(check%status)))
+            if (check%pointer) call out%put(',"pointer":true')
+            if (check%reason/=0) call out%string(',"reason":',trim(assignment_reason_label(check%reason)))
+            if (check%specific%local_subroutine/=0) call out%put(',"local_subroutine":',check%specific%local_subroutine)
+            if (check%specific%project_subroutine/=0) call out%put(',"project_subroutine":',check%specific%project_subroutine)
+            call out%put('}')
+            call out%finish()
+        end subroutine
+
         subroutine show_features()
             integer :: k,t,id,row,col
             call collect_features(idx,s,features)

@@ -18,7 +18,7 @@ module project_reader
     use project_model, only: project_file, project_unit, unit_model, linked_type, visible, parameter_type
     use project_model, only: site_operand, site_designator, site_type
     use project_link, only: collect_project
-    use project_resolution, only: lookup_cache, resolve
+    use project_resolution, only: lookup_cache, resolve, child
     implicit none
     private
     public :: project_lookup, file_bindings
@@ -60,6 +60,7 @@ module project_reader
         integer, allocatable :: base(:),owner(:),definitions(:)
         type(snapshot_id) :: snapshot
         type(name_lookup), allocatable :: recent(:)
+        logical, public :: has_bound_assignments=.false.
     contains
         procedure :: scope_owner
         procedure, private :: lookup_name
@@ -78,6 +79,7 @@ module project_reader
         procedure :: specific_procedure
         procedure :: assignment_interface
         procedure :: assignment_specifics
+        procedure :: bound_assignments
         procedure :: signature
         procedure :: same_parameter
         procedure :: resolve_selector
@@ -101,6 +103,12 @@ contains
         call collect_project(files, external, self%entries, ok, bindings_only=.true., saved_cache=self%cache)
         if (.not. ok) return
         self%files=>files
+        do i=2,size(self%entries)
+            associate(d=>self%entries(i)%unit)
+                if (d%kind/=stmt_type.or..not.allocated(d%types)) cycle
+                if (allocated(d%types%assignments)) self%has_bound_assignments=.true.
+            end associate
+        end do
         allocate(self%base(size(files)+1))
         n = 1
         do i=1,size(files)
@@ -485,13 +493,15 @@ contains
         integer, intent(in) :: provider
         character(*), intent(in) :: name
         integer :: slot
+        type(linked_type) :: info
         definition=0
         associate(e=>self%entries(provider))
             slot=e%unit%objects%locate(trim(name))
             if (slot==0) return
-            associate(info=>e%type_of(slot))
-                definition=info%definition
-            end associate
+            ! GNU Fortran 10-12 can free an invalid selector when the
+            ! function result is used directly as an ASSOCIATE selector.
+            info=e%type_of(slot)
+            definition=info%definition
         end associate
     end function
 
@@ -679,6 +689,32 @@ contains
         if (answer%kind/=procedure_binding.or.answer%owner<=1) return
         if (self%entries(answer%owner)%unit%kind==stmt_interface) owner=answer%owner
     end function
+
+    subroutine bound_assignments(self,definition,ids)
+        class(project_lookup), intent(in) :: self
+        integer, intent(in) :: definition
+        integer, allocatable, intent(out) :: ids(:)
+        integer :: j,parent
+        if (definition<=1.or.definition>size(self%entries)) return
+        associate(e=>self%entries(definition))
+            parent=e%parent
+            if (parent<=1.or..not.allocated(e%unit%types)) return
+            if (.not.allocated(e%unit%types%assignments)) return
+            if (e%unit%types%incomplete_assignment) then
+                allocate(ids(1),source=0)
+                return
+            end if
+            associate(a=>e%unit%types%assignments)
+                allocate(ids(a%n))
+                do j=1,a%n
+                    ids(j)=child(self%entries,parent,a%list(j)%value,.true.)
+                    if (ids(j)>1) then
+                        if (self%entries(ids(j))%unit%kind/=stmt_subroutine) ids(j)=0
+                    end if
+                end do
+            end associate
+        end associate
+    end subroutine
 
     subroutine assignment_specifics(self,owner,ids)
         class(project_lookup), intent(in) :: self

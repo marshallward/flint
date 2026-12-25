@@ -230,6 +230,14 @@ contains
         type(flow_cursor) :: cursor
         integer :: j
 
+        call inspect('subroutine s(a); integer,intent(in out)::a; a=a+1; end',3,stmt_assignment)
+        if (.not.checked(assignment_valid,0)) error stop 'split intent in out'
+        call inspect('subroutine s(a); intent(in out) a; integer a; a=1; end',4,stmt_assignment)
+        if (.not.checked(assignment_valid,0)) error stop 'separate intent in out'
+        call inspect('program p; external f; logical f,b; b=f(1); end',4,stmt_assignment)
+        if (.not.checked(assignment_valid,0)) error stop 'typed external scalar result'
+        call inspect('program p; integer a(3),v(2); a(v)=1; end',3,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_destination)) error stop 'possible repeated vector index'
         call inspect('subroutine s(a); integer a(*); a(1)=0; end',3,stmt_assignment)
         if (.not.checked(assignment_valid,0)) error stop 'element assignment'
         call operand(1,lhs,a)

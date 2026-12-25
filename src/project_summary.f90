@@ -22,6 +22,7 @@ module project_summary
     use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, use_generic, &
                                  import_spec, read_import, isolated_interface, restricts_host, import_none
     use project_names, only: names
+    use statement_forms, only: statement_form, read_form
     use association_syntax, only: assignment_generic
     use project_model, only: project_file, unit_model, call_site, object_info, object_type, default_kind, double_kind
     use project_model, only: site_call, site_designator, site_operand, site_import, site_extends, site_type, site_dispatch
@@ -262,6 +263,7 @@ contains
                     end if
                 case (stmt_procedure, stmt_generic, stmt_final)
                     if (d%kind == stmt_interface) call record_specifics(d, a, last)
+                    if (typed.and.d%kind==stmt_type.and.st(s)%kind==stmt_generic) call bound_assignment(d)
                 case (stmt_external, stmt_intrinsic)
                     do j=a+1,last
                         if (hash(j) == 0) cycle
@@ -496,6 +498,61 @@ contains
                 if (unrestricted) call d%uses(count_used)%excluded%add(remote_name)
             end do
         end subroutine record_use
+
+        ! Keep only concrete public assignment targets. Binding names
+        ! are local to the type; procedure names live in its host.
+        subroutine bound_assignment(d)
+            type(unit_model), intent(inout) :: d
+            type(statement_form) :: generic,binding
+            integer :: i,j,k,t,opening
+            logical :: visible,matched
+            call read_form(view,st,s,generic)
+            if (.not.generic%complete) return
+            opening=st(s)%scope
+            if (st(opening)%closing<=opening) return
+            visible=.true.
+            matched=.false.
+            do i=opening+1,s-1
+                if (st(i)%kind==stmt_contains) visible=.true.
+                if (st(i)%kind==stmt_private) visible=.false.
+            end do
+            do i=1,generic%count
+                associate(part=>generic%parts(i))
+                    select case(part%role)
+                    case('access')
+                        visible=lower(token(part%tokens%first))=='public'
+                    case('generic')
+                        matched=assignment_generic(view,part%tokens%first,part%tokens%last)
+                    end select
+                end associate
+            end do
+            if (.not.matched.or..not.visible) return
+            if (.not.allocated(d%types)) allocate(d%types)
+            if (.not.allocated(d%types%assignments)) allocate(d%types%assignments)
+            do i=1,generic%count
+                if (generic%parts(i)%role/='specific') cycle
+                t=generic%parts(i)%tokens%first
+                search: do j=opening+1,st(opening)%closing-1
+                    if (st(j)%kind/=stmt_procedure) cycle
+                    call read_form(view,st,j,binding)
+                    if (.not.binding%complete.or.binding%rule/=749) cycle
+                    do k=1,binding%count
+                        associate(part=>binding%parts(k))
+                            if (part%role=='interface') cycle search
+                            if (part%role=='binding_attr') then
+                                if (lower(token(part%tokens%first))=='nopass') cycle search
+                            end if
+                            if (part%role/='binding') cycle
+                            if (lower(token(part%tokens%first))/=lower(token(t))) cycle
+                            call d%types%assignments%add(lower(token(part%tokens%last)))
+                            exit search
+                        end associate
+                    end do
+                end do search
+                ! An inherited or deferred binding prevents unique selection.
+                if (j>=st(opening)%closing) d%types%incomplete_assignment=.true.
+            end do
+        end subroutine
 
         subroutine record_specifics(d, first, finish)
             type(unit_model), intent(inout) :: d

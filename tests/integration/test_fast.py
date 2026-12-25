@@ -3095,6 +3095,48 @@ end program
                     self.assertEqual([r['argument_status'] for r in rows if r['kind'] == 'call'], ['valid'])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_assignment_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp, 'client.f90')
+            lib = Path(tmp, 'provider.f90')
+            lib.write_text('''module m
+private
+type, public :: t
+integer n
+contains
+procedure, private :: set => put
+generic :: assignment(=) => set
+end type
+contains
+subroutine put(x,n)
+class(t), intent(in out) :: x
+integer, intent(in) :: n
+x%n=n
+end subroutine
+end module
+''')
+            app.write_text('''program p
+use m, only: t
+type(t) x
+integer, pointer :: ptr
+integer, target :: n
+x=1
+if (.true.) x%n=2
+ptr=>n
+n=.false.
+x=.false.
+end
+''')
+            cmd = [os.environ['FLINT_NATIVE'], 'tag', '--assignments', '--dependency', lib, app]
+            rows = list(map(json.loads, subprocess.check_output(cmd).splitlines()))
+            self.assertEqual([r['line'] for r in rows], [6, 7, 8, 9, 10])
+            self.assertEqual([r['status'] for r in rows], ['valid', 'valid', 'unchecked', 'invalid', 'unknown'])
+            self.assertGreater(rows[0]['project_subroutine'], 0)
+            self.assertTrue(rows[2]['pointer'])
+            self.assertEqual(rows[3]['reason'], 'types')
+            self.assertEqual(rows[4]['reason'], 'dispatch')
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_processor_kinds(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'target.f90')

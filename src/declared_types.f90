@@ -4,7 +4,7 @@ module declared_types
     use array_specs, only: array_spec_rank, literal_bound
     use type_selectors, only: type_selector, read_selector
     use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
-    use declarations, only: span, spelling, attr_optional, attr_allocatable, attr_target, attr_intent
+    use declarations, only: span, spelling, attr_optional, attr_allocatable, attr_target, attr_intent, attr_external
     use bulk_scanner, only: folded_code
     use syntax, only: statement
     use semantic_views, only: semantic_source
@@ -28,6 +28,8 @@ module declared_types
         is_procedure=512, is_assumed_type=1024, is_unlimited=2048, is_input=4096, is_assumed_shape=8192, &
         is_polymorphic=16384
     public :: mark_optional_dummy, record_shape
+    integer, parameter, public :: intent_unspecified=0, intent_in=1, intent_out=2, intent_inout=3
+    public :: read_intent
     ! References belong to one token stream. A zero statement is a miss;
     ! entity is the one-based declarator, or zero for a type definition.
     type entity_ref
@@ -54,6 +56,27 @@ module declared_types
         integer(int16) :: attributes=0
     end type
 contains
+    ! R828 permits both INOUT and the two-token spelling IN OUT.
+    integer function read_intent(v,t,last) result(mode)
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: t,last
+        mode=intent_unspecified
+        if (t>=last) return
+        select case(spelling(v%text,v%lo,v%hi,t))
+        case('in')
+            select case(spelling(v%text,v%lo,v%hi,t+1))
+            case(')')
+                mode=intent_in
+            case('out')
+                mode=intent_inout
+            end select
+        case('out')
+            mode=intent_out
+        case('inout')
+            mode=intent_inout
+        end select
+    end function
+
     pure integer function intrinsic_category(spec) result(category)
         character(*), intent(in) :: spec
         select case(spec)
@@ -215,11 +238,20 @@ contains
             associate(attrs=>items(ref%statement)%decl%attributes)
                 do i=1,size(attrs)
                     if (attrs(i)%kind/=attr_intent.or.attrs(i)%last<attrs(i)%first+3) cycle
-                    if (spelling(v%text,v%lo,v%hi,attrs(i)%first+2)=='in') attributes=ior(attributes,is_input)
+                    if (read_intent(v,attrs(i)%first+2,attrs(i)%last)==intent_in) attributes=ior(attributes,is_input)
                 end do
             end associate
         end if
-        if (ref%callable) return
+        if (ref%callable) then
+            ! An implicit-interface external with a declared intrinsic
+            ! result type must have a scalar result (15.4.2.2).
+            if (ref%entity>0) then
+                associate(decl=>items(ref%statement)%decl)
+                    if (.not.decl%is_procedure.or.decl%has(attr_external)) rank=0
+                end associate
+            end if
+            return
+        end if
         if (ref%entity <= 0 .and. ref%entity /= prefix_result .and. ref%separate_shape%first == 0) return
         shape = declared_shape(items, ref, rank_unknown)
         if (present(bounds)) bounds=shape

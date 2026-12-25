@@ -60,6 +60,8 @@ module project_model
     end type
 
     type type_table
+        type(names), allocatable :: assignments
+        logical :: incomplete_assignment=.false.
         type(procedure_interface), allocatable :: interface
         type(object_type), allocatable :: objects(:)
         type(names) :: selectors

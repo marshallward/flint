@@ -229,7 +229,7 @@ $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/semantic_views.
 $(OUT)/doc_checks.o: $(OUT)/paths.o $(OUT)/documentation.o
 $(OUT)/project_names.o: $(OUT)/bulk.o $(OUT)/preprocess.o
 $(OUT)/project_model.o: $(OUT)/project_names.o $(OUT)/procedure_interfaces.o
-$(OUT)/project_summary.o: $(OUT)/project_model.o $(OUT)/frontend.o $(OUT)/symbols.o
+$(OUT)/project_summary.o: $(OUT)/project_model.o $(OUT)/frontend.o $(OUT)/symbols.o $(OUT)/statement_forms.o
 $(OUT)/project_resolution.o: $(OUT)/project_model.o $(OUT)/intrinsic_modules.o $(OUT)/intrinsic_catalog.o
 $(OUT)/project_link.o: $(OUT)/project_resolution.o
 $(OUT)/project_reader.o: $(OUT)/project_link.o

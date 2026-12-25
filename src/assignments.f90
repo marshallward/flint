@@ -1,54 +1,85 @@
 ! R1033. Keep selection of a specific independent of the checks that
 ! require a definable destination or runtime shape information.
 submodule (flint_semantics) assignment_analysis
-    use flint_roles, only: role_lhs, role_rhs, role_condition
+    use flint_roles, only: role_lhs, role_rhs, role_condition, role_pointer
     use flint_statements, only: stmt_where, stmt_where_stmt
-    use declared_types, only: unknown, whole, cmplx_type, derived, string_type, boolean, is_constant, is_input, is_polymorphic
+    use declared_types, only: unknown, whole, cmplx_type, derived, string_type, boolean, is_polymorphic
     use argument_checks, only: shape_operand, expression_extents
-    use procedure_checks, only: compare_type
+    use procedure_checks, only: compare_type, check_destination
     use type_facts, only: same_kind
     implicit none
-    type operand_info
-        type(type_fact) :: fact
-        type(reference_binding) :: ref
-        integer :: node=0, extent(15)=-1
-    end type
 contains
     module procedure assignment
-        type(region_list) :: regions
-        type(expression_tree) :: tree
-        type(type_fact), allocatable :: facts(:)
-        type(reference_binding), allocatable :: refs(:)
-        type(operand_info) :: lhs,rhs,mask
-        type(argument_check) :: check
-        type(procedure_interface), pointer :: sig
-        integer :: i,current,shift,p,opening
-        logical :: masked,unresolved
+        type(assignment_workspace), target :: local
+        type(assignment_workspace), pointer :: w
+        type(assignment_operands) :: pair
+        integer :: i,current,shift,opening
         if (.not.self%typed.or..not.self%trees) return
         if (self%items(s)%kind/=stmt_assignment.and.self%items(s)%action_kind/=stmt_assignment) return
-        call self%regions(s,regions,access=.true.)
-        do i=1,regions%count
-            select case(regions%items(i)%role)
-            case(role_lhs)
-                call capture(lhs)
-            case(role_rhs)
-                call capture(rhs)
-            case(role_condition)
-                if (self%items(s)%kind==stmt_where_stmt) call capture(mask)
-            end select
+        w=>local
+        if (present(work)) w=>work
+        call self%regions(s,w%regions,access=.true.)
+        do i=1,w%regions%count
+            associate(r=>w%regions%items(i))
+                select case(r%role)
+                case(role_pointer)
+                    answer%pointer=.true.
+                    return
+                case(role_condition)
+                    if (self%items(s)%kind/=stmt_where_stmt) cycle
+                case(role_lhs,role_rhs)
+                case default
+                    cycle
+                end select
+                call self%expression(s,r,w%tree,w%facts,w%refs,resolve_data=.true.)
+                if (w%tree%root==0) return
+                call capture_operand(self%context,r%role,w%tree,w%facts,w%refs,pair)
+            end associate
         end do
-        if (lhs%node==0.or.rhs%node==0) return
         call self%translate(s,current,shift)
+        opening=self%assignment_interface(self%scopes(current)%scope)
+        answer=assess_assignment(self,current,opening,pair)
+    end procedure
+
+    module procedure capture_operand
+        integer :: root,n
+        type(operand_info) :: x
+        root=tree%root
+        x%fact=facts(root)
+        x%ref=refs(root)
+        x%node=tree%nodes(root)%kind
+        n=x%fact%rank
+        if (n>=1.and.n<=size(x%extent)) &
+            call expression_extents(v,tree,facts,refs,shape_operand(tree,facts,root),x%extent(:n))
+        select case(role)
+        case(role_lhs)
+            pair%lhs=x
+            if (x%node==name_node.and.iand(x%ref%attributes,is_assumed_size)/=0) &
+                call pair%destination%reject(assignment_assumed_size)
+            call check_destination(pair%destination,tree,facts,refs,root,assignment_destination,actual_argument=.false.)
+        case(role_rhs)
+            pair%rhs=x
+        case(role_condition)
+            pair%mask=x
+        end select
+    end procedure
+
+    module procedure assess_assignment
+        type(argument_check) :: check
+        type(procedure_interface), pointer :: sig
+        type(operand_info) :: lhs,rhs,mask
+        integer :: p
+        logical :: masked,unresolved
+        lhs=pair%lhs
+        rhs=pair%rhs
+        mask=pair%mask
+        check=pair%destination
+        if (lhs%node==0.or.rhs%node==0) return
         masked=self%scopes(current)%kind==stmt_where_stmt
         p=self%scopes(current)%parent
         if (p>0) masked=masked.or.self%scopes(p)%kind==stmt_where
-        if (lhs%node==name_node.and.iand(lhs%ref%attributes,is_assumed_size)/=0) call check%reject(assignment_assumed_size)
-        if (iand(lhs%ref%attributes,is_constant)/=0.or.(iand(lhs%ref%attributes,is_input)/=0.and. &
-            iand(lhs%ref%attributes,is_pointer)==0)) call check%reject(assignment_destination)
-        if (lhs%node/=name_node.and.lhs%node/=reference_node) call check%uncertain(assignment_destination)
-        if (lhs%node==reference_node.and.lhs%ref%kind/=data_binding) call check%uncertain(assignment_destination)
         if (masked.and.lhs%fact%rank==0) call check%reject(assignment_rank)
-        if (self%items(s)%kind==stmt_where_stmt) then
+        if (self%scopes(current)%kind==stmt_where_stmt) then
             if (mask%fact%category==unknown) then
                 call check%uncertain(assignment_operand)
             else if (mask%fact%category/=boolean) then
@@ -57,9 +88,8 @@ contains
             if (mask%fact%rank==0) call check%reject(assignment_rank)
             call conform(mask,.false.)
         end if
-        opening=self%assignment_interface(self%scopes(current)%scope)
         unresolved=opening<0
-        if (opening>0) call dispatch()
+        if (opening>0.or.(opening==0.and.lhs%fact%category==derived)) call dispatch()
         if (answer%specific%kind==procedure_binding) then
             sig=>self%signature(answer%specific)
             if (masked.and..not.sig%elemental) call check%reject(assignment_elemental)
@@ -74,20 +104,6 @@ contains
         answer%status=check%status
         answer%reason=check%reason
     contains
-        subroutine capture(x)
-            type(operand_info), intent(out) :: x
-            integer :: root,n
-            call self%expression(s,regions%items(i),tree,facts,refs,resolve_data=.true.)
-            root=tree%root
-            if (root==0) return
-            x%fact=facts(root)
-            x%ref=refs(root)
-            x%node=tree%nodes(root)%kind
-            n=x%fact%rank
-            if (n<1.or.n>size(x%extent)) return
-            call expression_extents(self%context,tree,facts,refs,shape_operand(tree,facts,root),x%extent(:n))
-        end subroutine
-
         subroutine intrinsic_assignment()
             associate(a=>lhs%fact,b=>rhs%fact)
                 if (a%category==unknown.or.b%category==unknown) then
@@ -126,15 +142,28 @@ contains
 
         subroutine dispatch()
             type(argument_check) :: match
-            integer, allocatable :: ids(:)
+            integer, allocatable :: ids(:),bound(:)
             integer :: j,level,possible(2),selected(2)
             unresolved=.true.
             if (associated(self%lookup)) then
-                call self%lookup%assignment_specifics(opening,ids)
-            else
+                if (opening>0) then
+                    call self%lookup%assignment_specifics(opening,ids)
+                    if (.not.allocated(ids)) return
+                end if
+                if (lhs%fact%category==derived.and.self%lookup%has_bound_assignments) then
+                    call self%lookup%bound_assignments(lhs%fact%project_definition,bound)
+                    if (allocated(bound)) then
+                        if (iand(lhs%ref%attributes,is_polymorphic)/=0.or.allocated(ids)) return
+                        call move_alloc(bound,ids)
+                    end if
+                end if
+            else if (opening>0) then
                 call self%names%specifics(self%context,self%scopes,opening,stmt_subroutine,ids)
             end if
-            if (.not.allocated(ids)) return
+            if (.not.allocated(ids)) then
+                unresolved=opening>0
+                return
+            end if
             possible=0
             selected=0
             do j=1,size(ids)

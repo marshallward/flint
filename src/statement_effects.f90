@@ -10,7 +10,7 @@ submodule (flint_semantics) statement_effect_analysis
         deallocate_object, pointer_access=>pointer, target_access=>target, update
     use expressions, only: keyword_node, conditional_node, defined_unary, defined_binary, implied_do_node, &
         power, multiply, divide, array_node, logical_and, logical_or, group_node
-    use flint_roles, only: role_condition, role_mask, role_lhs, role_nullify, role_input, role_unit, role_iomsg, &
+    use flint_roles, only: role_condition, role_mask, role_lhs, role_rhs, role_nullify, role_input, role_unit, role_iomsg, &
         role_errmsg, role_newunit, role_id, role_iostat, role_stat, role_source, role_loop_variable, role_target, &
         role_association
     use flint_statements, only: stmt_where_stmt, stmt_where, stmt_if, stmt_nullify, stmt_do, stmt_branch, &
@@ -420,6 +420,9 @@ contains
         integer, allocatable :: mapping(:)
         type(reference_binding) :: callee
         type(assignment_check) :: assignment_result
+        type(assignment_operands) :: operands
+        integer :: opening,lhs,rhs,region
+        logical :: dispatch
         type(effect_subject) :: obj
         type(loop_control) :: loop
         type(control_header) :: header
@@ -469,10 +472,24 @@ contains
         has_source=.false.
         async=.false.
         sync_possible=.true.
+        dispatch=.false.
         select case(kind)
         case(stmt_call,stmt_nullify,stmt_branch)
         case(stmt_assignment)
-            call defined_assignment()
+            opening=self%assignment_interface(self%scopes(current)%scope)
+            dispatch=opening/=0
+            if (associated(self%lookup)) dispatch=dispatch.or.self%lookup%has_bound_assignments
+            if (dispatch) then
+                lhs=0
+                rhs=0
+                do k=1,work%regions%count
+                    if (work%regions%items(k)%role==role_lhs) lhs=k
+                    if (work%regions%items(k)%role==role_rhs) rhs=k
+                end do
+                dispatch=lhs/=0.and.rhs/=0
+                if (dispatch.and.opening<0) call gap(gap_implicit)
+                dispatch=dispatch.and.opening>=0
+            end if
         case(stmt_if,stmt_where,stmt_associate)
             if (self%scopes(current)%closing==0) call gap(gap_control)
         case(stmt_do)
@@ -548,7 +565,14 @@ contains
             return
         end select
         do k=1,work%regions%count
-            associate(r=>work%regions%items(k))
+            ! Retain the RHS facts before processing destination events.
+            ! Both operands then use the same trees as ordinary accesses.
+            region=k
+            if (dispatch) then
+                if (k==min(lhs,rhs)) region=rhs
+                if (k==max(lhs,rhs)) region=lhs
+            end if
+            associate(r=>work%regions%items(region))
                 role=r%role
                 if (role==role_argument) position=position+1
                 if (role==role_callee) then
@@ -582,6 +606,10 @@ contains
             if (work%tree%root==0) then
                 call gap(gap_syntax)
                 cycle
+            end if
+            if (dispatch) then
+                call capture_operand(self%context,role,work%tree,work%facts,work%refs,operands)
+                if (role==role_lhs) call defined_assignment()
             end if
             conditional=.false.
             if (masked) call evaluation_masks()
@@ -639,24 +667,17 @@ contains
         call iteration_names(self,result,merge(current,0,kind==stmt_do.and.loop%concurrent/=0))
     contains
         subroutine defined_assignment()
-            integer :: j,t,opening
-            opening=self%assignment_interface(self%scopes(current)%scope)
-            if (opening==0) return
-            do j=1,work%regions%count
-                if (work%regions%items(j)%role==role_lhs) exit
-            end do
-            if (j>work%regions%count) return ! pointer assignment
-            if (opening<0) then
-                call gap(gap_implicit)
-                return
+            integer :: t
+            if (opening==0) then
+                if (operands%lhs%fact%category/=derived) return
             end if
-            assignment_result=self%assignment(s)
+            assignment_result=assess_assignment(self,current,opening,operands)
             if (assignment_result%specific%kind/=procedure_binding) then
                 if (assignment_result%reason==assignment_dispatch) call gap(gap_implicit)
                 return
             end if
             ! A linked provider's name token belongs to a different view.
-            t=work%regions%items(j)%tokens%last+shift+1
+            t=work%regions%items(lhs)%tokens%last+shift+1
             if (.not.associated(self%lookup)) t=self%scopes(assignment_result%specific%local_subroutine)%name
             call result%add_subject(effect_subject(root=assignment_result%specific,tokens=span(t,t),token=t,role=role_callee))
             subject=result%nsubjects

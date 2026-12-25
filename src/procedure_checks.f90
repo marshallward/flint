@@ -27,7 +27,7 @@ module procedure_checks
                            conditional_node, coindexed_node
     implicit none
     private
-    public :: check_specific, applicable, compare_type
+    public :: check_specific, applicable, compare_type, check_destination
     type(dummy_requirement), parameter :: allocatable_arg=dummy_requirement(expression_requirement(), &
         allocatable_required,allocatable_required,required=is_allocatable)
     type(dummy_requirement), parameter :: pointer_arg=dummy_requirement(expression_requirement(), &
@@ -202,19 +202,7 @@ contains
                     end if
                     if (d%intent==intent_out.or.d%intent==intent_inout) then
                         if (actual%rank==0) scalar_output=.true.
-                        select case(tree%nodes(j)%kind)
-                        case(name_node)
-                            if (iand(flags,is_constant)/=0.or.(iand(flags,is_input)/=0.and. &
-                                iand(flags,is_pointer)==0)) call answer%reject(definable_required)
-                        case(reference_node)
-                            call output_reference(j)
-                        case(component_node)
-                            call output_component(j)
-                        case(conditional_node,coindexed_node)
-                            call answer%uncertain(definable_required)
-                        case default
-                            call answer%reject(definable_required)
-                        end select
+                        call check_destination(answer,tree,facts,bindings,j,definable_required,actual_argument=.true.)
                     end if
                     if (iand(d%attributes,is_allocatable)/=0) then
                         if (tree%nodes(j)%kind==conditional_node) then
@@ -329,17 +317,45 @@ contains
             end if
         end subroutine
 
+    end subroutine
+
+    ! Both an assignment and a writable dummy need a designator. A vector
+    ! subscript is prohibited for the latter; assignment instead needs
+    ! evidence about repeated indices.
+    subroutine check_destination(answer,tree,facts,bindings,j,reason,actual_argument)
+        type(argument_check), intent(inout) :: answer
+        type(expression_tree), intent(in) :: tree
+        type(type_fact), intent(in) :: facts(:)
+        type(reference_binding), intent(in) :: bindings(:)
+        integer, intent(in) :: j,reason
+        logical, intent(in) :: actual_argument
+        select case(tree%nodes(j)%kind)
+        case(name_node)
+            associate(flags=>bindings(j)%attributes)
+                if (iand(flags,is_constant)/=0.or.(iand(flags,is_input)/=0.and. &
+                    iand(flags,is_pointer)==0)) call answer%reject(reason)
+            end associate
+        case(reference_node)
+            call output_reference(j)
+        case(component_node)
+            call output_component(j)
+        case(conditional_node,coindexed_node)
+            call answer%uncertain(reason)
+        case default
+            call answer%reject(reason)
+        end select
+    contains
         subroutine output_reference(node)
             integer, intent(in) :: node
             integer :: base
             base=tree%nodes(node)%child
             associate(flags=>bindings(node)%attributes)
                 if (facts(base)%rank<=0.or.iand(flags,attributes_known)==0) then
-                    call answer%uncertain(definable_required)
+                    call answer%uncertain(reason)
                     return
                 end if
                 if (iand(flags,is_constant)/=0.or.(iand(flags,is_input)/=0.and.iand(flags,is_pointer)==0)) &
-                    call answer%reject(definable_required)
+                    call answer%reject(reason)
             end associate
             call check_subscripts(base)
         end subroutine
@@ -359,18 +375,18 @@ contains
                     call check_subscripts(base)
                 end if
                 if (tree%nodes(base)%kind/=name_node.or.facts(base)%category==unknown) then
-                    call answer%uncertain(definable_required)
+                    call answer%uncertain(reason)
                     return
                 end if
                 associate(flags=>bindings(part)%attributes)
                     if (part==tree%nodes(node)%child.and.iand(flags,attributes_known)==0) &
-                        call answer%uncertain(definable_required)
+                        call answer%uncertain(reason)
                     if (iand(flags,ior(is_input,is_constant))/=0) restricted=.true.
                     if (iand(flags,is_pointer)/=0) restricted=.false.
                 end associate
                 part=tree%nodes(part)%next
             end do
-            if (restricted) call answer%uncertain(definable_required)
+            if (restricted) call answer%uncertain(reason)
         end subroutine
 
         subroutine check_subscripts(base)
@@ -379,8 +395,8 @@ contains
             sub=tree%nodes(base)%next
             do while(sub/=0)
                 if (tree%nodes(sub)%kind/=triplet_node) then
-                    if (facts(sub)%rank>0) call answer%reject(definable_required)
-                    if (facts(sub)%rank<0) call answer%uncertain(definable_required)
+                    if (facts(sub)%rank>0.and.actual_argument) call answer%reject(reason)
+                    if (facts(sub)%rank/=0) call answer%uncertain(reason)
                 end if
                 sub=tree%nodes(sub)%next
             end do

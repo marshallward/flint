@@ -6,9 +6,10 @@ module procedure_interfaces
     use semantic_views, only: semantic_source
     use syntax, only: statement
     use procedure_headers, only: header_spec, read_procedure_header
-    use declarations, only: attr_intent, attr_contiguous, attr_value, spelling, span
+    use declarations, only: attr_intent, attr_contiguous, attr_value, span
     use declared_types, only: declared_entity, facts_for, declaration_facts, is_optional, is_pointer, is_allocatable, &
                               is_assumed_shape, is_assumed_size, record_shape
+    use declared_types, only: read_intent, intent_unspecified, intent_in, intent_out, intent_inout
     use type_facts, only: type_fact, selector, kind_default, kind_double
     use attribute_objects, only: object_list, attribute_object, read_objects
     use array_specs, only: array_spec_rank, element_count
@@ -17,7 +18,7 @@ module procedure_interfaces
     implicit none
     private
     public :: procedure_interface, dummy_characteristics, read_interface
-    integer, parameter, public :: intent_unspecified=0, intent_in=1, intent_out=2, intent_inout=3
+    public :: intent_unspecified, intent_in, intent_out, intent_inout
     type dummy_characteristics
         type(type_fact) :: declared
         type(kind_query), allocatable :: query
@@ -163,15 +164,7 @@ contains
         end subroutine
         subroutine intent_spec(index,token)
             integer, intent(in) :: index,token
-            if (token>last) return
-            select case(spelling(v%text,v%lo,v%hi,token))
-            case('in')
-                sig%dummy(index)%intent=intent_in
-            case('out')
-                sig%dummy(index)%intent=intent_out
-            case('inout')
-                sig%dummy(index)%intent=intent_inout
-            end select
+            sig%dummy(index)%intent=read_intent(v,token,last)
         end subroutine
     end subroutine
 end module

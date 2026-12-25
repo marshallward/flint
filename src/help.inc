@@ -166,6 +166,7 @@ subroutine usage(command,unit)
             '                 Implies --expressions. Unsupported regions keep their tokens.', &
             '  --types        Annotate --tree with inferred types, kinds and ranks.', &
             '  --kind-values  Include resolved kind numbers in typed JSON.', &
+            '  --assignments  Report assignment checks as JSON lines.', &
             '  --processor NAME  Kind assumptions: gfortran (default) or standard.', &
             '  --processor-file FILE  Load target kinds from a processor probe.', &
             '  -fdefault-integer-8, -fdefault-real-8, -fdefault-double-8  Override defaults.', &

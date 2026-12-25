@@ -118,7 +118,8 @@ subroutine candidates(n)
         case ('tag')
             options=options//' --dependency'
             options=options//' --features --list-features --std --enable-feature --disable-feature --strict'
-            options=options//' --processor --processor-file --kind-values -fdefault-integer-8 -fdefault-real-8 -fdefault-double-8'
+            options=options//' --processor --processor-file --kind-values --assignments'
+            options=options//' -fdefault-integer-8 -fdefault-real-8 -fdefault-double-8'
             options=options//' --json --grammar --expanded --expressions --tree --types --access --dependencies --unresolved'// &
                 ' --compact --ascii -L --lines'
         case ('check-docs')

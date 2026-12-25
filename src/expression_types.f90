@@ -620,7 +620,18 @@ contains
                 found=.true.
                 return
             end if
-            if (facts(base)%category/=unknown) return
+            if (facts(base)%category/=unknown) then
+                ! A scalar result declaration plus a procedure binding
+                ! (e.g. LOGICAL LSAME; EXTERNAL LSAME) supplies rank too.
+                ! A type declaration alone cannot distinguish a call.
+                if (present(bindings)) then
+                    if (bindings(id)%kind==procedure_binding.and.facts(base)%rank==0) then
+                        f=facts(base)
+                        found=.true.
+                    end if
+                end if
+                return
+            end if
             if (present(lookup)) then
                 binding%project_function=lookup%specific_procedure(v,scope,t,stmt_function,candidates)
                 if (allocated(candidates)) binding%project_function=choose_specific(v,tree,base,facts,names,lookup,candidates)

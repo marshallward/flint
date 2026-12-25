@@ -8,7 +8,7 @@ module symbols
     use type_facts, only: kind_explicit, type_fact, selector
     use header_syntax, only: header_spec, read_header
     use flint_statements, only: stmt_procedure, stmt_intent
-    use declared_types, only: is_input
+    use declared_types, only: is_input, read_intent, intent_in, is_procedure
     use declared_types, only: is_constant, is_pointer, is_optional, is_allocatable, is_target, mark_optional_dummy
     use scope_syntax, only: statement_dummy_end
     use intrinsic_modules, only: intrinsic_module, parameter_id
@@ -350,6 +350,7 @@ contains
                         if (hash(j)/=0) call self%add(hash,entity_ref(s,s,hides_intrinsic,j))
                     end do
                 case (stmt_external, stmt_intrinsic)
+                    if (items(s)%kind==stmt_external.and.first_attribute==0) first_attribute=s
                     role = merge(explicit_intrinsic, hides_intrinsic, items(s)%kind == stmt_intrinsic)
                     j=a+1
                     do while(j<=last)
@@ -428,6 +429,15 @@ contains
         do s = first, size(v%stmt)-1
             scope = items(s)%scope
             select case (items(s)%kind)
+            case (stmt_external)
+                do t=items(s)%code+1,v%stmt(s+1)
+                    if (v%hash(t)==0) cycle
+                    ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.false.)
+                    if (ref%entity<=0.or.ref%callable) cycle
+                    ref%callable=.true.
+                    ref%attributes=ior(ref%attributes,is_procedure)
+                    call self%add(v%hash,ref)
+                end do
             case (stmt_parameter)
                 i=items(s)%code
                 do while (next_parameter(v,i,v%stmt(s+1),t,value))
@@ -440,7 +450,7 @@ contains
                 i=items(s)%code+1
                 if (items(s)%kind==stmt_intent) then
                     if (i+3>v%stmt(s+1)) cycle
-                    if (spelling(v%text,v%lo,v%hi,i+1)/='in') cycle
+                    if (read_intent(v,i+1,v%stmt(s+1))/=intent_in) cycle
                     i=i+3
                 end if
                 do t=i,v%stmt(s+1)

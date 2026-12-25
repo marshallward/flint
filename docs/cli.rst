@@ -1566,6 +1566,25 @@ statements are outside this count. The remaining runs measure median elapsed tim
 ``tag --tree --compact`` with output discarded, and median peak resident
 memory where ``wait4`` is available. Use ``--runs 0`` for counts alone.
 
+For assignment checks, use ``tag --assignments`` directly or summarize
+the same inputs with the corpus tool::
+
+    flint tag --assignments --dependency lib/ app/
+    python tools/corpus.py --assignments --details sites.jsonl
+    python tools/corpus.py --assignments --linked --corpus mom6 --corpus stdlib
+
+The CLI emits one JSON object per assignment candidate, including
+single-line actions. Each row contains ``path``, ``statement``, ``line``
+and ``status``. ``invalid`` and ``unknown`` include a reason. ``valid``
+means the implemented checks passed. Recognized pointer assignments
+have ``"pointer":true`` and status ``unchecked``. A selected defined
+assignment includes a local or project subroutine index for this analysis.
+An invalid assignment does not change the command's exit status.
+
+The corpus summary groups sites by status and reason and gives the first
+example of each reason. ``pointers`` is a subset of ``unchecked``.
+``--details`` saves the individual rows with their corpus names.
+
 For semantic coverage, run the same inputs through ``tag --kind-values``::
 
     python tools/corpus.py --semantic --corpus flint --corpus mom6

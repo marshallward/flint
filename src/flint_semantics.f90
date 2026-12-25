@@ -103,6 +103,23 @@ module flint_semantics
     type, public :: assignment_check
         integer :: status=assignment_unchecked, reason=0
         type(reference_binding) :: specific
+        logical :: pointer=.false.
+    end type
+    type, public :: assignment_workspace
+        private
+        type(region_list) :: regions
+        type(expression_tree) :: tree
+        type(type_fact), allocatable :: facts(:)
+        type(reference_binding), allocatable :: refs(:)
+    end type
+    type operand_info
+        type(type_fact) :: fact
+        type(reference_binding) :: ref
+        integer :: node=0, extent(15)=-1
+    end type
+    type assignment_operands
+        type(operand_info) :: lhs,rhs,mask
+        type(argument_check) :: destination
     end type
 
     type semantic_index
@@ -156,9 +173,24 @@ module flint_semantics
         procedure :: statement_effects => collect_effects
     end type
     interface
-        module function assignment(self,s) result(answer)
+        module function assignment(self,s,work) result(answer)
             class(semantic_index), target, intent(in) :: self
             integer, intent(in) :: s
+            type(assignment_workspace), optional, target, intent(inout) :: work
+            type(assignment_check) :: answer
+        end function
+        module subroutine capture_operand(v,role,tree,facts,refs,pair)
+            type(semantic_source), intent(in) :: v
+            integer, intent(in) :: role
+            type(expression_tree), intent(in) :: tree
+            type(type_fact), intent(in) :: facts(:)
+            type(reference_binding), intent(in) :: refs(:)
+            type(assignment_operands), intent(inout) :: pair
+        end subroutine
+        module function assess_assignment(self,current,opening,pair) result(answer)
+            class(semantic_index), target, intent(in) :: self
+            integer, intent(in) :: current,opening
+            type(assignment_operands), intent(in) :: pair
             type(assignment_check) :: answer
         end function
         module subroutine collect_effects(self,s,result,work)

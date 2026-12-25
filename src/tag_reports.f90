@@ -20,7 +20,7 @@ module tag_reports
     end type
     type tag_options
         type(processor_model) :: processor=gfortran_model
-        logical :: show_kinds=.false.
+        logical :: show_kinds=.false., assignments=.false.
         type(language_profile) :: profile
         logical :: features=.false.,inventory=.false.,list_features=.false.
         logical :: access=.false.

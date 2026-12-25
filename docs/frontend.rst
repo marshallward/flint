@@ -556,8 +556,14 @@ ask the typed index about the statement as a whole::
     end select
     sig => idx%signature(check%specific)
 
+For repeated inquiries, declare a caller-owned ``type(assignment_workspace)``
+from ``flint_semantics`` and call ``idx%assignment(s,work)``. It reuses
+region, tree, fact and binding storage across statements. The returned
+check is independent of that storage.
+
 ``assignment_unchecked`` means the inquiry did not obtain an R1033
-operand pair. Pointer assignment (``=>``) is a separate statement.
+operand pair. ``check%pointer`` identifies recognized pointer assignment
+(``=>``), which has separate validity rules.
 ``assignment_invalid`` reports a known contradiction. For example,
 ``a=0`` with ``integer a(*)`` violates C1015; ``a(1)=0`` does not.
 ``assignment_unknown`` includes unresolved dispatch and runtime shape
@@ -576,8 +582,11 @@ assignment, including through linked source. It remains available when
 a subsequent check fails, for example when WHERE requires an elemental
 procedure. An absent specific alone cannot establish intrinsic assignment.
 The generic search supports ordinary interfaces and gives matching
-nonelemental specifics priority over elemental expansion. Type-bound
-generics and merging several visible overload sets require further work.
+nonelemental specifics priority over elemental expansion. Linked analysis
+also follows a public type-bound assignment on a nonpolymorphic left
+operand to a concrete procedure in the type's host, including a renamed
+binding. Inheritance, dynamic dispatch, right-hand passed objects and
+merging visible overload sets remain incomplete.
 
 Statement effects
 ~~~~~~~~~~~~~~~~~

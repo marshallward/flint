@@ -195,21 +195,53 @@ def semantic_survey(cli, name, flags, root=None):
     print(json.dumps({'corpus': name, **report}), flush=True)
 
 
+def assignment_survey(cli, name, flags, root, details):
+    cmd = [cli, 'tag', '--assignments', *flags]
+    counts, reasons, examples = Counter(), Counter(), {}
+    specifics = pointers = 0
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE) as process:
+        for row in map(json.loads, process.stdout):
+            if root:
+                row['path'] = str(Path(row['path']).relative_to(root))
+            status = row['status']
+            counts[status] += 1
+            pointers += int(row.get('pointer', False))
+            specifics += int('local_subroutine' in row or 'project_subroutine' in row)
+            if 'reason' in row:
+                key = status + ':' + row['reason']
+                reasons[key] += 1
+                examples.setdefault(key, [row['path'], row['line']])
+            if details:
+                print(json.dumps({'corpus': name, **row}), file=details)
+        if process.wait():
+            raise subprocess.CalledProcessError(process.returncode, cmd)
+    if not counts:
+        raise SystemExit(f'{name}: no assignment candidates')
+    print(json.dumps(dict(corpus=name, candidates=sum(counts.values()), status=counts,
+                          specifics=specifics, pointers=pointers, reasons=reasons, examples=examples)), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cli', default='build/flint')
     parser.add_argument('--runs', type=int, default=3, help='timed runs after coverage (0 for coverage only)')
     parser.add_argument('--stdlib', type=Path, help='existing generated stdlib tree with src, test, example and include')
     parser.add_argument('--corpus', action='append', choices=['mom6','lapack','lfortran','stdlib','flint'])
-    parser.add_argument('--semantic', action='store_true',
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--semantic', action='store_true',
                         help='stream tag --kind-values and emit one coverage summary per corpus instead of timings')
+    mode.add_argument('--assignments', action='store_true', help='summarize assignment status and reasons')
+    parser.add_argument('--details', type=argparse.FileType('w'), help='save assignment sites as JSON lines')
     parser.add_argument('--linked', action='store_true',
-                        help='include MOM6 configuration and selected FMS sources, and stdlib providers (--semantic)')
+                        help='include MOM6 configuration and selected FMS sources, and stdlib providers')
     args = parser.parse_args()
     if args.runs < 0:
         parser.error('--runs must be nonnegative')
-    if args.linked and not args.semantic:
-        parser.error('--linked requires --semantic')
+    if args.details and not args.assignments:
+        parser.error('--details requires --assignments')
+    analysis = args.semantic or args.assignments
+    if args.linked and not analysis:
+        parser.error('--linked requires --semantic or --assignments')
     cases = {
         'mom6': ['-Isamples/mom6/src/framework', '-Isamples/mom6/config_src/memory/dynamic_symmetric',
                  '--exclude', 'samples/mom6/src/parameterizations/CVmix', 'samples/mom6/src'],
@@ -223,16 +255,19 @@ def main():
             cases['mom6'].extend(['--dependency', Path('samples', path)])
 
     def run(name, flags, root=None):
-        if args.semantic:
+        if analysis:
             if args.linked and '--dependency' in flags:
                 name += '/linked'
-            semantic_survey(args.cli, name, flags, root)
+            if args.assignments:
+                assignment_survey(args.cli, name, flags, root, args.details)
+            else:
+                semantic_survey(args.cli, name, flags, root)
         else:
             survey(args.cli, name, flags, args.runs)
 
     defaults = [*cases, 'lfortran', 'stdlib']
     cases['flint'] = ['src']
-    if args.semantic:
+    if analysis:
         defaults.append('flint')
     for name in args.corpus or defaults:
         if name == 'lfortran':
@@ -243,7 +278,7 @@ def main():
             run(name, cases[name])
             continue
         with tempfile.TemporaryDirectory(prefix='flint-stdlib-') as work:
-            root = args.stdlib or prepare(Path('samples/stdlib'), work, quiet=args.semantic)
+            root = args.stdlib or prepare(Path('samples/stdlib'), work, quiet=analysis)
             if not any((root / 'src').rglob('temp/*.[fF]90')):
                 parser.error('expected generated stdlib Fortran in src/**/temp/')
             for folder in ('src', 'test', 'example'):

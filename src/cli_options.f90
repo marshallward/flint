@@ -248,6 +248,8 @@ contains
             end if
         end associate
         if (cli%tags%features.and.cli%tags%expressions) call usage(command)
+        if (cli%tags%assignments.and.(cli%tags%grammar.or.cli%tags%dependencies.or.cli%tags%compact.or. &
+            cli%tags%show_kinds.or.cli%tags%access)) call usage(command)
         if (cli%tags%expanded.and.(cli%tags%features.or.cli%tags%expressions)) call usage(command)
         if (cli%tags%grammar.and.(cli%tags%features.or.cli%tags%expanded.or.cli%tags%dependencies)) call usage(command)
         if (cli%action==cmd_tag.and.cli%strict.and.(.not.cli%tags%features.or.cli%tags%list_features)) call usage(command)
@@ -399,8 +401,9 @@ contains
                 real8=.true.
             case ('-fdefault-double-8','--default-double-8')
                 double8=.true.
-            case ('--kind-values')
-                cli%tags%show_kinds=.true.
+            case ('--kind-values','--assignments')
+                if (arg=='--kind-values') cli%tags%show_kinds=.true.
+                if (arg=='--assignments') cli%tags%assignments=.true.
                 cli%tags%expressions=.true.
                 cli%tags%trees=.true.
                 cli%tags%types=.true.

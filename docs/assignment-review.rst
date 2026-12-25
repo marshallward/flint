@@ -91,6 +91,52 @@ decision the client still needs.
   dummy and reports an elementality violation. A linked two-file test
   checks that different RHS types select different procedures.
 
+Assignment survey
+-----------------
+
+``python tools/corpus.py --assignments --details sites.jsonl`` runs
+the statement inquiry on each recognized assignment candidate. The
+following comparison uses the same report driver on ``192ff73`` and
+after consolidation, with the corpus inputs in `completeness.rst
+<completeness.rst>`_. The default run links each project internally.
+The stdlib row combines three separate runs; LFortran includes the
+fixed-form groups.
+
+=================  ==========  ==============  =============  =========
+Input              Candidates  Unknown before  Unknown after  Invalid
+=================  ==========  ==============  =============  =========
+MOM6                   46,275           9,464          2,802          0
+LAPACK                100,240          10,701          2,999          0
+LFortran               53,453          16,320         12,082          5
+Generated stdlib      129,257          17,827         17,628          0
+=================  ==========  ==============  =============  =========
+
+The four fixed inputs contain 329,225 candidates. Of 3,769 unchecked
+sites, 3,736 are recognized pointer assignments and 33 are LFortran
+sites without a usable operand pair. Flint itself changed during the
+comparison; the final self-survey found 1,382 unknown out of 7,469
+candidates and no invalid assignments.
+
+All six initial invalid results were inspected. ``interface_01.f90``
+exposed a false positive: ``INTENT(IN OUT)`` was treated as input only.
+The five remaining sites in ``logical4.f90`` and
+``logical_to_integer_cast.f90`` use integer/logical conversions outside
+Fortran 2023 intrinsic assignment. No new invalid results appeared.
+
+Shared destination checks resolve many component writes. Conversely,
+97 previously accepted sites now lack evidence of definability, including
+vector subscripts where repeated values matter. Explicit EXTERNAL and a
+declared result type supply scalar rank for implicit-interface functions
+such as LAPACK's ``LSAME``. Linked type-bound assignment increases
+LFortran's selected specifics from 91 to 170.
+
+The first reported uncertainty is dispatch at 10,872 sites, shape at
+9,666, operand information at 9,336, rank at 2,954, destination at
+2,644 and type compatibility at 39. Adding source providers with
+``--linked`` reduces MOM6 unknowns to 2,229 and stdlib test and example
+unknowns to 3,969 and 332 respectively. These counts measure available
+evidence. They cannot establish the correctness of each accepted site.
+
 Pointer assignment
 ------------------
 
