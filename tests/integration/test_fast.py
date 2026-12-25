@@ -1021,6 +1021,8 @@ end subroutine
         self.assertEqual(candidates('find', 'x', '--j'), ['--json'])
         self.assertEqual(candidates('index', '--j'), ['--json'])
         self.assertEqual(candidates('index', '--ext'), ['--extended'])
+        self.assertIn('--dependency', candidates('tag', '--depend'))
+        self.assertEqual(candidates('calls', 'run', '--dependency', ''), [':files'])
         self.assertEqual(candidates('format', '--', '--on'), [':files'])
         self.assertEqual(candidates('gendoc', '-o', ''), [':dirs'])
         self.assertEqual(subprocess.run([cli, 'completion', 'unknown'], capture_output=True).returncode, 2)
@@ -2816,6 +2818,61 @@ end program
                 nodes = outputs(src)
                 self.assertNotIn('kind_value', nodes[0]['type'])
                 self.assertNotIn('inquiry_value', nodes[1]['type'])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_source_dependencies(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lib = root / 'lib'
+            lib.mkdir()
+            kinds = lib / 'kinds.F90'
+            kinds.write_text('module precision\ninteger, parameter :: wp=WIDTH\nend module\n')
+            api = lib / 'api.f90'
+            api.write_text('''module library
+use precision, only: wp
+implicit none
+include 'fields.inc'
+contains
+subroutine work(x)
+real(wp), intent(in) :: x
+end subroutine
+end module
+''')
+            (lib / 'fields.inc').write_text('real(wp) :: field(3)\n')
+            client = root / 'app.f90'
+            client.write_text('''program app
+use library, only: run=>work, v=>field
+print *, v(2)
+call run(1.0_8)
+end program
+''')
+            def tag(*args):
+                out = subprocess.check_output([cli, 'tag', '--kind-values', '-DWIDTH=8', *args])
+                return list(map(json.loads, out.splitlines()))
+
+            baseline = tag(client, api, kinds)
+            expected = [r for r in baseline if r['path'] == str(client)]
+            self.assertEqual(expected[3]['argument_status'], 'valid')
+            self.assertNotIn('argument_status', tag(client)[3])
+            alias = root / 'alias.f90'
+            alias.symlink_to(api)
+            self.assertEqual(tag(client, '--dependency', api, '--dependency='+str(kinds)), expected)
+            self.assertEqual(tag('--dependency', lib, root, '--dependency', alias), expected)
+            self.assertEqual(tag(client, '--dependency', lib, '--exclude', api), tag(client, '--dependency', kinds))
+            self.assertEqual({r['path'] for r in tag(client, api, '--dependency', lib)}, {str(client), str(api)})
+            query = subprocess.check_output([cli, 'calls', 'app', '--dependency', lib, '-DWIDTH=8', client], text=True)
+            self.assertIn('library::work', query)
+            self.assertIn(str(api), query)
+            empty = root / 'empty'
+            empty.mkdir()
+            binary = root / 'netcdf.mod'
+            binary.write_bytes(b'not Fortran')
+            for path in (empty, binary, root / 'missing'):
+                run = subprocess.run([cli, 'tag', client, '--dependency', path], capture_output=True)
+                self.assertEqual(run.returncode, 2)
+                self.assertIn(str(path).encode(), run.stderr)
+                self.assertFalse(run.stdout)
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_character_intrinsics(self):

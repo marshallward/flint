@@ -197,6 +197,12 @@ subroutine usage(command,unit)
         ! These pages already contain all their options.
     case default
         write(out,'(a)') '', 'Source selection:'
+        select case(command)
+        case ('tag')
+            write(out,'(a)') '  --dependency PATH  Link Fortran sources without tagging them (repeatable; implies --types)'
+        case ('calls','callers','uses','extends')
+            write(out,'(a)') '  --dependency PATH  Follow references into additional Fortran sources (repeatable)'
+        end select
         if (command/='format') write(out,'(a)') '  PATH defaults to the current directory.'
         if (command=='docs generate'.or.command=='docs check') then
             write(out,'(a)') '  Documentation uses active preprocessor branches.'

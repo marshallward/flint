@@ -894,11 +894,12 @@ means the call was unchecked. To inspect calls in Flint itself::
       jq -c '.expressions[].tree.nodes[]? | select(.argument_status)'
 
 For a directory or multiple files, ``tag --types`` also looks up imported
-objects in the selected sources. A single file uses local declarations.
+objects in the selected sources. A single file without dependencies uses local declarations.
 Compare the same line with and without the module providing the array::
 
     flint tag --types -L 4 tests/imports/client.f90
     flint tag --types -L 4 tests/imports
+    flint tag --dependency tests/imports/fields.f90 -L 4 tests/imports/client.f90
 
 The client imports ``temp => temperature``. With the provider selected,
 ``temp`` is a rank-one ``real(wp)`` array, ``temp(2)`` is a scalar data
@@ -908,6 +909,31 @@ restrict which declarations are available. ``-I`` supplies include
 paths, not modules. Select the module source explicitly or include its
 directory. An explicit import hides a host variable of the same name
 even if the provider is missing.
+
+``--dependency PATH`` adds a Fortran source file or directory to the
+linked project. Repeat the option for additional libraries or their
+prerequisites. On ``tag`` it implies ``--types``. Only the primary
+sources produce statements, access reports and unresolved-name reports.
+``calls``, ``callers``, ``uses`` and ``extends`` can follow links into
+dependencies and show their source locations. For example::
+
+    flint tag --access --json --dependency ../lib src/
+    flint calls advance --dependency ../lib src/
+
+Dependency files use the same preprocessing, source form and processor
+settings as the project. Supply header search paths separately with
+``-I``. ``--exclude`` applies to both groups. A dependency inside a
+scanned project directory is linked once and omitted from tag output.
+Naming the file explicitly as a positional input makes it a report
+target. Overlapping paths and symlink aliases are compared by canonical
+path. At least one project source must remain.
+
+Supply source or an interface-only Fortran module. Compiled ``.mod``
+files and binary libraries are unsupported. Missing dependency paths
+and empty source directories are errors. Missing modules in otherwise
+readable source can still leave references unresolved. Flint does not
+search installed libraries or choose between competing module definitions
+by option order.
 
 An unrestricted ``use provider`` can also hide an intrinsic. When Flint
 cannot inspect the provider, it leaves implicit intrinsic references

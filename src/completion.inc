@@ -86,7 +86,7 @@ subroutine candidates(n)
         call suggest(cur,prefix,'html')
     case ('--include','-I','--output','-o','--reports')
         print '(a)',':dirs'
-    case ('--config','--exclude','--defer-include','--processor-file')
+    case ('--config','--exclude','--defer-include','--processor-file','--dependency')
         print '(a)',':files'
     case ('-L','--lines','-D','-U','-C','--context','--jobs','-j','--depth','--graph-depth', &
           '--index','--index-title','--exclude-function')
@@ -106,9 +106,9 @@ subroutine candidates(n)
         case ('find')
             options=options//' --json -C --context'
         case ('calls','callers','extends')
-            options=options//' --ascii --depth --json'
+            options=options//' --ascii --depth --json --dependency'
         case ('uses')
-            options=options//' --json'
+            options=options//' --json --dependency'
         case ('macros')
             options='-h --help --version --exclude --json'
         case ('outline')
@@ -116,6 +116,7 @@ subroutine candidates(n)
         case ('index')
             options=options//' --extended --json'
         case ('tag')
+            options=options//' --dependency'
             options=options//' --features --list-features --std --enable-feature --disable-feature --strict'
             options=options//' --processor --processor-file --kind-values -fdefault-integer-8 -fdefault-real-8 -fdefault-double-8'
             options=options//' --json --grammar --expanded --expressions --tree --types --access --dependencies --unresolved'// &

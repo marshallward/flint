@@ -1,4 +1,6 @@
 module paths
+    use iso_fortran_env, only: error_unit
+    use project_names, only: names
     use termination, only: exit_status
     use iso_c_binding
     use preprocessing, only: string, options
@@ -7,6 +9,7 @@ module paths
     implicit none
     private
     public :: source_directories, files, nfiles, collect, lower, canonical
+    public :: add_dependencies
     public :: exclusions, filter, open_output, source_file, doc_discovery
     logical :: doc_discovery=.false.
     type exclusion
@@ -55,7 +58,6 @@ contains
     end function
 
     subroutine open_output(dir,name,unit)
-        use iso_fortran_env, only: error_unit
         character(*), intent(in) :: dir,name
         integer, intent(out) :: unit
         integer :: status
@@ -160,6 +162,68 @@ contains
             end if
         end if
         if (len(dir)>0.and..not.roots%covers(dir)) call roots%add(dir)
+    end subroutine
+
+    ! Place report targets first and link-only sources last. A dependency
+    ! overrides directory discovery, but never an explicitly named file.
+    ! Canonical keys are for identity only; retain paths as supplied.
+    subroutine add_dependencies(dependencies,explicit,roots,omit,targets,failed)
+        type(names), intent(in) :: dependencies,explicit
+        type(exclusions), intent(inout) :: roots
+        type(exclusions), intent(in) :: omit
+        integer, intent(out) :: targets
+        logical, intent(inout) :: failed
+        type(names) :: providers,seen,requested
+        integer :: i,j,before,primary
+        character(:), allocatable :: key
+        targets=nfiles
+        if (dependencies%n==0.or.failed) return
+        primary=nfiles
+        do i=1,explicit%n
+            call requested%add(canonical(explicit%list(i)%value))
+        end do
+        do i=1,dependencies%n
+            before=nfiles
+            associate(path=>dependencies%list(i)%value)
+                call collect(path,failed,roots)
+                if (failed) return
+                if (nfiles==before) then
+                    write(error_unit,'(a)') 'flint: no Fortran sources in dependency: '//path
+                    failed=.true.
+                    return
+                end if
+                do j=before+1,nfiles
+                    key=canonical(files(j)%value)
+                    if (omit%covers(key)) cycle
+                    if (.not.source_file(files(j)%value)) then
+                        write(error_unit,'(a)') 'flint: expected Fortran source dependency: '//path
+                        failed=.true.
+                        return
+                    end if
+                    call providers%add(key)
+                end do
+            end associate
+        end do
+        j=0
+        targets=0
+        do i=1,nfiles
+            key=canonical(files(i)%value)
+            if (i<=primary) then
+                if (providers%has(key).and..not.requested%has(key)) cycle
+            else
+                if (.not.providers%has(key)) cycle
+            end if
+            if (seen%has(key)) cycle
+            call seen%add(key)
+            j=j+1
+            if (i<=primary) targets=j
+            if (i/=j) call move_alloc(files(i)%value,files(j)%value)
+        end do
+        nfiles=j
+        if (targets==0) then
+            write(error_unit,'(a)') 'flint: no project sources selected outside dependencies'
+            failed=.true.
+        end if
     end subroutine
 
     logical function source_file(path)

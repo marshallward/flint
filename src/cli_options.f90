@@ -1,5 +1,6 @@
 ! Parse command words and select inputs before allocating analysis workspaces.
 module command_line
+    use project_names, only: names
     use flint_processor, only: processor_model, gfortran_model
     use iso_fortran_env, only: output_unit, error_unit
     use iso_c_binding, only: c_int
@@ -33,6 +34,7 @@ module command_line
         type(graph_options) :: graph
         type(doc_options) :: output
         type(exclusions) :: omit, deferred, roots
+        type(names) :: dependencies, explicit_files
         type(name_search) :: search
         integer :: jobs=0, context=0
         logical :: arguments=.false., strict=.false.
@@ -130,6 +132,14 @@ contains
                 cli%config%dirs(cli%config%ndirs)%value=value
             case ('--exclude')
                 call cli%omit%add(value)
+            case ('--dependency')
+                if (.not.any(cli%action==[cmd_tag,cmd_navigate])) call usage(command)
+                call cli%dependencies%add(value)
+                if (cli%action==cmd_tag) then
+                    cli%tags%expressions=.true.
+                    cli%tags%trees=.true.
+                    cli%tags%types=.true.
+                end if
             case ('--defer-include')
                 if (cli%action/=cmd_check) call usage(command)
                 call cli%deferred%add(value)
@@ -281,7 +291,7 @@ contains
                 select case(arg(:k-1))
                 case ('--fixed-line-length','--markup','--call-graphs','--graph-depth','--depth','--link-format','--index', &
                       '--index-title','--std','--enable-feature','--disable-feature','--cpp-mode', &
-                      '--processor','--processor-file', &
+                      '--processor','--processor-file','--dependency', &
                       '--reports','--jobs','-j','--defer-include','--exclude','--include','--output','-o','-L','--lines')
                     if (k<=len(arg)) then
                         value=arg(k+1:)
@@ -508,6 +518,7 @@ contains
             logical :: directory
             if (cli%action==cmd_navigate.or.cli%action==cmd_tag) then
                 call collect(path,failed,cli%roots,directory)
+                if (.not.directory) call cli%explicit_files%add(path)
                 cli%directory_input=cli%directory_input.or.directory
             else
                 call collect(path,failed)

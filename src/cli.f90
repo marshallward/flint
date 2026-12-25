@@ -8,7 +8,7 @@ module flint_cli
     use flint_source, only: input_file => source_file, source_fragment, name_match, index_file, metrics
     use preprocessing, only: header_cache
     use flint_analysis, only: analysis_file, analysis_set, analysis_request, format_plan, format_request, document
-    use paths, only: files, nfiles, selection, filter, open_output, source_directories
+    use paths, only: files, nfiles, selection, filter, open_output, source_directories, add_dependencies
     use tagging, only: tag_source, list_features, tag_expanded
     use source_output, only: show_match, show_outline
     use doc_checks, only: check_docs
@@ -39,7 +39,7 @@ contains
         type(cli_options) :: cli
         logical :: generated, valid, failed, printed_tree
         character(:), allocatable :: label
-        integer :: i, log_unit, workers, status, omissions
+        integer :: i, log_unit, workers, status, omissions, targets
         type(header_cache), target :: cache
         type(analysis_request) :: request
         type(selection) :: policy_includes
@@ -66,6 +66,10 @@ contains
             call open_output(cli%output%reports,'parse.log',cli%config%log_unit)
         else
             call filter(cli%omit)
+        end if
+        if (cli%dependencies%n>0) then
+            call add_dependencies(cli%dependencies,cli%explicit_files,cli%roots,cli%omit,targets,failed)
+            if (failed) call exit_status(2)
         end if
         if (cli%action==cmd_navigate.or.cli%action==cmd_macros) then
             if (failed) call exit_status(2)
@@ -107,6 +111,7 @@ contains
             allocate(docs(nfiles))
             if (cli%jobs>0) call omp_set_num_threads(min(cli%jobs,nfiles))
         end if
+        if (cli%dependencies%n==0) targets=nfiles
         allocate(results(nfiles))
         do i = 1, nfiles
             call move_alloc(files(i)%value,results(i)%path)
@@ -121,7 +126,7 @@ contains
             policy_includes%omit=cli%omit
         end if
         linked_ok=.false.
-        project_types=cli%tags%types.and.nfiles>0.and.(cli%directory_input.or.nfiles>1)
+        project_types=cli%tags%types.and.nfiles>0.and.(cli%directory_input.or.nfiles>1.or.cli%dependencies%n>0)
         if ((bind_names.and.nfiles>1).or.project_types) then
             ! Keep source bytes and include probes, not project-wide token tables.
             cache%pinned=.true.
@@ -150,7 +155,7 @@ contains
             ! Keep printed locations in input order; summary mode parallelizes files.
             !$omp parallel do schedule(dynamic) if(len(cli%query)==0 .and. &
             !$omp     .not.any(cli%action==[cmd_outline,cmd_lexemes,cmd_format,cmd_tag]))
-            do i = 1, nfiles
+            do i = 1, targets
                 call inspect(results(i),i)
             end do
             !$omp end parallel do
@@ -219,7 +224,7 @@ contains
             results(i)%failed=.not.ok
             if (.not.ok) return
             call project%capture(i,file,ok,project_types,cli%style%enabled(addition))
-            call file%take_snapshot(results(i)%snapshot)
+            if (i<=targets) call file%take_snapshot(results(i)%snapshot)
         end subroutine
 
         subroutine emit_format(info,file,plan)

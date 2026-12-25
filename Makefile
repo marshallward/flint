@@ -176,7 +176,7 @@ $(OUT)/scope_syntax.o: $(OUT)/declared_types.o
 $(OUT)/statement_forms.o: $(OUT)/scope_syntax.o $(OUT)/array_specs.o
 $(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/graphs.o
 $(OUT)/flint_macros.o: $(OUT)/project.o
-$(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o
+$(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o $(OUT)/project_names.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/program_units.o: $(OUT)/statement_heads.o
 $(OUT)/statement_heads.o: $(OUT)/declarations.o $(OUT)/flint_statements.o
