@@ -26,6 +26,7 @@ module expression_access
     implicit none
     private
     public :: classify_access, access_label, root_access, write_value
+    public :: read_value, base, call_site, actual, uncertain, allocate_object, deallocate_object, pointer, target, update
     public :: image_token
     public :: occurrence, statement_access, writer_table, access_part, reason_label, dependency_kind
     integer, parameter :: read_value=1,write_value=2,base=3,call_site=4,actual=5,uncertain=6, &

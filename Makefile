@@ -35,7 +35,7 @@ OUT = build
 CLI = $(OUT)/flint
 LIB = $(OUT)/libflint_scan.so
 FRONTEND = $(OUT)/libflint_frontend.a
-ARCHIVE_TESTS = frontend declarations expressions project lifecycle edits consumers recognition fixed inquiry
+ARCHIVE_TESTS = frontend declarations expressions project lifecycle edits consumers recognition fixed inquiry effects
 ARCHIVE_BINS = $(addprefix $(OUT)/test_,$(ARCHIVE_TESTS))
 MOM6 = samples/mom6
 MAX_MS ?= 100
@@ -79,14 +79,15 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
                    formats.f90 region_model.f90 declaration_regions.f90 regions.f90 flint_processor.f90 type_facts.f90 expression_bindings.f90 \
                    expression_results.f90 argument_association.f90 argument_reasons.f90 intrinsic_arguments.f90 \
                    argument_checks.f90 procedure_checks.f90 intrinsic_checks.f90 intrinsic_types.f90 \
-                   expression_types.f90 access.f90 scope_syntax.f90 \
+                   expression_types.f90 access.f90 flint_effects.f90 scope_syntax.f90 \
                    header_syntax.f90 form_model.f90 \
                    execution_forms.f90 statement_forms.f90 requirements.f90 \
                    project_names.f90 project_model.f90 project_summary.f90 project_resolution.f90 \
                    project_link.f90 project_reader.f90 project.f90 \
                    inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
                    termination.f90 format.f90 diagnostics.f90 line_checks.f90 documentation.f90 \
-                   flint_analysis.f90 flint_semantics.f90 flint_standards.f90 graphs.f90 flint_project.f90 flint_macros.f90
+                   flint_analysis.f90 flint_semantics.f90 statement_effects.f90 flint_flow.f90 \
+                   flint_standards.f90 graphs.f90 flint_project.f90 flint_macros.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
 CLI_SOURCES = paths.f90 json_output.f90 grammar_output.f90 source_output.f90 cli_help.f90 \
               tag_reports.f90 tag.f90 doc_checks.f90 index_output.f90 rst.f90 format_output.f90 \
@@ -114,7 +115,7 @@ $(OUT)/toolchain: FORCE Makefile
 	fi
 
 clean:
-	$(RM) $(FRONTEND_OBJECTS) $(CLI_OBJECTS) $(C_OBJECTS) $(OUT)/replace.o $(OUT)/*.mod
+	$(RM) $(FRONTEND_OBJECTS) $(CLI_OBJECTS) $(C_OBJECTS) $(OUT)/replace.o $(OUT)/*.mod $(OUT)/*.smod
 	$(RM) $(FRONTEND) $(ARCHIVE_BINS) $(OUT)/test_analysis
 	$(RM) $(CLI) $(LIB) $(OUT)/test_liminals $(OUT)/shared/bulk_scanner.mod $(OUT)/tests/bulk_scanner.mod
 	$(RM) $(OUT)/version.inc $(OUT)/version.inc.tmp $(OUT)/explanations.inc
@@ -148,6 +149,10 @@ $(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/statistics.o $(OUT)/semantic_vie
 $(OUT)/flint_analysis.o: $(OUT)/inclusion.o $(OUT)/diagnostics.o $(OUT)/line_checks.o $(OUT)/documentation.o
 $(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/regions.o $(OUT)/access.o $(OUT)/expression_types.o $(OUT)/formats.o
 $(OUT)/flint_semantics.o: $(OUT)/array_specs.o $(OUT)/statement_forms.o $(OUT)/requirements.o
+$(OUT)/flint_effects.o: $(OUT)/access.o $(OUT)/procedure_interfaces.o $(OUT)/region_model.o $(OUT)/intrinsic_catalog.o
+$(OUT)/flint_semantics.o: $(OUT)/flint_effects.o
+$(OUT)/statement_effects.o: $(OUT)/flint_semantics.o
+$(OUT)/flint_flow.o: $(OUT)/flint_semantics.o
 $(OUT)/requirements.o: $(OUT)/regions.o $(OUT)/type_facts.o
 $(OUT)/array_specs.o: $(OUT)/semantic_views.o $(OUT)/declarations.o $(OUT)/expressions.o
 $(OUT)/type_selectors.o: $(OUT)/semantic_views.o $(OUT)/declarations.o
@@ -285,6 +290,7 @@ check-native: cli $(OUT)/test_liminals $(ARCHIVE_BINS) $(OUT)/test_analysis $(OU
 	$(OUT)/test_recognition
 	$(OUT)/test_fixed
 	$(OUT)/test_inquiry
+	$(OUT)/test_effects
 	$(OUT)/test_analysis
 	$(OUT)/dependencies tests/fixtures/geometry.F90
 	$(OUT)/docstrings examples/docstrings.f90

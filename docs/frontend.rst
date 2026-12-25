@@ -527,6 +527,89 @@ generics leave no map for that call. An independent type, rank or
 definability error can leave the mapping intact. Check argument validity
 separately. Dummy intent alone cannot establish all effects of a call.
 
+Statement effects
+~~~~~~~~~~~~~~~~~
+
+On an index built with trees and types, request one statement at a
+time. For example, to find potential definitions of named objects::
+
+    use flint_semantics, only: semantic_index, statement_effects, effect_workspace
+    use flint_effects, only: effect_define
+    type(semantic_index), target :: idx
+    type(statement_effects) :: result
+    type(effect_workspace) :: work
+    integer :: s, i, j
+
+    ! After idx%build(file):
+    do s=1,idx%count()
+        call idx%statement_effects(s,result,work)
+        do i=1,result%count
+            if (result%events(i)%operation/=effect_define) cycle
+            j=result%events(i)%subject
+            if (j==0) cycle
+            print *,s,idx%spelling(result%subjects(j)%token),result%events(i)%possible
+        end do
+        if (.not.result%complete()) print *,s,'coverage gaps:',result%gaps
+    end do
+
+The inquiry works out of order. Reuse one workspace per worker.
+The result owns reusable buffers; only ``events(:count)`` and
+``subjects(:nsubjects)`` are current. Event order follows analysis
+and does not specify execution order. The older ``%effects`` inquiry
+still returns syntactic access modes.
+
+* ``subject`` is a one-based index, or zero for an event such as
+  synchronization or possible IEEE state changes without a named object.
+  ``root`` holds the binding of the base object. ``tokens`` spans the
+  designator in the composed semantic view, ``token`` identifies the
+  reported name, and ``image`` identifies an image selector if present.
+  ``selected`` distinguishes a selection such as ``a(i)%v`` from a
+  bare name. For a subject ``o`` with ``o%first<=o%last``, inspect
+  ``result%selections(o%first:o%last)`` for the ordered path of
+  components, indices, triplets, vectors, images and pointer steps.
+  Each step retains its token span. ``selector`` marks reads used to
+  compute selections.
+  ``indirect`` records pointer involvement. The operation distinguishes
+  association changes from definitions through the pointer.
+* ``guard`` is a composed statement index (zero if absent). ``masked``
+  marks WHERE actions. ``possible`` qualifies the operation **under**
+  the guard and ``phase``. For example, a present ordinary scalar OUT
+  argument loses its definition at ``phase_entry``. A definition at
+  ``phase_body`` is possible. ``dummy`` is the selected dummy position
+  when established. ``evidence`` identifies direct, implicit, interface
+  or intrinsic rules. An interface alone leaves ``gap_body`` set.
+* ``gaps`` is a bit mask; use ``iand(result%gaps,gap_io)/=0`` and
+  similar checks with constants from ``flint_effects``. ``complete()``
+  means no gap was recorded by the current statement rules. These
+  experimental rules cannot establish transformation safety. Gaps
+  include unsupported statements, missing identities, unmodeled
+  aliases, enclosing control, hidden calls, I/O outcomes, intrinsic
+  procedures and environmental effects. Some statements have no
+  events and a nonzero gap mask.
+
+``flint_flow`` provides two optional consumers. ``call summarize(idx,units)``
+allocates a ``type(procedure_summary), allocatable :: units(:)`` result.
+Each ``opening`` identifies a scope in the composed view. Test
+``btest(units(i)%direct,effect_io)`` for local operations and
+``btest(units(i)%reachable,effect_io)`` for the union over resolved
+local call edges, including recursion. For linked indexes, collect
+summaries separately while each view is selected, concatenate the
+arrays from the same link, then ``call propagate(units)`` from
+``flint_flow``. This uses project identities across source files,
+including renamed imports. This projection preserves gaps. It does
+not project storage through dummies or exclude unreachable statements.
+
+For a ``type(flow_cursor) :: cursor``, call ``cursor%advance(idx,result)``
+after each inquiry in source order. ``cursor%previous(i)`` gives a
+primary statement number for a tracked read event or zero when unknown.
+Simple whole-object assignments and direct pointer associations are
+tracked within a straight-line block. A single-line IF assignment
+preserves unaffected definitions at the join. Labels, other branches, calls, selected
+objects and missing evidence can end the chain. Reset with
+``call cursor%reset()`` before switching views. See
+`tests/effects.f90 <../tests/effects.f90>`_ for executable examples and
+the `Effects review <effects-review.rst>`_ for the broader coverage goals.
+
 Argument validity
 ~~~~~~~~~~~~~~~~~
 

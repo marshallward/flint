@@ -4,7 +4,9 @@ Effects: architecture and Fortran 2023 review
 Baseline: Flint ``25bbe0c`` and `J3/24-007, 18 December 2023
 <https://j3-fortran.org/doc/year/24/24-007.pdf>`_. Section and item
 numbers refer to that working draft. This is a design review. The
-proposed effects API is not implemented.
+proposed design below describes the review baseline. See the
+`native inquiry documentation <frontend.rst#statement-effects>`_ for
+the current implementation and its limits.
 
 Start with one statement and its enclosing context. Answer **what
 state could change, under what conditions, and what evidence supports
@@ -474,6 +476,25 @@ The largest noncallee tree had 8,654 nodes. Request slot buffers only
 when needed. Preserve the structural index path and its 100 ms soft
 target. Measure both native analysis and serialization again before
 choosing a persistent procedure summary layout.
+
+First implementation measurement
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Using the same linked configuration, a temporary driver replaced the
+native dependency loop above with ``idx%statement_effects(s,result,work)``
+for every primary statement. It reused the result and workspace per
+file and summed event, subject and gap counts. The median was 837 ms
+with a maximum of 74,676 KiB across three measured runs after warm-up.
+This includes loading and linking. It excludes rendering, procedure
+summaries and data flow. The inquiry skips unsupported statement kinds,
+so its cost cannot predict the cost of full coverage.
+
+The 168,482 statements produced 445,315 events and 413,456 subjects,
+with at most 327 events in a statement. Only 10,897 statements had
+no recorded gap. Of the overlapping gap counts, 91,526 involved
+control context and 49,074 involved unsupported statement kinds,
+including specifications. These counts distinguish the current
+statement rules from the much broader expression parsing coverage.
 
 Implementation order and acceptance tests
 -----------------------------------------

@@ -61,7 +61,7 @@ module project_reader
         type(snapshot_id) :: snapshot
         type(name_lookup), allocatable :: recent(:)
     contains
-        procedure, private :: scope_owner
+        procedure :: scope_owner
         procedure, private :: lookup_name
         procedure, private :: lookup_unit
         procedure :: link => link_types

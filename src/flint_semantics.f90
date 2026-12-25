@@ -1,6 +1,7 @@
 ! Statement numbers and regions refer to the primary file. Tree nodes
 ! refer to the composed context when project-owned includes participate.
 module flint_semantics
+    use flint_effects, only: effect_workspace, statement_effects
     use flint_processor, only: processor_model, gfortran_model
     use procedure_interfaces, only: procedure_interface, dummy_characteristics, intent_unspecified, intent_in, &
                                    intent_out, intent_inout
@@ -59,6 +60,7 @@ module flint_semantics
     private
     public :: semantic_index, analysis_file, region_list, expression_tree, type_fact, reference_binding, statement_access
     public :: procedure_interface, dummy_characteristics
+    public :: effect_workspace, statement_effects
     public :: name_resolution, resolution_label, name_unknown, name_local, name_project, name_dependency, &
         name_intrinsic, name_unavailable, name_unverified, name_ambiguous
     public :: processor_model, gfortran_model
@@ -138,7 +140,16 @@ module flint_semantics
         procedure, nopass :: effects => classify_access
         procedure :: expression
         procedure :: dependencies
+        procedure :: statement_effects => collect_effects
     end type
+    interface
+        module subroutine collect_effects(self,s,result,work)
+            class(semantic_index), target, intent(in) :: self
+            integer, intent(in) :: s
+            type(statement_effects), intent(inout) :: result
+            type(effect_workspace), intent(inout) :: work
+        end subroutine
+    end interface
     type, public :: dependency_cursor
         private
         type(writer_table) :: writers
