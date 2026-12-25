@@ -22,6 +22,19 @@ module project_reader
     implicit none
     private
     public :: project_lookup, file_bindings
+    public :: name_resolution, resolution_label
+    integer, parameter, public :: name_unknown=0, name_local=1, name_project=2, name_dependency=3, &
+        name_intrinsic=4, name_unavailable=5, name_unverified=6, name_ambiguous=7
+    character(12), parameter :: resolution_label(0:*)=[character(12)::'unknown','local','project','dependency', &
+        'intrinsic','unavailable','unverified','ambiguous']
+
+    ! A lexical inquiry, independent of dispatch and result typing. Only
+    ! materialize strings for a caller explicitly requesting provenance.
+    type name_resolution
+        integer :: status=name_unknown, file=0
+        logical :: incomplete=.false.
+        character(:), allocatable :: module_name, remote_name, dependency_path
+    end type
 
     type kind_lookup
         integer :: owner=0, slot=0
@@ -55,6 +68,7 @@ module project_reader
         procedure :: select_view
         procedure :: imported_object
         procedure :: imported_reference
+        procedure :: resolve_name
         procedure :: local_object
         procedure :: object_origin
         procedure :: provider
@@ -215,6 +229,53 @@ contains
             if (present(import_scope)) import_scope=via
         end associate
     end function lookup_unit
+
+    function resolve_name(self,v,scope,name) result(info)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope
+        character(*), intent(in) :: name
+        type(name_resolution) :: info
+        type(binding_result) :: answer
+        integer :: current,via
+        current=self%scope_owner(v,scope)
+        if (current<=1) then
+            info%incomplete=.true.
+            return
+        end if
+        answer=self%lookup_unit(current,lower(trim(name)),site_operand,info%incomplete,via)
+        select case(answer%kind)
+        case(unbound)
+            return
+        case(ambiguous_binding)
+            info%status=name_ambiguous
+        case(opaque_binding)
+            info%status=name_unverified
+            if (answer%owner<=1) return
+            associate(item=>self%entries(answer%owner)%unit%imports%list(answer%entity))
+                info%status=name_unavailable
+                info%module_name=item%module_name
+                info%remote_name=item%remote
+            end associate
+        case(intrinsic_binding)
+            info%status=name_intrinsic
+        case default
+            if (answer%owner<=1) then
+                if (answer%kind==data_binding.and.answer%entity>0) info%status=name_intrinsic
+                return
+            end if
+            info%file=self%entries(answer%owner)%file
+            if (info%file<=0) return
+            if (allocated(self%files(info%file)%dependency_path)) then
+                info%status=name_dependency
+                info%dependency_path=self%files(info%file)%dependency_path
+            else if (via/=0.or.info%file/=self%entries(current)%file) then
+                info%status=name_project
+            else
+                info%status=name_local
+            end if
+        end select
+    end function
 
     ! Only classify a visible import when its declaration settles the
     ! parentheses. Generic dispatch and component lookup still need Infer.

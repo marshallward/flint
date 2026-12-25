@@ -6,7 +6,7 @@ module expression_bindings
     use control_syntax, only: control_header, read_control
     use declarations, only: span
     use semantic_views, only: semantic_source
-    use expressions, only: expression_tree, reference_node, coindexed_node, component_node, literal_node, name_node
+    use expressions, only: expression_tree, reference_node, coindexed_node, literal_node, name_node
     use expression_regions, only: region_list, collect_regions
     use concurrent_syntax, only: concurrent_header, read_concurrent
     use flint_statements, only: stmt_associate, stmt_change, stmt_data, stmt_do, stmt_forall, stmt_forall_stmt, &
@@ -202,7 +202,7 @@ contains
                     category = data_binding
                     return
                 end if
-                if (tree%nodes(parent)%kind == component_node .and. tree%nodes(parent)%child /= node) return
+                if (tree%component_parent(node)/=0) return
             end if
             base = tree%nodes(node)%child
             ! A literal or final image selector can only be followed by a substring range.

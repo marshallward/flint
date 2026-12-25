@@ -17,6 +17,8 @@ module flint_semantics
     use semantic_views, only: semantic_source
     use declarations, only: span, attr_allocatable
     use project, only: project_lookup
+    use project, only: name_resolution, resolution_label, name_unknown, name_local, name_project, &
+        name_dependency, name_intrinsic, name_unavailable, name_unverified, name_ambiguous
     use expression_regions, only: expression_region, region_list, collect_regions, implied_do_spec
     use region_model, only: coverage_complete, coverage_partial, coverage_unsupported, coverage_label
     use expressions, only: parse_complete, parse_unsupported, parse_depth_limit, parse_label
@@ -57,6 +59,8 @@ module flint_semantics
     private
     public :: semantic_index, analysis_file, region_list, expression_tree, type_fact, reference_binding, statement_access
     public :: procedure_interface, dummy_characteristics
+    public :: name_resolution, resolution_label, name_unknown, name_local, name_project, name_dependency, &
+        name_intrinsic, name_unavailable, name_unverified, name_ambiguous
     public :: processor_model, gfortran_model
     public :: intent_unspecified, intent_in, intent_out, intent_inout
     public :: is_optional, is_pointer, is_allocatable, is_assumed_rank, is_assumed_size, &
@@ -94,9 +98,10 @@ module flint_semantics
         type(statement), allocatable :: items(:),combined(:)
         type(statement), pointer :: scopes(:)=>null()
         type(project_lookup), pointer :: lookup=>null()
+        type(analysis_set), allocatable, private :: standalone
         type(local_names), private :: names
         type(association_table), private :: aliases
-        logical, private :: typed,trees
+        logical, private :: typed=.false.,trees=.false.
         type(line_map), allocatable, private :: lines
     contains
         procedure :: build
@@ -113,6 +118,7 @@ module flint_semantics
         procedure :: declarator
         procedure :: declaration
         procedure :: provider
+        procedure :: resolve_name
         procedure :: regions
         procedure :: format
         procedure :: header
@@ -499,6 +505,37 @@ contains
             scope = current
         end select
     end function expression_scope
+
+    function resolve_name(self,s,name) result(info)
+        class(semantic_index), target, intent(inout) :: self
+        integer, intent(in) :: s
+        character(*), intent(in) :: name
+        type(name_resolution) :: info
+        logical :: ok
+        integer :: scope
+        info%incomplete=.true.
+        if (.not.self%trees) return
+        if (s<1.or.s>self%statement_count().or.len_trim(name)==0) return
+        scope=expression_scope(self,s)
+        if (associated(self%lookup)) then
+            info=self%lookup%resolve_name(self%context,scope,name)
+            return
+        end if
+        ! A standalone inquiry uses exactly the project visibility rules.
+        ! Never switch an existing index's binding identities mid-analysis.
+        if (.not.allocated(self%standalone)) then
+            allocate(self%standalone)
+            call self%standalone%reserve(1)
+            call self%standalone%capture(1,self%file,ok,types=.true.,operands=.false.)
+            if (.not.ok) return
+            call self%standalone%link(.true.,ok)
+            if (.not.ok) return
+            call self%standalone%select_file(1,self%file,ok)
+            if (.not.ok) return
+        end if
+        if (.not.allocated(self%standalone%imports)) return
+        info=self%standalone%imports%resolve_name(self%context,scope,name)
+    end function
 
     ! The tree is read-only after parsing. Bind initializes a parallel
     ! result array; infer refines the entries for this occurrence in place.

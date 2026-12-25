@@ -520,47 +520,35 @@ contains
             type(linked_type) :: info
             type(entity_ref) :: ref
             logical :: found
-            integer :: parent,part,t,j,slot,component
+            integer :: parent,part,t,j,slot
             t=tree%nodes(id)%token
-            part=id
-            parent=tree%nodes(part)%parent
+            parent=tree%nodes(id)%parent
             if (parent/=0) then
                 if (tree%nodes(parent)%kind==type_spec_node) return
-                if (tree%nodes(parent)%kind==reference_node.and.tree%nodes(parent)%child==id) then
-                    part=parent
-                    parent=tree%nodes(part)%parent
-                end if
             end if
-            component=part
+            part=tree%binding_part(id)
+            parent=tree%component_parent(part)
             if (parent/=0) then
-                if (tree%nodes(parent)%kind==coindexed_node) then
-                    component=parent
-                    parent=tree%nodes(component)%parent
-                end if
-            end if
-            if (parent/=0) then
-                if (tree%nodes(parent)%kind==component_node.and.tree%nodes(parent)%child/=component) then
-                    if (facts(parent)%definition/=0) then
-                        ref=names%find(v%text,v%lo,v%hi,v%hash,t,facts(parent)%definition,.false.)
-                        f=declared(ref,part)
-                        if (track) then
-                            call bind_local(part,ref)
-                            if (.not.ref%callable.and.ref%statement/=0) bindings(part)%kind=data_binding
-                        end if
-                    else if (facts(parent)%project_definition/=0.and.present(lookup)) then
-                        call lookup%component(v,scope,facts(parent)%project_definition,t,info,found,slot)
-                        if (found) then
-                            if (present(bindings)) then
-                                bindings(part)%kind=data_binding
-                                bindings(part)%object_owner=facts(parent)%project_definition
-                                bindings(part)%object_slot=slot
-                                bindings(part)%attributes=info%attributes
-                            end if
-                            f=linked_fact(info,facts(parent)%project_definition)
-                        end if
+                if (facts(parent)%definition/=0) then
+                    ref=names%find(v%text,v%lo,v%hi,v%hash,t,facts(parent)%definition,.false.)
+                    f=declared(ref,part)
+                    if (track) then
+                        call bind_local(part,ref)
+                        if (.not.ref%callable.and.ref%statement/=0) bindings(part)%kind=data_binding
                     end if
-                    return
+                else if (facts(parent)%project_definition/=0.and.present(lookup)) then
+                    call lookup%component(v,scope,facts(parent)%project_definition,t,info,found,slot)
+                    if (found) then
+                        if (present(bindings)) then
+                            bindings(part)%kind=data_binding
+                            bindings(part)%object_owner=facts(parent)%project_definition
+                            bindings(part)%object_slot=slot
+                            bindings(part)%attributes=info%attributes
+                        end if
+                        f=linked_fact(info,facts(parent)%project_definition)
+                    end if
                 end if
+                return
             end if
             do j=nested,1,-1
                 if (same_name(v%text,v%lo,v%hi,v%hash,t,facts(controls(j))%index_token)) then
@@ -581,16 +569,13 @@ contains
             type(reference_binding) :: binding
             type(procedure_interface), pointer :: sig
             type(argument_check) :: checked
-            integer :: t,p,generic
+            integer :: t,generic
             integer, allocatable :: candidates(:)
             logical :: elemental
             found=.false.
             if (tree%nodes(base)%kind/=name_node) return
             if (facts(base)%associate_token/=0.or.facts(base)%index_token/=0) return
-            p=tree%nodes(id)%parent
-            if (p/=0) then
-                if (tree%nodes(p)%kind==component_node.and.tree%nodes(p)%child/=id) return
-            end if
+            if (tree%component_parent(id)/=0) return
             t=tree%nodes(base)%token
             generic=visible_intrinsic(t)
             if (generic/=0) then

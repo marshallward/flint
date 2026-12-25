@@ -3,6 +3,8 @@ program test_lifecycle
     use flint_analysis, only: analysis_file, analysis_set, analysis_request, document, read_document
     use flint_source, only: source_file, index_file, metrics
     use flint_semantics, only: semantic_index, reference_binding, region_list, expression_tree, data_binding
+    use flint_semantics, only: name_resolution, name_dependency, name_unavailable, name_unknown, &
+                               name_local, name_project, name_intrinsic
     implicit none
     character(*), parameter :: code = 'program p; print *, 1; end'
     character(*), parameter :: path = 'tests/fixtures/demo.f90'
@@ -11,6 +13,7 @@ program test_lifecycle
     type(semantic_index), target :: idx
     type(analysis_set), target :: project
     type(reference_binding) :: binding
+    type(name_resolution) :: info
     type(reference_binding), allocatable :: bindings(:)
     type(region_list) :: regions
     type(expression_tree) :: tree
@@ -73,13 +76,15 @@ program test_lifecycle
 
     ! The summary owns the provider label after the source has been released.
     call project%reserve(2)
-    call file%load_string('api.f90','module api; real :: values(2); contains; subroutine run; end; end module',ok)
+    call file%load_string('api.f90','module api; use absent, only: exported=>remote; real :: values(2);'// &
+                          'contains; subroutine run; end; end module',ok)
     if (.not.ok) error stop 'Load provider'
     dependency='lib/api.f90'
     call project%capture(2,file,ok,types=.true.,operands=.false.,dependency_path=dependency)
     if (.not.ok) error stop 'Capture provider'
     dependency='overwritten'
-    call file%load_string('app.f90','program app; use api, only: go=>run, a=>values; call go; print *,a(1); end',ok)
+    call file%load_string('app.f90','program app; use api, only: go=>run, a=>values, x=>exported;'// &
+                          'call go; print *,a(1); end',ok)
     if (.not.ok) error stop 'Load client'
     call project%capture(1,file,ok,types=.true.,operands=.false.)
     if (.not.ok) error stop 'Capture client'
@@ -88,6 +93,14 @@ program test_lifecycle
     call project%select_file(1,file,ok)
     if (.not.ok) error stop 'Select client'
     call idx%build(file,types=.false.,lookup=project%imports)
+    info=idx%resolve_name(4,'GO')
+    if (info%status/=name_dependency.or.info%file/=2) error stop 'Specific before inference'
+    if (info%dependency_path/='lib/api.f90') error stop 'Specific source'
+    info=idx%resolve_name(4,'X')
+    if (info%status/=name_unavailable.or.info%file/=0) error stop 'Unavailable re-export'
+    if (info%module_name/='absent'.or.info%remote_name/='remote') error stop 'Re-export rename'
+    info=idx%resolve_name(4,'remote')
+    if (info%status/=name_unknown.or.allocated(info%module_name)) error stop 'Rename leaked'
     call idx%regions(4,regions)
     call idx%parse(4,regions%items(1),tree)
     call idx%bind(4,tree,bindings)
@@ -101,4 +114,22 @@ program test_lifecycle
     if (dependency/='lib/api.f90') error stop 'Provider label'
     call idx%provider(reference_binding(),provider,dependency)
     if (provider/=0.or.allocated(dependency)) error stop 'Stale provider'
+
+    call file%load_string('standalone.f90','module m; integer :: n; end module; program p; use m;'// &
+                          'use iso_fortran_env, only: int32; integer :: x; print *, x,n; end',ok)
+    if (.not.ok) error stop 'Standalone source'
+    call idx%build(file,types=.false.)
+    info=idx%resolve_name(8,'n')
+    if (info%status/=name_project.or.info%file/=1) error stop 'Same file USE'
+    info=idx%resolve_name(8,'X')
+    if (info%status/=name_local.or.info%incomplete) error stop 'Local object'
+    info=idx%resolve_name(8,'int32')
+    if (info%status/=name_intrinsic) error stop 'Intrinsic module'
+    info=idx%resolve_name(0,'n')
+    if (info%status/=name_unknown.or..not.info%incomplete) error stop 'Invalid scope'
+    call file%load_string('new.f90','program p; use absent, only: n; end',ok)
+    if (.not.ok) error stop 'Replacement source'
+    call idx%build(file)
+    info=idx%resolve_name(3,'n')
+    if (info%status/=name_unavailable) error stop 'Stale standalone lookup'
 end program test_lifecycle

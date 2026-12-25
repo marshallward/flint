@@ -165,6 +165,50 @@ distinguish imported arrays and specific functions before inference,
 even with ``types=.false.`` on the index. Generic selection still needs
 the actual argument facts.
 
+Lexical name resolution
+-----------------------
+
+Use ``flint_semantics`` to ask about a spelling in a statement's
+scope before inference. For example, with a built index for
+``tests/imports/client.f90``::
+
+    type(name_resolution) :: info
+    info = idx%resolve_name(4, 'temp')
+    print *, trim(resolution_label(info%status))
+    if (info%status == name_unavailable) print *, info%module_name, info%remote_name
+
+With the client alone this identifies ``fields`` and ``temperature``.
+With ``fields.f90`` supplied as a dependency, the result is
+``name_dependency`` with ``file`` and ``dependency_path``. The inquiry
+also works on a binding-only index. Keep the index and file as ``target``
+objects. Without an existing link the first inquiry builds a private
+one-file link, reused until the index is rebuilt. This leaves the
+identities returned by other standalone inquiries unchanged.
+
+``status`` describes the evidence for the lexical name:
+
+* ``name_local``: declaration or host association within the file.
+* ``name_project``: USE association within the project or a declaration
+  in another project file. ``file`` is the one-based summary number.
+* ``name_dependency``: the defining file has a dependency label.
+* ``name_intrinsic``: an explicit intrinsic declaration or a recognized
+  intrinsic module entity.
+* ``name_unavailable``: an explicit USE item names a declaration
+  unavailable to the link. ``module_name`` and ``remote_name`` are
+  case-folded, following renames through available re-exports.
+* ``name_unverified``: a supplied module does not establish a visible
+  export for an explicit import.
+* ``name_ambiguous``: competing bindings or duplicate module providers.
+* ``name_unknown``: no lexical answer.
+
+Check ``incomplete`` separately. A missing wildcard provider can leave
+other candidates open, even with a known declaration. A missing scope
+or mismatched snapshot also makes lookup incomplete. An explicit import
+records what the source requests; the provider may never export that name.
+Use occurrence bindings for components, construct associates, implied DO
+indices and the selected specific of a generic. Lexical lookup alone
+does not establish a call target, procedure interface or return type.
+
 Run ``make check-native`` for all native tests. To check a single area,
 build and run its program, for example ``make build/test_lifecycle``
 followed by ``build/test_lifecycle``. The corresponding file in ``tests/``

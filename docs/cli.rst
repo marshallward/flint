@@ -765,6 +765,21 @@ It also reports partial or unsupported statement coverage and
 ``accesses`` list in such a record indicates a coverage gap. This query
 does not diagnose invalid Fortran or filter on unknown result types.
 
+For example, compare these two queries::
+
+    flint tag --unresolved --json tests/imports/client.f90
+    flint tag --unresolved --json --dependency tests/imports/fields.f90 tests/imports/client.f90
+
+The first reports ``temp`` with ``resolution: unavailable``,
+``module_name: fields`` and ``remote_name: temperature``. It preserves
+the ``ambiguous_reference`` reason because the USE statement alone
+cannot distinguish an array from a function. The second resolves
+the array and removes that finding. Both JSON summary modes also
+report ``unverified`` for an import without a visible export in a
+supplied module and ``ambiguous`` for competing bindings. An
+``incomplete_lookup`` flag indicates missing scope or visibility evidence.
+A wildcard USE alone cannot identify the origin of an unknown name.
+
 Expression trees
 ----------------
 
@@ -935,8 +950,9 @@ Naming the file explicitly as a positional input makes it a report
 target. Overlapping paths and symlink aliases are compared by canonical
 path. At least one project source must remain.
 
-Supply source or an interface-only Fortran module. Compiled ``.mod``
-files and binary libraries are unsupported. Missing dependency paths,
+Supply source or an interface-only Fortran module. Dependency analysis
+is source-based by design. Flint does not read compiler-specific
+``.mod`` files or binary libraries. Missing dependency paths,
 empty source directories and dependency files that cannot be summarized
 (for example, an unclosed module) are errors. Missing modules in otherwise
 readable source can still leave references unresolved. Flint does not

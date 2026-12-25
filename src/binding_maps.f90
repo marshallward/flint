@@ -12,6 +12,8 @@ module binding_maps
     integer, parameter, public :: projected=1, uncovered=2, unresolved=3, conflicting=4, nonprojectable=5
     ! Identity is relative to one analysis: local scope and declarator
     ! for streaming queries, linked unit and object slot for project queries.
+    ! For an opaque typed import, a positive owner/entity pair addresses
+    ! the named USE item, never a declaration or an object slot.
     type binding_result
         integer :: kind=unbound,owner=0,entity=0,numeric=0,declaration=0
     contains

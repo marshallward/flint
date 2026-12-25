@@ -390,16 +390,23 @@ contains
                         if (present(incomplete)) incomplete = .true.
                         cycle
                     end if
-                    if (present(import_scope)) import_scope = scope
-                    source = module_name
-                    answer = binding_result(opaque_binding)
-                    return
+                    if (.not.cache%typing) then
+                        if (present(import_scope)) import_scope = scope
+                        source = module_name
+                        answer = binding_result(opaque_binding)
+                        return
+                    end if
+                    ! The USE item is evidence even without a declaration.
+                    ! Keep its scope/slot through re-exports and cache hits.
+                    call accept(binding_result(opaque_binding,scope,item_id))
+                    if (answer%kind==ambiguous_binding) return
+                    cycle
                 end if
                 if (.not. visible(entries(provider)%unit, symbol)) then
                     if (.not. cache%typing .or. item_id > d%imports%n) cycle
-                    if (present(import_scope)) import_scope = scope
-                    answer = binding_result(opaque_binding)
-                    return
+                    call accept(binding_result(opaque_binding))
+                    if (answer%kind==ambiguous_binding) return
+                    cycle
                 end if
                 if (cache%visiting(provider)) then
                     cache%cycles = cache%cycles + 1
@@ -427,6 +434,14 @@ contains
             if (present(import_scope)) import_scope = scope
             if (answer%kind == unbound) then
                 answer = candidate
+            else if (answer%kind==opaque_binding.and.candidate%kind==opaque_binding.and. &
+                     answer%owner>1.and.candidate%owner>1) then
+                ! Two paths to the same unavailable import are compatible.
+                associate(a=>entries(answer%owner)%unit%imports%list(answer%entity), &
+                          b=>entries(candidate%owner)%unit%imports%list(candidate%entity))
+                    if (a%module_name/=b%module_name.or.a%remote/=b%remote.or.a%preference/=b%preference) &
+                        answer=binding_result(ambiguous_binding)
+                end associate
             else if (answer%kind /= candidate%kind .or. answer%owner /= candidate%owner .or. &
                      answer%entity /= candidate%entity) then
                 answer = binding_result(ambiguous_binding)

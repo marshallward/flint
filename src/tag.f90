@@ -2,6 +2,7 @@ module tagging
     use iso_fortran_env, only: output_unit
     use syntax, only: statement
     use flint_semantics, only: semantic_index, analysis_file, dependency_cursor
+    use flint_semantics, only: name_resolution, resolution_label, name_unavailable, name_unverified, name_ambiguous
     use flint_semantics, only: coshape_spec, expression_requirement
     use flint_semantics, only: coverage_label, parse_label, require_any, requirement_category, requirement_rank
     use flint_semantics, only: kind_unknown, kind_default
@@ -388,6 +389,19 @@ contains
             if (b%kind==intrinsic_binding) write(output_unit,'(a)',advance='no') ',"intrinsic":true'
         end subroutine
 
+        subroutine show_resolution(t)
+            integer, intent(in) :: t
+            type(name_resolution) :: info
+            info=idx%resolve_name(s,token(t))
+            select case(info%status)
+            case(name_unavailable,name_unverified,name_ambiguous)
+                write(output_unit,'(a)',advance='no') ',"resolution":'//quoted(trim(resolution_label(info%status)))
+                if (allocated(info%module_name)) write(output_unit,'(a)',advance='no') &
+                    ',"module_name":'//quoted(info%module_name)//',"remote_name":'//quoted(info%remote_name)
+            end select
+            if (info%incomplete) write(output_unit,'(a)',advance='no') ',"incomplete_lookup":true'
+        end subroutine
+
         subroutine show_dependencies()
             integer :: k,t,d,n,a
             character(:), allocatable :: label,reason
@@ -423,6 +437,7 @@ contains
                             ',"access":"'//label//'","role":"'//trim(role_label(x%role))//'","span":'
                         call offsets(span(t,t))
                         call identity(x%binding)
+                        if (x%needs_lookup) call show_resolution(t)
                         if (x%image_token/=0) write(output_unit,'(a,i0)',advance='no') ',"image_token":',x%image_token-shift
                         a=original(x%alias)
                         if (a/=0) write(output_unit,'(a,i0)',advance='no') ',"associate_token":',a

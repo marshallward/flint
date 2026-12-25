@@ -7,7 +7,7 @@ module expressions
     use semantic_views, only: semantic_source
     implicit none
     private
-    public :: expression_tree, expression_node, read_expression, node_label
+    public :: expression_tree, expression_node, read_expression, node_label, access_part
     integer, parameter, public :: conditional_node=34, absent_node=35
     integer, parameter, public :: coindexed_node=36, image_node=37, stat_node=38, team_node=39, &
         team_number_node=40, notify_node=41, multiple_node=42, multiple_triplet_node=43
@@ -42,8 +42,41 @@ module expressions
         integer :: root=0, count=0
         logical :: has_images=.false.
         integer :: status=parse_unsupported
+    contains
+        procedure :: binding_part => access_part
+        procedure :: component_parent
     end type
 contains
+    ! For a name in a(i), the reference holds a's binding. A name
+    ! inside a selector remains a separate designator.
+    pure integer function access_part(tree,id) result(part)
+        class(expression_tree), intent(in) :: tree
+        integer, intent(in) :: id
+        integer :: p
+        part=id
+        p=tree%nodes(id)%parent
+        if (p==0) return
+        if (tree%nodes(p)%kind==reference_node.and.tree%nodes(p)%child==id) part=p
+    end function
+
+    ! Return the enclosing component chain only for a noninitial part.
+    ! An image selector wraps the part without changing where it binds.
+    pure integer function component_parent(tree,part) result(parent)
+        class(expression_tree), intent(in) :: tree
+        integer, intent(in) :: part
+        integer :: child,p
+        parent=0
+        child=part
+        p=tree%nodes(child)%parent
+        if (p==0) return
+        if (tree%nodes(p)%kind==coindexed_node) then
+            child=p
+            p=tree%nodes(child)%parent
+            if (p==0) return
+        end if
+        if (tree%nodes(p)%kind==component_node.and.tree%nodes(p)%child/=child) parent=p
+    end function
+
     ! Only productions identified by the node itself. In particular,
     ! a reference can still be a function call or an array designator.
     pure integer function node_rule(self) result(rule)

@@ -1,6 +1,87 @@
 Native frontend review: where expression types come from
 ========================================================
 
+Binding and inference before Effects
+------------------------------------
+
+This review starts from ``be1e1cf``. The earlier corpus investigations
+below describe their respective revisions. For current API behavior see
+`lexical name resolution <frontend.rst#lexical-name-resolution>`_.
+
+What a missing module tells us
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Try the same client with and without a provider::
+
+    build/flint tag --unresolved --json tests/imports/client.f90
+    build/flint tag --dependencies --json --dependency tests/imports/fields.f90 tests/imports/client.f90
+
+The client imports ``temp => temperature`` from ``fields``.
+``project_summary`` already records both names. Previously the typed
+resolver discarded that evidence when it could not find the module.
+It also returned on the first missing explicit provider, so changing
+the order of two USE statements could change the reported origin.
+The resolver now carries the scope and named import slot through the
+export cache. Distinct competing imports produce an ambiguous answer.
+An unavailable wildcard import leaves lookup incomplete; it supplies
+no evidence that the module exports a particular spelling.
+
+This is useful even when no interface is available. For example::
+
+    build/flint tag --unresolved --json -L 805 -Isamples/mom6/src/framework \
+        -Isamples/mom6/config_src/memory/dynamic_symmetric \
+        samples/mom6/src/framework/MOM_netcdf.F90
+
+Flint can identify the requested ``netcdf`` export ``nf90_strerror``
+without inferring a character result from its use inside ``trim``.
+An interface supplied as Fortran source can answer the remaining
+questions. Compiler module files are outside the dependency model.
+
+Ownership and identity
+~~~~~~~~~~~~~~~~~~~~~~
+
+* A token number identifies an occurrence within a particular view.
+  The linked resolver uses scope and slot numbers. For an opaque import
+  the slot denotes a USE item. Never pass that pair to an object inquiry.
+  ``idx%resolve_name`` returns copied provenance and a status; clients
+  need no access to internal slot tables.
+* A lexical answer describes what a scope makes visible. For a generic,
+  ``idx%provider`` on the inferred binding identifies the selected
+  specific, which can come from a different file. Preserve this
+  distinction when attaching effects to a procedure.
+* ``tree%binding_part`` locates the binding of a reference such as
+  ``a(i)``. ``tree%component_parent`` distinguishes a component from the
+  initial part and from names inside selectors. Bind, Infer and access
+  reporting share this structure. A lookup of ``x`` in the surrounding
+  scope cannot identify the component in ``obj%x``.
+* The linked name cache holds identities and incomplete lookup flags.
+  Storing provider strings on every expression node would add allocation
+  costs to ordinary inference. Instead the reader copies names on demand.
+  Standalone inquiries pay for a single extra summary and link when first
+  requested. Indexing and ordinary standalone inference skip this work.
+
+Where Effects still needs evidence
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``access.f90`` records syntactic reads, writes and actual arguments.
+``previous_write`` only connects local scalar assignments in a straight
+line. A successful argument check does not establish whether a procedure
+reads an actual, defines it, or changes other state.
+
+The next useful boundary is the mapping from actuals to dummies.
+``procedure_checks`` already uses ``associate_actuals`` for generic
+applicability and validation. A later effects inquiry should reuse that
+mapping for the selected specific. For CALL, the temporary argument tree
+in ``idx%call_binding`` expires on return. Retain the association by
+source argument position or occurrence, never by a node in that tree.
+Test reordered keywords, omitted optional dummies, alternate generic
+candidates and unavailable interfaces together. Keep dummy intent,
+possible modification through aliases and observed body effects distinct.
+An unavailable procedure must remain a possible source of side effects.
+
+Earlier corpus investigations
+------------------------------
+
 For the clause-by-clause inventory see the
 `semantic completeness review <semantic-completeness.rst>`_.
 For corpus counts see `Intrinsic module parameters`_ and the

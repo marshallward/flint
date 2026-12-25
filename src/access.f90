@@ -1,6 +1,7 @@
 ! Direct syntactic accesses. A role describes a use at this site, not
 ! a guarantee of execution or an interprocedural effect summary.
 module expression_access
+    use expressions, only: access_part
     use expressions, only: expression_tree, component_node, reference_node, keyword_node, type_spec_node, name_node, &
         defined_unary, defined_binary, coindexed_node, image_node, stat_node, notify_node
     use type_facts, only: reference_binding, type_fact
@@ -40,6 +41,9 @@ module expression_access
         type(reference_binding) :: binding
         logical :: selector=.false.
         integer :: image_token=0
+        ! A missing lexical identity can be investigated by spelling.
+        ! A component instead needs the type of its parent designator.
+        logical :: needs_lookup=.false.
     end type
     type statement_access
         type(occurrence), allocatable :: items(:)
@@ -58,16 +62,6 @@ module expression_access
         procedure :: connect
     end type
 contains
-    integer function access_part(tree,id) result(part)
-        type(expression_tree), intent(in) :: tree
-        integer, intent(in) :: id
-        integer :: p
-        part=id
-        p=tree%nodes(id)%parent
-        if (p==0) return
-        if (tree%nodes(p)%kind==reference_node.and.tree%nodes(p)%child==id) part=p
-    end function
-
     ! Identify the selector on this part or a preceding part. A name
     ! inside a subscript or a specifier belongs to its own designator.
     integer function image_token(tree,id) result(t)
@@ -159,6 +153,7 @@ contains
                     f%index_token,role=role,binding=b)
                 self%items(self%count)%selector=selectors(i)
                 self%items(self%count)%image_token=image_token(tree,i)
+                if (.not.known) self%items(self%count)%needs_lookup=tree%component_parent(j)==0
                 if (reason/=0) self%unresolved=self%unresolved+1
                 if (role == role_lhs.and.access(i)==write_value.and..not.selectors(i)) self%destination=self%count
                 if (b%declaration_token==0.or.f%rank/=0.or.f%category==unknown.or.f%category==derived.or. &

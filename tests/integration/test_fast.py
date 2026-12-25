@@ -2820,6 +2820,49 @@ end program
                 self.assertNotIn('inquiry_value', nodes[1]['type'])
 
     @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+    def test_import_evidence(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / 'app.f90'
+            def report(source, *flags):
+                app.write_text('program app\n' + source + '\nend program\n')
+                out = subprocess.check_output([cli, 'tag', '--unresolved', '--json', app, *flags])
+                return [a for row in map(json.loads, out.splitlines()) for a in row['accesses']]
+
+            use = 'use Missing, only: Local=>Remote\n'
+            x, y, z = report(use + 'call Local()\nprint *, Local, Remote')
+            for item in (x, y):
+                self.assertEqual(item['name'], 'Local')
+                self.assertEqual(item['resolution'], 'unavailable')
+                self.assertEqual((item['module_name'], item['remote_name']), ('missing', 'remote'))
+                self.assertNotIn('dependency_path', item)
+            self.assertNotIn('resolution', z)
+            wildcard, = report('use missing\nprint *, x')
+            self.assertTrue(wildcard['incomplete_lookup'])
+            self.assertNotIn('module_name', wildcard)
+            for a, b in [(use, 'use other, only: Local\n'), ('use other, only: Local\n', use)]:
+                conflict, = report(a + b + 'call Local()')
+                self.assertEqual(conflict['resolution'], 'ambiguous')
+                self.assertNotIn('module_name', conflict)
+            component = report(use + 'print *, obj%Local')
+            self.assertFalse(any('module_name' in a for a in component))
+            facade = root / 'facade.f90'
+            facade.write_text('module facade\n' + use + 'end module\n')
+            client = 'use facade, only: go=>Local\ncall go()'
+            provider = root / 'provider.f90'
+            flags = ['--dependency', facade]
+            call, = report(client, *flags)
+            self.assertEqual((call['module_name'], call['remote_name']), ('missing', 'remote'))
+            provider.write_text('module missing\nprivate\ncontains\nsubroutine remote\nend\nend module\n')
+            flags.extend(['--dependency', provider])
+            call, = report(client, *flags)
+            self.assertEqual(call['resolution'], 'unverified')
+            self.assertNotIn('module_name', call)
+            provider.write_text(provider.read_text().replace('private', 'public'))
+            self.assertEqual(report(client, *flags), [])
+
+    @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
     def test_source_dependencies(self):
         cli = os.environ['FLINT_NATIVE']
         with tempfile.TemporaryDirectory() as tmp:
