@@ -515,6 +515,29 @@ VALUE copy from changes to a caller's object, and an element definition
 from a guaranteed definition of an entire array. Unresolved calls and
 general storage overlap still preclude relying on absent effects.
 
+Sections, locality and implicit calls
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The next linked MOM6 measurement produced 484,578 events and 413,069
+subjects. Of 168,482 statements, 67,999 had no recorded gap, including
+40,387 with events. The median was 923 ms for three measured runs;
+peak memory was 75,356 KiB in those runs. The scan excludes summary
+propagation and flow. The bounds-checked traversal exercises both.
+
+The statement rules now distinguish type and length inquiries, ordinary
+intrinsic value reads and external state. The intrinsic gap count fell
+from 6,772 to zero on this input, while environmental gaps rose from
+18,191 to 19,238. This measures recognized calls under this configuration.
+Unresolved procedures can still have interface or body gaps, and many
+intrinsics outside this corpus lack detailed rules. All 29 generic
+subroutines in the native catalog have argument effect descriptions.
+Argument association alone cannot establish validity or runtime outcomes.
+
+Focused tests exercise disjoint strides, reversed and empty sections,
+pointer writes, ASSOCIATE selectors, DO CONCURRENT locality, local FINAL
+procedures and asynchronous input. General storage association, dynamic
+finalization and matching a WAIT to pending transfers remain open.
+
 Implementation order and acceptance tests
 -----------------------------------------
 

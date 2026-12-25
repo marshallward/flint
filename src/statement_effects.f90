@@ -19,6 +19,7 @@ submodule (flint_semantics) statement_effect_analysis
     use binding_maps, only: intrinsic_binding
     use declared_types, only: derived, unknown, string_type, floating, cmplx_type, is_constant
     use type_facts, only: selector
+    use expression_types, only: visible_intrinsic
     use intrinsic_catalog, only: intrinsic_id, procedures, size_check, shape_check, lbound_check, ubound_check, &
         present_check, allocated_check, associated_check, rank_check, forms, contextual
     use intrinsic_arguments, only: argument_map, match_arguments, matched
@@ -28,6 +29,21 @@ submodule (flint_semantics) statement_effect_analysis
         loop_iteration, selected_arm
     use flint_statements, only: stmt_associate, stmt_block, stmt_if_stmt
     use control_syntax, only: control_header, read_control, loop_control, read_loop
+    use array_specs, only: literal_bound
+    use flint_effects, only: subscript_range
+    use flint_effects, only: effect_type, effect_length, effect_pending, effect_wait, phase_completion, phase_eof, phase_eor
+    use flint_statements, only: stmt_wait
+    use flint_roles, only: role_size, role_iolength, role_inquiry_result, role_asynchronous
+    use intrinsic_catalog, only: kind_check, huge_check, length_check, no_rule, no_check, numeric_reduction, &
+        logical_reduction, ordered_reduction, count_reduction, reshape_result, ieee_predicate
+    use flint_statements, only: stmt_final
+    use flint_roles, only: role_new_index
+    use flint_effects, only: concurrent_iteration, locality_index, locality_local, locality_init, locality_shared, &
+        locality_reduce, phase_iteration_end, phase_termination
+    use flint_effects, only: effect_environment, effect_command, effect_transfer
+    use intrinsic_actions, only: action_contract, intrinsic_contract, map_action, input, output, update_value, &
+        message, status, move_from, move_to, callback, partial_update
+    use declared_types, only: same_name
     implicit none
 contains
     ! Branch headers share a parent with the statements they govern. Save
@@ -117,8 +133,8 @@ contains
                 end if
             case(stmt_do)
                 if (outer==0) outer=p
-                call result%add_control(p,p,loop_iteration)
                 loop=read_loop(idx%context,idx%scopes(p)%code,idx%context%stmt(p+1))
+                call result%add_control(p,p,merge(concurrent_iteration,loop_iteration,loop%concurrent/=0))
                 if (.not.loop%complete.or.loop%concurrent/=0.or.loop%label/=0) result%gaps=ior(result%gaps,gap_control)
             case(stmt_select)
                 if (idx%scopes(child)%kind/=stmt_guard) then
@@ -149,34 +165,158 @@ contains
         end do
     end subroutine
 
-    ! Only a bare variable selector can be substituted here. In particular
-    ! a pointer selector freezes its target on entry, and (x) is a value.
+    integer function locality(v,spec) result(mode)
+        type(semantic_source), intent(in) :: v
+        type(locality_spec), intent(in) :: spec
+        integer :: t
+        mode=0
+        t=spec%keyword
+        select case(selector(v,v%lo(t),v%hi(t)))
+        case('local')
+            mode=locality_local
+        case('local_init')
+            mode=locality_init
+        case('shared')
+            mode=locality_shared
+        case('reduce')
+            mode=locality_reduce
+        end select
+    end function
+
+    subroutine iteration_names(idx,result,opening)
+        class(semantic_index), intent(in) :: idx
+        type(statement_effects), intent(inout) :: result
+        integer, intent(in) :: opening
+        type(concurrent_header) :: h
+        integer :: i,j,k,p,t,a
+        associate(v=>idx%context)
+            do i=result%ncontrols+1,1,-1
+                if (i>result%ncontrols) then
+                    if (opening==0) cycle
+                    p=opening
+                else
+                    if (result%controls(i)%kind/=concurrent_iteration) cycle
+                    p=result%controls(i)%opening
+                end if
+                call read_concurrent(v,p,idx%scopes(p),h)
+                if (.not.h%complete) cycle
+                do j=1,result%nsubjects
+                    associate(o=>result%subjects(j))
+                        if (o%construct/=0.or.o%alias/=0) cycle
+                        if (p==opening.and.o%role/=role_mask) cycle
+                        if (o%root%declaration_token>v%stmt(p+1)) cycle
+                        a=o%tokens%first
+                        do k=1,size(h%controls)
+                            t=h%controls(k)%name
+                            if (.not.same_name(v%text,v%lo,v%hi,v%hash,t,a)) cycle
+                            o%construct=p
+                            o%locality=locality_index
+                            o%local_token=t
+                            exit
+                        end do
+                        if (o%construct/=0.or.p==opening) cycle
+                        do k=1,size(h%locality)
+                            if (h%locality(k)%names%first==0) cycle
+                            do t=h%locality(k)%names%first,h%locality(k)%names%last,2
+                                if (.not.same_name(v%text,v%lo,v%hi,v%hash,t,a)) cycle
+                                o%construct=p
+                                o%locality=locality(v,h%locality(k))
+                                o%local_token=t
+                                exit
+                            end do
+                            if (o%construct/=0) exit
+                        end do
+                    end associate
+                end do
+            end do
+        end associate
+    end subroutine
+
+    ! The tree already distinguishes triplet operands, including omitted
+    ! bounds. Leave omitted endpoints symbolic until shape evidence exists.
+    subroutine add_subscript(v,tree,node,which,result)
+        type(semantic_source), intent(in) :: v
+        type(expression_tree), intent(in) :: tree
+        integer, intent(in) :: node,which
+        type(statement_effects), intent(inout) :: result
+        integer :: c,k,values(3)
+        logical :: known(3)
+        associate(n=>tree%nodes)
+            call result%select_part(which,n(node)%first,n(node)%last)
+            select case(which)
+            case(select_index)
+                if (.not.literal_bound(v,span(n(node)%first,n(node)%last),values(1))) return
+                values(2)=values(1)
+                values(3)=1
+            case(select_range)
+                known=[.false.,.false.,.true.]
+                values(3)=1
+                c=n(node)%child
+                do while(c/=0)
+                    k=n(c)%slot
+                    if (k<1.or.k>3) return
+                    known(k)=literal_bound(v,span(n(c)%first,n(c)%last),values(k))
+                    c=n(c)%next
+                end do
+                if (.not.all(known)) return
+            case default
+                return
+            end select
+            result%selections(result%nselections)%bounds=subscript_range(values(1),values(2),values(3))
+        end associate
+    end subroutine
+
     ! Infer at the opening, outside the alias's own visibility interval.
-    subroutine associate_root(idx,obj)
+    ! An array selector freezes its subscripts there. Never re-evaluate
+    ! them at a use, or reinterpret a subscript of the alias as one of
+    ! the underlying object. Pointer selectors require entry-time flow.
+    subroutine associate_root(idx,obj,result)
         class(semantic_index), intent(in) :: idx
         type(effect_subject), intent(inout) :: obj
+        type(statement_effects), intent(inout) :: result
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)
-        type(reference_binding) :: ref(1)
-        integer :: k,t,opening
+        type(reference_binding), allocatable :: ref(:)
+        integer :: k,t,opening,root,c,which
         t=obj%alias
         do k=idx%aliases%count,1,-1
             if (idx%aliases%names(k)%token/=t) cycle
             opening=idx%aliases%names(k)%opening
             if (idx%scopes(opening)%kind/=stmt_associate) return
             associate(tokens=>idx%aliases%sources(k))
-                if (tokens%first==0.or.tokens%first/=tokens%last) return
+                if (tokens%first==0) return
                 call read_expression(idx%context,tokens,tree)
             end associate
-            if (tree%root==0.or.tree%count/=1) return
-            if (tree%nodes(tree%root)%kind/=name_node) return
-            ref=reference_binding()
+            root=tree%root
+            if (root==0) return
+            if (tree%nodes(root)%kind/=name_node.and.tree%nodes(root)%kind/=reference_node) return
+            if (allocated(ref)) deallocate(ref)
+            allocate(ref(tree%count))
+            call bind_references(idx%context,tree,idx%scopes,idx%scopes(opening)%scope,idx%names,ref, &
+                                 aliases=idx%aliases%names(:idx%aliases%count),lookup=idx%lookup)
             call infer_types(idx%context,tree,idx%scopes,idx%scopes(opening)%scope,idx%names,facts, &
                              idx%aliases,idx%lookup,ref,access=.true.)
-            t=facts(1)%associate_token
+            if (tree%nodes(root)%kind==reference_node) then
+                if (obj%selected.or.ref(root)%kind/=data_binding) return
+                c=tree%nodes(root)%child
+                if (tree%nodes(c)%kind/=name_node.or.facts(c)%associate_token/=0) return
+                c=tree%nodes(c)%next
+                do while(c/=0)
+                    which=select_index
+                    if (tree%nodes(c)%kind==triplet_node) then
+                        which=select_range
+                    else if (facts(c)%rank/=0) then
+                        return
+                    end if
+                    call add_subscript(idx%context,tree,c,which,result)
+                    c=tree%nodes(c)%next
+                end do
+                obj%selected=.true.
+            end if
+            t=facts(root)%associate_token
             if (t/=0) cycle
-            if (iand(ref(1)%attributes,ior(is_pointer,is_constant))/=0) return
-            if (ref(1)%declaration_token/=0.or.ref(1)%object_slot/=0) obj%root=ref(1)
+            if (iand(ref(root)%attributes,ior(is_pointer,is_constant))/=0) return
+            if (ref(root)%declaration_token/=0.or.ref(root)%object_slot/=0) obj%root=ref(root)
             return
         end do
     end subroutine
@@ -188,7 +328,8 @@ contains
         type(effect_subject) :: obj
         type(loop_control) :: loop
         type(control_header) :: header
-        logical :: masked,outer_mask,conditional,has_source,ieee,optional_actual
+        type(action_contract) :: action
+        logical :: masked,outer_mask,conditional,has_source,ieee,optional_actual,async,sync_possible
         if (.not.self%typed.or..not.self%trees) error stop 'statement_effects requires trees and types'
         result%statement=s
         result%count=0
@@ -226,12 +367,15 @@ contains
         source=evidence_direct
         conditional=.false.
         has_source=.false.
+        async=.false.
+        sync_possible=.true.
         select case(kind)
         case(stmt_assignment,stmt_call,stmt_nullify,stmt_branch)
         case(stmt_if,stmt_where,stmt_associate)
             if (self%scopes(current)%closing==0) call gap(gap_control)
         case(stmt_do)
             loop=read_loop(self%context,self%scopes(current)%code,self%context%stmt(current+1))
+            if (loop%concurrent/=0) call concurrent_events()
             if (.not.loop%complete.or.loop%label/=0.or.loop%concurrent/=0.or.self%scopes(current)%closing==0) &
                 call gap(gap_control)
         case(stmt_select,stmt_guard)
@@ -265,6 +409,23 @@ contains
             call gap(gap_implicit)
         case(stmt_read:stmt_endfile)
             call emit(effect_io)
+            if (kind==stmt_wait) call emit(effect_wait)
+            do k=1,work%regions%count
+                if (work%regions%items(k)%role/=role_asynchronous) cycle
+                if (kind/=stmt_read.and.kind/=stmt_write) cycle
+                async=.true.
+                associate(v=>self%context,b=>work%regions%items(k)%tokens)
+                    if (b%first/=b%last) cycle
+                    i=b%first+shift
+                    select case(selector(v,v%lo(i),v%hi(i)))
+                    case("'no'",'"no"')
+                        async=.false.
+                    case("'yes'",'"yes"')
+                        sync_possible=.false.
+                    end select
+                end associate
+            end do
+            if (async) call emit(effect_pending,.true.)
             call gap(gap_io)
         case(stmt_lock:stmt_notify_wait)
             call emit(effect_sync)
@@ -280,17 +441,27 @@ contains
                 if (role==role_callee) then
                     ! Get the CALL map once, without inferring the callee a second time.
                     callee=self%call_binding(s,mapping)
+                    if (callee%kind/=procedure_binding.and.r%tokens%first==r%tokens%last) &
+                        call builtin(r%tokens%first+shift)
                     if (allocated(mapping)) then
                         if (size(mapping)/=count(work%regions%items(:work%regions%count)%role==role_argument)) &
                             deallocate(mapping)
                     end if
                     if (.not.allocated(mapping).or.callee%argument_status==arguments_invalid) call gap(gap_interface)
-                    call gap(gap_body)
+                    if (.not.action%known) call gap(gap_body)
                     obj=effect_subject(root=callee,tokens=span(r%tokens%first+shift,r%tokens%last+shift), &
                                        token=r%tokens%first+shift,role=role)
                     call result%add_subject(obj)
                     subject=result%nsubjects
+                    if (action%known) source=evidence_intrinsic
                     call emit(effect_invoke)
+                    if (action%state/=0.and.allocated(mapping)) then
+                        subject=0
+                        call emit(action%state)
+                        if (action%state==effect_sync.or.action%state==effect_command) call gap(gap_environment)
+                        if (action%state==effect_transfer) call gap(gap_alias)
+                    end if
+                    source=evidence_direct
                     cycle
                 end if
                 call self%expression(s,r,work%tree,work%facts,work%refs,work%access,work%selectors,dummy_slots=work%slots)
@@ -336,10 +507,167 @@ contains
                 call emit(effect_invalidate,.true.)
             end if
         end if
+        call iteration_names(self,result,merge(current,0,kind==stmt_do.and.loop%concurrent/=0))
     contains
+        subroutine builtin(t)
+            integer, intent(in) :: t
+            integer :: scope,key
+            character(63) :: name
+            associate(v=>self%context)
+                scope=self%scopes(current)%scope
+                name=selector(v,v%lo(t),v%hi(t))
+                key=intrinsic_id(name)
+                if (key==0) return
+                if (.not.self%names%allows_intrinsic(v,self%scopes,t,scope,associated(self%lookup))) return
+                if (associated(self%lookup)) then
+                    if (.not.self%lookup%allows_intrinsic(v,scope,trim(name))) return
+                end if
+                action=intrinsic_contract(key)
+                if (.not.action%known) return
+                callee%kind=intrinsic_binding
+                call map_action(action,v,t,v%stmt(current+1),mapping)
+            end associate
+        end subroutine
+
+        subroutine builtin_actual(path)
+            integer, intent(in) :: path
+            source=evidence_intrinsic
+            select case(action%mode(slot))
+            case(input)
+                call emit(effect_read)
+            case(output)
+                if (action%state==effect_sync) phase=phase_success
+                call emit(effect_define,action%state==effect_command.or.action%state==effect_environment)
+            case(status)
+                call emit(effect_define)
+            case(message)
+                phase=phase_error
+                call emit(effect_define,.true.)
+            case(partial_update,update_value)
+                call emit(effect_read,.true.)
+                if (action%mode(slot)==partial_update) result%subjects(subject)%selected=.true.
+                call emit(effect_define,.true.)
+                if (action%state==effect_sync) call emit(effect_undefine,.true.)
+            case(move_from)
+                phase=phase_success
+                call emit(effect_transfer)
+                call emit(effect_undefine,.true.)
+            case(move_to)
+                phase=phase_success
+                if (work%facts(path)%category==derived) call finalize(work%facts(path))
+                call emit(effect_deallocate,.true.)
+                call emit(effect_transfer)
+                call emit(effect_define,.true.)
+                call emit(effect_undefine,.true.)
+            case(callback)
+                call emit(effect_invoke,.true.)
+                call gap(gap_body)
+            end select
+        end subroutine
+
+        subroutine concurrent_events()
+            type(concurrent_header) :: h
+            type(expression_region) :: region
+            integer :: j,t,mode
+            call read_concurrent(self%context,current,self%scopes(current),h)
+            if (.not.h%complete) return
+            source=evidence_implicit
+            phase=phase_iteration
+            do j=1,size(h%controls)
+                t=h%controls(j)%name
+                obj=effect_subject(tokens=span(t,t),token=t,role=role_new_index,locality=locality_index, &
+                                   local_token=t,construct=current,rank=0)
+                call result%add_subject(obj)
+                subject=result%nsubjects
+                call emit(effect_define)
+            end do
+            do j=1,size(h%locality)
+                mode=locality(self%context,h%locality(j))
+                if (mode==0.or.mode==locality_shared) cycle
+                do t=h%locality(j)%names%first,h%locality(j)%names%last,2
+                    if (t==0) cycle
+                    region=expression_region(tokens=span(t-shift,t-shift),role=role_association)
+                    call self%expression(s,region,work%tree,work%facts,work%refs,resolve_data=.true.)
+                    if (work%tree%root==0) then
+                        call gap(gap_identity)
+                        cycle
+                    end if
+                    obj=effect_subject(root=work%refs(work%tree%root),tokens=span(t,t),token=t,role=role_association)
+                    if (obj%root%declaration_token==0.and.obj%root%object_slot==0) call gap(gap_identity)
+                    if (mode==locality_init.or.mode==locality_reduce) then
+                        call result%add_subject(obj)
+                        subject=result%nsubjects
+                        phase=merge(phase_iteration,phase_termination,mode==locality_init)
+                        call emit(effect_read,.true.)
+                        if (mode==locality_reduce) call emit(effect_define,.true.)
+                    end if
+                    obj%construct=current
+                    obj%local_token=t
+                    obj%locality=mode
+                    call result%add_subject(obj)
+                    subject=result%nsubjects
+                    phase=phase_iteration
+                    if (mode/=locality_local) call emit(effect_define,.true.)
+                    phase=phase_iteration_end
+                    if (mode/=locality_reduce) call emit(effect_undefine)
+                end do
+            end do
+            phase=phase_evaluate
+            source=evidence_direct
+            subject=0
+        end subroutine
+
         subroutine gap(flag)
             integer, intent(in) :: flag
             result%gaps=ior(result%gaps,flag)
+        end subroutine
+
+        ! Retain candidate FINAL procedures as implicit calls. Local type
+        ! bodies provide concrete names and often ranks; dynamic types,
+        ! parent components and finalization order still require a gap.
+        subroutine finalize(f)
+            type(type_fact), intent(in) :: f
+            type(statement_form) :: form
+            type(reference_binding) :: binding
+            type(procedure_interface), pointer :: sig
+            integer :: def,j,l,t,scope,saved,previous_source
+            saved=subject
+            previous_source=source
+            source=evidence_implicit
+            call emit(effect_finalize,.true.)
+            call gap(gap_implicit)
+            def=f%definition
+            if (def>0.and.def<=ubound(self%scopes,1)) then
+                scope=self%scopes(def)%scope
+                do j=def+1,self%scopes(def)%closing-1
+                    if (self%scopes(j)%scope/=def.or.self%scopes(j)%kind/=stmt_final) cycle
+                    call read_form(self%context,self%scopes,j,form)
+                    if (.not.form%complete) cycle
+                    do l=1,form%count
+                        t=form%parts(l)%tokens%first
+                        binding=reference_binding(kind=procedure_binding)
+                        if (associated(self%lookup)) then
+                            binding%project_subroutine=self%lookup%specific_procedure(self%context,scope,t,stmt_subroutine)
+                        else
+                            binding%local_subroutine=self%names%local_specific(self%context,self%scopes,t,scope,stmt_subroutine)
+                        end if
+                        sig=>self%signature(binding)
+                        if (associated(sig)) then
+                            if (allocated(sig%dummy)) then
+                                if (size(sig%dummy)/=1) cycle
+                                if (.not.sig%elemental.and.sig%dummy(1)%declared%rank>=0.and.f%rank>=0.and. &
+                                    sig%dummy(1)%declared%rank/=f%rank) cycle
+                            end if
+                        end if
+                        call result%add_subject(effect_subject(root=binding,tokens=span(t,t),token=t,role=role_callee))
+                        subject=result%nsubjects
+                        call emit(effect_invoke,.true.)
+                        call gap(gap_body)
+                    end do
+                end do
+            end if
+            subject=saved
+            source=previous_source
         end subroutine
 
         subroutine emit(op,possible)
@@ -359,7 +687,7 @@ contains
 
         subroutine occurrence(id)
             integer, intent(in) :: id
-            integer :: part,path,root,p,mode,category,key
+            integer :: part,path,root,p,mode,category,key,op
             logical :: ptr,alloc,complex_object
             phase=phase_evaluate
             source=evidence_direct
@@ -387,14 +715,15 @@ contains
                 else
                     obj%alias=work%facts(root)%associate_token
                 end if
+                obj%rank=work%facts(path)%rank
+                obj%first=result%nselections+1
                 if (obj%alias/=0) then
                     obj%root=reference_binding()
-                    call associate_root(self,obj)
+                    call associate_root(self,obj,result)
                     if (obj%root%declaration_token==0.and.obj%root%object_slot==0) call gap(gap_alias)
                 end if
                 ptr=iand(b(part)%attributes,is_pointer)/=0
                 alloc=iand(b(part)%attributes,is_allocatable)/=0
-                obj%first=result%nselections+1
                 if (mode/=call_site) call selections(path,root)
                 obj%last=result%nselections
                 if (obj%indirect.or.obj%image/=0) call gap(gap_alias)
@@ -419,7 +748,7 @@ contains
                             call emit(effect_allocate,.true.)
                             source=evidence_direct
                         end if
-                        if (category==derived) call emit(effect_finalize,.true.)
+                        if (category==derived) call finalize(work%facts(path))
                         call emit(effect_define,complex_object)
                     case(role_loop_variable)
                         call emit(effect_define)
@@ -430,13 +759,48 @@ contains
                             call emit(effect_define)
                         end if
                     case(role_input)
+                        if (async) then
+                            call emit(effect_undefine,.true.)
+                            phase=phase_completion
+                            call emit(effect_define,.true.)
+                        end if
+                        if (sync_possible) then
+                            phase=phase_success
+                            call emit(effect_define,.true.)
+                        end if
+                        phase=phase_error
+                        call emit(effect_undefine)
+                        phase=phase_eof
+                        call emit(effect_undefine)
+                    case(role_size)
+                        if (async) then
+                            call emit(effect_undefine,.true.)
+                            phase=phase_completion
+                            call emit(effect_define,.true.)
+                        end if
+                        if (sync_possible) then
+                            phase=phase_success
+                            call emit(effect_define)
+                            phase=phase_eor
+                            call emit(effect_define)
+                        end if
+                    case(role_iolength)
+                        call emit(effect_define)
+                    case(role_inquiry_result)
                         phase=phase_success
                         call emit(effect_define,.true.)
-                        phase=phase_error
                         call emit(effect_undefine,.true.)
+                        phase=phase_error
+                        call emit(effect_undefine)
                     case(role_errmsg,role_iomsg)
                         phase=phase_error
                         call emit(effect_define)
+                        if (role==role_iomsg.and.(kind==stmt_read.or.kind==stmt_wait)) then
+                            phase=phase_eof
+                            call emit(effect_define)
+                            phase=phase_eor
+                            call emit(effect_define)
+                        end if
                     case(role_id,role_newunit)
                         phase=phase_success
                         call emit(effect_define)
@@ -468,12 +832,13 @@ contains
                         ! source parts and empty allocations affect status.
                         if (.not.has_source.or.complex_object) call emit(effect_undefine,.true.)
                     else
-                        if (category==derived) call emit(effect_finalize,.true.)
+                        if (category==derived) call finalize(work%facts(path))
                         call emit(effect_deallocate)
                         if (alloc) call emit(effect_undefine)
                         if (ptr) call emit(effect_disassociate)
                     end if
                 case(call_site)
+                    if (b(part)%kind==intrinsic_binding) source=evidence_intrinsic
                     call emit(effect_invoke)
                     if (b(part)%kind==intrinsic_binding) then
                         key=catalog_key(part)
@@ -486,7 +851,16 @@ contains
                                 association=0
                             end if
                         end if
-                        if (inquiry(part)==0) call gap(gap_intrinsic)
+                        op=intrinsic_use(part,key)
+                        if (op==0) call gap(gap_intrinsic)
+                        if (key/=0) then
+                            if (op==effect_read.and.(category==floating.or.category==cmplx_type.or. &
+                                procedures(key)%rule==ieee_predicate)) then
+                                subject=0
+                                call emit(effect_ieee,.true.)
+                                call gap(gap_environment)
+                            end if
+                        end if
                     else
                         call gap(gap_body)
                     end if
@@ -547,7 +921,7 @@ contains
                         if (work%facts(c)%rank==0) which=select_index
                         if (work%facts(c)%rank==1) which=select_vector
                         if (n(c)%kind==triplet_node) which=select_range
-                        call result%select_part(which,n(c)%first,n(c)%last)
+                        call add_subscript(self%context,work%tree,c,which,result)
                         c=n(c)%next
                     end do
                 case default
@@ -560,20 +934,21 @@ contains
             integer, intent(in) :: ref
             integer :: t
             t=work%tree%nodes(work%tree%nodes(ref)%child)%token
-            associate(v=>self%context)
-                key=intrinsic_id(selector(v,v%lo(t),v%hi(t)))
-            end associate
+            key=visible_intrinsic(self%context,self%scopes,self%scopes(current)%scope,self%names,t,self%lookup)
         end function
 
-        integer function inquiry(ref,arg) result(op)
-            integer, intent(in) :: ref
+        integer function intrinsic_use(ref,key,arg) result(op)
+            integer, intent(in) :: ref,key
             integer, optional, intent(in) :: arg
             type(argument_map) :: args
-            integer :: key
             op=0
-            key=catalog_key(ref)
             if (key==0) return
+            if (procedures(key)%rule==no_rule) return
             select case(procedures(key)%check)
+            case(kind_check,huge_check)
+                op=effect_type
+            case(length_check)
+                op=effect_length
             case(size_check,shape_check,lbound_check,ubound_check,rank_check)
                 op=effect_shape
             case(present_check)
@@ -582,8 +957,21 @@ contains
                 op=effect_allocation
             case(associated_check)
                 op=effect_association
+            case(no_check)
+                ! NULL(MOLD=) borrows characteristics. Image inquiries
+                ! need team and image state beyond the ordinary arguments.
+                if (procedures(key)%rule==contextual) op=effect_type
+            case default
+                op=effect_read
             end select
             if (.not.present(arg).or.op==0) return
+            if (op==effect_read) then
+                select case(procedures(key)%rule)
+                case(numeric_reduction,logical_reduction,ordered_reduction,count_reduction,reshape_result)
+                    optional_actual=.true.
+                end select
+                return
+            end if
             call match_arguments(forms(procedures(key)%form),self%context,work%tree, &
                                  work%tree%nodes(ref)%child,args,work%facts)
             if (args%status/=matched) then
@@ -619,11 +1007,13 @@ contains
                 binding=work%refs(p)
                 if (binding%kind==intrinsic_binding) then
                     source=evidence_intrinsic
-                    op=inquiry(p,path)
+                    op=intrinsic_use(p,catalog_key(p),path)
                     if (op==0) then
                         call gap(gap_intrinsic)
                     else
                         call emit(op)
+                        if (op==effect_read.and.(work%facts(path)%category==floating.or. &
+                            work%facts(path)%category==cmplx_type)) call gap(gap_environment)
                     end if
                     return
                 end if
@@ -631,6 +1021,10 @@ contains
             end if
             if (slot==0.or.binding%argument_status==arguments_invalid) then
                 call gap(gap_interface)
+                return
+            end if
+            if (p==0.and.action%known) then
+                call builtin_actual(path)
                 return
             end if
             sig=>self%signature(binding)
@@ -674,8 +1068,7 @@ contains
                 end if
                 if (d%intent==intent_out) then
                     if (d%declared%category==derived) then
-                        call emit(effect_finalize,.true.)
-                        call gap(gap_implicit)
+                        call finalize(work%facts(path))
                     end if
                     if (iand(d%attributes,is_allocatable)/=0) then
                         call emit(effect_deallocate,.true.)

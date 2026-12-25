@@ -42,7 +42,7 @@ module expression_types
     implicit none
     private
     public :: type_fact, reference_binding, infer_types, type_label
-    public :: choose_specific
+    public :: choose_specific, visible_intrinsic
     public :: association_table, collect_associations
     public :: unknown, whole, floating, cmplx_type, boolean, string_type, derived
     character(10), parameter :: type_label(0:6)=[character(10):: &
@@ -55,6 +55,36 @@ module expression_types
         integer :: count=0
     end type
 contains
+    ! A module rename can hide a generic intrinsic even when the local
+    ! spelling is itself in the catalog. Bind and Effects need the same id.
+    integer function visible_intrinsic(v,st,scope,names,t,lookup) result(id)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: st(0:)
+        integer, intent(in) :: scope,t
+        type(local_names), intent(in) :: names
+        type(project_lookup), optional, intent(inout) :: lookup
+        integer :: candidate,opening
+        character(63) :: key
+        id=0
+        key=selector(v,v%lo(t),v%hi(t))
+        candidate=intrinsic_id(key,modeled_only=.true.)
+        if (candidate/=0) then
+            if (procedures(candidate)%family==ieee_procedure) candidate=0
+        end if
+        if (candidate==0.or..not.names%allows_intrinsic(v,st,t,scope,present(lookup))) then
+            if (present(lookup)) then
+                id=lookup%imported_intrinsic(v,scope,trim(key))
+            else
+                id=names%module_parameter(v,st,t,scope,opening,procedure_only=.true.)
+            end if
+            return
+        end if
+        if (present(lookup)) then
+            if (.not.lookup%allows_intrinsic(v,scope,trim(procedures(candidate)%name))) return
+        end if
+        id=candidate
+    end function
+
     ! A missing interface can still compete. Prefer a nonelemental
     ! specific over an elemental fallback, never declaration order.
     integer function choose_specific(v,tree,base,facts,names,lookup,candidates) result(target)
@@ -582,7 +612,7 @@ contains
             if (facts(base)%associate_token/=0.or.facts(base)%index_token/=0) return
             if (tree%component_parent(id)/=0) return
             t=tree%nodes(base)%token
-            generic=visible_intrinsic(t)
+            generic=visible_intrinsic(v,st,scope,names,t,lookup)
             if (generic/=0) then
                 if (present(bindings)) bindings(id)%kind=intrinsic_binding
                 facts(base)=type_fact()
@@ -623,32 +653,6 @@ contains
             end if
             if (elemental.and.f%rank==0) f%rank=elemental_rank(tree,facts,base)
             found=.true.
-        end function
-
-        integer function visible_intrinsic(t) result(id)
-            integer, intent(in) :: t
-            integer :: candidate,opening
-            character(63) :: key
-            id=0
-            key=selector(v,v%lo(t),v%hi(t))
-            candidate=intrinsic_id(key,modeled_only=.true.)
-            if (candidate/=0) then
-                if (procedures(candidate)%family==ieee_procedure) candidate=0
-            end if
-            ! A USE rename may have an arbitrary spelling, even that of
-            ! another intrinsic. A module procedure needs import evidence.
-            if (candidate==0.or..not.names%allows_intrinsic(v,st,t,scope,present(lookup))) then
-                if (present(lookup)) then
-                    id=lookup%imported_intrinsic(v,scope,trim(key))
-                else
-                    id=names%module_parameter(v,st,t,scope,opening,procedure_only=.true.)
-                end if
-                return
-            end if
-            if (present(lookup)) then
-                if (.not.lookup%allows_intrinsic(v,scope,trim(procedures(candidate)%name))) return
-            end if
-            id=candidate
         end function
 
         function intrinsic_call(id,base,call_node) result(f)

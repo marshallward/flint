@@ -9,17 +9,23 @@ module flint_effects
     implicit none
     private
     public :: effect_workspace, statement_effects, effect_subject, effect_event, effect_selection
-    public :: effect_control
+    public :: effect_control, subscript_range
     integer, parameter, public :: condition_true=1, condition_false=2, mask_true=3, mask_false=4, &
-        loop_iteration=5, selected_arm=6
+        loop_iteration=5, selected_arm=6, concurrent_iteration=7
+    integer, parameter, public :: locality_index=1, locality_local=2, locality_init=3, locality_shared=4, locality_reduce=5
     integer, parameter, public :: select_component=1, select_index=2, select_range=3, select_vector=4, &
         select_image=5, select_indirect=6, select_unknown=7
     integer, parameter, public :: effect_read=1, effect_define=2, effect_undefine=3, effect_allocate=4, &
         effect_deallocate=5, effect_associate=6, effect_disassociate=7, effect_invalidate=8, effect_invoke=9, &
         effect_target=10, effect_shape=11, effect_presence=12, effect_allocation=13, effect_association=14, &
         effect_io=15, effect_sync=16, effect_finalize=17, effect_ieee=18
+    integer, parameter, public :: effect_type=19, effect_length=20, effect_pending=21, effect_wait=22
+    integer, parameter, public :: effect_random=23, effect_clock=24, effect_environment=25, effect_command=26, &
+        effect_transfer=27
     integer, parameter, public :: phase_evaluate=1, phase_entry=2, phase_body=3, phase_success=4, phase_error=5
     integer, parameter, public :: phase_iteration=6
+    integer, parameter, public :: phase_completion=7, phase_eof=8, phase_eor=9
+    integer, parameter, public :: phase_iteration_end=10, phase_termination=11
     integer, parameter, public :: evidence_direct=1, evidence_interface=2, evidence_intrinsic=3, evidence_implicit=4
     integer, parameter, public :: gap_syntax=1, gap_identity=2, gap_interface=4, gap_body=8, gap_implicit=16, &
         gap_control=32, gap_io=64, gap_intrinsic=128, gap_statement=256, gap_alias=512, gap_environment=1024
@@ -27,9 +33,17 @@ module flint_effects
     type effect_control
         integer :: opening=0, statement=0, kind=0
     end type
+    ! Zero stride means no established constant range. Preserve the
+    ! written direction, including descending and empty sections.
+    type subscript_range
+        integer :: lower=0,upper=0,stride=0
+    contains
+        procedure :: empty
+    end type
     type effect_selection
         integer :: kind=0
         type(span) :: tokens
+        type(subscript_range) :: bounds
     end type
     type effect_subject
         type(reference_binding) :: root
@@ -41,6 +55,8 @@ module flint_effects
         integer :: callee=0, dummy=0
         logical :: by_value=.false.
         logical :: selected=.false., indirect=.false., selector=.false.
+        integer :: rank=-1
+        integer :: locality=0, local_token=0, construct=0
     end type
     type effect_event
         integer :: operation=0, subject=0, phase=phase_evaluate, evidence=evidence_direct
@@ -74,6 +90,11 @@ module flint_effects
         integer, allocatable :: arm(:)
     end type
 contains
+    pure logical function empty(self)
+        class(subscript_range), intent(in) :: self
+        empty=(self%stride>0.and.self%lower>self%upper).or.(self%stride<0.and.self%lower<self%upper)
+    end function
+
     logical function complete(self)
         class(statement_effects), intent(in) :: self
         complete=self%gaps==0

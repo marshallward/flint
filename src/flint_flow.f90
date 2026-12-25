@@ -4,6 +4,8 @@ module flint_flow
     use flint_semantics, only: semantic_index, effect_workspace, statement_effects
     use flint_effects, only: effect_read, effect_define, effect_associate, effect_target, effect_invoke, gap_alias, &
         evidence_direct, evidence_interface, phase_body
+    use flint_effects, only: subscript_range, select_component, select_index, select_range
+    use flint_effects, only: locality_shared
     use declarations, only: attr_volatile, attr_asynchronous, span
     use declared_types, only: is_dummy, argument_lists, same_name
     use flint_statements, only: stmt_assignment, stmt_if_stmt, stmt_program, stmt_function, stmt_subroutine, stmt_interface, &
@@ -11,6 +13,8 @@ module flint_flow
     implicit none
     private
     public :: procedure_summary, dummy_effects, summarize, propagate, flow_cursor
+    public :: overlap
+    integer, parameter, public :: overlap_unknown=0, overlap_disjoint=1, overlap_shared=2
     type dummy_effects
         integer :: declaration=0, direct=0, reachable=0, selected=0
     end type
@@ -34,11 +38,131 @@ module flint_flow
         integer, private :: last=0, barrier=0
         logical, private :: unsafe=.false.
         integer, allocatable, private :: writer(:), association(:), established(:)
+        type(subscript_range), allocatable, private :: extent(:)
     contains
         procedure :: advance
         procedure :: reset
     end type
 contains
+    ! Compare two designators in one statement, before application of
+    ! masks. Distinct names alone do not disprove storage association.
+    integer function overlap(idx,r,left,right) result(answer)
+        type(semantic_index), intent(in) :: idx
+        type(statement_effects), intent(in) :: r
+        integer, intent(in) :: left,right
+        integer :: i,j,k,relation
+        logical :: uncertain
+        answer=overlap_unknown
+        if (min(left,right)<1.or.max(left,right)>r%nsubjects) return
+        associate(a=>r%subjects(left),b=>r%subjects(right))
+            if (a%construct/=b%construct.or.a%local_token/=b%local_token) return
+            if (a%indirect.or.b%indirect.or.a%image/=0.or.b%image/=0) return
+            if (a%root%object_owner/=0) then
+                if (a%root%object_owner/=b%root%object_owner.or.a%root%object_slot/=b%root%object_slot) return
+            else
+                if (a%root%declaration_token==0.or.a%root%declaration_token/=b%root%declaration_token) return
+            end if
+            do k=a%first,a%last
+                if (r%selections(k)%bounds%empty()) then
+                    answer=overlap_disjoint
+                    return
+                end if
+            end do
+            do k=b%first,b%last
+                if (r%selections(k)%bounds%empty()) then
+                    answer=overlap_disjoint
+                    return
+                end if
+            end do
+            uncertain=.false.
+            i=a%first
+            j=b%first
+            do while(i<=a%last.and.j<=b%last)
+                associate(x=>r%selections(i),y=>r%selections(j))
+                    if (x%kind==select_component.or.y%kind==select_component) then
+                        if (x%kind/=y%kind) return
+                        associate(v=>idx%context)
+                            if (.not.same_name(v%text,v%lo,v%hi,v%hash,x%tokens%first,y%tokens%first)) then
+                                answer=overlap_disjoint
+                                return
+                            end if
+                        end associate
+                    else
+                        relation=intersection(x%bounds,y%bounds)
+                        if (relation==overlap_disjoint) then
+                            answer=relation
+                            return
+                        end if
+                        if (relation==overlap_unknown) uncertain=.true.
+                    end if
+                end associate
+                i=i+1
+                j=j+1
+            end do
+            if (uncertain) return
+            do k=i,a%last
+                if (r%selections(k)%bounds%stride==0) return
+            end do
+            do k=j,b%last
+                if (r%selections(k)%bounds%stride==0) return
+            end do
+            ! Two whole arrays can both be empty. An explicit nonempty
+            ! selection or a scalar provides a witness.
+            if (a%rank/=0.and.b%rank/=0.and.a%last<a%first.and.b%last<b%first) return
+            answer=overlap_shared
+        end associate
+    end function
+
+    ! A zero stride here denotes a whole object. Unknown selections
+    ! never enter the cursor. Section aliases are used as a whole;
+    ! remapping their further subscripts requires lower-bound evidence.
+    logical function covers(written,read) result(yes)
+        type(subscript_range), intent(in) :: written,read
+        integer :: last,step
+        yes=written%stride==0
+        if (yes.or.read%stride==0) return
+        if (written%empty().or.read%empty()) return
+        last=read%lower+((read%upper-read%lower)/read%stride)*read%stride
+        if (min(read%lower,last)<min(written%lower,written%upper)) return
+        if (max(read%lower,last)>max(written%lower,written%upper)) return
+        step=abs(written%stride)
+        if (mod(read%lower-written%lower,step)/=0) return
+        yes=last==read%lower.or.mod(read%stride,step)==0
+    end function
+
+    ! Normalize each finite progression to increasing order. Test the
+    ! sparser progression first and bound work for large, unequal strides.
+    recursive integer function intersection(a,b) result(answer)
+        type(subscript_range), intent(in) :: a,b
+        integer :: x,y,dx,dy,limit,k
+        answer=overlap_unknown
+        if (a%stride==0.or.b%stride==0) return
+        answer=overlap_disjoint
+        if (a%empty().or.b%empty()) return
+        dx=abs(a%stride)
+        dy=abs(b%stride)
+        if (dx<dy) then
+            answer=intersection(b,a)
+            return
+        end if
+        x=min(a%lower,a%upper)
+        y=min(b%lower,b%upper)
+        limit=min(max(a%lower,a%upper),max(b%lower,b%upper))
+        x=max(x,y)
+        if (x>limit) return
+        x=x+modulo(a%lower-x,dx)
+        if (x>limit) return
+        do k=1,64
+            if (modulo(x-b%lower,dy)==0) then
+                answer=overlap_shared
+                return
+            end if
+            if (mod(dx,dy)==0.or.limit-x<dx) return
+            x=x+dx
+        end do
+        answer=overlap_unknown
+    end function
+
     ! Resolve dummy names once, at declarations in the owning scope.
     ! A host dummy or a BLOCK-local shadow cannot take the same slot
     ! merely because it has the same spelling.
@@ -94,6 +218,7 @@ contains
                 ! in a body or imposed by argument evaluation and entry.
                 if (e%evidence==evidence_interface.and.e%phase==phase_body) cycle
                 associate(o=>r%subjects(e%subject))
+                    if (o%locality/=0.and.o%locality/=locality_shared) cycle
                     t=o%root%declaration_token
                     d=slots(t)
                     if (d==0.or.d>size(summary%arguments)) cycle
@@ -107,6 +232,7 @@ contains
         end do
         do i=1,r%nsubjects
             associate(o=>r%subjects(i))
+                if (o%locality/=0.and.o%locality/=locality_shared) cycle
                 if (o%dummy==0.or.o%by_value.or.o%callee==0) cycle
                 t=o%root%declaration_token
                 d=slots(t)
@@ -296,7 +422,7 @@ contains
 
     subroutine reset(self)
         class(flow_cursor), intent(inout) :: self
-        if (allocated(self%writer)) deallocate(self%writer,self%association,self%established)
+        if (allocated(self%writer)) deallocate(self%writer,self%association,self%established,self%extent)
         self%last=0
         self%barrier=0
         self%unsafe=.false.
@@ -307,6 +433,7 @@ contains
         type(semantic_index), intent(in) :: idx
         type(statement_effects), intent(in) :: r
         integer :: s,current,shift,i,t,dest,ptr,target,n
+        type(subscript_range) :: part
         logical :: guarded
         s=r%statement
         call idx%translate(s,current,shift)
@@ -326,6 +453,7 @@ contains
         if (.not.allocated(self%writer)) then
             n=size(idx%context%hash)
             allocate(self%writer(n),self%association(n),self%established(n),source=0)
+            allocate(self%extent(idx%count()))
             ! Until storage groups and asynchronous changes are modeled,
             ! suppress edges in views with these sources of interference.
             do i=1,ubound(idx%scopes,1)
@@ -344,6 +472,7 @@ contains
         ptr=0
         target=0
         dest=0
+        self%extent(s)=subscript_range()
         ! Validate the complete statement before publishing any edges.
         do i=1,r%count
             associate(e=>r%events(i))
@@ -351,10 +480,20 @@ contains
                 if (e%guard/=0.and.(.not.guarded.or.e%guard/=current)) goto 100
                 associate(o=>r%subjects(e%subject))
                     t=o%root%declaration_token
-                    if (o%selected.or.o%image/=0.or.t==0.or.o%root%object_slot/=0) goto 100
+                    if (o%image/=0.or.t==0.or.o%root%object_slot/=0) goto 100
                     if (iand(o%root%attributes,is_dummy)/=0) goto 100
+                    part=subscript_range()
+                    if (o%selected) then
+                        if (o%last/=o%first.or.o%indirect) goto 100
+                        associate(step=>r%selections(o%first))
+                            if (step%kind/=select_index.and.step%kind/=select_range) goto 100
+                            part=step%bounds
+                        end associate
+                        if (part%stride==0.or.part%empty()) goto 100
+                    end if
                     if (o%indirect.and.e%operation/=effect_associate) then
                         if (self%established(t)<=self%barrier) goto 100
+                        part=self%extent(self%established(t))
                         t=self%association(t)
                     end if
                     select case(e%operation)
@@ -362,10 +501,14 @@ contains
                         ptr=t
                     case(effect_target)
                         target=t
+                        self%extent(s)=part
                     case(effect_define)
                         dest=t
+                        self%extent(s)=part
                     case(effect_read)
-                        if (self%writer(t)>self%barrier) self%previous(i)=self%writer(t)
+                        if (self%writer(t)>self%barrier) then
+                            if (covers(self%extent(self%writer(t)),part)) self%previous(i)=self%writer(t)
+                        end if
                     case default
                         goto 100
                     end select
@@ -377,7 +520,7 @@ contains
         ! definitions survive, including an unchanged pointer target.
         if (ptr/=0.and.target/=0) then
             if (guarded) then
-                if (self%association(ptr)/=target) self%established(ptr)=0
+                self%established(ptr)=0
             else
                 self%association(ptr)=target
                 self%established(ptr)=s

@@ -79,7 +79,7 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
                    formats.f90 region_model.f90 declaration_regions.f90 regions.f90 flint_processor.f90 type_facts.f90 expression_bindings.f90 \
                    expression_results.f90 argument_association.f90 argument_reasons.f90 intrinsic_arguments.f90 \
                    argument_checks.f90 procedure_checks.f90 intrinsic_checks.f90 intrinsic_types.f90 \
-                   expression_types.f90 access.f90 flint_effects.f90 scope_syntax.f90 \
+                   expression_types.f90 access.f90 flint_effects.f90 intrinsic_actions.f90 scope_syntax.f90 \
                    header_syntax.f90 form_model.f90 \
                    execution_forms.f90 statement_forms.f90 requirements.f90 \
                    project_names.f90 project_model.f90 project_summary.f90 project_resolution.f90 \
@@ -151,7 +151,8 @@ $(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/r
 $(OUT)/flint_semantics.o: $(OUT)/array_specs.o $(OUT)/statement_forms.o $(OUT)/requirements.o
 $(OUT)/flint_effects.o: $(OUT)/access.o $(OUT)/procedure_interfaces.o $(OUT)/region_model.o $(OUT)/intrinsic_catalog.o
 $(OUT)/flint_semantics.o: $(OUT)/flint_effects.o
-$(OUT)/statement_effects.o: $(OUT)/flint_semantics.o
+$(OUT)/intrinsic_actions.o: $(OUT)/flint_effects.o $(OUT)/intrinsic_arguments.o
+$(OUT)/statement_effects.o: $(OUT)/flint_semantics.o $(OUT)/intrinsic_actions.o
 $(OUT)/flint_flow.o: $(OUT)/flint_semantics.o
 $(OUT)/requirements.o: $(OUT)/regions.o $(OUT)/type_facts.o
 $(OUT)/array_specs.o: $(OUT)/semantic_views.o $(OUT)/declarations.o $(OUT)/expressions.o

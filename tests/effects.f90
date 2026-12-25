@@ -2,7 +2,14 @@ program test_effects
     use flint_semantics, only: analysis_file, semantic_index, statement_effects, effect_workspace
     use flint_analysis, only: analysis_set
     use flint_flow, only: flow_cursor, procedure_summary, summarize, propagate
+    use flint_flow, only: overlap, overlap_shared, overlap_disjoint, overlap_unknown
     use flint_effects, only: select_index, select_range, select_component, effect_ieee, gap_environment
+    use flint_effects, only: locality_init, locality_local, locality_reduce, locality_shared, locality_index, &
+        phase_termination, phase_iteration_end, effect_type, effect_length, effect_finalize, effect_pending, &
+        effect_wait, phase_eof, phase_eor, phase_error, phase_completion, gap_intrinsic, evidence_implicit
+    use flint_effects, only: effect_random, effect_clock, effect_transfer, evidence_intrinsic
+    use intrinsic_actions, only: action_contract, intrinsic_contract
+    use intrinsic_catalog, only: procedures, generic_subroutine
     use flint_effects, only: loop_iteration, condition_true, condition_false, mask_true, mask_false, selected_arm, &
         gap_control, gap_alias
     use flint_effects, only: effect_read, effect_define, effect_undefine, effect_invoke, effect_shape, &
@@ -195,7 +202,136 @@ program test_effects
     j=find(effect_read,'x')
     if (cursor%previous(j)/=5) error stop 'associate write'
     call query(10)
-    if (iand(r%gaps,gap_alias)==0) error stop 'section alias gap'
+    j=find(effect_define,'u')
+    if (iand(r%gaps,gap_alias)/=0.or.r%nselections/=1) error stop 'element alias'
+    if (r%selections(1)%bounds%lower/=1) error stop 'element bound'
+    call file%load_string('overlap.f90','program o; integer,target::a(12); integer,pointer::p(:); integer i,x; '// &
+        'a(1:9:2)=a(10:2:-2); a(2:10:2)=a(10:2:-2); a(3:1)=a(1:0); a(i)=a(2); '// &
+        'p=>a(10:2:-2); p=0; x=a(4); x=a(3); associate(b=>a(1:5)); b=a(5:9); end associate; end',ok)
+    if (.not.ok) error stop 'overlap input'
+    call idx%build(file)
+    call query(5)
+    if (overlap(idx,r,1,2)/=overlap_disjoint) error stop 'even and odd'
+    call query(6)
+    if (overlap(idx,r,1,2)/=overlap_shared) error stop 'reversed progression'
+    call query(7)
+    if (overlap(idx,r,1,2)/=overlap_disjoint) error stop 'empty section'
+    call query(8)
+    if (overlap(idx,r,1,r%nsubjects)/=overlap_unknown) error stop 'symbolic subscript'
+    call cursor%reset()
+    do t=9,11
+        call query(t)
+        call cursor%advance(idx,r)
+    end do
+    j=find(effect_read,'a')
+    if (cursor%previous(j)/=10) error stop 'pointer section definition'
+    call query(12)
+    call cursor%advance(idx,r)
+    j=find(effect_read,'a')
+    if (cursor%previous(j)/=0) error stop 'outside pointer section'
+    call query(14)
+    if (overlap(idx,r,1,2)/=overlap_shared) error stop 'associate section'
+    call file%load_string('iteration.f90','program locality; integer i,x,v,total,a(4); '// &
+        'do concurrent(i=1:4,i>1) local(x) local_init(v) shared(a) reduce(+:total); '// &
+        'x=v+a(i); total=total+x; end do; end',ok)
+    if (.not.ok) error stop 'locality input'
+    call idx%build(file)
+    call query(3)
+    j=find(effect_define,'i')
+    if (r%subjects(r%events(j)%subject)%locality/=locality_index) error stop 'concurrent index'
+    j=find(effect_read,'i')
+    if (r%subjects(r%events(j)%subject)%locality/=locality_index) error stop 'mask index'
+    j=find(effect_undefine,'v')
+    if (r%events(j)%phase/=phase_iteration_end) error stop 'LOCAL_INIT end'
+    j=find(effect_define,'total')
+    if (r%events(j)%phase/=phase_termination) error stop 'reduction outside'
+    call query(4)
+    j=find(effect_define,'x')
+    if (r%subjects(r%events(j)%subject)%locality/=locality_local) error stop 'local definition'
+    j=find(effect_read,'v')
+    if (r%subjects(r%events(j)%subject)%locality/=locality_init) error stop 'local init read'
+    j=find(effect_read,'a')
+    if (r%subjects(r%events(j)%subject)%locality/=locality_shared) error stop 'shared object'
+    call query(5)
+    j=find(effect_define,'total')
+    if (r%subjects(r%events(j)%subject)%locality/=locality_reduce) error stop 'iteration reduction'
+    call file%load_string('cleanup.f90','module resources; type resource; integer x; contains; '// &
+        'final :: cleanup; end type; contains; subroutine assign(a,b); type(resource) a,b; a=b; end subroutine; '// &
+        'subroutine cleanup(x); type(resource) x; print *,x%x; end subroutine; end module',ok)
+    if (.not.ok) error stop 'final input'
+    call idx%build(file)
+    call query(10)
+    j=find(effect_finalize,'a')
+    j=find(effect_invoke,'cleanup')
+    if (.not.r%events(j)%possible.or.r%events(j)%evidence/=evidence_implicit) error stop 'implicit invocation'
+    call summarize(idx,units)
+    if (.not.btest(units(1)%reachable,effect_io)) error stop 'finalization call edge'
+    call file%load_string('io.f90','program io; integer,asynchronous::a(4); integer ios,id,n; character(64) msg; '// &
+        "read(10,asynchronous='yes',id=id,iostat=ios,iomsg=msg) a; wait(10,id=id); "// &
+        'inquire(unit=10,number=n,iostat=ios); n=kind(a); n=len(msg); n=sum(a); n=abs(ios); '// &
+        "read(10,asynchronous='NO') a; end",ok)
+    if (.not.ok) error stop 'io input'
+    call idx%build(file)
+    call query(5)
+    if (.not.any(r%events(:r%count)%operation==effect_pending)) error stop 'pending input'
+    if (.not.any(r%events(:r%count)%phase==phase_eof).or..not.any(r%events(:r%count)%phase==phase_eor)) &
+        error stop 'IO message EOF and EOR'
+    j=find(effect_define,'a')
+    if (r%events(j)%phase/=phase_completion) error stop 'async completion'
+    call query(6)
+    if (.not.any(r%events(:r%count)%operation==effect_wait)) error stop 'WAIT'
+    j=find(effect_read,'id')
+    call query(7)
+    j=find(effect_undefine,'n')
+    if (.not.any(r%events(:r%count)%phase==phase_error)) error stop 'inquire failure'
+    call query(8)
+    j=find(effect_type,'a')
+    call query(9)
+    j=find(effect_length,'msg')
+    call query(10)
+    j=find(effect_read,'a')
+    if (.not.r%events(j)%possible) error stop 'reduction possible elements'
+    call query(11)
+    j=find(effect_read,'ios')
+    if (iand(r%gaps,gap_intrinsic)/=0) error stop 'integer ABS'
+    call query(12)
+    if (any(r%events(:r%count)%operation==effect_pending)) error stop 'synchronous transfer pending'
+    block
+        type(action_contract) :: c
+        do t=1,size(procedures)
+            if (procedures(t)%family/=generic_subroutine) cycle
+            c=intrinsic_contract(t)
+            if (.not.c%known.or.any((c%mode/=0).neqv.(c%form%dummy/=''))) error stop 'subroutine catalog'
+        end do
+    end block
+    call file%load_string('builtins.f90','program b; real x; integer i; integer,allocatable::a(:),b1(:); '// &
+        'call random_number(x); call system_clock(count_rate=i); call move_alloc(to=b1,from=a); '// &
+        'call mvbits(1,0,1,i,0); call random_number(bad=x); end',ok)
+    if (.not.ok) error stop 'intrinsic calls'
+    call idx%build(file)
+    call query(5)
+    if (.not.any(r%events(:r%count)%operation==effect_random)) error stop 'random state'
+    j=find(effect_define,'x')
+    if (r%events(j)%evidence/=evidence_intrinsic) error stop 'random output'
+    call query(6)
+    if (.not.any(r%events(:r%count)%operation==effect_clock)) error stop 'clock state'
+    j=find(effect_define,'i')
+    if (r%events(j)%dummy/=2) error stop 'clock keyword'
+    call query(7)
+    j=find(effect_transfer,'b1')
+    if (r%events(j)%dummy/=2) error stop 'MOVE_ALLOC target'
+    j=find(effect_undefine,'a')
+    call query(8)
+    j=find(effect_define,'i')
+    if (.not.r%subjects(r%events(j)%subject)%selected) error stop 'MVBITS partial output'
+    call query(9)
+    if (iand(r%gaps,gap_interface)==0.or.any(r%events(:r%count)%operation==effect_define)) &
+        error stop 'bad keyword projected'
+    call file%load_string('shadow.f90','program b; real x; call random_number(x); contains; '// &
+        'subroutine random_number(y); real,intent(in)::y; end subroutine; end',ok)
+    call idx%build(file)
+    call query(3)
+    if (any(r%events(:r%count)%operation==effect_random)) error stop 'intrinsic shadows procedure'
     call file%load_string('forward.f90','module m; contains; subroutine relay(a,b,c); integer a(3),b,c; '// &
         'call sink(z=c,y=a(2),x=b); end subroutine; subroutine sink(x,y,z); integer,intent(in)::x; '// &
         'integer,intent(inout)::y; integer,value::z; y=x; z=0; end subroutine; end module',ok)

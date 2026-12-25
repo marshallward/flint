@@ -567,7 +567,10 @@ still returns syntactic access modes.
   bare name. For a subject ``o`` with ``o%first<=o%last``, inspect
   ``result%selections(o%first:o%last)`` for the ordered path of
   components, indices, triplets, vectors, images and pointer steps.
-  Each step retains its token span. ``selector`` marks reads used to
+  Each step retains its token span. Literal indices and explicit literal
+  triplets also supply ``bounds%lower``, ``bounds%upper`` and signed
+  ``bounds%stride``. Zero stride means unknown. ``bounds%empty()``
+  tests for a known empty selection. ``selector`` marks reads used to
   compute selections.
   ``indirect`` records pointer involvement. The operation distinguishes
   association changes from definitions through the pointer.
@@ -583,6 +586,15 @@ still returns syntactic access modes.
   These are structural conditions; they do not prove reachability.
   Ordinary counted DO headers report initialization and a separate
   implicit read and definition at ``phase_iteration`` for each increment.
+  ``concurrent_iteration`` identifies DO CONCURRENT. For an index or
+  explicit locality, ``construct`` and ``local_token`` identify the
+  header and name. Inspect ``locality`` before interpreting the outer
+  declaration: ``locality_index``, ``locality_local``, ``locality_init``
+  and ``locality_reduce`` denote iteration entities, while
+  ``locality_shared`` retains the outer storage. Zero leaves locality
+  unspecified. The header reports initialization, iteration end and
+  reduction effects on the corresponding subjects. ``gap_control``
+  remains because iteration independence has not been established.
   ``masked`` marks WHERE actions. ``possible`` qualifies the operation **under**
   the guard and ``phase``. For example, a present ordinary scalar OUT
   argument loses its definition at ``phase_entry``. A definition at
@@ -598,7 +610,31 @@ still returns syntactic access modes.
   procedures and environmental effects. Some statements have no
   events and a nonzero gap mask.
 
-``flint_flow`` provides two optional consumers. ``call summarize(idx,units)``
+For I/O, distinguish ``phase_error``, ``phase_eof`` and ``phase_eor``.
+``effect_pending`` records possible asynchronous transfer;
+``phase_completion`` describes a deferred outcome. ``effect_wait``
+does not identify which earlier transfers finished. For finalization,
+``effect_finalize`` can be accompanied by possible implicit invocations
+whose tokens point into a local FINAL declaration. Dynamic dispatch,
+component cleanup and scope exit remain incomplete.
+
+Intrinsic inquiries distinguish ``effect_type`` and ``effect_length``
+from shape and value reads. Standard generic subroutine calls use
+argument names and positions to identify operations. For example,
+``call move_alloc(to=b,from=a)`` reports ``effect_transfer`` on both
+objects and possible deallocation of the old target. Global events
+include clock, random generator, command and environment effects.
+These rules do not validate every argument constraint.
+
+Use ``overlap(idx,result,left,right)`` from ``flint_flow`` with two
+subject indices from the same inquiry. The answer describes selections
+before masking: ``overlap_shared``, ``overlap_disjoint`` or
+``overlap_unknown``. For example, ``a(1:9:2)`` and ``a(10:2:-2)``
+are disjoint. Distinct declaration names alone leave overlap unknown.
+Vector subscripts, indirect targets and unresolved bounds can also
+leave the answer unknown. Work on unequal strides is bounded.
+
+``call summarize(idx,units)`` from ``flint_flow``
 allocates a ``type(procedure_summary), allocatable :: units(:)`` result.
 Each ``opening`` identifies a scope in the composed view. Test
 ``btest(units(i)%direct,effect_io)`` for local operations and
@@ -627,10 +663,13 @@ primary statement number for a tracked read event or zero when unknown.
 Simple whole-object assignments and direct pointer associations are
 tracked within a straight-line block. A bare variable in ASSOCIATE
 can supply the original declaration identity through nested names.
-The written name remains available in ``alias``; section, expression
-and pointer selectors still need further evidence. A single-line IF assignment
-preserves unaffected definitions at the join. Labels, other branches, calls, selected
-objects and missing evidence can end the chain. Reset with
+The written name remains available in ``alias``. A simple array selector
+retains the bounds from the ASSOCIATE opening. The cursor can also
+track a single literal index or triplet, including a write through a
+pointer associated with that section. It reports the last write only
+when that write covers the entire read. A single-line IF assignment
+preserves unaffected definitions at the join. Labels, other branches,
+calls, more complex selections and missing evidence can end the chain. Reset with
 ``call cursor%reset()`` before switching views. See
 `tests/effects.f90 <../tests/effects.f90>`_ for executable examples and
 the `Effects review <effects-review.rst>`_ for the broader coverage goals.
