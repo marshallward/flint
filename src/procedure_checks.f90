@@ -23,7 +23,7 @@ module procedure_checks
     use declared_types, only: unknown, derived, string_type, is_assumed_rank, is_optional, is_constant, &
         is_procedure, is_allocatable, is_pointer, is_target, is_assumed_size, is_input
     use semantic_views, only: semantic_source
-    use expressions, only: expression_tree, name_node, component_node, reference_node, literal_node, &
+    use expressions, only: expression_tree, name_node, component_node, reference_node, literal_node, keyword_node, &
                            conditional_node, coindexed_node
     implicit none
     private
@@ -140,7 +140,9 @@ contains
         end subroutine
     end subroutine
 
-    subroutine check_specific(sig,v,tree,base,facts,bindings,answer,provider,model,lookup)
+    subroutine check_specific(sig,v,tree,base,facts,bindings,answer,provider,model,lookup,dummy_slots,call_slots)
+        integer, optional, intent(inout) :: dummy_slots(:)
+        integer, allocatable, optional, intent(out) :: call_slots(:)
         type(processor_model), intent(in) :: model
         integer, intent(in) :: provider
         type(project_lookup), optional, intent(inout) :: lookup
@@ -152,19 +154,24 @@ contains
         type(reference_binding), intent(in) :: bindings(:)
         type(argument_check), intent(out) :: answer
         integer :: values(size(sig%names)),status,i,j,k,array
-        logical :: scalar_output
-        call associate_actuals(v,tree,base,sig%names,values,status)
+        logical :: scalar_output,complete
+        call associate_actuals(v,tree,base,sig%names,values,status,source_slots=call_slots)
         if (status/=matched) then
+            if (present(call_slots)) deallocate(call_slots)
             call answer%reject(association)
             return
         end if
         array=0
         scalar_output=.false.
+        complete=.true.
         do i=1,size(values)
             j=values(i)
             associate(d=>sig%dummy(i),expected=>sig%dummy(i)%declared)
                 if (j==0) then
-                    if (iand(d%attributes,is_optional)==0) call answer%reject(association)
+                    if (iand(d%attributes,is_optional)==0) then
+                        complete=.false.
+                        call answer%reject(association)
+                    end if
                     cycle
                 end if
                 k=operand(tree,j)
@@ -231,6 +238,21 @@ contains
             end associate
         end do
         if (array/=0.and.scalar_output) call answer%reject(rank_mismatch)
+        ! Association survives an independent type or definability error.
+        ! Publish only a complete map for the selected specific. The direct
+        ! child (including a keyword wrapper) belongs to this argument list.
+        if (.not.complete) then
+            if (present(call_slots)) deallocate(call_slots)
+            return
+        end if
+        if (.not.present(dummy_slots)) return
+        do i=1,size(values)
+            j=values(i)
+            if (j==0) cycle
+            k=tree%nodes(j)%parent
+            if (tree%nodes(k)%kind==keyword_node) j=k
+            dummy_slots(j)=i
+        end do
     contains
         ! 15.5.2.12: an assumed-size dummy takes its size from the
         ! sequence. Only explicit shape needs an independent count.

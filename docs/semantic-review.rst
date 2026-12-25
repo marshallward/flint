@@ -68,14 +68,12 @@ Where Effects still needs evidence
 line. A successful argument check does not establish whether a procedure
 reads an actual, defines it, or changes other state.
 
-The next useful boundary is the mapping from actuals to dummies.
-``procedure_checks`` already uses ``associate_actuals`` for generic
-applicability and validation. A later effects inquiry should reuse that
-mapping for the selected specific. For CALL, the temporary argument tree
-in ``idx%call_binding`` expires on return. Retain the association by
-source argument position or occurrence, never by a node in that tree.
-Test reordered keywords, omitted optional dummies, alternate generic
-candidates and unavailable interfaces together. Keep dummy intent,
+``procedure_checks`` uses ``associate_actuals`` for generic applicability
+and validation. The `optional dummy mapping <frontend.rst#mapping-actual-arguments-to-dummies>`_
+exposes the selected specific's association for later effects inquiries.
+For CALL, the temporary argument tree in ``idx%call_binding`` expires on
+return, so the mapping uses source argument positions. For functions the
+mapping uses direct argument nodes in the caller's tree. Keep dummy intent,
 possible modification through aliases and observed body effects distinct.
 An unavailable procedure must remain a possible source of side effects.
 

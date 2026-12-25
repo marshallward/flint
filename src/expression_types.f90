@@ -230,7 +230,8 @@ contains
         end if
     end function
 
-    subroutine infer_types(v,tree,st,scope,names,facts,aliases,lookup,bindings,access,arguments_only)
+    subroutine infer_types(v,tree,st,scope,names,facts,aliases,lookup,bindings,access,arguments_only,dummy_slots)
+        integer, optional, intent(inout) :: dummy_slots(:)
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
         type(statement), intent(in) :: st(0:)
@@ -608,7 +609,8 @@ contains
                 end if
                 if (associated(sig)) then
                     if (allocated(sig%dummy)) then
-                        call check_specific(sig,v,tree,base,facts,bindings,checked,binding%project_function,names%processor,lookup)
+                        call check_specific(sig,v,tree,base,facts,bindings,checked,binding%project_function, &
+                                            names%processor,lookup,dummy_slots)
                         binding%argument_status=checked%status
                         binding%argument_reason=checked%reason
                     end if

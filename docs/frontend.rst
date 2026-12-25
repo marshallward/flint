@@ -479,6 +479,57 @@ the dummy position of ``n`` if present. Flint can use a literal actual
 at that position even when arguments are reordered by keyword.
 The function result is still in ``facts(i)``.
 
+Mapping actual arguments to dummies
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For a CALL, request ``dummy_slots`` while resolving the callee::
+
+    integer, allocatable :: slots(:)
+    integer :: j
+
+    callee = idx%call_binding(s, dummy_slots=slots)
+    if (allocated(slots)) then
+        sig => idx%signature(callee)
+        do j=1,size(slots)
+            print *, j, trim(sig%names(slots(j))), sig%dummy(slots(j))%intent
+        end do
+    end if
+
+For ``call put(c=x,a=2)`` with interface ``put(a,b,c)`` and optional
+``b``, the result is ``[3,1]``. Each entry is a one-based dummy index
+in the selected specific's interface. The array follows source order
+and remains usable after the temporary CALL tree is released. An
+allocated empty array means a successful association with no actuals.
+An unallocated result means no complete mapping was established.
+
+For functions, pass ``dummy_slots=slots`` to ``idx%expression`` or
+``idx%infer``. The output parallels the expression tree so nested calls
+can share the buffer. For a reference node ``i``, get the selected
+specific's interface and visit its direct arguments::
+
+    call idx%expression(s, region, tree, facts, bindings, dummy_slots=slots)
+    i = tree%root  ! Here the expression is a function reference.
+    sig => idx%signature(bindings(i))
+    j = tree%nodes(tree%nodes(i)%child)%next
+    do while (j /= 0)
+        if (slots(j) /= 0) print *, trim(sig%names(slots(j)))
+        j = tree%nodes(j)%next
+    end do
+
+Only ``slots(:tree%count)`` belongs to the current tree. A keyword
+argument carries its slot on the keyword node. Zero means the node has
+no established dummy association. Reuse the allocatable buffer across
+expressions. Omitting the argument skips storage for both inquiries.
+
+Both forms describe resolved user procedures with explicit interfaces.
+Missing required arguments, repeated or unknown keywords and unresolved
+generics leave no map for that call. An independent type, rank or
+definability error can leave the mapping intact. Check argument validity
+separately. Dummy intent alone cannot establish all effects of a call.
+
+Argument validity
+~~~~~~~~~~~~~~~~~
+
 After ``idx%infer`` or ``idx%expression``, inspect the reference node's
 ``bindings(i)%argument_status``. ``flint_semantics`` exports
 ``arguments_valid``, ``arguments_invalid`` and ``arguments_unknown``.

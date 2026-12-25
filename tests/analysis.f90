@@ -149,7 +149,59 @@ program test_analysis
     call size_stages()
     call inquiry_stages()
     call procedure_stages()
+    call argument_mapping()
 contains
+    subroutine argument_mapping()
+        use flint_semantics, only: arguments_invalid, procedure_interface, intent_out
+        type(expression_tree) :: tree
+        type(type_fact), allocatable :: facts(:)
+        type(reference_binding), allocatable :: bindings(:)
+        type(reference_binding) :: callee
+        type(procedure_interface), pointer :: sig
+        integer, allocatable :: slots(:)
+        integer :: base,first,second,inner,i
+        call file%load_string('mapping.f90','program demo; integer :: x; '// &
+            'print *, f(c=f(2),a=1); if (.true.) call put(c=x,a=2); call put(1,c=x); '// &
+            'call put(a=2); call put(2,a=1,c=x); call put(bad=1); call missing(1); call empty; '// &
+            'call put(2.,c=x); print *, f(a=1,a=2); contains; '// &
+            'integer function f(a,b,c); integer :: a; integer, optional :: b,c; end function; '// &
+            'subroutine put(a,b,c); integer :: a; integer, optional :: b; integer, intent(out) :: c; '// &
+            'end subroutine; subroutine empty; end subroutine; end',ok,config)
+        if (.not.ok) error stop 'Argument mapping input'
+        call idx%build(file)
+        call idx%regions(3,regions)
+        call idx%expression(3,regions%items(1),tree,facts,bindings,dummy_slots=slots)
+        base=tree%nodes(tree%root)%child
+        first=tree%nodes(base)%next
+        second=tree%nodes(first)%next
+        inner=tree%nodes(first)%child
+        if (slots(first)/=3.or.slots(second)/=1) error stop 'Reordered function arguments'
+        if (slots(tree%nodes(tree%nodes(inner)%child)%next)/=1) error stop 'Nested function argument'
+        if (count(slots(:tree%count)/=0)/=3) error stop 'Propagated dummy association'
+        callee=idx%call_binding(4,slots)
+        if (.not.allocated(slots)) error stop 'Missing conditional CALL association'
+        if (size(slots)/=2.or.any(slots/=[3,1])) error stop 'Conditional CALL keywords'
+        sig=>idx%signature(callee)
+        if (sig%dummy(slots(1))%intent/=intent_out) error stop 'CALL dummy identity'
+        callee=idx%call_binding(5,slots)
+        if (any(slots/=[1,3])) error stop 'Skipped optional argument'
+        do i=6,9
+            callee=idx%call_binding(i,slots)
+            if (allocated(slots)) error stop 'Partial or unavailable association'
+        end do
+        callee=idx%call_binding(10,slots)
+        if (.not.allocated(slots)) error stop 'No-argument CALL'
+        if (size(slots)/=0) error stop 'Spurious actual argument'
+        callee=idx%call_binding(11,slots)
+        if (callee%argument_status/=arguments_invalid) error stop 'Expected independent type error'
+        if (any(slots/=[1,3])) error stop 'Type error lost association'
+        call idx%regions(12,regions)
+        call idx%parse(12,regions%items(1),tree)
+        call idx%bind(12,tree,bindings)
+        call idx%infer(12,regions%items(1),tree,facts,bindings,dummy_slots=slots)
+        if (any(slots(:tree%count)/=0)) error stop 'Malformed function arguments'
+    end subroutine
+
     subroutine procedure_stages()
         use flint_semantics, only: arguments_valid, arguments_invalid, arguments_unchecked, procedure_interface, gfortran_model
         type(expression_tree) :: tree

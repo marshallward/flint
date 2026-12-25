@@ -588,7 +588,8 @@ contains
         end associate
     end subroutine classify_references
 
-    subroutine infer(self, s, region, tree, facts, bindings, resolve_data)
+    subroutine infer(self, s, region, tree, facts, bindings, resolve_data, dummy_slots)
+        integer, allocatable, optional, intent(inout) :: dummy_slots(:)
         class(semantic_index), intent(in) :: self
         integer, intent(in) :: s
         type(expression_region), intent(in) :: region
@@ -599,15 +600,26 @@ contains
         integer :: scope
 
         if (.not. self%trees .or. .not. self%typed) error stop 'flint_semantics: inference requires trees and types'
+        if (present(dummy_slots)) call reset_slots(dummy_slots,tree%count)
         if (tree%root == 0) return
         if (.not. allocated(bindings)) error stop 'flint_semantics: bind before inference'
         if (size(bindings) < tree%count) error stop 'flint_semantics: insufficient bindings for this tree'
         scope = expression_scope(self, s)
         call infer_types(self%context, tree, self%scopes, scope, self%names, facts, self%aliases, &
-                         self%lookup, bindings, resolve_data)
+                         self%lookup, bindings, resolve_data, dummy_slots=dummy_slots)
         if (region%role/=role_callee.or.tree%nodes(tree%root)%kind/=name_node) return
         bindings(tree%root)=self%call_binding(s)
     end subroutine infer
+
+    subroutine reset_slots(slots,n)
+        integer, allocatable, intent(inout) :: slots(:)
+        integer, intent(in) :: n
+        if (allocated(slots)) then
+            if (size(slots)<n) deallocate(slots)
+        end if
+        if (.not.allocated(slots)) allocate(slots(max(16,2*n)))
+        slots(:n)=0
+    end subroutine
 
     ! The caller borrows this read-only interface from the current
     ! typed index or linked summary, just like the binding itself.
@@ -625,7 +637,8 @@ contains
 
     ! Preserve separate CALL regions. Only a resolved specific needs a
     ! temporary argument tree; the callee itself is not a function call.
-    function call_binding(self,s) result(binding)
+    function call_binding(self,s,dummy_slots) result(binding)
+        integer, allocatable, optional, intent(out) :: dummy_slots(:)
         class(semantic_index), target, intent(in) :: self
         integer, intent(in) :: s
         type(reference_binding) :: binding
@@ -675,7 +688,8 @@ contains
             sig=>self%signature(binding)
             if (.not.associated(sig)) return
             if (.not.allocated(sig%dummy)) return
-            call check_specific(sig,v,tree,base,facts,refs,checked,binding%project_subroutine,self%names%processor,self%lookup)
+            call check_specific(sig,v,tree,base,facts,refs,checked,binding%project_subroutine,self%names%processor, &
+                                self%lookup,call_slots=dummy_slots)
             binding%argument_status=checked%status
             binding%argument_reason=checked%reason
         end associate
@@ -690,7 +704,8 @@ contains
         end subroutine
     end function
 
-    subroutine expression(self,s,region,tree,facts,bindings,access,selectors,resolve_data)
+    subroutine expression(self,s,region,tree,facts,bindings,access,selectors,resolve_data,dummy_slots)
+        integer, allocatable, optional, intent(inout) :: dummy_slots(:)
         class(semantic_index), intent(in) :: self
         integer, intent(in) :: s
         type(expression_region), intent(in) :: region
@@ -708,8 +723,11 @@ contains
         if (track.and..not.self%typed) error stop 'flint_semantics: resolving data requires types'
         call self%parse(s, region, tree)
         call self%bind(s, tree, bindings)
-        if (.not. self%typed .or. tree%root == 0) return
-        call self%infer(s, region, tree, facts, bindings, track)
+        if (.not. self%typed .or. tree%root == 0) then
+            if (present(dummy_slots)) call reset_slots(dummy_slots,tree%count)
+            return
+        end if
+        call self%infer(s, region, tree, facts, bindings, track,dummy_slots)
         if (present(access)) call self%effects(tree, bindings, region%role, access, selectors)
     end subroutine expression
 

@@ -5,6 +5,7 @@ program test_lifecycle
     use flint_semantics, only: semantic_index, reference_binding, region_list, expression_tree, data_binding
     use flint_semantics, only: name_resolution, name_dependency, name_unavailable, name_unknown, &
                                name_local, name_project, name_intrinsic
+    use flint_semantics, only: procedure_interface, intent_in, intent_out
     implicit none
     character(*), parameter :: code = 'program p; print *, 1; end'
     character(*), parameter :: path = 'tests/fixtures/demo.f90'
@@ -13,6 +14,8 @@ program test_lifecycle
     type(semantic_index), target :: idx
     type(analysis_set), target :: project
     type(reference_binding) :: binding
+    type(procedure_interface), pointer :: sig
+    integer, allocatable :: slots(:)
     type(name_resolution) :: info
     type(reference_binding), allocatable :: bindings(:)
     type(region_list) :: regions
@@ -77,14 +80,18 @@ program test_lifecycle
     ! The summary owns the provider label after the source has been released.
     call project%reserve(2)
     call file%load_string('api.f90','module api; use absent, only: exported=>remote; real :: values(2);'// &
-                          'contains; subroutine run; end; end module',ok)
+                          'interface send; module procedure send_i,send_r; end interface; '// &
+                          'contains; subroutine run; end; '// &
+                          'subroutine send_i(x,y); integer,intent(in)::x,y; end; '// &
+                          'subroutine send_r(y,x); real,intent(out)::x,y; end; end module',ok)
     if (.not.ok) error stop 'Load provider'
     dependency='lib/api.f90'
     call project%capture(2,file,ok,types=.true.,operands=.false.,dependency_path=dependency)
     if (.not.ok) error stop 'Capture provider'
     dependency='overwritten'
-    call file%load_string('app.f90','program app; use api, only: go=>run, a=>values, x=>exported;'// &
-                          'call go; print *,a(1); end',ok)
+    call file%load_string('app.f90','program app; use api, only: go=>run, a=>values, x=>exported, put=>send;'// &
+                          'call go; print *,a(1); call put(y=2,x=1); call put(y=a(2),x=a(1)); '// &
+                          'call put(y=.true.,x=.false.); call x(1); end',ok)
     if (.not.ok) error stop 'Load client'
     call project%capture(1,file,ok,types=.true.,operands=.false.)
     if (.not.ok) error stop 'Capture client'
@@ -114,6 +121,18 @@ program test_lifecycle
     if (dependency/='lib/api.f90') error stop 'Provider label'
     call idx%provider(reference_binding(),provider,dependency)
     if (provider/=0.or.allocated(dependency)) error stop 'Stale provider'
+    binding=idx%call_binding(5,slots)
+    sig=>idx%signature(binding)
+    if (.not.associated(sig).or..not.allocated(slots)) error stop 'Integer generic selection'
+    if (any(slots/=[2,1]).or.sig%dummy(slots(1))%intent/=intent_in) error stop 'Integer generic mapping'
+    binding=idx%call_binding(6,slots)
+    sig=>idx%signature(binding)
+    if (.not.associated(sig).or..not.allocated(slots)) error stop 'Real generic selection'
+    if (any(slots/=[1,2]).or.sig%dummy(slots(1))%intent/=intent_out) error stop 'Real generic mapping'
+    binding=idx%call_binding(7,slots)
+    if (allocated(slots)) error stop 'Rejected generic has no association'
+    binding=idx%call_binding(8,slots)
+    if (allocated(slots)) error stop 'Unavailable import has no association'
 
     call file%load_string('standalone.f90','module m; integer :: n; end module; program p; use m;'// &
                           'use iso_fortran_env, only: int32; integer :: x; print *, x,n; end',ok)

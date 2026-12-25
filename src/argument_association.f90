@@ -14,7 +14,7 @@ module argument_association
 
 contains
     subroutine associate_actuals(v,tree,base,dummy,values,status,by_name,alternate,alternate_slot, &
-                                 alternate_used,variadic,required)
+                                 alternate_used,variadic,required,source_slots)
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
         integer, intent(in) :: base
@@ -24,8 +24,9 @@ contains
         integer, intent(out) :: values(:),status
         logical, optional, intent(out) :: by_name(:),alternate_used
         logical, optional, intent(in) :: variadic
+        integer, allocatable, optional, intent(out) :: source_slots(:)
         type(names) :: keywords
-        integer :: j,slot,positional,value,limit
+        integer :: j,slot,positional,value,limit,position
         logical :: named,seen_keyword,numbered
         character(63) :: key
 
@@ -39,6 +40,18 @@ contains
         if (numbered) limit=required
         positional=0
         seen_keyword=.false.
+        ! Only CALL requests source positions. Count direct arguments,
+        ! independent of the size of their expression subtrees.
+        if (present(source_slots)) then
+            position=0
+            j=tree%nodes(base)%next
+            do while(j/=0)
+                position=position+1
+                j=tree%nodes(j)%next
+            end do
+            allocate(source_slots(position))
+            position=0
+        end if
         j=tree%nodes(base)%next
         do while(j/=0)
             if (tree%nodes(j)%kind==triplet_node) then
@@ -95,6 +108,10 @@ contains
                 end if
                 values(slot)=value
                 if (present(by_name)) by_name(slot)=named
+            end if
+            if (present(source_slots)) then
+                position=position+1
+                source_slots(position)=slot
             end if
             j=tree%nodes(j)%next
         end do
