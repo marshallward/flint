@@ -1,5 +1,6 @@
 """Check the five-stage review against native witnesses and optionally J3/24-007."""
 import argparse
+from collections import Counter
 import csv
 from pathlib import Path
 import re
@@ -7,6 +8,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGES = ('Recognize', 'Parse', 'Bind', 'Infer', 'Effects')
+ANSWERS = ('observed', 'missing', 'contradicted')
 # The clause prefix is followed by a sequence number of *at least* two
 # digits. In particular C799 precedes C7100 and C1599 precedes C15100.
 LAST = {4: 1, 6: 3, 7: 128, 8: 125, 9: 57, 10: 41, 11: 89, 12: 51,
@@ -61,6 +63,8 @@ def main():
         if row['stage'] not in STAGES or row['implementation'] not in {
                 'verified', 'untested', 'partial', 'open', 'unsupported', 'excluded'}:
             raise ValueError(f'check classification for {key}')
+        if row['baseline'] not in ANSWERS or (row['implementation'] == 'verified' and row['baseline'] != 'observed'):
+            raise ValueError(f'check observation for {key}')
         ids = set(row['grammar'].split())
         if not ids or not ids <= rules:
             raise ValueError(f'check grammar for {key}')
@@ -69,19 +73,32 @@ def main():
             raise ValueError(f'check constraint for {key}')
         probes[key] = row
 
+    # A related probe can check just a prerequisite, e.g. a name or
+    # declaration attribute. Keep these links distinct from verdicts.
+    assignments = {f'C{i}' for i in range(1015, 1042)}
+    absent = assignments - {row['constraint'] for row in rows}
+    if absent:
+        raise ValueError(f'missing assignment review links: {sorted(absent)}')
+    print(f'10.2: {len(assignments)} constraints with related probes')
+
     output = subprocess.check_output([args.probe.resolve()], text=True)
     observed = {}
     for line in output.splitlines():
         key, answer = line.split()
-        if key in observed or answer not in ('observed', 'missing'):
+        if key in observed or answer not in ANSWERS:
             raise ValueError(f'unexpected probe result: {line}')
         observed[key] = answer
     if observed.keys() != probes.keys():
         raise ValueError(f'unmatched probes: {observed.keys() ^ probes.keys()}')
     for stage in STAGES:
         group = [k for k in probes if probes[k]['stage'] == stage]
-        missing = [k for k in group if observed[k] == 'missing']
-        print(f'{stage}: {len(group)} questions; missing: {", ".join(missing) or "none"}')
+        print(f'{stage}: {len(group)} questions')
+        for answer in ANSWERS[1:]:
+            keys = [k for k in group if observed[k] == answer]
+            if keys:
+                print(f'  {answer}: {", ".join(keys)}')
+    counts = Counter(observed.values())
+    print('Probe results: ' + ', '.join(f'{counts[k]} {k}' for k in ANSWERS))
     changed = [key for key in probes if probes[key]['baseline'] != observed[key]]
     if changed:
         raise ValueError(f'review changed observations and update completeness.csv: {changed}')

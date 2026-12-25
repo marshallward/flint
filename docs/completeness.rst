@@ -1,10 +1,17 @@
 Five-stage completeness review
 ==============================
 
-Baseline: ``d3128ec``. Reference: `J3/24-007, 18 December 2023
-<https://j3-fortran.org/doc/year/24/24-007.pdf>`_. This first pass
-follows assignments, argument association and changes in definition
-status through Recognize, Parse, Bind, Infer and Effects.
+Reference: `J3/24-007, 18 December 2023
+<https://j3-fortran.org/doc/year/24/24-007.pdf>`_. The initial review
+and corpus measurements use ``d3128ec``. The `assignment review
+<assignment-review.rst>`_ uses ``d92b76e`` and covers 10.2, including
+all 27 numbered constraints and selected prose requirements.
+
+**Current result:** 70 questions across Recognize, Parse, Bind, Infer
+and Effects. The probes observed 59 requested answers, found eight
+missing and contradicted three. All three contradictions involve WHERE
+expressions that Flint marked as masked without recording a coverage
+gap. See `mask evaluation <assignment-review.rst#where-evaluation>`_.
 
 The most important finding is that **the evidence needed to answer a
 question can already exist in another stage**. For example, Flint knows
@@ -78,6 +85,9 @@ The implementation judgement applies only to the question in that row:
 * ``excluded``: intentionally outside Flint's supported scope.
 
 ``observed`` and ``missing`` describe the native observation independently.
+``contradicted`` means the inquiry produced positive evidence inconsistent
+with the reviewed rule. The tests retain these cases so a correction
+prompts an explicit baseline update.
 For example, a possible definition can be observed while its precise
 runtime condition is only partially represented. The first 19 questions
 have 13 observed answers and six missing answers. They were selected
@@ -147,9 +157,9 @@ by the witness. It does not explain every missing operation.
    associated declarations, their types and the extent of association.
    A same-type overlay requires a different answer.
 
-The first review priority is assignment semantics: a whole-object
-restriction, generic dispatch and an implicit call all meet at R1033.
-Next review object lifetimes and storage identity, then procedure
+The assignment review follows a whole-object restriction, generic
+dispatch and an implicit call through R1033. Next review object lifetimes
+and storage identity, then procedure
 effects during expression evaluation and I/O. For each, add an adjacent
 case where the operation must be absent. Keep explicit uncertainty
 when a required provider, dynamic type or runtime value is unavailable.

@@ -18,3 +18,54 @@ deallocate,19.6.6(10),R944,,Effects,partial,observed,Does simple allocatable dea
 condition,10.1.9,R1025 R1141,C1007,Infer,verified,observed,Does the condition requirement reject an integer literal in IF?
 assumed-size,10.2.1.1,R825 R1033,C1015,Infer,partial,observed,Does the whole LHS retain the assumed-size attribute needed to check C1015?
 whole-lhs,10.2.1.1,R825 R1033,C1015,Infer,open,missing,Does the expression requirement alone detect the forbidden whole assumed-size assignment?
+element-lhs,10.2.1.1,R825 R917 R1033,C1015,Infer,verified,observed,Does selecting an element of an assumed-size dummy give a scalar reference and a definition?
+scalar-expansion,10.2.1.3(1),R1033,,Infer,verified,observed,Does a scalar real assigned to an integer vector retain its original category and rank?
+array-to-scalar,10.2.1.2(1.2),R1033,,Infer,partial,observed,Are the distinct operand ranks available for the invalid array-to-scalar case?
+type-mismatch,10.2.1.2(1.6),R1033,,Infer,partial,observed,Can the client distinguish a logical RHS from the integer destination?
+runtime-shape,10.2.1.2(1.3),R1033,,Infer,partial,observed,Do both assumed-shape vectors retain rank and declaration spans?
+whole-allocatable,10.2.1.3(3),R1033,,Effects,partial,observed,Does assignment to a whole allocatable array report possible allocation and definition?
+section-allocatable,10.2.1.3(3),R922 R1033,,Effects,verified,observed,Does a full section write avoid allocating or deallocating its base?
+fixed-substring,10.2.1.3(3),R908 R1033,,Effects,verified,observed,Does a substring write preserve allocation and the source length fact?
+overlap-read,10.2.1.3(1+4),R922 R1033,,Effects,verified,observed,Does an overlapping section read see the earlier whole-array write?
+pointer-roles,10.2.2.2,R1034 R1035 R1038,,Parse,verified,observed,Does access extraction separate the pointer object and target?
+pointer-attribute,10.2.2.2,R1035 R1038,C1024,Infer,verified,observed,Are explicit POINTER and TARGET attributes recoverable on the correct sides?
+pointer-association,10.2.2.3(2),R1034,,Effects,verified,observed,Does association with a nonpointer target avoid a definition of that target?
+null-target,10.2.2.3(2),R1034 R1038,,Effects,verified,observed,Does NULL() cause disassociation without an association event?
+pointer-types,10.2.2.2,R1034,C1016,Infer,partial,observed,Are integer pointer and real target categories distinguished before checking compatibility?
+unlimited-pointer,10.2.2.2,R1034,C1017,Infer,partial,observed,Do both declarations retain their unlimited polymorphic attribute?
+pointer-ranks,10.2.2.2,R1034,C1022,Infer,partial,observed,Are scalar pointer and array target ranks available without remapping?
+bounds-binding,10.2.2.2,R1034 R1036,,Bind,verified,observed,Does a pointer with a lower bound bind as a data reference?
+pointer-bounds,10.2.2.2,R1034 R1036,C1018,Parse,verified,observed,Does the form distinguish a lower bound without an upper bound?
+pointer-remap,10.2.2.2,R1034 R1037,C1019,Parse,verified,observed,Does a two-axis rank remapping expose two bounds-remapping entries?
+remap-limit,10.2.2.3(8),R1034 R1037,,Effects,partial,observed,Does flow avoid attributing a read outside a two-element remapping to the pointer write?
+vector-remap,10.2.2.2,R1034,C1020,Infer,partial,observed,Are both rank-one vector bounds recognizable on the LHS?
+vector-lower,10.2.2.2,R1034,C1021,Infer,partial,observed,Is a single rank-one vector lower bound recognizable?
+component-base,10.2.2.2,R1035 R911,C1025,Infer,partial,observed,Is the base of a data pointer component a scalar in the component tree?
+pointer-component,10.2.2.2,R1035,C1026,Infer,partial,observed,Does the selected data component carry the POINTER attribute?
+target-binding,10.2.2.2,R1038 R925,,Bind,verified,observed,Does an array target with a vector subscript bind as data?
+vector-target,10.2.2.2,R1038 R925,C1028,Effects,partial,observed,Does a forbidden vector-subscripted target retain a vector selection?
+coindexed-target,10.2.2.2,R1038 R926,C1029,Effects,partial,observed,Does a coindexed target retain its image selector?
+coindexed-pointer,10.2.2.2,R1035 R926,C1027,Effects,partial,observed,Does a pointer component on a coindexed base retain image evidence?
+volatile-target,10.2.2.2,R801 R1034,C1023,Parse,partial,observed,Do the declarations preserve a VOLATILE mismatch for a coarray target?
+procedure-pointer,10.2.2.2,R1039 R1512,,Infer,verified,observed,Does the LHS carry both procedure and pointer attributes?
+procedure-target,10.2.2.2,R1041,C1033,Effects,partial,observed,Is an internal procedure target distinguished from an invocation?
+procedure-base,10.2.2.2,R1040 R911,C1030,Infer,partial,observed,Is the base of the procedure component a scalar in the component tree?
+procedure-component,10.2.2.2,R1040,C1031,Infer,partial,observed,Does the selected procedure component retain both procedure and pointer attributes?
+factory-binding,10.2.2.2,R1041 R1520,C1032,Bind,verified,observed,Does the function reference on the RHS bind as a procedure before result inference?
+procedure-result,10.2.2.2,R1041 R1520,C1032,Infer,open,missing,Does a function reference used as a procedure target carry both result attributes?
+elemental-header,10.2.2.2,R1041 R1530,C1034,Parse,partial,observed,Does the target procedure header retain the prohibited ELEMENTAL prefix?
+where-mask,10.2.3.2(1+12),R1042 R1046 R1047,,Effects,verified,observed,Are the array read and write masked while the mask input itself is unmasked?
+where-elemental,10.2.3.2(10),R1042 R1046 R1520,,Effects,verified,observed,Are ABS and its input masked when used directly in WHERE?
+where-reduction,10.2.3.2(9),R1042 R1046 R1520,,Effects,partial,contradicted,Does SUM read its argument without the mask while the assignment remains masked?
+where-nested,10.2.3.2(9+10),R1042 R1046 R1520,,Effects,partial,contradicted,Does ABS inside SUM escape the WHERE mask with its input?
+where-constructor,10.2.3.2(11),R777 R1042 R1046,,Effects,partial,contradicted,Are reads in the array constructor evaluated without the WHERE mask?
+scalar-mask,10.2.3.1(2),R1042 R1047,,Infer,verified,observed,Does the mask requirement reject a scalar logical literal?
+where-name,10.2.3.1,R1043 R1050,C1036,Parse,partial,observed,Does the link report a mismatched END WHERE name?
+where-label,10.2.3.1,R1045 R611 R1159,C1037,Recognize,partial,observed,Does the labeled assignment retain the WHERE parent and label position?
+where-dispatch,10.2.3.1,R1046 R1508,C1035,Effects,open,missing,Does masked defined assignment identify the elemental specific?
+forall-name,10.2.4.1,R1051 R1055,C1038,Parse,partial,observed,Does the link report a mismatched END FORALL name?
+forall-label,10.2.4.1,R1053 R611 R1159,C1041,Recognize,partial,observed,Does the labeled assignment retain the FORALL parent and label position?
+forall-destination,10.2.4.1,R1053 R1054,C1039,Infer,partial,observed,Does the illegal assignment destination retain the FORALL index identity?
+forall-procedure,10.2.4.1,R1053 R1520,C1040,Infer,partial,observed,Can an explicit function call in a FORALL body be linked to its local definition?
+forall-action,10.2.4.3,R1054 R1056,,Effects,partial,observed,Is the embedded FORALL assignment recognized with a destination definition?
+forall-index,10.2.4.3(3),R1056 R1125,,Infer,partial,observed,Does a FORALL index use retain its local identity?

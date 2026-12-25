@@ -3,11 +3,18 @@
 program test_completeness
     use flint_semantics, only: semantic_index, analysis_file, region_list, expression_tree, reference_binding, &
         type_fact, reference_node, data_binding, statement_effects, effect_workspace, arguments_valid, is_assumed_size
-    use flint_semantics, only: statement_form, expression_requirement
+    use flint_semantics, only: statement_form, expression_requirement, name_node, header_spec, component_node
     use flint_statements, only: stmt_assignment, stmt_read, stmt_call, stmt_end_construct, stmt_deallocate, stmt_if_stmt
+    use flint_statements, only: stmt_where_stmt, stmt_forall_stmt
+    use flint_effects, only: effect_allocate, effect_deallocate, effect_associate, effect_disassociate, effect_target, &
+        select_vector, mask_true
+    use flint_flow, only: flow_cursor
+    use symbols, only: procedure_binding
+    use declarations, only: attr_volatile
+    use flint_roles, only: role_pointer, role_target
     use flint_effects, only: effect_define, effect_read, effect_invoke, effect_finalize, effect_undefine, &
         phase_entry, evidence_implicit, select_index, gap_io, gap_implicit, gap_body, gap_control, gap_alias
-    use declared_types, only: whole
+    use declared_types, only: whole, boolean, floating, is_pointer, is_target, is_allocatable, is_unlimited, is_procedure
     use flint_source, only: source_file, token
     use flint_lexical, only: lexical_form
     implicit none
@@ -124,7 +131,270 @@ program test_completeness
     call report('assumed-size',iand(refs(tree%root)%attributes,is_assumed_size)/=0,.true.)
     call idx%requirement(3,regions%items(1),requirement)
     call report('whole-lhs',requirement%compare(facts(tree%root))=='conflict')
+    call assignments()
+    call pointer_assignments()
+    call controlled_assignments()
 contains
+    ! Inspect the evidence available to a client before any comparison
+    ! between operands. Neither operand in isolation establishes validity.
+    subroutine operand(pos,f,b)
+        integer, intent(in) :: pos
+        type(type_fact), intent(out) :: f
+        type(reference_binding), intent(out) :: b
+        if (pos>regions%count) error stop 'missing assignment operand'
+        call idx%expression(r%statement,regions%items(pos),tree,facts,refs,resolve_data=.true.)
+        if (tree%root==0) error stop 'assignment operand failed to parse'
+        f=facts(tree%root)
+        b=refs(tree%root)
+    end subroutine
+
+    integer function preliminary(pos) result(kind)
+        integer, intent(in) :: pos
+        if (pos>regions%count) error stop 'missing binding operand'
+        call idx%parse(r%statement,regions%items(pos),tree)
+        if (tree%root==0) error stop 'missing reference tree'
+        call idx%bind(r%statement,tree,refs)
+        kind=refs(tree%root)%kind
+    end function
+
+    subroutine assignments()
+        type(type_fact) :: lhs,rhs
+        type(reference_binding) :: a,b
+        type(flow_cursor) :: cursor
+        integer :: j
+
+        call inspect('subroutine s(a); integer a(*); a(1)=0; end',3,stmt_assignment)
+        call operand(1,lhs,a)
+        call report('element-lhs',lhs%rank==0.and.tree%nodes(tree%root)%kind==reference_node.and. &
+            has(effect_define,'a'),.true.)
+
+        call inspect('program p; integer a(2); a=1.5; end',3,stmt_assignment)
+        call operand(1,lhs,a)
+        call operand(2,rhs,b)
+        call report('scalar-expansion',lhs%rank==1.and.rhs%rank==0.and.lhs%category==whole.and. &
+            rhs%category==floating.and.has(effect_define,'a'),.true.)
+        ! Each operand is legal by itself in both of the next assignments.
+        call inspect('program p; integer a; a=[1,2]; end',3,stmt_assignment)
+        call operand(1,lhs,a)
+        call operand(2,rhs,b)
+        call report('array-to-scalar',lhs%rank==0.and.rhs%rank==1,.true.)
+        call inspect('program p; integer a; a=.true.; end',3,stmt_assignment)
+        call operand(1,lhs,a)
+        call operand(2,rhs,b)
+        call report('type-mismatch',lhs%category==whole.and.rhs%category==boolean,.true.)
+
+        call inspect('subroutine s(x,y); integer x(:),y(:); x=y; end',3,stmt_assignment)
+        call operand(1,lhs,a)
+        call operand(2,rhs,b)
+        call report('runtime-shape',lhs%rank==1.and.rhs%rank==1.and.a%declared_shape%first>0.and. &
+            b%declared_shape%first>0,.true.)
+        call inspect('program p; integer,allocatable::a(:); a=[1,2]; end',3,stmt_assignment)
+        call operand(1,lhs,a)
+        call report('whole-allocatable',iand(a%attributes,is_allocatable)/=0.and.has(effect_allocate,'a').and. &
+            has(effect_define,'a'),.true.)
+        call inspect('program p; integer,allocatable::a(:); allocate(a(2)); a(:)=[1,2]; end',4,stmt_assignment)
+        if (.not.has(effect_define,'a')) error stop 'missing section write'
+        call report('section-allocatable',.not.has(effect_allocate,'a').and..not.has(effect_deallocate,'a'),.true.)
+        call inspect("program p; character(:),allocatable::s; s='abc'; s(:)='x'; end",4,stmt_assignment)
+        call operand(2,rhs,b)
+        call report('fixed-substring',rhs%char_length==1.and.has(effect_define,'s').and. &
+            .not.has(effect_allocate,'s').and..not.has(effect_deallocate,'s'),.true.)
+
+        ! Check the read before committing the write even when the event
+        ! for the LHS occurs first in storage order.
+        call inspect('program p; integer a(4); a=0; a(2:4)=a(1:3); end',3,stmt_assignment)
+        call cursor%advance(idx,r)
+        call idx%statement_effects(4,r,w)
+        call cursor%advance(idx,r)
+        found=.false.
+        do j=1,r%count
+            if (r%events(j)%operation==effect_read.and.cursor%previous(j)==3) found=.true.
+        end do
+        call report('overlap-read',found,.true.)
+    end subroutine
+
+    subroutine pointer_assignments()
+        type(type_fact) :: lhs,rhs
+        type(reference_binding) :: a,b
+        type(header_spec) :: h
+        type(flow_cursor) :: cursor
+        integer :: j
+        character(*), parameter :: vector='program p; integer,pointer::q(:); integer,target::a(4); '
+        call inspect(vector//'q=>a; end',4,stmt_assignment)
+        if (regions%count/=2) error stop 'pointer regions'
+        call report('pointer-roles',regions%items(1)%role==role_pointer.and.regions%items(2)%role==role_target,.true.)
+        call operand(1,lhs,a)
+        call operand(2,rhs,b)
+        call report('pointer-attribute',iand(a%attributes,is_pointer)/=0.and.iand(b%attributes,is_target)/=0,.true.)
+        call report('pointer-association',has(effect_associate,'q').and.has(effect_target,'a').and. &
+            .not.has(effect_define,'a'),.true.)
+        call inspect(vector//'q=>null(); end',4,stmt_assignment)
+        call report('null-target',has(effect_disassociate,'q').and..not.has(effect_associate,'q'),.true.)
+        call inspect('program p; integer,pointer::q; real,target::a; q=>a; end',4,stmt_assignment)
+        call operand(1,lhs,a)
+        call operand(2,rhs,b)
+        call report('pointer-types',lhs%category==whole.and.rhs%category==floating,.true.)
+        call inspect('subroutine s(a); class(*),target::a; class(*),pointer::q; q=>a; end',4,stmt_assignment)
+        call operand(1,lhs,a)
+        call operand(2,rhs,b)
+        call report('unlimited-pointer',iand(a%attributes,is_unlimited)/=0.and.iand(b%attributes,is_unlimited)/=0,.true.)
+        call inspect('program p; integer,pointer::q; integer,target::a(2); q=>a; end',4,stmt_assignment)
+        call operand(1,lhs,a)
+        call operand(2,rhs,b)
+        call report('pointer-ranks',lhs%rank==0.and.rhs%rank==1,.true.)
+        call inspect(vector//'q(0:)=>a; end',4,stmt_assignment)
+        call report('bounds-binding',preliminary(1)==data_binding,.true.)
+        call idx%form(4,form_detail)
+        if (form_detail%rule/=1034.or.form_detail%count<2) error stop 'pointer bounds form'
+        call report('pointer-bounds',form_detail%complete.and.form_detail%parts(2)%rule==1036,.true.)
+        call inspect('program p; integer,pointer::q(:,:); integer,target::a(6); q(1:2,1:3)=>a; end',4,stmt_assignment)
+        call idx%form(4,form_detail)
+        call report('pointer-remap',form_detail%complete.and.count(form_detail%parts(:form_detail%count)%rule==1037)==2,.true.)
+        call inspect(vector//'integer x; a=1; q(1:2)=>a; q=2; x=a(4); end',6,stmt_assignment)
+        call cursor%advance(idx,r)
+        do j=7,8
+            call idx%statement_effects(j,r,w)
+            call cursor%advance(idx,r)
+        end do
+        if (.not.has(effect_read,'a')) error stop 'remap read'
+        call report('remap-limit',.not.any(cursor%previous(:r%count)==7),.true.)
+        call inspect('subroutine s(lo,hi,a); integer lo(2),hi(2); integer,target::a(6); integer,pointer::q(:,:); '// &
+            'q(lo:hi)=>a; end',5,stmt_assignment)
+        call operand(1,lhs,a)
+        call report('vector-remap',count(facts(:tree%count)%rank==1.and.tree%nodes(:tree%count)%kind==name_node)==2,.true.)
+        call inspect('subroutine s(lo,a); integer lo(2); integer,target::a(2,3); integer,pointer::q(:,:); '// &
+            'q(lo:)=>a; end',5,stmt_assignment)
+        call operand(1,lhs,a)
+        call report('vector-lower',count(facts(:tree%count)%rank==1.and.tree%nodes(:tree%count)%kind==name_node)==1,.true.)
+        call inspect('program p; type t; integer,pointer::v; end type; type(t) x; integer,target::a; '// &
+            'x%v=>a; end',7,stmt_assignment)
+        call operand(1,lhs,a)
+        call report('component-base',tree%nodes(tree%root)%kind==component_node.and. &
+            facts(tree%nodes(tree%root)%child)%rank==0,.true.)
+        call report('pointer-component',iand(a%attributes,is_pointer)/=0,.true.)
+        call inspect(vector//'q=>a([1,3]); end',4,stmt_assignment)
+        call report('target-binding',preliminary(2)==data_binding,.true.)
+        found=.false.
+        do j=1,r%nselections
+            if (r%selections(j)%kind==select_vector) found=.true.
+        end do
+        call report('vector-target',found,.true.)
+        call inspect('program p; integer,pointer::q; integer,target::a[*]; q=>a[1]; end',4,stmt_assignment)
+        call report('coindexed-target',any(r%subjects(:r%nsubjects)%image/=0),.true.)
+        call inspect('program p; type t; integer,pointer::v; end type; type(t) x[*]; integer,target::a; '// &
+            'x[1]%v=>a; end',7,stmt_assignment)
+        call report('coindexed-pointer',any(r%subjects(:r%nsubjects)%image/=0),.true.)
+        call inspect('program p; integer,pointer::q; integer,target,volatile::a[*]; q=>a; end',4,stmt_assignment)
+        if (.not.allocated(idx%items(2)%decl).or..not.allocated(idx%items(3)%decl)) error stop 'volatile declarations'
+        call report('volatile-target',idx%items(3)%decl%has(attr_volatile).and..not.idx%items(2)%decl%has(attr_volatile),.true.)
+        call inspect('program p; procedure(f),pointer::q; q=>f; contains; subroutine f; end subroutine; end',3,stmt_assignment)
+        call operand(1,lhs,a)
+        call report('procedure-pointer',iand(a%attributes,is_procedure)/=0.and.iand(a%attributes,is_pointer)/=0,.true.)
+        call report('procedure-target',has(effect_target,'f').and..not.has(effect_invoke,'f'),.true.)
+        call inspect('program p; type t; procedure(f),pointer,nopass::q; end type; type(t) x; '// &
+            'x%q=>f; contains; subroutine f; end subroutine; end',6,stmt_assignment)
+        call operand(1,lhs,a)
+        call report('procedure-base',tree%nodes(tree%root)%kind==component_node.and. &
+            facts(tree%nodes(tree%root)%child)%rank==0,.true.)
+        call report('procedure-component',iand(a%attributes,is_procedure)/=0.and.iand(a%attributes,is_pointer)/=0,.true.)
+        call inspect('program p; procedure(f),pointer::q; q=>get(); contains; function get() result(ptr); '// &
+            'procedure(f),pointer::ptr; ptr=>f; end function; subroutine f; end subroutine; end',3,stmt_assignment)
+        call report('factory-binding',preliminary(2)==procedure_binding,.true.)
+        call operand(2,rhs,b)
+        if (b%local_function/=5) error stop 'procedure pointer factory identity'
+        call report('procedure-result',iand(b%attributes,is_procedure)/=0.and.iand(b%attributes,is_pointer)/=0)
+        call inspect('program p; procedure(),pointer::q; q=>f; contains; elemental subroutine f(n); '// &
+            'integer,intent(in)::n; end subroutine; end',3,stmt_assignment)
+        call idx%header(5,h)
+        call report('elemental-header',h%elemental,.true.)
+    end subroutine
+
+    subroutine controlled_assignments()
+        type(type_fact) :: f
+        type(reference_binding) :: b
+        integer :: j
+        logical :: masked_lhs,unmasked_rhs
+        character(*), parameter :: arrays='subroutine s(a,b,m); integer a(2),b(2); logical m(2); '
+        call inspect(arrays//'where(m) a=b; end',4,stmt_where_stmt)
+        if (r%ncontrols/=1) error stop 'WHERE control'
+        call report('where-mask',r%controls(1)%kind==mask_true.and.event_mask(effect_define,'a')==1.and. &
+            event_mask(effect_read,'b')==1.and.event_mask(effect_read,'m')==0,.true.)
+        call inspect(arrays//'where(m) a=abs(b); end',4,stmt_where_stmt)
+        call report('where-elemental',event_mask(effect_invoke,'abs')==1.and.event_mask(effect_read,'b')==1,.true.)
+        call inspect(arrays//'where(m) a=sum(b); end',4,stmt_where_stmt)
+        masked_lhs=event_mask(effect_define,'a')==1
+        unmasked_rhs=event_mask(effect_read,'b')==0.and.event_mask(effect_invoke,'sum')==0
+        call report('where-reduction',masked_lhs.and.unmasked_rhs, &
+            contrary=event_mask(effect_read,'b')==1.or.event_mask(effect_invoke,'sum')==1)
+        call inspect(arrays//'where(m) a=sum(abs(b)); end',4,stmt_where_stmt)
+        call report('where-nested',event_mask(effect_invoke,'abs')==0.and.event_mask(effect_read,'b')==0, &
+            contrary=event_mask(effect_invoke,'abs')==1.or.event_mask(effect_read,'b')==1)
+        call inspect(arrays//'where(m) a=[b(2),b(1)]; end',4,stmt_where_stmt)
+        call report('where-constructor',event_mask(effect_read,'b',2)==0,contrary=event_mask(effect_read,'b')==1)
+        call inspect('program p; integer a(2); where(.true.) a=0; end',3,stmt_where_stmt)
+        call operand(1,f,b)
+        call idx%requirement(3,regions%items(1),requirement)
+        call report('scalar-mask',requirement%compare(f)=='conflict',.true.)
+        call inspect(arrays//'w: where(m); a=b; end where W; end',6,stmt_end_construct)
+        call idx%form(6,form_detail)
+        if (form_detail%link%opening/=4.or..not.form_detail%link%matches) error stop 'matching WHERE name'
+        call inspect(arrays//'w: where(m); a=b; end where other; end',6,stmt_end_construct)
+        call idx%form(6,form_detail)
+        call report('where-name',form_detail%link%opening==4.and..not.form_detail%link%matches,.true.)
+        call inspect(arrays//'go to 10; where(m); 10 a=b; end where; end',6,stmt_assignment)
+        call report('where-label',idx%items(6)%parent==5.and.idx%items(6)%code>idx%context%stmt(6)+1,.true.)
+        call inspect('module m; type t; integer n; end type; interface assignment(=); module procedure put; '// &
+            'end interface; contains; subroutine run(x,mask); type(t) x(2); logical mask(2); where(mask) x=1; '// &
+            'end subroutine; elemental subroutine put(x,n); type(t),intent(out)::x; integer,intent(in)::n; '// &
+            'x%n=n; end subroutine; end module',12,stmt_where_stmt)
+        call report('where-dispatch',has(effect_invoke,'put',evidence=evidence_implicit),gap=gap_implicit)
+        call inspect(arrays//'f: forall(i=1:2); a(i)=i; end forall F; end',6,stmt_end_construct)
+        call idx%form(6,form_detail)
+        if (form_detail%link%opening/=4.or..not.form_detail%link%matches) error stop 'matching FORALL name'
+        call inspect(arrays//'f: forall(i=1:2); a(i)=i; end forall other; end',6,stmt_end_construct)
+        call idx%form(6,form_detail)
+        call report('forall-name',form_detail%link%opening==4.and..not.form_detail%link%matches,.true.)
+        call inspect(arrays//'go to 10; forall(i=1:2); 10 a(i)=i; end forall; end',6,stmt_assignment)
+        call report('forall-label',idx%items(6)%parent==5.and.idx%items(6)%code>idx%context%stmt(6)+1,.true.)
+        call inspect('program p; forall(i=1:2); i=0; end forall; end',3,stmt_assignment)
+        call operand(1,f,b)
+        call report('forall-destination',f%index_token/=0.or.f%associate_token/=0,.true.)
+        call inspect('program p; integer a(2); forall(i=1:2); a(i)=f(i); end forall; contains; '// &
+            'integer function f(n); integer n; f=n; end function; end',4,stmt_assignment)
+        call operand(2,f,b)
+        call report('forall-procedure',b%local_function==7.and.has(effect_invoke,'f'),.true.)
+        call inspect('program p; integer a(2); forall(i=1:2) a(i)=i; end',3,stmt_forall_stmt)
+        call report('forall-action',idx%items(3)%action_kind==stmt_assignment.and.has(effect_define,'a'),.true.)
+        found=.false.
+        do j=1,regions%count
+            call operand(j,f,b)
+            if (f%index_token/=0.or.f%associate_token/=0) found=.true.
+        end do
+        call report('forall-index',found,.true.)
+    end subroutine
+
+    ! Only used with a single WHERE and no enclosing control constructs.
+    ! Return -1 for absent evidence, 0 for unmasked, 1 if any use is masked.
+    integer function event_mask(operation,name,minimum) result(mask)
+        integer, intent(in) :: operation
+        character(*), intent(in) :: name
+        integer, optional, intent(in) :: minimum
+        integer :: j,n
+        n=0
+        mask=-1
+        do j=1,r%count
+            associate(e=>r%events(j))
+                if (e%operation/=operation.or.e%subject==0) cycle
+                if (idx%spelling(r%subjects(e%subject)%token)/=name) cycle
+                n=n+1
+                mask=max(mask,merge(1,0,e%masked.or.e%depth>0))
+            end associate
+        end do
+        if (present(minimum)) then
+            if (n<minimum) mask=-1
+        end if
+    end function
+
     subroutine inspect(source,s,kind)
         character(*), intent(in) :: source
         integer, intent(in) :: s,kind
@@ -160,12 +430,17 @@ contains
         end do
     end function
 
-    subroutine report(key,observed,required,gap)
+    subroutine report(key,observed,required,gap,contrary)
         character(*), intent(in) :: key
         logical, intent(in) :: observed
-        logical, optional, intent(in) :: required
+        logical, optional, intent(in) :: required,contrary
         integer, optional, intent(in) :: gap
-        print '(a,1x,a)',key,trim(merge('observed','missing ',observed))
+        character(12) :: answer
+        answer=merge('observed','missing ',observed)
+        if (present(contrary)) then
+            if (contrary.and..not.observed) answer='contradicted'
+        end if
+        print '(a,1x,a)',key,trim(answer)
         if (present(required)) then
             if (required.and..not.observed) error stop 'review control failed'
         end if
