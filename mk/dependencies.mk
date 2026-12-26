@@ -38,8 +38,8 @@ $(OUT)/bulk.o: src/lexical/states.inc
 $(OUT)/cli.o: $(OUT)/build_dependencies.o $(OUT)/bulk.o $(OUT)/cli_options.o $(OUT)/config.o \
     $(OUT)/dependency_output.o $(OUT)/doc_checks.o $(OUT)/flint_analysis.o $(OUT)/flint_source.o \
     $(OUT)/format_output.o $(OUT)/format_rules.o $(OUT)/index_output.o $(OUT)/macros.o \
-    $(OUT)/navigation.o $(OUT)/paths.o $(OUT)/preprocess.o $(OUT)/rst.o $(OUT)/source_output.o \
-    $(OUT)/tag.o $(OUT)/termination.o
+    $(OUT)/navigation.o $(OUT)/paths.o $(OUT)/preprocess.o $(OUT)/rst.o $(OUT)/semantic_reports.o \
+    $(OUT)/source_output.o $(OUT)/tag.o $(OUT)/termination.o
 $(OUT)/cli_completion.o: $(OUT)/cli_arguments.o $(OUT)/feature_catalog.o $(OUT)/format_rules.o
 $(OUT)/cli_help.o: src/cli/help.inc $(OUT)/termination.o
 $(OUT)/cli_options.o: $(OUT)/version.inc $(OUT)/cli_arguments.o $(OUT)/cli_completion.o \
@@ -73,6 +73,7 @@ $(OUT)/doc_checks.o: $(OUT)/documentation.o $(OUT)/paths.o
 $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/declared_types.o \
     $(OUT)/flint_statements.o $(OUT)/preprocess.o $(OUT)/project.o $(OUT)/semantic_views.o \
     $(OUT)/syntax.o
+$(OUT)/effect_output.o: $(OUT)/flint_effects.o $(OUT)/flint_semantics.o $(OUT)/json_output.o
 $(OUT)/execution_forms.o: $(OUT)/action_syntax.o $(OUT)/array_specs.o $(OUT)/coarrays.o \
     $(OUT)/concurrent.o $(OUT)/control_syntax.o $(OUT)/declarations.o $(OUT)/flint_roles.o \
     $(OUT)/flint_statements.o $(OUT)/form_model.o $(OUT)/image_syntax.o $(OUT)/io_syntax.o \
@@ -243,6 +244,9 @@ $(OUT)/rst.o: src/documentation/markup.inc $(OUT)/call_graph.o $(OUT)/documentat
     $(OUT)/flint_statements.o $(OUT)/graphs.o $(OUT)/paths.o $(OUT)/project.o $(OUT)/termination.o
 $(OUT)/scope_syntax.o: $(OUT)/attribute_objects.o $(OUT)/control_syntax.o $(OUT)/declarations.o \
     $(OUT)/flint_statements.o $(OUT)/semantic_views.o $(OUT)/syntax.o
+$(OUT)/semantic_reports.o: $(OUT)/association_syntax.o $(OUT)/effect_output.o \
+    $(OUT)/flint_analysis.o $(OUT)/flint_effects.o $(OUT)/flint_semantics.o \
+    $(OUT)/flint_statements.o $(OUT)/json_output.o
 $(OUT)/semantic_views.o: $(OUT)/bulk.o $(OUT)/macro_records.o $(OUT)/program_units.o
 $(OUT)/source_input.o: $(OUT)/bulk.o
 $(OUT)/source_output.o: $(OUT)/flint_source.o $(OUT)/json_output.o

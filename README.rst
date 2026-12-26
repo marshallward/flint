@@ -87,6 +87,10 @@ Use Flint on your project
 Replace ``src/`` with a source file or directory. For example::
 
    flint index src/
+   flint symbols src/
+   flint imports src/
+   flint procedures src/
+   flint effects src/
    flint dependencies --make tests/corpus/stations
    flint macros src/
    flint find 'grid%area' -C 2 src/
@@ -102,6 +106,8 @@ Use `calls, callers and extends <docs/cli.rst#project-navigation>`_
 to follow procedure calls and type inheritance across files.
 Use `dependencies <docs/cli.rst#compilation-dependencies>`_ to inspect
 module imports and includes or generate GNU Make prerequisites.
+The `semantic reports <docs/cli.rst#semantic-reports>`_ show declarations,
+renames, procedure signatures and possible effects at each statement.
 
 For projects with conditional compilation, compare all occurrences with
 those active in a particular build::

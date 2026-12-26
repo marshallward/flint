@@ -22,7 +22,7 @@ contains
             else
                 ! A bare path is also valid input for the default index command.
                 call suggest(cur,prefix,'find calls callers uses extends macros dependencies '// &
-                             'outline index format docs tag lexemes', &
+                             'outline index symbols imports effects procedures format docs tag lexemes', &
                              fallback=':files')
             end if
             return
@@ -118,7 +118,7 @@ contains
                 options=options//' --json -C --context'
             case ('calls','callers','extends')
                 options=options//' --ascii --depth --json --dependency'
-            case ('uses')
+            case ('uses','symbols','imports','effects','procedures')
                 options=options//' --json --dependency'
             case ('macros')
                 options='-h --help --version --exclude --json'

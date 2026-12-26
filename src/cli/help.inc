@@ -15,15 +15,36 @@ subroutine usage(command,unit)
             '  extends NAME Show types derived from NAME', &
             '  macros       List CPP names tested, defined or undefined', &
             '  dependencies Show Fortran compilation prerequisites', &
+            '  symbols      List declared names, types and scopes', &
+            '  imports      Inspect USE associations and host imports', &
+            '  procedures   List procedure signatures and interfaces', &
             '  outline      Show the structure of each file as a tree', &
             '  index        Summarize a source tree', '', &
             'Maintain source', &
             '  format       Check formatting and apply fixes', &
             '  docs         Generate and check documentation', '', &
             'Inspect source', &
+            '  effects      Show statement effects and analysis gaps', &
             '  tag          Annotate statements with their classification', &
             '  lexemes      Display lexical tokens and source ranges', '', &
             "Run 'flint COMMAND --help' for details."
+    case ('symbols','imports','effects','procedures')
+        write(out,'(a)') 'Usage: flint '//trim(command)//' [OPTIONS] [PATH...]', ''
+        select case(command)
+        case ('symbols')
+            write(out,'(a)') 'List named scopes and explicit declarations with their types, attributes and known ranks.'
+        case ('imports')
+            write(out,'(a)') 'List USE and IMPORT statements, including renames and resolution of explicit names.'
+        case ('procedures')
+            write(out,'(a)') 'Show procedure headers, argument lists, results, interface bodies and source locations.'
+        case ('effects')
+            write(out,'(a)') 'Show possible operations by statement. Gaps identify incomplete analysis.', &
+                'Use --json to include generic statement gaps on non-executable lines.', &
+                'Event order does not imply evaluation order or reachability.'
+        end select
+        write(out,'(a)') '', 'Examples:', '  flint '//trim(command)//' tests/corpus/stations', &
+            '  flint '//trim(command)//' --json --cpp --openmp src/', '', &
+            'Options:', '  --json       Write one JSON object per record'
     case ('dependencies')
         write(out,'(a)') 'Usage: flint dependencies [OPTIONS] [PATH...]', '', &
             'List direct source dependencies and included headers for each file.', &
@@ -218,6 +239,8 @@ subroutine usage(command,unit)
             write(out,'(a)') '  --dependency PATH  Link Fortran sources without tagging them (repeatable; implies --types)'
         case ('calls','callers','uses','extends')
             write(out,'(a)') '  --dependency PATH  Follow references into additional Fortran sources (repeatable)'
+        case ('symbols','imports','effects','procedures')
+            write(out,'(a)') '  --dependency PATH  Link additional sources without reporting them (repeatable)'
         end select
         if (command/='format') write(out,'(a)') '  PATH defaults to the current directory.'
         if (command=='dependencies') then

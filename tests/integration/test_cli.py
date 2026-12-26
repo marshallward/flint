@@ -33,7 +33,8 @@ class CLITests(unittest.TestCase):
         for detail in (b'--markup', b'--only', b'gendoc', b'check-docs'):
             self.assertNotIn(detail, overview)
         for command in ('index', 'outline', 'tag', 'lexemes', 'format', 'docs', 'docs generate', 'docs check',
-                        'calls', 'callers', 'uses', 'extends', 'macros', 'dependencies'):
+                        'calls', 'callers', 'uses', 'extends', 'macros', 'dependencies',
+                        'symbols', 'imports', 'effects', 'procedures'):
             cmd = [cli, *command.split()]
             page = subprocess.check_output([*cmd, '--help'], text=True)
             self.assertTrue(page.startswith(f'Usage: flint {command} '))
@@ -74,6 +75,9 @@ class CLITests(unittest.TestCase):
 
         self.assertEqual(candidates('fo'), ['format'])
         self.assertEqual(candidates('dep'), ['dependencies'])
+        for command in ('symbols', 'imports', 'effects', 'procedures'):
+            self.assertIn(command, candidates(command[:3]))
+            self.assertEqual(candidates(command, '--dep'), ['--dependency'])
         self.assertEqual(candidates('dependencies', '--ma'), ['--make'])
         self.assertEqual(candidates('outline', '--as'), ['--ascii'])
         self.assertEqual(candidates('outline', '--fl'), ['--flat'])

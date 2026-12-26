@@ -1,7 +1,8 @@
 ! Execute a validated command. Analysis and output workspaces live for one invocation.
 module flint_cli
     use command_line, only: cli_options, parse_cli, cmd_index, cmd_outline, cmd_lexemes, cmd_format, cmd_tag, &
-        cmd_navigate, cmd_macros, cmd_check, cmd_generate, cmd_dependencies
+        cmd_navigate, cmd_macros, cmd_check, cmd_generate, cmd_dependencies, cmd_report
+    use semantic_reports, only: report_semantics
     use build_dependencies, only: build_unit, collect_dependencies
     use dependency_output, only: report_dependencies
     use termination, only: exit_status
@@ -38,7 +39,7 @@ contains
         type(build_unit), allocatable :: units(:)
         type(document), allocatable :: docs(:)
         type(analysis_set), target :: project
-        logical :: bind_names,linked_ok,project_types,summary_failed
+        logical :: bind_names,linked_ok,project_types,summary_failed,typed
         type(cli_options) :: cli
         logical :: generated, valid, failed, printed_tree
         character(:), allocatable :: label
@@ -125,16 +126,17 @@ contains
             call move_alloc(files(i)%value,results(i)%path)
         end do
         if (.not.cli%style%write_file) cli%config%cache=>cache
-        request%semantic=cli%action==cmd_tag
-        request%capture_headers=any(cli%action==[cmd_check,cmd_generate]).or.cli%tags%types.or.cli%tags%expanded
+        typed=cli%tags%types.or.cli%action==cmd_report
+        request%semantic=any(cli%action==[cmd_tag,cmd_report])
+        request%capture_headers=any(cli%action==[cmd_check,cmd_generate]).or.typed.or.cli%tags%expanded
         if (cli%action==cmd_format) request=format_request(cli%style,cli%config)
         bind_names=cli%action==cmd_format.and.request%capture_headers
-        if (cli%tags%types) then
+        if (typed) then
             policy_includes%roots=cli%roots
             policy_includes%omit=cli%omit
         end if
         linked_ok=.false.
-        project_types=cli%tags%types.and.nfiles>0.and.(cli%directory_input.or.nfiles>1.or.cli%dependencies%n>0)
+        project_types=typed.and.nfiles>0.and.(cli%directory_input.or.nfiles>1.or.cli%dependencies%n>0)
         if ((bind_names.and.nfiles>1).or.project_types) then
             ! Keep source bytes and include probes, not project-wide token tables.
             cache%pinned=.true.
@@ -164,7 +166,7 @@ contains
         else
             ! Keep printed locations in input order; summary mode parallelizes files.
             !$omp parallel do schedule(dynamic) if(len(cli%query)==0 .and. &
-            !$omp     .not.any(cli%action==[cmd_outline,cmd_lexemes,cmd_format,cmd_tag]))
+            !$omp     .not.any(cli%action==[cmd_outline,cmd_lexemes,cmd_format,cmd_tag,cmd_report]))
             do i = 1, nfiles
                 call inspect(results(i),i)
             end do
@@ -198,7 +200,7 @@ contains
         end if
         if (cli%modern .and. len(cli%query) > 0 .and. sum(results%matches) == 0) call exit_status(1)
         if (cli%action==cmd_tag.and.cli%strict.and.any(results%issues)) call exit_status(1)
-        if (cli%modern .and. (len(cli%query) > 0 .or. any(cli%action==[cmd_outline,cmd_lexemes,cmd_tag]))) stop
+        if (cli%modern .and. (len(cli%query) > 0 .or. any(cli%action==[cmd_outline,cmd_lexemes,cmd_tag,cmd_report]))) stop
         label = 'Raw source: '
         if (cli%config%enabled) label = 'Active source: '
         print '(4(a,i0),a)', label, size(results), ' files, ', &
@@ -311,13 +313,13 @@ contains
             type(format_plan) :: plan
             logical :: ok
 
-            if (.not.any(cli%action==[cmd_check,cmd_generate,cmd_format,cmd_tag])) then
+            if (.not.any(cli%action==[cmd_check,cmd_generate,cmd_format,cmd_tag,cmd_report])) then
                 call inspect_source(info)
                 return
             end if
             if (project_types) then
                 call file%load(info%path,ok,cli%config,request,info%snapshot,policy_includes)
-            else if (cli%tags%types) then
+            else if (typed) then
                 call file%load(info%path,ok,cli%config,request,includes=policy_includes)
             else
                 call file%load(info%path,ok,cli%config,request)
@@ -334,7 +336,7 @@ contains
             else if (cli%tags%expanded) then
                 call tag_expanded(cli%json,cli%tags,info%path,file,cli%config,ok)
                 info%failed=.not.ok
-            else if (cli%action==cmd_tag) then
+            else if (any(cli%action==[cmd_tag,cmd_report])) then
                 if (project_types) then
                     call project%select_file(file_index,file,ok)
                     if (.not.ok) then
@@ -343,7 +345,11 @@ contains
                         return
                     end if
                 end if
-                call tag_source(cli%json,cli%tags,info%path,file,project%imports,info%issues)
+                if (cli%action==cmd_report) then
+                    call report_semantics(cli%report,cli%json,info%path,file,project%imports)
+                else
+                    call tag_source(cli%json,cli%tags,info%path,file,project%imports,info%issues)
+                end if
             end if
         end subroutine
 

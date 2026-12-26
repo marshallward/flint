@@ -23,7 +23,7 @@ module command_line
     private
     public :: cli_options, parse_cli
     integer, parameter, public :: cmd_scan=0, cmd_index=1, cmd_outline=2, cmd_lexemes=3, cmd_format=4, cmd_tag=5, &
-        cmd_find=6, cmd_navigate=7, cmd_macros=8, cmd_check=9, cmd_generate=10, cmd_dependencies=11
+        cmd_find=6, cmd_navigate=7, cmd_macros=8, cmd_check=9, cmd_generate=10, cmd_dependencies=11, cmd_report=12
     character(7), parameter :: source_commands(*) = [character(7) :: 'index','outline','lexemes','format','tag']
 
     type cli_options
@@ -38,6 +38,7 @@ module command_line
         type(exclusions) :: omit, deferred, roots
         type(names) :: dependencies, explicit_files, external_modules
         character(4) :: dependency_mode=''
+        character(10) :: report=''
         character(:), allocatable :: build_dir
         type(name_search) :: search
         integer :: jobs=0, context=0
@@ -120,6 +121,11 @@ contains
                 end select
             end if
             select case (arg)
+            case ('symbols','imports','effects','procedures')
+                command=arg
+                cli%modern=.true.
+                cli%action=cmd_report
+                cli%report=arg
             case ('dependencies')
                 command=arg
                 cli%modern=.true.
@@ -154,7 +160,7 @@ contains
             case ('--exclude')
                 call cli%omit%add(value)
             case ('--dependency')
-                if (.not.any(cli%action==[cmd_tag,cmd_navigate])) call usage(command)
+                if (.not.any(cli%action==[cmd_tag,cmd_navigate,cmd_report])) call usage(command)
                 call cli%dependencies%add(value)
                 if (cli%action==cmd_tag) then
                     cli%tags%expressions=.true.
@@ -235,7 +241,7 @@ contains
                     if (cli%dependency_mode/='') call usage(command)
                     cli%dependency_mode='json'
                 else
-                    if (.not.cli%modern.or..not.any(cli%action==[cmd_index,cmd_tag,cmd_find,cmd_navigate,cmd_macros])) &
+                    if (.not.cli%modern.or..not.any(cli%action==[cmd_index,cmd_tag,cmd_find,cmd_navigate,cmd_macros,cmd_report])) &
                         call usage(command)
                     cli%json = .true.
                 end if
@@ -546,7 +552,7 @@ contains
         subroutine select_source(path)
             character(*), intent(in) :: path
             logical :: directory
-            if (cli%action==cmd_navigate.or.cli%action==cmd_tag) then
+            if (any(cli%action==[cmd_navigate,cmd_tag,cmd_report])) then
                 call collect(path,failed,cli%roots,directory)
                 if (.not.directory) call cli%explicit_files%add(path)
                 cli%directory_input=cli%directory_input.or.directory

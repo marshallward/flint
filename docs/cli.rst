@@ -10,6 +10,7 @@ Run ``flint COMMAND --help`` for the options and exit statuses of a command.
   and `project statistics <#project-statistics>`_.
 * `Project navigation <#project-navigation>`_ and `macro inventory <#macro-inventory>`_.
 * `Compilation dependencies <#compilation-dependencies>`_.
+* `Symbols, imports, procedures and effects <#semantic-reports>`_.
 * `Source files and preprocessor branches <#source-selection>`_.
 * `Formatting <#native-formatter>`_ and `documentation <#native-documentation>`_.
 * `Statement tags <#statement-tags-and-declaration-spans>`_ and
@@ -167,6 +168,60 @@ CPP includes require preprocessing (``--cpp``, ``-I`` or ``-D``).
 Fortran ``INCLUDE 'name'`` works independently of CPP. Flint looks in
 the including file's directory and then the ``-I`` directories. It reads
 the included Fortran without expanding CPP macros inside it.
+
+Semantic reports
+----------------
+
+Follow a calculation through the bundled station project::
+
+    flint symbols tests/corpus/stations
+    flint imports tests/corpus/stations
+    flint procedures tests/corpus/stations
+    flint effects tests/corpus/stations
+
+``symbols`` lists named scopes and explicit declarators. For example,
+``readings::station::temperature`` is a real component of rank one.
+The report includes written declaration attributes, known rank and
+positive corank. Implicit names and imported names have no declarator
+of their own. A missing rank means the inquiry did not establish it.
+
+``imports`` shows ``USE`` and host ``IMPORT`` statements. In ``report``,
+``mean => daily_mean (project)`` identifies the local spelling, the
+remote spelling and the result of looking up the local name in scope.
+Wildcard imports list only written renames. Generic designators such
+as ``operator(+)`` have unknown resolution. A missing provider can leave
+a name unavailable. To link a provider without reporting its own statements::
+
+    flint imports --dependency tests/corpus/stations/readings.f90 tests/corpus/stations/report.f90
+
+``procedures`` shows that ``daily_mean(site)`` is a pure real function
+with the explicit result ``average``. It also lists subroutines, separate
+module procedure bodies and entries. Interface bodies are marked.
+Arguments and prefixes describe the written header; an implementation
+can inherit its signature from a separate interface.
+
+``effects`` reports operations by statement. For example, the call to
+``compare_neighbor`` undefines ``delta`` on entry through an ``INTENT(OUT)``
+dummy. ``define? delta [body]`` marks a possible definition inferred from
+the interface. ``gaps: body`` means the inquiry has not established the
+body's effects. A guard indicates conditional execution. Event order
+does not establish evaluation order, and absence of events cannot prove
+purity or reachability. Text omits non-executable statements with only
+a generic statement gap and no events.
+
+All four commands accept ``--json`` for one object per line. Records
+identify the primary file, line, column, statement number, named scope
+and kind. Included declarations can inform analysis without appearing
+as separate primary records. Import items carry local and remote names
+for ``USE``, with ``incomplete`` set when the lookup has gaps. Effect
+records include ``events`` and ``gaps`` arrays, retaining generic gaps.
+Event names identify subject tokens, not complete storage paths. Token
+and guard indices refer to the composed semantic view.
+
+By default the reports inspect all branches. To analyze Flint itself
+with OpenMP lines and generated headers after building, for example::
+
+    build/flint imports --json --openmp -I build src/
 
 Compilation dependencies
 ------------------------
