@@ -2,6 +2,16 @@
 Changelog
 =========
 
+Unreleased
+==========
+
+* ``flint dependencies`` lists compilation prerequisites for Fortran
+  sources, including module imports, submodule parents and nested headers.
+  Use ``--make`` for GNU Make rules, ``--dot`` for Graphviz or ``--json``
+  for file records.
+* Flint now regenerates and checks its own ``mk/dependencies.mk`` without
+  Python. GNU Make discovers the native sources by directory.
+
 0.1.0 (2026-12-21)
 ==================
 

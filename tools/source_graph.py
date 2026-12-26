@@ -1,5 +1,5 @@
-"""Map Flint's own Fortran compilation dependencies using its expanded tokens."""
-from collections import Counter, defaultdict
+"""Check archive boundaries and report coupling from Flint's dependency records."""
+from collections import Counter
 from graphlib import TopologicalSorter
 import json
 from pathlib import Path
@@ -7,51 +7,10 @@ import subprocess
 import sys
 
 
-def dependencies(rows, includes=None):
-    providers = {}
-    imports = defaultdict(set)
-    for line in rows:
-        row = json.loads(line)
-        source = Path(row['driver'])
-        if includes is not None and row['path'] != row['driver']:
-            includes[source].add(Path(row['path']))
-        names = imports[source]
-        kind = row['kind']
-        if kind not in ('module', 'submodule', 'use'):
-            continue
-        tokens = [t.lower() for t in row['tokens']]
-        if kind == 'use':
-            # USE [[, module-nature] ::] module-name
-            if tokens[1:3] != [',', 'intrinsic']:
-                names.add(tokens[{',': 4, '::': 2}.get(tokens[1], 1)])
-            continue
-        if kind == 'module':
-            name = tokens[1]
-        else:
-            end = tokens.index(')')
-            names.add(''.join(tokens[2:end]))
-            name = tokens[2] + ':' + tokens[end + 1]
-        if name in providers:
-            raise ValueError(f'duplicate module {name}: {source}, {providers[name]}')
-        providers[name] = source
-
-    graph = {}
-    for source, names in imports.items():
-        names -= {'iso_c_binding', 'iso_fortran_env', 'omp_lib'}
-        missing = names - providers.keys()
-        if missing:
-            raise ValueError(f'{source}: unresolved modules {sorted(missing)}')
-        graph[source] = {providers[n] for n in names} - {source}
-    return graph
-
-
-def scan(cli, *, include_dir=None, includes=None):
-    command = [cli, 'tag', '--expanded', '--json', '--cpp', '--openmp',
-               '-I', include_dir or cli.parent, 'src/']
-    with subprocess.Popen(command, stdout=subprocess.PIPE) as proc:
-        graph = dependencies(proc.stdout, includes)
-    if proc.returncode:
-        raise SystemExit(proc.returncode)
+def scan(cli):
+    command = [cli, 'dependencies', '--json', '--openmp', '-I', cli.parent, 'src/']
+    records = json.loads(subprocess.check_output(command))
+    graph = {Path(row['path']): set(map(Path, row['dependencies'])) for row in records}
     missing = set(Path('src').rglob('*.f90')) - graph.keys()
     if missing or len({p.name for p in graph}) != len(graph):
         raise ValueError(f'expected unique filenames and complete coverage; missing {missing}')

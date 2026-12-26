@@ -87,6 +87,7 @@ Use Flint on your project
 Replace ``src/`` with a source file or directory. For example::
 
    flint index src/
+   flint dependencies --make tests/corpus/stations
    flint macros src/
    flint find 'grid%area' -C 2 src/
    flint tag --expressions tests/fixtures/demo.f90
@@ -99,6 +100,8 @@ Replace ``src/`` with a source file or directory. For example::
 lines separate their parts. ``-C 2`` shows two lines of context on each side.
 Use `calls, callers and extends <docs/cli.rst#project-navigation>`_
 to follow procedure calls and type inheritance across files.
+Use `dependencies <docs/cli.rst#compilation-dependencies>`_ to inspect
+module imports and includes or generate GNU Make prerequisites.
 
 For projects with conditional compilation, compare all occurrences with
 those active in a particular build::
@@ -107,7 +110,7 @@ those active in a particular build::
    flint find temperature -DDEBUG -I include/ src/
 
 ``-D``, ``-U`` and ``-I`` enable preprocessing. Use ``--cpp`` to select
-active branches without extra definitions. Documentation commands always
+active branches without extra definitions. Documentation and dependency commands always
 select active branches and accept the same build options.
 
 Use ``flint format --list-rules`` to see available checks and

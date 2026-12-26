@@ -17,6 +17,7 @@ Native command-line tool (flint)
   `project statistics <cli.rst#project-statistics>`_.
 * `Call trees, type hierarchies and references <cli.rst#project-navigation>`_
   and `CPP macro inventory <cli.rst#macro-inventory>`_.
+* `Compilation dependencies and Makefile generation <cli.rst#compilation-dependencies>`_.
 * `Selecting files and preprocessor branches <cli.rst#source-selection>`_.
 * `Statement tags <cli.rst#statement-tags-and-declaration-spans>`_ and
   `expression regions <cli.rst#expression-regions>`_.

@@ -8,16 +8,12 @@ module tag_reports
     use flint_statements, only: stmt_label
     use json_output, only: quoted
     use semantic_views, only: semantic_source
-    use inclusion, only: compose_includes, include_policy, source_locations
+    use inclusion, only: compose_includes, all_headers, source_locations
     use preprocessing, only: options
     implicit none
     private
     public :: tag_options, tag_expanded, list_features, report_feature
 
-    type, extends(include_policy) :: all_headers
-    contains
-        procedure :: owned => include_all
-    end type
     type tag_options
         type(processor_model) :: processor=gfortran_model
         logical :: show_kinds=.false., assignments=.false.
@@ -30,12 +26,6 @@ module tag_reports
         integer :: first=0,last=huge(0)
     end type
 contains
-    logical function include_all(self,name)
-        class(all_headers), intent(in) :: self
-        character(*), intent(in) :: name
-        include_all=.true.
-    end function
-
     ! A composed view has its own occurrence numbering. Display the
     ! origin of each statement, never a synthetic byte range for edits.
     subroutine tag_expanded(json,settings,path,file,config,ok)

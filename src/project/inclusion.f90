@@ -10,9 +10,10 @@ module inclusion
     use expansion, only: semantic_source, expansion_workspace
     use frontend, only: source_file, source_index, index_buffer
     use project, only: project_file, summarize
+    use project_names, only: names
     implicit none
     private
-    public :: source_locations, summarize_includes, include_policy
+    public :: source_locations, summarize_includes, include_policy, all_headers
     public :: compose_includes, primary_map
 
     ! Whole statements are copied verbatim in token order. Each run has
@@ -41,6 +42,11 @@ module inclusion
         end function
     end interface
 
+    type, extends(include_policy) :: all_headers
+    contains
+        procedure :: owned => include_all
+    end type
+
     type origin
         character(:), allocatable :: path
         integer :: base
@@ -54,6 +60,12 @@ module inclusion
         procedure :: locate
     end type
 contains
+    logical function include_all(self,name)
+        class(all_headers), intent(in) :: self
+        character(*), intent(in) :: name
+        include_all=.true.
+    end function
+
     subroutine translate(self,s,joined_statement,shift)
         class(primary_map), intent(in) :: self
         integer, intent(in) :: s
@@ -166,7 +178,7 @@ contains
     end subroutine
 
     ! Leave joined unallocated when the primary view alone suffices.
-    subroutine compose_includes(path,source,config,policy,joined,ok,locations,mapping)
+    subroutine compose_includes(path,source,config,policy,joined,ok,locations,mapping,headers)
         character(*), intent(in) :: path
         type(source_file), intent(in) :: source
         type(options), intent(in) :: config
@@ -175,6 +187,8 @@ contains
         logical, intent(out) :: ok
         type(source_locations), optional, intent(out) :: locations
         type(primary_map), optional, intent(out) :: mapping
+        ! Build prerequisites include files even when they contribute no statements.
+        type(names), optional, intent(out) :: headers
         type(expansion_workspace) :: scratch
         integer, allocatable :: child(:),sibling(:),events(:),tokens(:,:),starts(:)
         character, allocatable :: text(:)
@@ -245,6 +259,7 @@ contains
             integer, intent(in) :: bytes
             type(origin), allocatable :: more(:)
             integer :: k
+            if (present(headers).and.name/=path) call headers%add(name)
             if (.not.present(locations)) then
                 physical=physical+bytes
                 return
@@ -363,6 +378,10 @@ contains
                 call visit(name,idx%view,-1,base,depth)
                 return
             end do
+            if (present(headers)) then
+                write(error_unit,'(a)') parent//': missing include '//leaf
+                ok=.false.
+            end if
         end subroutine
 
         subroutine append(v,first,last,base,id)

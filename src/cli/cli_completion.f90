@@ -21,7 +21,8 @@ contains
                 call suggest(cur,prefix,'-h --help --version')
             else
                 ! A bare path is also valid input for the default index command.
-                call suggest(cur,prefix,'find calls callers uses extends macros outline index format docs tag lexemes', &
+                call suggest(cur,prefix,'find calls callers uses extends macros dependencies '// &
+                             'outline index format docs tag lexemes', &
                              fallback=':files')
             end if
             return
@@ -94,12 +95,12 @@ contains
             end do
         case ('--link-format')
             call suggest(cur,prefix,'html')
-        case ('--include','-I','--output','-o','--reports')
+        case ('--include','-I','--output','-o','--reports','--build-dir')
             print '(a)',':dirs'
         case ('--config','--exclude','--defer-include','--processor-file','--dependency')
             print '(a)',':files'
         case ('-L','--lines','-D','-U','-C','--context','--jobs','-j','--depth','--graph-depth', &
-              '--index','--index-title','--exclude-function')
+              '--index','--index-title','--exclude-function','--external')
             return
         case default
             if (len(prefix)>0) return
@@ -125,6 +126,8 @@ contains
                 options=options//' --ascii --flat'
             case ('index')
                 options=options//' --extended --json'
+            case ('dependencies')
+                options=options//' --make --dot --json --build-dir --external'
             case ('tag')
                 options=options//' --dependency'
                 options=options//' --features --list-features --std --enable-feature --disable-feature --strict'

@@ -68,32 +68,13 @@ $(LIB): src/lexical/bulk.f90 src/lexical/states.inc Makefile
 	mkdir -p $(OUT)/shared
 	$(FC) -O3 $(RECURSIVE_FLAG) -fPIC -shared $(call module_dir,$(OUT)/shared) $< -o $@
 
-FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 directive_text.f90 source_selection.f90 preprocess.f90 \
-                   declarations.f90 flint_lexical.f90 flint_statements.f90 program_units.f90 statement_heads.f90 \
-                   intrinsic_catalog.f90 syntax.f90 semantic_views.f90 macro_definitions.f90 expansion.f90 \
-                   expressions.f90 array_specs.f90 type_selectors.f90 procedure_headers.f90 intrinsic_modules.f90 association_syntax.f90 \
-                   flint_roles.f90 token_syntax.f90 action_syntax.f90 specification_syntax.f90 control_syntax.f90 \
-                   io_syntax.f90 image_syntax.f90 attribute_objects.f90 \
-                   declared_types.f90 binding_maps.f90 kind_queries.f90 procedure_interfaces.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
-                   concurrent.f90 coarrays.f90 array_characteristics.f90 integer_values.f90 bound_expressions.f90 \
-                   array_values.f90 interface_reader.f90 \
-                   formats.f90 region_model.f90 declaration_regions.f90 regions.f90 flint_processor.f90 type_facts.f90 expression_bindings.f90 \
-                   expression_results.f90 argument_association.f90 argument_reasons.f90 intrinsic_arguments.f90 \
-                   argument_checks.f90 procedure_checks.f90 procedure_resolution.f90 intrinsic_checks.f90 intrinsic_types.f90 \
-                   expression_types.f90 access.f90 local_lifetimes.f90 flint_effects.f90 storage_association.f90 \
-                   intrinsic_actions.f90 scope_syntax.f90 \
-                   header_syntax.f90 form_model.f90 \
-                   execution_forms.f90 statement_forms.f90 attribute_inquiries.f90 implicit_typing.f90 requirements.f90 \
-                   project_names.f90 storage_layouts.f90 project_model.f90 project_summary.f90 project_resolution.f90 \
-                   project_link.f90 project_reader.f90 project.f90 \
-                   inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
-                   format_rules.f90 format.f90 diagnostics.f90 line_checks.f90 documentation.f90 \
-                   flint_analysis.f90 flint_semantics.f90 assignments.f90 statement_effects.f90 flint_flow.f90 \
-                   feature_catalog.f90 flint_standards.f90 call_graph.f90 flint_project.f90 flint_macros.f90
+# The CLI owns rendering, platform integration and documentation commands.
+# Documentation extraction itself is part of the frontend library.
+CLI_SOURCES := $(notdir $(wildcard src/cli/*.f90 src/output/*.f90 src/platform/*.f90)) \
+               main.f90 doc_checks.f90 rst.f90
+FORTRAN_SOURCES := $(notdir $(wildcard src/*.f90 src/*/*.f90))
+FRONTEND_SOURCES := $(filter-out $(CLI_SOURCES),$(FORTRAN_SOURCES))
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
-CLI_SOURCES = termination.f90 graphs.f90 paths.f90 json_output.f90 grammar_output.f90 source_output.f90 cli_help.f90 \
-              tag_reports.f90 tag.f90 doc_checks.f90 index_output.f90 rst.f90 format_output.f90 \
-              cli_arguments.f90 cli_completion.f90 config.f90 navigation.f90 macros.f90 cli_options.f90 cli.f90 main.f90
 CLI_OBJECTS = $(addprefix $(OUT)/,$(CLI_SOURCES:.f90=.o))
 # paths.c and paths.f90 both contribute to the executable.
 C_OBJECTS = $(OUT)/paths_c.o $(OUT)/replace_c.o
@@ -122,6 +103,7 @@ clean:
 	$(RM) $(CLI) $(LIB) $(OUT)/test_liminals $(OUT)/shared/bulk_scanner.mod $(OUT)/tests/bulk_scanner.mod
 	$(RM) $(OUT)/version.inc $(OUT)/version.inc.tmp $(OUT)/explanations.inc
 	$(RM) $(OUT)/toolchain $(OUT)/toolchain.tmp $(OUT)/toolchain.f90 $(OUT)/toolchain.probe
+	$(RM) $(OUT)/members $(OUT)/members.tmp
 	$(RM) $(OUT)/self-assignments.jsonl $(OUT)/source-graph.dot
 	$(RM) $(OUT)/source-views/index.html $(OUT)/source-views/*.svg
 
@@ -148,7 +130,15 @@ endif
 
 .PHONY: update-dependencies check-dependencies
 update-dependencies check-dependencies: $(OUT)/version.inc $(OUT)/explanations.inc
-	$(PYTHON) tools/make_dependencies.py $(DEP_FLINT) $(OUT) $(if $(filter check-dependencies,$@),--check)
+	@set -e; tmp="$(OUT)/dependencies.mk.$$$$"; trap 'rm -f "$$tmp"' EXIT; \
+	  "$(DEP_FLINT)" dependencies --make --openmp --build-dir "$(OUT)" src/ > "$$tmp"; \
+	  if cmp -s mk/dependencies.mk "$$tmp"; then exit 0; fi; \
+	  if test "$@" = check-dependencies; then \
+	    echo "Run make update-dependencies and commit the result." >&2; \
+	    diff -u mk/dependencies.mk "$$tmp"; \
+	  else \
+	    mkdir -p mk; mv "$$tmp" mk/dependencies.mk; \
+	  fi
 
 $(OUT)/version.inc: FORCE
 	mkdir -p $(OUT)
@@ -164,9 +154,16 @@ $(OUT)/explanations.inc: data/explanations.txt Makefile
 	     { if (blank) print "print \047(a)\047, \"\""; blank=0; \
 	       gsub(/"/,"\"\""); print "print \047(a)\047, \"" $$0 "\"" }' $< > $@
 
-$(FRONTEND): $(FRONTEND_OBJECTS)
+# Removing a source drops a prerequisite, which by itself does not make
+# an existing archive stale. Track membership separately from object times.
+$(OUT)/members: FORCE
+	@mkdir -p $(OUT)
+	@printf '%s\n' '$(FRONTEND_SOURCES)' '$(CLI_SOURCES)' > $@.tmp
+	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
+
+$(FRONTEND): $(FRONTEND_OBJECTS) $(OUT)/members
 	$(RM) $@
-	$(AR) rcs $@ $^
+	$(AR) rcs $@ $(FRONTEND_OBJECTS)
 
 $(CLI): $(CLI_OBJECTS) $(C_OBJECTS) $(FRONTEND)
 	$(FC) -O3 $(OMP_FLAG) $(FFLAGS) $^ -o $@

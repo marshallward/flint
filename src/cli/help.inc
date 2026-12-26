@@ -14,6 +14,7 @@ subroutine usage(command,unit)
             '  uses NAME    Locate resolved procedure and type references', &
             '  extends NAME Show types derived from NAME', &
             '  macros       List CPP names tested, defined or undefined', &
+            '  dependencies Show Fortran compilation prerequisites', &
             '  outline      Show the structure of each file as a tree', &
             '  index        Summarize a source tree', '', &
             'Maintain source', &
@@ -23,6 +24,20 @@ subroutine usage(command,unit)
             '  tag          Annotate statements with their classification', &
             '  lexemes      Display lexical tokens and source ranges', '', &
             "Run 'flint COMMAND --help' for details."
+    case ('dependencies')
+        write(out,'(a)') 'Usage: flint dependencies [OPTIONS] [PATH...]', '', &
+            'List direct source dependencies and included headers for each file.', &
+            'Select the providers of all non-intrinsic modules or mark them external.', '', &
+            'Examples:', &
+            '  flint dependencies tests/corpus/stations', &
+            '  flint dependencies --make --build-dir build --openmp src/', &
+            '  flint dependencies --dot --external mpi src/', '', &
+            'Options:', &
+            '  --json           Emit a JSON array of file records', &
+            '  --dot            Emit Graphviz DOT (dashed edges for includes)', &
+            '  --make           Emit GNU Make prerequisites for flat object names', &
+            '  --build-dir DIR  Search DIR and use $(OUT)/ for objects and headers there (--make)', &
+            '  --external NAME  Allow an externally supplied module (repeatable)'
     case ('find')
         call find_help(out)
     case ('calls','callers','extends','uses')
@@ -205,7 +220,9 @@ subroutine usage(command,unit)
             write(out,'(a)') '  --dependency PATH  Follow references into additional Fortran sources (repeatable)'
         end select
         if (command/='format') write(out,'(a)') '  PATH defaults to the current directory.'
-        if (command=='docs generate'.or.command=='docs check') then
+        if (command=='dependencies') then
+            write(out,'(a)') '  Dependency analysis uses active preprocessor branches.'
+        else if (command=='docs generate'.or.command=='docs check') then
             write(out,'(a)') '  Documentation uses active preprocessor branches.'
         else
             write(out,'(a)') '  --cpp              Select active branches (default: all branches)'

@@ -9,6 +9,7 @@ Run ``flint COMMAND --help`` for the options and exit statuses of a command.
 * `Finding names <#finding-names>`_, `outlines <#reading-an-outline>`_
   and `project statistics <#project-statistics>`_.
 * `Project navigation <#project-navigation>`_ and `macro inventory <#macro-inventory>`_.
+* `Compilation dependencies <#compilation-dependencies>`_.
 * `Source files and preprocessor branches <#source-selection>`_.
 * `Formatting <#native-formatter>`_ and `documentation <#native-documentation>`_.
 * `Statement tags <#statement-tags-and-declaration-spans>`_ and
@@ -166,6 +167,56 @@ CPP includes require preprocessing (``--cpp``, ``-I`` or ``-D``).
 Fortran ``INCLUDE 'name'`` works independently of CPP. Flint looks in
 the including file's directory and then the ``-I`` directories. It reads
 the included Fortran without expanding CPP macros inside it.
+
+Compilation dependencies
+------------------------
+
+Run ``flint dependencies`` on the files that make up one build. For example::
+
+    flint dependencies tests/corpus/stations
+    flint dependencies --json tests/corpus/stations
+    flint dependencies --dot tests/corpus/stations | dot -Tsvg -o stations.svg
+    flint dependencies --make tests/corpus/stations
+
+The driver imports modules from two other files, so the last command emits
+this GNU Make rule::
+
+    report.o: network.o readings.o
+
+Each consumer depends on the file providing a used module or the direct
+parent of a submodule. Imports satisfied within the same file create no
+edge. Flint also tracks nested Fortran and CPP includes. Active branches
+are selected automatically; pass the build's ``-D``, ``-U``, ``-I``,
+``--openmp`` and source form options. For example::
+
+    flint dependencies --external mpi -DUSE_MPI -I include src/
+
+Use one ``--external NAME`` per module supplied outside the selected tree.
+Explicit intrinsic imports need no providers. Standard intrinsic modules
+and OpenMP modules are recognized when no local provider exists, unless
+the import says ``NON_INTRINSIC``. Missing providers or includes, duplicate
+definitions and dependency cycles produce diagnostics on stderr and exit
+status 2. An empty selection returns 1.
+
+The default listing shows ``source: prerequisites``. DOT arrows point
+from consumers to providers; dashed edges identify includes. ``--json``
+returns an array with ``path``, ``provides``, ``imports``, ``dependencies``
+(direct source paths) and ``includes`` (header paths) for each file.
+Module names are lowercase. Submodule keys use ``ancestor:child``.
+For the inputs of individual assignments use ``flint tag --dependencies``.
+
+``--make`` assumes a flat object directory and an existing rule to compile
+each source and its module files together. It omits objects without extra
+prerequisites. Object basenames must be unique. Object names and include
+paths must use letters, digits, underscores, periods, slashes, plus signs
+or hyphens. To reproduce Flint's own fragment after a build::
+
+    build/flint dependencies --make --build-dir build --openmp src/
+
+``--build-dir DIR`` adds DIR to the include search and emits ``$(OUT)/``
+before object names and in place of that directory on header paths.
+Define ``OUT`` in the consuming Makefile. Use ``make update-dependencies``
+in Flint's checkout to replace the fragment only after successful analysis.
 
 Macro inventory
 ---------------

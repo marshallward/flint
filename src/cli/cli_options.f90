@@ -23,7 +23,7 @@ module command_line
     private
     public :: cli_options, parse_cli
     integer, parameter, public :: cmd_scan=0, cmd_index=1, cmd_outline=2, cmd_lexemes=3, cmd_format=4, cmd_tag=5, &
-        cmd_find=6, cmd_navigate=7, cmd_macros=8, cmd_check=9, cmd_generate=10
+        cmd_find=6, cmd_navigate=7, cmd_macros=8, cmd_check=9, cmd_generate=10, cmd_dependencies=11
     character(7), parameter :: source_commands(*) = [character(7) :: 'index','outline','lexemes','format','tag']
 
     type cli_options
@@ -36,7 +36,9 @@ module command_line
         type(graph_options) :: graph
         type(doc_options) :: output
         type(exclusions) :: omit, deferred, roots
-        type(names) :: dependencies, explicit_files
+        type(names) :: dependencies, explicit_files, external_modules
+        character(4) :: dependency_mode=''
+        character(:), allocatable :: build_dir
         type(name_search) :: search
         integer :: jobs=0, context=0
         logical :: arguments=.false., strict=.false.
@@ -83,6 +85,7 @@ contains
         call get_environment_variable('NO_COLOR',status=status)
         if (status == 0) cli%color = .false.
         cli%query = ''
+        cli%build_dir=''
         allocate(cli%config%dirs(n))
         do while (first <= n)
             call next_argument()
@@ -117,6 +120,22 @@ contains
                 end select
             end if
             select case (arg)
+            case ('dependencies')
+                command=arg
+                cli%modern=.true.
+                cli%action=cmd_dependencies
+                cli%config%enabled=.true.
+            case ('--make','--dot')
+                if (cli%action/=cmd_dependencies.or.cli%dependency_mode/='') call usage(command)
+                cli%dependency_mode=arg(3:)
+            case ('--external')
+                if (cli%action/=cmd_dependencies.or.identifier(value)/=len(value)) call usage(command)
+                call cli%external_modules%add(lower(value))
+            case ('--build-dir')
+                if (cli%action/=cmd_dependencies.or.len(cli%build_dir)>0) call usage(command)
+                cli%build_dir=value
+                cli%config%ndirs=cli%config%ndirs+1
+                cli%config%dirs(cli%config%ndirs)%value=value
             case ('check-docs','gendoc')
                 cli%modern=.true.
                 cli%action=merge(cmd_check,cmd_generate,arg=='check-docs')
@@ -212,9 +231,14 @@ contains
                 if (cli%action /= cmd_index) call usage(command)
                 cli%extended = .true.
             case ('--json')
-                if (.not.cli%modern.or..not.any(cli%action==[cmd_index,cmd_tag,cmd_find,cmd_navigate,cmd_macros])) &
-                    call usage(command)
-                cli%json = .true.
+                if (cli%action==cmd_dependencies) then
+                    if (cli%dependency_mode/='') call usage(command)
+                    cli%dependency_mode='json'
+                else
+                    if (.not.cli%modern.or..not.any(cli%action==[cmd_index,cmd_tag,cmd_find,cmd_navigate,cmd_macros])) &
+                        call usage(command)
+                    cli%json = .true.
+                end if
             case ('-C','--context')
                 if (.not.cli%modern.or.cli%action/=cmd_find.or.first==n) call usage(command)
                 first = first+1
@@ -238,6 +262,7 @@ contains
             first = first+1
         end do
         if (cli%json .and. cli%context > 0) call usage(command)
+        if (len(cli%build_dir)>0.and.cli%dependency_mode/='make') call usage(command)
         if (double8.and..not.real8) call usage(command)
         associate(model=>cli%tags%processor)
             if (integer8) then
@@ -295,7 +320,7 @@ contains
                 select case(arg(:k-1))
                 case ('--fixed-line-length','--markup','--call-graphs','--graph-depth','--depth','--link-format','--index', &
                       '--index-title','--std','--enable-feature','--disable-feature','--cpp-mode', &
-                      '--processor','--processor-file','--dependency', &
+                      '--processor','--processor-file','--dependency','--build-dir','--external', &
                       '--reports','--jobs','-j','--defer-include','--exclude','--include','--output','-o','-L','--lines')
                     if (k<=len(arg)) then
                         value=arg(k+1:)

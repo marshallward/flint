@@ -27,6 +27,7 @@ module preprocessing
         type(string), allocatable :: dirs(:)
         integer :: ndirs = 0
         logical :: enabled = .false., standard=.true., openmp=.false.
+        logical :: keep_empty_headers=.false.
     end type
     type branch
         logical :: parent, taken, otherwise
@@ -348,7 +349,7 @@ contains
                 if (.not.ok) return
             end if
             if (.not.capture) return
-            if (local%used==0.and.history%included<first_child) return
+            if (.not.config%keep_empty_headers.and.local%used==0.and.history%included<first_child) return
             if (.not.allocated(history%includes)) allocate(history%includes(4))
             n=history%included
             if (n==size(history%includes)) then

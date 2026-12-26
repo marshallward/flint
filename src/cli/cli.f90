@@ -1,7 +1,9 @@
 ! Execute a validated command. Analysis and output workspaces live for one invocation.
 module flint_cli
     use command_line, only: cli_options, parse_cli, cmd_index, cmd_outline, cmd_lexemes, cmd_format, cmd_tag, &
-        cmd_navigate, cmd_macros, cmd_check, cmd_generate
+        cmd_navigate, cmd_macros, cmd_check, cmd_generate, cmd_dependencies
+    use build_dependencies, only: build_unit, collect_dependencies
+    use dependency_output, only: report_dependencies
     use termination, only: exit_status
     use iso_fortran_env, only: error_unit, int64
     use bulk_scanner, only: fixed_form
@@ -33,6 +35,7 @@ contains
     subroutine run_cli()
         type(result), allocatable :: results(:)
         type(metrics), allocatable :: stats(:)
+        type(build_unit), allocatable :: units(:)
         type(document), allocatable :: docs(:)
         type(analysis_set), target :: project
         logical :: bind_names,linked_ok,project_types,summary_failed
@@ -80,13 +83,19 @@ contains
         ! files. All output workspaces are sized by the primary count.
         call add_dependencies(cli%dependencies,cli%explicit_files,cli%roots,cli%omit,inputs,failed)
         if (cli%dependencies%n>0.and.failed) call exit_status(2)
-        if (cli%action==cmd_navigate.or.cli%action==cmd_macros) then
+        if (any(cli%action==[cmd_navigate,cmd_macros,cmd_dependencies])) then
             if (failed) call exit_status(2)
             if (nfiles==0) then
                 write(error_unit,'(a)') 'flint: no Fortran sources selected'
                 call exit_status(1)
             end if
-            if (cli%action==cmd_macros) then
+            if (cli%action==cmd_dependencies) then
+                cli%config%cache=>cache
+                call collect_dependencies(files(:nfiles),cli%config,cli%external_modules,units,valid)
+                if (valid) call report_dependencies(units,cli%dependency_mode,cli%build_dir,valid)
+                if (.not.valid) call exit_status(2)
+                return
+            else if (cli%action==cmd_macros) then
                 call report_macros(files(:nfiles),cli%query,cli%json,status)
             else
                 cli%config%cache=>cache

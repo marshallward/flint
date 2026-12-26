@@ -102,7 +102,10 @@ independently of analysis. The existing ``declared_types``, ``flint_standards``
 and ``formatting`` exports remain available to library clients.
 
 Keep Fortran basenames unique: the Makefile puts objects in one build
-directory. Add new files to ``FRONTEND_SOURCES`` or ``CLI_SOURCES``.
+directory. Make discovers ``src/*.f90`` and ``src/*/*.f90``. Files in
+``cli/``, ``output/`` and ``platform/`` belong to the executable, along
+with ``main.f90`` and the two documentation commands ``doc_checks.f90``
+and ``rst.f90``. All other Fortran sources go into the frontend archive.
 Keep checked-in includes next to their consumers.
 
 Build prerequisites
@@ -129,9 +132,10 @@ current tree cannot build, supply a working binary by path::
 With an existing binary a standalone update skips reading the old fragment,
 so it can also restore a deleted file. Both maintenance targets prepare
 ``version.inc`` and ``explanations.inc`` in the selected ``OUT`` directory.
-The generator follows expanded token origins and checks standalone literal
-``INCLUDE`` lines for empty or missing files. Keep include names simple
-and use one include per line as in the native sources.
+The native `dependencies command <cli.rst#compilation-dependencies>`_
+records headers during include expansion, including empty files. Neither
+maintenance target needs Python. The supplied executable must support
+``flint dependencies``.
 
 Each object depends on the objects providing its direct imports. The same
 compiler invocation produces the object and its module files. Keeping all
@@ -142,7 +146,7 @@ Inspecting the graph
 ~~~~~~~~~~~~~~~~~~~~
 
 Run ``make source-graph`` to regenerate the file graph from Flint's
-``tag --expanded --json --cpp --openmp`` output. Each arrow points from
+``dependencies --json --openmp`` output. Each arrow points from
 a consumer to a local module provider or submodule parent. For example,
 these paths explain why include composition lives in ``project/``::
 
