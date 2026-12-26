@@ -1,5 +1,6 @@
 ! Selected-view array characteristics. No provider token survives a link.
 module array_values
+    use array_characteristics, only: array_info,unknown_bound
     use iso_fortran_env, only: int64
     use intrinsic_catalog, only: intrinsic_id,procedures
     use flint_statements, only: stmt_function,stmt_subroutine
@@ -16,14 +17,7 @@ module array_values
         group_node,positive,negative,add,subtract,multiply,divide,power,array_node,type_spec_node,reference_node,keyword_node
     implicit none
     private
-    integer, parameter, public :: unknown_bound=-huge(0)
     integer, parameter :: limit=huge(0)/2-1
-    type, public :: array_info
-        integer :: rank=-1,corank=0,constraint=0
-        integer :: lower(15)=unknown_bound,extent(15)=-1
-        ! -1 unknown; scalar constants use value(1), vectors use :count.
-        integer :: count=-1,value(15)=unknown_bound
-    end type
     ! Only unresolved module expressions need owned storage. In postfix
     ! order operands precede their operator; no selected-view tokens remain.
     type, public :: bound_term

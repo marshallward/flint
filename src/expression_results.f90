@@ -1,7 +1,8 @@
 ! Result characteristics computed from child facts. These rules never
 ! look up declarations or change the syntax tree or reference bindings.
 module expression_results
-    use array_values, only: unknown_bound,integer_operation
+    use array_characteristics, only: unknown_bound,trip_count
+    use array_values, only: integer_operation
     use array_specs, only: literal_bound
     use declarations, only: span
     use flint_processor, only: processor_model
@@ -273,12 +274,8 @@ contains
             ! supplies no evidence that the selected positions are legal.
             if (origin(1)/=origin(2)) return
             if (origin(1)/=0) lo=unknown_bound
-            if (any(x==unknown_bound)) return
-            if ((step>0.and.x(2)<x(1)).or.(step<0.and.x(2)>x(1))) then
-                f%extent(out)=0
-                return
-            end if
-            f%extent(out)=1+(x(2)-x(1))/step
+            f%extent(out)=trip_count(x(1),x(2),step)
+            if (f%extent(out)<=0) return
             last=x(1)+(f%extent(out)-1)*step
             if (lo==unknown_bound.or.n<0) return
             if (min(x(1),last)<lo.or.max(x(1),last)>=lo+n) f%invalid_section=.true.

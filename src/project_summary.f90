@@ -1,7 +1,8 @@
 ! Capture one semantic view before linking. Only callers requesting source
 ! correspondence retain statement tables and included header indices.
 module project_summary
-    use array_values, only: resolved_facts,array_info
+    use array_characteristics, only: array_info
+    use array_values, only: resolved_facts
     use declared_types, only: declaration_facts
     use kind_queries, only: kind_query, read_query
     use procedure_interfaces, only: read_interface

@@ -2,7 +2,8 @@
 ! its units and their spellings. A project_unit borrows a unit_model and
 ! stores the bindings specific to one link.
 module project_model
-    use array_values, only: array_info,pending_bounds
+    use array_characteristics, only: array_info
+    use array_values, only: pending_bounds
     use kind_queries, only: kind_query
     use procedure_interfaces, only: procedure_interface
     use iso_fortran_env, only: int16

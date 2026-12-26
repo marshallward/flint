@@ -1,7 +1,8 @@
 ! Map one selected semantic view into the linked project. Snapshot checks
 ! prevent a token from another view being interpreted as a local reference.
 module project_reader
-    use array_values, only: bound_provider,array_info,unknown_bound,integer_operation,integer_intrinsic
+    use array_characteristics, only: array_info,unknown_bound
+    use array_values, only: bound_provider,integer_operation,integer_intrinsic
     use expressions, only: name_node,literal_node,negative,reference_node
     use intrinsic_catalog, only: intrinsic_id
     use kind_queries, only: kind_query

@@ -1,6 +1,6 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
-    use array_values, only: unknown_bound
+    use array_characteristics, only: unknown_bound
     use flint_statements, only: stmt_submodule
     use flint_statements, only: stmt_volatile,stmt_asynchronous
     use declarations, only: attr_volatile,attr_asynchronous

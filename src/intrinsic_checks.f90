@@ -112,7 +112,7 @@ module intrinsic_checks
                           ordered_array,array_unknown,availability=availability),dimension_arg,optional_mask]
 contains
     function check_intrinsic(check,args,v,tree,facts,bindings,base,model,shape_values) result(answer)
-        use array_values, only: array_info
+        use array_characteristics, only: array_info
         type(array_info), intent(in) :: shape_values
         type(processor_model), intent(in) :: model
         integer, intent(in) :: check,base

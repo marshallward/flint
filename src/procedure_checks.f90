@@ -2,7 +2,7 @@
 ! applicability do not depend on the result declaration or runtime values.
 module procedure_checks
     use array_specs, only: sequence_size
-    use array_values, only: unknown_bound
+    use array_characteristics, only: unknown_bound
     use flint_processor, only: processor_model
     use procedure_interfaces, only: procedure_interface, intent_in, intent_out, intent_inout
     use procedure_interfaces, only: dummy_characteristics

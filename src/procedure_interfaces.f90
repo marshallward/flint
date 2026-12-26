@@ -1,8 +1,8 @@
 ! A summary owns its spellings. No token from the provider is interpreted
 ! in the caller's view. Only typed indexes need this information.
 module procedure_interfaces
-    use array_values, only: array_info,resolved_facts
-    use array_values, only: bound_term,integer_terms,integer_operation,unknown_bound
+    use array_characteristics, only: array_info,unknown_bound
+    use array_values, only: resolved_facts,bound_term,integer_terms,integer_operation
     use expressions, only: expression_tree,read_expression,parse_complete,name_node,literal_node,negative,reference_node
     use action_syntax, only: assignment_spec,read_assignment
     use declared_types, only: whole,same_name,read_specification,type_specification,facts_for
@@ -127,9 +127,7 @@ contains
                             end if
                             if (f%rank<0) f%rank=info%rank
                             if (info%shape%first/=0.or.info%rank>0) then
-                                f%rank=bounds%rank
-                                f%lower=bounds%lower
-                                f%extent=bounds%extent
+                                call f%set_bounds(bounds%rank,bounds)
                                 if (info%shape%first/=0) call count_elements(d,info%shape)
                             end if
                             if (info%spec%default_kind) call f%set_kind(kind_default)

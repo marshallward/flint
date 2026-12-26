@@ -2,7 +2,7 @@
 ! source-name lookup or particular argument ordering is needed here.
 module argument_checks
     use expressions, only: control_node,implied_do_node
-    use array_values, only: unknown_bound
+    use array_characteristics, only: trip_count
     use expression_results, only: section_span,section_spans,same_span
     use iso_fortran_env, only: int8, int16
     use type_facts, only: type_fact, reference_binding, arguments_valid, arguments_invalid, arguments_unknown, &
@@ -309,11 +309,8 @@ contains
                     limits(i)=facts(k)%integer_value
                     k=tree%nodes(k)%next
                 end do
-                if (any(limits==unknown_bound).or.limits(3)==0) return
-                trips=0
-                if ((limits(3)>0.and.limits(2)>=limits(1)).or.(limits(3)<0.and.limits(2)<=limits(1))) &
-                    trips=1+(limits(2)-limits(1))/limits(3)
-                if (trips>huge(n)/max(1,n)) return
+                trips=trip_count(limits(1),limits(2),limits(3))
+                if (trips<0.or.trips>huge(n)/max(1,n)) return
                 total=n*trips
                 return
             else if (tree%nodes(item)%kind/=type_spec_node) then

@@ -1,9 +1,9 @@
 ! Optional facts indexed by expression node. The syntax tree stays reusable
 ! even when a declaration or the meaning of an operator is unknown.
 module expression_types
-    use array_values, only: constant_vector
+    use array_characteristics, only: array_info,unknown_bound
     use intrinsic_catalog, only: reshape_result,numeric_reduction,ordered_reduction
-    use array_values, only: array_info,resolved_facts,unknown_bound,integer_intrinsic,array_inquiry
+    use array_values, only: constant_vector,resolved_facts,integer_intrinsic,array_inquiry
     use array_specs, only: literal_bound
     use intrinsic_catalog, only: extremum,absolute_value,arithmetic_pair,array_size,bound_result
     use intrinsic_catalog, only: elemental_function
@@ -358,14 +358,8 @@ contains
                 end if
             end if
             if (f%category==unknown.and.iand(info%attributes,ior(is_assumed_type,is_unlimited))==0) return
-            f%rank=info%rank
-            f%corank=bounds%corank
-            if (info%rank>0) then
-                f%extent=bounds%extent
-                f%lower=bounds%lower
-            else if (info%rank==0.and.bounds%count==0) then
-                f%integer_value=bounds%value(1)
-            else if (info%rank==0.and.f%category==whole.and..not.ref%unstable.and..not.ref%callable) then
+            call f%set_bounds(info%rank,bounds)
+            if (info%rank==0.and.bounds%count/=0.and.f%category==whole.and..not.ref%unstable.and..not.ref%callable) then
                 f%relative_to=ref%name
             end if
             if (f%category==derived) then
@@ -560,11 +554,7 @@ contains
             f%category=info%category
             f%storage_bytes=info%storage_bytes
             f%char_length=info%char_length
-            f%rank=info%rank
-            f%corank=info%bounds%corank
-            f%extent=info%bounds%extent
-            f%lower=info%bounds%lower
-            if (info%bounds%count==0) f%integer_value=info%bounds%value(1)
+            call f%set_bounds(info%rank,info%bounds)
             f%project_definition=info%definition
             if (present(lookup).and.info%query%id/=0) f%kind_value=lookup%query_value(names%processor,owner,info%query,0)
             if (info%default_kind) call f%set_kind(kind_default)

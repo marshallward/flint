@@ -2,7 +2,8 @@
 ! refer to the composed context when project-owned includes participate.
 module flint_semantics
     use expression_results, only: section_span
-    use array_values, only: array_info,resolved_facts,unknown_bound
+    use array_characteristics, only: array_info,unknown_bound
+    use array_values, only: resolved_facts
     use flint_effects, only: effect_workspace, statement_effects
     use flint_processor, only: processor_model, gfortran_model
     use procedure_interfaces, only: procedure_interface, dummy_characteristics, intent_unspecified, intent_in, &

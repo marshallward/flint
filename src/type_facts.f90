@@ -1,6 +1,6 @@
 ! Node-indexed results shared by binding, inference and access analysis.
 module type_facts
-    use array_values, only: unknown_bound
+    use array_characteristics, only: array_info,unknown_bound
     use flint_processor, only: processor_model, decimal_kind
     use declared_types, only: whole, floating, cmplx_type, boolean, string_type
     use iso_fortran_env, only: int8, int16
@@ -58,6 +58,7 @@ module type_facts
         logical :: shape_conflict=.false.,invalid_section=.false.
     contains
         procedure :: set_kind
+        procedure :: set_bounds
         procedure :: set_selector
         procedure :: copy_kind
         procedure :: resolve_kind
@@ -69,6 +70,20 @@ contains
         name=''
         if (self%object_owner==0) name=parameter_name(self%object_slot)
     end function
+
+    ! Rank is also available on summaries that omit the optional bounds
+    ! record. A vector's first element is never a scalar expression value.
+    pure subroutine set_bounds(self,rank,bounds)
+        class(type_fact), intent(inout) :: self
+        integer, intent(in) :: rank
+        type(array_info), intent(in) :: bounds
+        self%rank=rank
+        self%corank=bounds%corank
+        self%lower=bounds%lower
+        self%extent=bounds%extent
+        self%integer_value=unknown_bound
+        if (rank==0.and.bounds%count==0) self%integer_value=bounds%value(1)
+    end subroutine
 
     pure subroutine set_kind(self, form)
         class(type_fact), intent(inout) :: self
