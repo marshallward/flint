@@ -6,7 +6,8 @@ submodule (flint_semantics) assignment_analysis
     use declared_types, only: unknown, whole, cmplx_type, derived, string_type, boolean, is_polymorphic
     use argument_checks, only: shape_operand, expression_extents
     use expression_results, only: same_span
-    use procedure_checks, only: compare_type, check_destination
+    use procedure_checks, only: check_destination
+    use procedure_resolution, only: choose_assignment
     use type_facts, only: same_kind
     implicit none
 contains
@@ -144,9 +145,8 @@ contains
         end subroutine
 
         subroutine dispatch()
-            type(argument_check) :: match
             integer, allocatable :: ids(:),bound(:)
-            integer :: j,level,possible(2),selected(2)
+            integer :: target
             unresolved=.true.
             if (associated(self%lookup)) then
                 if (opening>0) then
@@ -167,40 +167,13 @@ contains
                 unresolved=opening>0
                 return
             end if
-            possible=0
-            selected=0
-            do j=1,size(ids)
-                if (associated(self%lookup)) then
-                    sig=>self%lookup%signature(ids(j))
-                else
-                    sig=>self%names%signature(ids(j))
-                end if
-                if (.not.associated(sig)) return
-                if (.not.allocated(sig%dummy)) return
-                if (size(sig%dummy)/=2) cycle
-                match=argument_check()
-                call compare_type(match,sig%dummy(1),sig%names(1),lhs%fact,self%context,ids(j),self%names%processor,self%lookup)
-                call compare_type(match,sig%dummy(2),sig%names(2),rhs%fact,self%context,ids(j),self%names%processor,self%lookup)
-                if (match%status==arguments_invalid) cycle
-                if (min(lhs%fact%rank,rhs%fact%rank)<0) return
-                if (sig%elemental) then
-                    if (rhs%fact%rank/=0.and.lhs%fact%rank/=rhs%fact%rank) cycle
-                else
-                    if (any(sig%dummy%declared%rank<0)) return
-                    if (any(sig%dummy%declared%rank/=[lhs%fact%rank,rhs%fact%rank])) cycle
-                end if
-                level=merge(2,1,sig%elemental)
-                possible(level)=possible(level)+1
-                if (match%status==arguments_valid) selected(level)=ids(j)
-            end do
-            level=merge(1,2,possible(1)>0)
-            unresolved=possible(level)>0
-            if (possible(level)/=1.or.selected(level)==0) return
+            call choose_assignment(self%context,self%names,self%lookup,ids,lhs%fact,rhs%fact,target,unresolved)
+            if (target==0) return
             answer%specific%kind=procedure_binding
             if (associated(self%lookup)) then
-                answer%specific%project_subroutine=selected(level)
+                answer%specific%project_subroutine=target
             else
-                answer%specific%local_subroutine=selected(level)
+                answer%specific%local_subroutine=target
             end if
         end subroutine
     end procedure

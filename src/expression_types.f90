@@ -10,14 +10,13 @@ module expression_types
     use intrinsic_catalog, only: elemental_function
     use argument_checks, only: constructor_size
     use flint_lexical, only: literal_length
-    use intrinsic_catalog, only: ieee_procedure
     use kind_queries, only: kind_query, inquiry, read_query
     use intrinsic_modules, only: parameter_id
     use intrinsic_catalog, only: select_int_check, select_real_check, select_logical_check, select_char_check
     use intrinsic_arguments, only: matched
     use procedure_interfaces, only: procedure_interface
-    use procedure_checks, only: check_specific, applicable
-    use type_facts, only: arguments_invalid
+    use procedure_checks, only: check_specific
+    use procedure_resolution, only: choose_specific,bound_signature,visible_intrinsic
     use flint_statements, only: stmt_function
     use flint_lexical, only: lexical_form, describe_atom, integer_rule, real_rule, character_rule, logical_rule, &
                              binary_rule, octal_rule, hex_rule
@@ -32,7 +31,7 @@ module expression_types
     use control_syntax, only: control_header, read_control
     use expression_results, only: sequence_result, conditional_result, elemental_rank, section_result, &
                                  binary_result, complex_result
-    use intrinsic_catalog, only: intrinsic_id, procedures, forms, no_check, kind_check
+    use intrinsic_catalog, only: procedures, forms, no_check, kind_check
     use intrinsic_arguments, only: argument_map, match_arguments
     use intrinsic_checks, only: check_intrinsic
     use argument_checks, only: argument_check, literal_axis
@@ -50,7 +49,6 @@ module expression_types
     implicit none
     private
     public :: type_fact, reference_binding, infer_types, type_label
-    public :: choose_specific, visible_intrinsic
     public :: association_table, collect_associations
     public :: unknown, whole, floating, cmplx_type, boolean, string_type, derived
     character(10), parameter :: type_label(0:6)=[character(10):: &
@@ -63,69 +61,6 @@ module expression_types
         integer :: count=0
     end type
 contains
-    ! A module rename can hide a generic intrinsic even when the local
-    ! spelling is itself in the catalog. Bind and Effects need the same id.
-    integer function visible_intrinsic(v,st,scope,names,t,lookup) result(id)
-        type(semantic_source), intent(in) :: v
-        type(statement), intent(in) :: st(0:)
-        integer, intent(in) :: scope,t
-        type(local_names), intent(in) :: names
-        type(project_lookup), optional, intent(inout) :: lookup
-        integer :: candidate,opening
-        character(63) :: key
-        id=0
-        key=selector(v,v%lo(t),v%hi(t))
-        candidate=intrinsic_id(key,modeled_only=.true.)
-        if (candidate/=0) then
-            if (procedures(candidate)%family==ieee_procedure) candidate=0
-        end if
-        if (candidate==0.or..not.names%allows_intrinsic(v,st,t,scope,present(lookup))) then
-            if (present(lookup)) then
-                id=lookup%imported_intrinsic(v,scope,trim(key))
-            else
-                id=names%module_parameter(v,st,t,scope,opening,procedure_only=.true.)
-            end if
-            return
-        end if
-        if (present(lookup)) then
-            if (.not.lookup%allows_intrinsic(v,scope,trim(procedures(candidate)%name))) return
-        end if
-        id=candidate
-    end function
-
-    ! A missing interface can still compete. Prefer a nonelemental
-    ! specific over an elemental fallback, never declaration order.
-    integer function choose_specific(v,tree,base,facts,names,lookup,candidates) result(target)
-        type(semantic_source), intent(in) :: v
-        type(expression_tree), intent(in) :: tree
-        integer, intent(in) :: base,candidates(:)
-        type(type_fact), intent(in) :: facts(:)
-        type(local_names), target, intent(in) :: names
-        type(project_lookup), optional, intent(inout) :: lookup
-        type(procedure_interface), pointer :: sig
-        type(argument_check) :: match
-        integer :: i,level,possible(2),selected(2)
-        target=0
-        possible=0
-        selected=0
-        do i=1,size(candidates)
-            if (present(lookup)) then
-                sig=>lookup%signature(candidates(i))
-            else
-                sig=>names%signature(candidates(i))
-            end if
-            if (.not.associated(sig)) return
-            if (.not.allocated(sig%dummy)) return
-            match=applicable(sig,v,tree,base,facts,candidates(i),names%processor,lookup)
-            if (match%status==arguments_invalid) cycle
-            level=merge(2,1,sig%elemental)
-            possible(level)=possible(level)+1
-            if (match%status==arguments_valid) selected(level)=candidates(i)
-        end do
-        level=merge(1,2,possible(1)>0)
-        if (possible(level)==1) target=selected(level)
-    end function
-
     ! Publish one header at a time. Selectors and inherited index kinds
     ! see enclosing associations, never a sibling from the same header.
     subroutine collect_associations(v, st, names, table, lookup)
@@ -667,11 +602,7 @@ contains
             end if
             binding%kind=procedure_binding
             if (present(bindings)) then
-                if (present(lookup)) then
-                    sig=>lookup%signature(binding%project_function)
-                else
-                    sig=>names%signature(binding%local_function)
-                end if
+                sig=>bound_signature(names,lookup,binding)
                 if (associated(sig)) then
                     if (allocated(sig%dummy)) then
                         call check_specific(sig,v,tree,base,facts,bindings,checked,binding%project_function, &

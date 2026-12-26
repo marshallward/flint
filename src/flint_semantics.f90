@@ -50,8 +50,9 @@ module flint_semantics
     use declared_types, only: is_optional, is_pointer, is_allocatable, is_assumed_rank, is_assumed_size, &
                               is_procedure, is_assumed_type, is_unlimited
     use symbols, only: complex_part_binding, type_parameter_binding
-    use expression_types, only: type_fact, reference_binding, association_table, collect_associations, infer_types, &
-                                choose_specific
+    use expression_types, only: association_table, collect_associations, infer_types
+    use type_facts, only: type_fact, reference_binding
+    use procedure_resolution, only: choose_specific,bound_signature
     use type_facts, only: kind_unknown, kind_default, kind_double, kind_explicit
     use type_facts, only: arguments_unchecked, arguments_valid, arguments_invalid, arguments_unknown, argument_status_label
     use argument_reasons, only: argument_reason_label
@@ -718,12 +719,7 @@ contains
         class(semantic_index), target, intent(in) :: self
         type(reference_binding), intent(in) :: binding
         type(procedure_interface), pointer :: sig
-        nullify(sig)
-        if (associated(self%lookup)) then
-            sig=>self%lookup%signature(max(binding%project_function,binding%project_subroutine))
-        else
-            sig=>self%names%signature(max(binding%local_function,binding%local_subroutine))
-        end if
+        sig=>bound_signature(self%names,self%lookup,binding)
     end function
 
     integer function assignment_interface(self,scope) result(opening)

@@ -19,7 +19,7 @@ submodule (flint_semantics) statement_effect_analysis
     use binding_maps, only: intrinsic_binding
     use declared_types, only: derived, unknown, whole, string_type, floating, cmplx_type, is_constant
     use type_facts, only: selector
-    use expression_types, only: visible_intrinsic
+    use procedure_resolution, only: visible_intrinsic
     use intrinsic_catalog, only: intrinsic_id, procedures, size_check, shape_check, lbound_check, ubound_check, &
         present_check, allocated_check, associated_check, rank_check, forms, contextual, elemental_function
     use intrinsic_arguments, only: argument_map, match_arguments, matched
