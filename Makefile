@@ -75,7 +75,7 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
                    flint_roles.f90 token_syntax.f90 action_syntax.f90 specification_syntax.f90 control_syntax.f90 \
                    io_syntax.f90 image_syntax.f90 attribute_objects.f90 \
                    declared_types.f90 binding_maps.f90 kind_queries.f90 procedure_interfaces.f90 symbols.f90 continuations.f90 fixed.f90 frontend.f90 \
-                   concurrent.f90 coarrays.f90 \
+                   concurrent.f90 coarrays.f90 array_values.f90 \
                    formats.f90 region_model.f90 declaration_regions.f90 regions.f90 flint_processor.f90 type_facts.f90 expression_bindings.f90 \
                    expression_results.f90 argument_association.f90 argument_reasons.f90 intrinsic_arguments.f90 \
                    argument_checks.f90 procedure_checks.f90 intrinsic_checks.f90 intrinsic_types.f90 \
@@ -192,7 +192,8 @@ $(OUT)/syntax.o: $(OUT)/intrinsic_catalog.o $(OUT)/program_units.o $(OUT)/statem
 $(OUT)/binding_maps.o: $(OUT)/semantic_views.o
 $(OUT)/declared_types.o: $(OUT)/procedure_headers.o $(OUT)/type_selectors.o $(OUT)/array_specs.o
 $(OUT)/kind_queries.o: $(OUT)/intrinsic_arguments.o $(OUT)/array_specs.o
-$(OUT)/procedure_interfaces.o: $(OUT)/kind_queries.o $(OUT)/attribute_objects.o
+$(OUT)/array_values.o: $(OUT)/declared_types.o $(OUT)/coarrays.o
+$(OUT)/procedure_interfaces.o: $(OUT)/kind_queries.o $(OUT)/attribute_objects.o $(OUT)/array_values.o
 $(OUT)/symbols.o: $(OUT)/procedure_interfaces.o $(OUT)/header_syntax.o $(OUT)/specification_syntax.o
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
 $(OUT)/index_output.o: $(OUT)/flint_source.o
@@ -205,7 +206,7 @@ $(OUT)/regions.o: $(OUT)/declaration_regions.o $(OUT)/concurrent.o
 $(OUT)/expressions.o: $(OUT)/declarations.o $(OUT)/semantic_views.o $(OUT)/flint_lexical.o
 $(OUT)/expression_bindings.o: $(OUT)/expressions.o $(OUT)/regions.o $(OUT)/symbols.o $(OUT)/type_facts.o $(OUT)/project_reader.o
 $(OUT)/flint_processor.o: $(OUT)/intrinsic_modules.o
-$(OUT)/type_facts.o: $(OUT)/declared_types.o $(OUT)/binding_maps.o $(OUT)/flint_processor.o
+$(OUT)/type_facts.o: $(OUT)/array_values.o $(OUT)/binding_maps.o $(OUT)/flint_processor.o
 $(OUT)/argument_association.o: $(OUT)/expressions.o $(OUT)/project_names.o $(OUT)/type_facts.o
 $(OUT)/intrinsic_arguments.o: $(OUT)/intrinsic_catalog.o $(OUT)/argument_association.o
 $(OUT)/expression_results.o: $(OUT)/type_facts.o $(OUT)/expressions.o

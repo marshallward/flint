@@ -1,6 +1,8 @@
 ! Capture one semantic view before linking. Only callers requesting source
 ! correspondence retain statement tables and included header indices.
 module project_summary
+    use array_values, only: resolved_facts,array_info
+    use declared_types, only: declaration_facts
     use kind_queries, only: kind_query, read_query
     use procedure_interfaces, only: read_interface
     use flint_statements, only: stmt_subroutine
@@ -677,6 +679,8 @@ contains
         subroutine declare(d)
             type(unit_model), intent(inout) :: d
             type(entity_ref) :: ref
+            type(declaration_facts) :: local
+            type(array_info) :: bounds
             character(:), allocatable :: key
             integer :: h, access
             logical :: external,intrinsic
@@ -709,7 +713,13 @@ contains
                     if (typed) then
                         ref=locals%find(text,lo,hi,hash,decl%entities(h)%tokens%first,st(s)%scope,.false.)
                         if (ref%statement/=s.or.ref%entity/=h) ref=declared_entity(st,s,h)
-                        info%rank = declared_rank(view,st,ref,attributes=info%attributes,names=locals)
+                        if (allocated(info%bounds)) deallocate(info%bounds)
+                        call resolved_facts(view,st,locals,ref,local,bounds)
+                        info%rank=local%rank
+                        info%attributes=local%attributes
+                        if (local%rank>0.or.bounds%corank/=0.or.(ref%constant_value%first/=0.and.info%category==whole)) then
+                            allocate(info%bounds,source=bounds)
+                        end if
                         if (info%category==string_type) info%char_length=declared_length(view, &
                             decl%entities(h)%length_spec(),spec%char_length)
                         info%initializer=0

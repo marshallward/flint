@@ -1,13 +1,14 @@
 ! Infer characteristics from a resolved procedure and associated arguments.
 ! An unknown result does not undo the binding or alter the expression tree.
 module intrinsic_types
+    use expressions, only: array_node,type_spec_node
     use intrinsic_catalog, only: adjust_string, repeat_string, length_result, character_integer, search_result, &
                                   character_result, lexical_result
     use flint_lexical, only: lexical_form, describe_atom, literal_length
     use argument_checks, only: operand
     use array_specs, only: literal_bound
     use declarations, only: span
-    use intrinsic_catalog, only: huge_result, reshape_result, ieee_predicate
+    use intrinsic_catalog, only: huge_result, reshape_result, ieee_predicate,cobound_result
     use argument_checks, only: array_elements
     use type_facts, only: reference_binding
     use intrinsic_catalog, only: to_double, to_complex, to_logical
@@ -64,6 +65,19 @@ contains
                     if (shape%rank/=1.or.shape%category/=whole) return
                     f%rank=array_elements(v,tree,facts,actual(2),bindings)
                     if (f%rank<1.or.f%rank>15) f%rank=-1
+                    j=actual(2)
+                    if (tree%nodes(j)%kind==array_node.and.f%rank>0) then
+                        k=0
+                        j=tree%nodes(j)%child
+                        do while(j/=0)
+                            if (tree%nodes(j)%kind/=type_spec_node) then
+                                k=k+1
+                                if (k>f%rank) exit
+                                if (facts(j)%integer_value>=0) f%extent(k)=facts(j)%integer_value
+                            end if
+                            j=tree%nodes(j)%next
+                        end do
+                    end if
                 end associate
             case (contextual)
                 return
@@ -75,14 +89,20 @@ contains
                 call f%set_kind(kind_default)
             case (array_shape)
                 f=type_fact(whole,1)
+                f%extent(1)=facts(actual(1))%rank
                 call result_kind(actual(2))
             case (image_number)
                 f=image_result(args,facts)
             case (extremum)
                 f=extremum_result(tree,base,facts)
-            case (array_size,bound_result)
+            case (array_size,bound_result,cobound_result)
                 f=type_fact(whole,0)
-                if (rule==bound_result.and.actual(2)==0) f%rank=1
+                if (rule/=array_size.and.actual(2)==0) then
+                    f%rank=1
+                    associate(arg=>facts(actual(1)))
+                        f%extent(1)=merge(arg%corank,arg%rank,rule==cobound_result)
+                    end associate
+                end if
                 call result_kind(actual(3))
             case (character_result,character_integer,length_result)
                 f=type_fact(whole,facts(actual(1))%rank)
@@ -229,6 +249,13 @@ contains
                     if (actual(2)/=0) f%rank=max(-1,arg%rank-1)
                     ! Both alternatives reduce a vector to a scalar.
                     if (args%unresolved/=0.and.arg%rank/=1) f%rank=-1
+                    if (f%rank>0.and.f%rank<15.and.actual(2)>0) then
+                        k=facts(actual(2))%integer_value
+                        if (k>=1.and.k<=arg%rank) then
+                            f%extent(:k-1)=arg%extent(:k-1)
+                            f%extent(k:f%rank)=arg%extent(k+1:arg%rank)
+                        end if
+                    end if
                 end associate
             end select
         end associate

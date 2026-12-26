@@ -45,9 +45,8 @@ in ``array_specs.f90`` now exposes the candidate vector bounds.
 can use a literal extent of the vector to establish rank two. A
 separate inquiry reads literal constructor elements for extents with
 default lower bounds. ``a=b`` passes and a matrix of shape (3,2)
-fails. With ``n(2)=[1+1,3]``, the rank is still two and the shape
-comparison remains unknown. General array expressions, symbolic
-vector sizes and bounds imported from other files need further work.
+fails. With ``n(2)=[1+1,3]``, the original shape comparison remained
+unknown. The later arithmetic inquiry below resolves both extents.
 
 Array bounds and sequence association
 -------------------------------------
@@ -61,8 +60,8 @@ with related probes to 31. Consider these declarations::
 
 * **Rank** (8.5.8.2 paragraph 1): two elements in each vector give
   rank two. C832 requires both vectors to have the same size. If
-  known sizes disagree Flint withholds rank; a declaration diagnostic
-  remains open.
+  known sizes disagree Flint withholds rank. The ``array`` inquiry
+  also reports C832.
 * **Shape** (paragraphs 2–4): the ranges are ``0:1`` and ``-1:1``.
   Their extents are two and three. ``a=b`` conforms and ``a=c``
   fails despite the equal element counts. A scalar bound applies in
@@ -81,8 +80,8 @@ paragraph 3). For assumed shape, an empty lower-bound vector
 declares a scalar (8.5.8.3 paragraph 2). An ordinary dummy with
 ``rank(k)`` and ``k=2`` has assumed shape (8.5.17 paragraph 2).
 
-These checks follow simple names and integer literals. They do not
-evaluate general constant expressions. A runtime lower bound can
+The initial checks followed simple names and integer literals.
+A runtime lower bound can
 leave shape conformance unknown even when rank is established.
 
 Across 329,225 standalone external assignment candidates, 196
@@ -94,6 +93,36 @@ For example, ``MOM_hor_bnd_diffusion.F90`` declares ``nk=2`` as a
 parameter, uses ``dimension(nk)`` and assigns a two-element
 constructor to ``h_L``. These observations measure the implemented
 checks, not independent proof of correctness.
+
+Resolved bounds, sections and expressions
+-----------------------------------------
+
+The follow-up to ``fa288cc`` adds 24 observed questions. There are
+now related probes for 32 distinct Clause 8 constraints. The typed
+``idx%array(s,k)`` inquiry combines rank, corank and separate attributes
+and reports a detected violation of C822, C827, C828, C832, C839,
+C863 or C864. It checks the rank range against Flint's limit of 15.
+Zero in the constraint field leaves other requirements open.
+
+The shared declaration inquiry follows integer parameters, grouping,
+signs and bounded addition, subtraction, multiplication and division.
+Source summaries carry resolved values and extents through USE,
+including renames. A provider expression that needs another module
+during summary capture can still lack a value. The inquiry does not
+attempt general evaluation of specification expressions.
+
+For ``integer a(0:9,4)``, the section ``a(::2,4:1:-2)`` has shape
+``[5,2]``. Subclause 9.5.3.4.2 defines the omitted endpoints, prohibits
+zero stride and specifies both traversal directions. Only selected
+indices need be in bounds. A repeated index in a vector constructor
+can supply a value twice, but prevents definition (9.5.3.4.3 paragraph 3).
+Unknown indices generally leave definability unresolved.
+
+Elemental operations apply scalar expansion (10.1.10 paragraph 2).
+The probes check a mismatch inside a sum, the shape of ABS applied
+to an array expression, SUM with a known DIM and RESHAPE with a
+literal shape vector. A mismatch on one axis remains detectable when
+another axis has runtime extent.
 
 Definition restrictions
 -----------------------
@@ -156,10 +185,10 @@ Binding-only capture retains its separate structural path.
      - Eligibility, conflicts and order independence need systematic checks.
    * - Linked array
      - Rank, provider, ALLOCATABLE and potential allocation survive separate declarations.
-     - The linked object rank does not supply its full extent vector.
+     - Only extents resolved during source capture survive linking.
    * - Linked scalar
      - Inline and separate TARGET and PARAMETER survive.
-     - The constant attribute alone supplies no initializer value.
+     - Only selected integer initializers supply bound values.
 
 The summary deliberately clears ``attributes_known``. A missing bit
 there is inconclusive. A consumer that needs evidence of writability
@@ -195,7 +224,8 @@ dimensions. Corank counts codimensions, the separate bracketed bounds
 used to identify images. The sum cannot exceed 15 (C822).
 ``decl-rank-limit`` exposes 14 dimensions and two codimensions on
 the same invalid declaration. The two structural inquiries alone give
-no combined verdict. Deferred and explicit coshapes are distinguished,
+no combined verdict. ``idx%array`` combines them for C822.
+Deferred and explicit coshapes are distinguished,
 as are assumed shape, implied shape on a named constant, assumed size
 and assumed rank in the tested contexts.
 
@@ -267,8 +297,8 @@ Further work
    and more complex designators. Preserve legal writes inside the
    module and its descendants. LFortran's ``protected_stmt_01.f90``
    and ``submodule_62.f90`` provide useful controls.
-3. Extend rank inference to more symbolic sizes and imported bounds.
-   Check combined rank limits and diagnose mismatched vector sizes.
+3. Resolve more vector expressions and bounds that depend on
+   multiple providers. Extend checks of runtime-dependent sections.
 4. Add declaration validity checks using the collected evidence,
    then extend implicit maps, specification expression analysis and
    storage layout. Keep checks of lifetime and association distinct

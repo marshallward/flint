@@ -14,7 +14,8 @@ module intrinsic_catalog
         imaginary_part=19, complex_result=20, arithmetic_pair=21, real_pair=22, double_pair=23, angle_result=24, &
         round_real=25, round_integer=26, to_double=27, to_complex=28, to_logical=29, &
         huge_result=30, reshape_result=31, ieee_predicate=32, adjust_string=33, repeat_string=34, &
-        length_result=35, character_integer=36, search_result=37, character_result=38, lexical_result=39
+        length_result=35, character_integer=36, search_result=37, character_result=38, lexical_result=39, &
+        cobound_result=40
 
     ! Fixed signatures use bounded stack storage. Variadic arguments stay
     ! in tree order and never index a buffer by a user-supplied suffix.

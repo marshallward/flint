@@ -1,6 +1,11 @@
 ! Optional facts indexed by expression node. The syntax tree stays reusable
 ! even when a declaration or the meaning of an operator is unknown.
 module expression_types
+    use array_values, only: array_info,resolved_facts,unknown_bound,integer_expression
+    use array_specs, only: literal_bound
+    use expressions, only: triplet_node
+    use intrinsic_catalog, only: elemental_function
+    use argument_checks, only: constructor_size
     use flint_lexical, only: literal_length
     use intrinsic_catalog, only: ieee_procedure
     use kind_queries, only: kind_query, inquiry, read_query
@@ -36,7 +41,7 @@ module expression_types
     use project, only: project_lookup, linked_type, parameter_type
     use declarations, only: spelling, span
     use syntax, only: statement
-    use symbols, only: local_names, entity_ref, same_name, declaration_facts, facts_for, &
+    use symbols, only: local_names, entity_ref, same_name, declaration_facts, &
                        type_specification, read_specification, unknown, whole, floating, cmplx_type, boolean, string_type, derived
     use bulk_scanner, only: lower
     implicit none
@@ -326,6 +331,7 @@ contains
         end do
     contains
         function declared(ref,part) result(f)
+            type(array_info) :: bounds
             type(entity_ref), intent(in) :: ref
             integer, optional, intent(in) :: part
             type(type_fact) :: f
@@ -333,7 +339,7 @@ contains
             type(declaration_facts) :: info
             type(kind_query) :: q
             if (ref%statement==0) return
-            info=facts_for(v,st,ref,names)
+            call resolved_facts(v,st,names,ref,info,bounds,lookup)
             if (present(part).and.present(bindings)) then
                 bindings(part)%attributes=info%attributes
                 bindings(part)%declared_shape=info%shape
@@ -351,6 +357,13 @@ contains
             end if
             if (f%category==unknown.and.iand(info%attributes,ior(is_assumed_type,is_unlimited))==0) return
             f%rank=info%rank
+            f%corank=bounds%corank
+            if (info%rank>0) then
+                f%extent=bounds%extent
+                f%lower=bounds%lower
+            else if (info%rank==0.and.bounds%count==0) then
+                f%integer_value=bounds%value(1)
+            end if
             if (f%category==derived) then
                 ! Resolve the type in the declaring scope, even when a
                 ! local type shadows it at the use site.
@@ -382,6 +395,7 @@ contains
                 call f%set_kind(kind_default)
             case (integer_rule)
                 f=type_fact(whole,0)
+                if (.not.literal_bound(v,span(t,last),f%integer_value)) f%integer_value=unknown_bound
                 call f%set_kind(kind_default)
             case (real_rule)
                 f=type_fact(floating,0)
@@ -402,7 +416,7 @@ contains
 
         subroutine append_part(chain,part)
             integer, intent(in) :: chain,part
-            integer :: rank
+            integer :: rank,extent(15)
             ! R915/R916 have component syntax. Only interpret these
             ! spellings after establishing an intrinsic parent type.
             if (tree%nodes(chain)%child/=part.and.tree%nodes(part)%kind==name_node.and. &
@@ -426,6 +440,7 @@ contains
                 end select
             end if
             rank=facts(chain)%rank
+            if (rank>0) extent=facts(chain)%extent
             facts(chain)=facts(part)
             if (tree%nodes(chain)%child==part) return
             if (present(bindings)) then
@@ -436,6 +451,7 @@ contains
                 facts(chain)%rank=-1
             else if (rank>0) then
                 facts(chain)%rank=rank
+                facts(chain)%extent=extent
             end if
         end subroutine
 
@@ -541,6 +557,10 @@ contains
             f%storage_bytes=info%storage_bytes
             f%char_length=info%char_length
             f%rank=info%rank
+            f%corank=info%bounds%corank
+            f%extent=info%bounds%extent
+            f%lower=info%bounds%lower
+            if (info%bounds%count==0) f%integer_value=info%bounds%value(1)
             f%project_definition=info%definition
             if (present(lookup).and.info%query%id/=0) f%kind_value=lookup%query_value(names%processor,owner,info%query,0)
             if (info%default_kind) call f%set_kind(kind_default)
@@ -667,9 +687,35 @@ contains
                 end if
                 bindings(id)=binding
             end if
-            if (elemental.and.f%rank==0) f%rank=elemental_rank(tree,facts,base)
+            if (elemental.and.f%rank==0) then
+                f%rank=elemental_rank(tree,facts,base)
+                call elemental_shape(f,base)
+            end if
             found=.true.
         end function
+
+        subroutine elemental_shape(f,base)
+            type(type_fact), intent(inout) :: f
+            integer, intent(in) :: base
+            integer :: j,n
+            logical :: first
+            n=f%rank
+            if (n<1.or.n>15) return
+            first=.true.
+            j=tree%nodes(base)%next
+            do while(j/=0)
+                if (facts(j)%rank==n) then
+                    if (first) then
+                        f%extent=facts(j)%extent
+                        first=.false.
+                    else
+                        if (any(f%extent>=0.and.facts(j)%extent>=0.and.f%extent/=facts(j)%extent)) f%shape_conflict=.true.
+                        where(facts(j)%extent<0) f%extent=-1
+                    end if
+                end if
+                j=tree%nodes(j)%next
+            end do
+        end subroutine
 
         function intrinsic_call(id,base,call_node) result(f)
             integer, intent(in) :: id,base,call_node
@@ -694,6 +740,7 @@ contains
                 end if
                 f=intrinsic_result(proc%rule,args,v,tree,scope,names,facts,base,bindings)
                 if (args%status/=matched) return
+                if (elemental_function(proc)) call elemental_shape(f,base)
                 select case(proc%check)
                 case(kind_check)
                     f%inquiry_value=facts(args%value(1))%kind_value
@@ -720,6 +767,7 @@ contains
                     f=facts(a)
                 case (positive,negative)
                     if (facts(a)%category<=cmplx_type) f=facts(a)
+                    if (node%kind==negative.and.f%integer_value/=unknown_bound) f%integer_value=-f%integer_value
                     if (node%kind==negative) f%inquiry_value=0
                 case (logical_not)
                     if (facts(a)%category==boolean) f=facts(a)
@@ -735,6 +783,7 @@ contains
                     f=conditional_result(v,tree,facts,a)
                 case (array_node,implied_do_node)
                     f=sequence_result(v,tree,facts,a)
+                    if (node%kind==array_node) f%extent(1)=constructor_size(tree,facts,id)
                     ! An implied DO contributes values, not an array expression.
                     if (node%kind==implied_do_node) f%rank=-1
                 case (type_spec_node)
@@ -747,6 +796,16 @@ contains
                     b=tree%nodes(a)%next
                     f=binary_result(node%kind,facts(a),facts(b),names%processor)
                 end select
+                if (node%kind/=name_node.and.node%parent/=0.and.f%category==whole.and.f%rank==0) then
+                    if (tree%nodes(node%parent)%kind==triplet_node.and.f%integer_value==unknown_bound) &
+                        f%integer_value=integer_expression(v,st,names,scope,span(node%first,node%last),lookup)
+                end if
+                if (node%kind/=name_node.and.f%rank>0) f%lower=1
+                do while(a/=0)
+                    f%invalid_section=f%invalid_section.or.facts(a)%invalid_section
+                    f%shape_conflict=f%shape_conflict.or.facts(a)%shape_conflict
+                    a=tree%nodes(a)%next
+                end do
                 if (node%kind/=name_node.and.node%kind/=control_node) f%index_token=0
                 if (node%kind/=name_node) f%associate_token=0
             end associate

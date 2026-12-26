@@ -41,6 +41,7 @@ module declared_types
         integer(int16) :: attributes=0
         ! RHS of the named constant definition, excluding the equals sign.
         type(span) :: constant_value
+        type(span) :: separate_coshape
     end type
     ! A declaration can refer to other entities in its declaring scope.
     ! Keep lookup independent of the procedure and project summaries.
@@ -225,7 +226,8 @@ contains
         if (shape%first == 0) shape = ref%separate_shape
     end function
 
-    function facts_for(v,items,ref,names) result(f)
+    function facts_for(v,items,ref,names,axes) result(f)
+        type(dimension_spec), optional, intent(out) :: axes(:)
         class(declaration_lookup), optional, intent(in) :: names
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: items(0:)
@@ -242,11 +244,12 @@ contains
                     items(ref%statement)%decl%entities(ref%entity)%length_spec(),f%spec%char_length)
             end associate
         end if
-        f%rank=declared_rank(v,items,ref,f%shape,f%attributes,names,f%upper_vector,f%lower_vector)
+        f%rank=declared_rank(v,items,ref,f%shape,f%attributes,names,f%upper_vector,f%lower_vector,axes)
         f%attributes=ior(f%attributes,f%spec%attributes)
     end function
 
-    integer function declared_rank(v,items,ref,bounds,attributes,names,upper_vector,lower_vector) result(rank)
+    integer function declared_rank(v,items,ref,bounds,attributes,names,upper_vector,lower_vector,axes) result(rank)
+        type(dimension_spec), optional, intent(out) :: axes(:)
         type(span), optional, intent(out) :: upper_vector,lower_vector
         class(declaration_lookup), optional, intent(in) :: names
         type(semantic_source), intent(in) :: v
@@ -302,7 +305,7 @@ contains
         if (shape%first == 0) then
             rank = 0
         else
-            rank = array_spec_rank(v, shape, rule,candidate)
+            rank = array_spec_rank(v, shape, rule,candidate,axes)
             if (present(names).and.candidate%rule/=0) then
                 sizes(1)=named_size(candidate%lower,lo)
                 sizes(2)=named_size(candidate%upper,hi)

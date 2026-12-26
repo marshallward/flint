@@ -1,6 +1,7 @@
 ! Map one selected semantic view into the linked project. Snapshot checks
 ! prevent a token from another view being interpreted as a local reference.
 module project_reader
+    use array_values, only: bound_provider,array_info
     use kind_queries, only: kind_query
     use intrinsic_catalog, only: procedures, kind_check
     use project_model, only: double_kind
@@ -52,7 +53,7 @@ module project_reader
 
     ! One serial reader borrows the summaries and reuses the linker's
     ! export cache. Only the active view needs a statement-to-unit map.
-    type project_lookup
+    type, extends(bound_provider) :: project_lookup
         private
         class(project_file), pointer :: files(:)=>null()
         type(project_unit), allocatable :: entries(:)
@@ -68,6 +69,7 @@ module project_reader
         procedure :: link => link_types
         procedure :: select_view
         procedure :: imported_object
+        procedure :: bound_parameter
         procedure :: imported_reference
         procedure :: resolve_name
         procedure :: local_object
@@ -426,6 +428,26 @@ contains
             info = e%type_of(slot)
             if (present(object_slot)) object_slot = slot
             found = .true.
+        end associate
+    end subroutine
+
+    subroutine bound_parameter(self,v,scope,t,result)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,t
+        type(array_info), intent(out) :: result
+        type(binding_result) :: answer
+        integer :: via
+        logical :: incomplete
+        character(v%hi(t)-v%lo(t)) :: name
+        name=transfer(v%text(v%lo(t)+1:v%hi(t)),name)
+        answer=self%lookup_name(v,scope,lower(name),site_operand,incomplete,via)
+        if (incomplete.or.via==0.or.answer%kind/=data_binding.or.answer%owner<=1.or.answer%entity<=0) return
+        associate(d=>self%entries(answer%owner)%unit)
+            if (.not.allocated(d%types)) return
+            associate(obj=>d%types%objects(answer%entity))
+                if (iand(obj%attributes,is_constant)/=0.and.allocated(obj%bounds)) result=obj%bounds
+            end associate
         end associate
     end subroutine
 

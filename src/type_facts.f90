@@ -1,5 +1,6 @@
 ! Node-indexed results shared by binding, inference and access analysis.
 module type_facts
+    use array_values, only: unknown_bound
     use flint_processor, only: processor_model, decimal_kind
     use declared_types, only: whole, floating, cmplx_type, boolean, string_type
     use iso_fortran_env, only: int8, int16
@@ -50,6 +51,9 @@ module type_facts
         integer :: inquiry_value=0
         ! Number of characters per element. Zero is a known empty string.
         integer :: char_length=-1
+        integer :: extent(15)=-1,lower(15)=unknown_bound
+        integer :: integer_value=unknown_bound,corank=-1
+        logical :: shape_conflict=.false.,invalid_section=.false.
     contains
         procedure :: set_kind
         procedure :: set_selector

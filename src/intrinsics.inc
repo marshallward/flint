@@ -62,7 +62,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('int', generic_function, to_integer, conversion_form, conversion_check), &
     intrinsic_entry('kind', generic_function, integer_inquiry, x_form, kind_check), &
     intrinsic_entry('lbound', generic_function, bound_result, size_form, lbound_check), &
-    intrinsic_entry('lcobound', generic_function, bound_result, cobound_form), &
+    intrinsic_entry('lcobound', generic_function, cobound_result, cobound_form), &
     intrinsic_entry('len', generic_function, length_result, string_kind_form, length_check), &
     intrinsic_entry('len_trim', generic_function, character_integer, string_kind_form, trimmed_check), &
     intrinsic_entry('lge', generic_function, lexical_result, lexical_form, lexical_check), &
@@ -114,7 +114,7 @@ type(intrinsic_entry), parameter :: procedures(*) = [ &
     intrinsic_entry('this_image', generic_function, image_number, image_form), &
     intrinsic_entry('trim', generic_function, trim_string, string_form, trim_check), &
     intrinsic_entry('ubound', generic_function, bound_result, size_form, ubound_check), &
-    intrinsic_entry('ucobound', generic_function, bound_result, cobound_form), &
+    intrinsic_entry('ucobound', generic_function, cobound_result, cobound_form), &
     intrinsic_entry('verify', generic_function, search_result, set_form, search_check), &
     ! Listed spellings for formatting and external name lookup.
     intrinsic_entry('abort', other_callable), intrinsic_entry('access', other_callable), &

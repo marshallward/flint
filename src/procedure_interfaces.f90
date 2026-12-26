@@ -1,13 +1,15 @@
 ! A summary owns its spellings. No token from the provider is interpreted
 ! in the caller's view. Only typed indexes need this information.
 module procedure_interfaces
+    use array_values, only: array_info,resolved_facts
+    use array_specs, only: sequence_size
     use kind_queries, only: kind_query, read_query
     use iso_fortran_env, only: int16
     use semantic_views, only: semantic_source
     use syntax, only: statement
     use procedure_headers, only: header_spec, read_procedure_header
     use declarations, only: attr_intent, attr_contiguous, attr_value, span
-    use declared_types, only: declaration_lookup, entity_ref, facts_for, declaration_facts
+    use declared_types, only: declaration_lookup, entity_ref, declaration_facts
     use declared_types, only: is_optional, is_pointer, is_allocatable, &
                               is_assumed_shape, is_assumed_size, record_shape
     use declared_types, only: read_intent, intent_unspecified, intent_in, intent_out, intent_inout
@@ -44,6 +46,7 @@ contains
         type(procedure_interface), intent(out) :: sig
         type(header_spec) :: h
         type(declaration_facts) :: info
+        type(array_info) :: bounds
         type(object_list) :: objects
         type(attribute_object) :: obj
         integer :: n,i,j,k,t,d,a,last
@@ -72,7 +75,7 @@ contains
                         if (d==0) cycle
                         ref=names%find(v%text,v%lo,v%hi,v%hash,decl%entities(j)%tokens%first,s,.false.)
                         if (ref%statement/=i.or.ref%entity/=j) cycle
-                        info=facts_for(v,st,ref,names)
+                        call resolved_facts(v,st,names,ref,info,bounds)
                         associate(arg=>sig%dummy(d),f=>sig%dummy(d)%declared)
                             arg%attributes=ior(arg%attributes,info%attributes)
                             f%category=info%spec%category
@@ -83,7 +86,12 @@ contains
                                 arg%parameterized=decl%spec%last>f%type_name+1
                             end if
                             if (f%rank<0) f%rank=info%rank
-                            if (info%shape%first/=0) call count_elements(d,info%shape,info%upper_vector,info%lower_vector)
+                            if (info%shape%first/=0.or.info%rank>0) then
+                                f%rank=bounds%rank
+                                f%lower=bounds%lower
+                                f%extent=bounds%extent
+                                if (info%shape%first/=0) call count_elements(d,info%shape)
+                            end if
                             if (info%spec%default_kind) call f%set_kind(kind_default)
                             if (info%spec%double_precision) call f%set_kind(kind_double)
                             t=info%spec%selector%first
@@ -155,8 +163,7 @@ contains
             call record_shape(rule,sig%dummy(index)%attributes)
             call count_elements(index,bounds)
         end subroutine
-        subroutine count_elements(index,bounds,upper,lower)
-            type(span), optional, intent(in) :: upper,lower
+        subroutine count_elements(index,bounds)
             integer, intent(in) :: index
             type(span), intent(in) :: bounds
             associate(arg=>sig%dummy(index))
@@ -169,7 +176,8 @@ contains
                         if (arg%extent_dummy/=0) return
                     end if
                 end if
-                arg%elements=element_count(v,bounds,arg%declared%rank,upper_vector=upper,lower_vector=lower)
+                arg%elements=sequence_size(arg%declared%rank,arg%declared%extent,arg%declared%lower)
+                if (arg%elements<0) arg%elements=element_count(v,bounds,arg%declared%rank)
             end associate
         end subroutine
         subroutine intent_spec(index,token)

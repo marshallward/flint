@@ -440,6 +440,44 @@ The binding's
 ``use_associated`` flag distinguishes a resolved USE path from host
 access when checking definitions of protected objects.
 
+Array characteristics
+~~~~~~~~~~~~~~~~~~~~~
+
+``use flint_semantics, only: array_info, unknown_bound`` makes the
+result type and unknown integer marker available. On a typed index,
+``a = idx%array(s,k)`` queries declarator ``k`` of type declaration
+``s``. It consults separate attributes and the selected project link.
+The structural ``idx%shape`` and ``idx%declarator`` inquiries retain
+the written form. For example, given statement 2 below::
+
+    integer, parameter :: n=3
+    real :: a(0:n-1,2*n)
+
+the following inquiry reports rank 2, corank 0, extents 3 and 6::
+
+    type(array_info) :: a
+    a = idx%array(2,1)
+    print *, a%rank, a%corank
+    if (a%rank>0 .and. a%rank<=size(a%extent)) print *, a%extent(:a%rank)
+
+``rank`` and ``corank`` are negative when unknown. Each axis has
+independent ``lower`` and ``extent`` entries: an unknown lower bound
+uses ``unknown_bound``, an unknown extent uses −1 and an empty range
+has extent zero. ``constraint`` is the number of a detected violation
+such as 822 for excessive combined rank. Zero means no implemented
+check exposed a contradiction. Invalid ranks can exceed the storage
+limit; check the rank before slicing. For a supported integer named
+constant, ``count`` is zero for a scalar or the vector length for an
+array. ``value(1)`` or ``value(:count)`` holds the bounded inquiry's
+result. Negative count or ``unknown_bound`` indicates missing evidence.
+
+``type_fact%extent`` carries per-axis results through expressions.
+``shape_conflict`` records a proven mismatch between operands and
+``invalid_section`` records a known section violation. They contribute
+to ``assignment_shape``. A repeated destination vector index instead
+contributes to ``assignment_destination``. These fields do not check
+all bounds or establish that all runtime subscripts are valid.
+
 ``call idx%provider(binding,file,dependency_path)`` looks up the file
 owning a linked object or selected procedure after inference. ``file``
 is a one-based summary index, or zero without a linked identity. The
@@ -824,9 +862,9 @@ checks on derived types and dummy procedures. ``sequence_association``
 means Flint could not establish whether an actual supplies the sequence
 of elements required by an explicit-shape or assumed-size dummy.
 An assumed-size dummy takes its size from the actual argument. For
-explicit shape, Flint compares literal bounds in array element order,
-including nonunit lower bounds and a starting element with literal
-subscripts. ``sequence_short`` means the available count is known
+explicit shape, Flint compares resolved element counts, including
+strided sections and a starting element with literal subscripts in
+array element order. ``sequence_short`` means the available count is known
 to be insufficient. Character storage units and general sections
 still require additional analysis.
 

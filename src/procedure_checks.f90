@@ -1,14 +1,15 @@
 ! Check an already resolved explicit interface. Association and type/rank
 ! applicability do not depend on the result declaration or runtime values.
 module procedure_checks
+    use array_specs, only: sequence_size
+    use array_values, only: unknown_bound
     use flint_processor, only: processor_model
     use procedure_interfaces, only: procedure_interface, intent_in, intent_out, intent_inout
     use procedure_interfaces, only: dummy_characteristics
-    use array_specs, only: element_count, literal_bound
+    use array_specs, only: literal_bound
     use declarations, only: span
     use bulk_scanner, only: lower
     use declared_types, only: same_name
-    use argument_checks, only: constructor_size
     use argument_reasons, only: sequence_short
     use declared_types, only: is_assumed_shape, is_assumed_type, is_unlimited, is_polymorphic, attributes_known
     use expressions, only: array_node, triplet_node
@@ -176,6 +177,7 @@ contains
                 end if
                 k=operand(tree,j)
                 associate(actual=>facts(j),flags=>bindings(k)%attributes)
+                    if (actual%invalid_section.or.actual%shape_conflict) call answer%reject(shape_mismatch)
                     if (iand(d%attributes,is_procedure)/=0) then
                         call answer%uncertain(procedure_dummy)
                         cycle
@@ -273,13 +275,7 @@ contains
                     return
                 end if
                 base=operand(tree,node)
-                select case(tree%nodes(base)%kind)
-                case(name_node)
-                    available=element_count(v,bindings(base)%declared_shape,facts(base)%rank, &
-                        upper_vector=bindings(base)%upper_vector,lower_vector=bindings(base)%lower_vector)
-                case(array_node)
-                    available=constructor_size(tree,facts,base)
-                end select
+                available=sequence_size(facts(base)%rank,facts(base)%extent,facts(base)%lower)
             else
                 if (assumed.and.iand(dummy%attributes,is_assumed_type)/=0) return
                 if (tree%nodes(node)%kind/=reference_node) then
@@ -309,8 +305,7 @@ contains
                         index=sub%next
                     end associate
                 end do
-                if (axis>n.and.index==0) available=element_count(v,bindings(node)%declared_shape,n,indices(:n), &
-                    bindings(node)%upper_vector,bindings(node)%lower_vector)
+                if (axis>n.and.index==0) available=sequence_size(n,facts(base)%extent,facts(base)%lower,indices(:n))
             end if
             if (available<0.or.required<0) then
                 call answer%uncertain(sequence_association)
@@ -400,12 +395,30 @@ contains
 
         subroutine check_subscripts(base)
             integer, intent(in) :: base
-            integer :: sub
+            integer :: sub,j,k
+            logical :: known
             sub=tree%nodes(base)%next
             do while(sub/=0)
                 if (tree%nodes(sub)%kind/=triplet_node) then
-                    if (facts(sub)%rank>0.and.actual_argument) call answer%reject(reason)
-                    if (facts(sub)%rank/=0) call answer%uncertain(reason)
+                    if (facts(sub)%rank>0.and.actual_argument) then
+                        call answer%reject(reason)
+                    else if (facts(sub)%rank==1.and.tree%nodes(sub)%kind==array_node) then
+                        ! 9.5.3.4.3: repeated indices cannot define a section.
+                        known=facts(sub)%extent(1)>=0.and.facts(sub)%extent(1)<=256
+                        j=tree%nodes(sub)%child
+                        do while(j/=0.and.known)
+                            known=facts(j)%integer_value/=unknown_bound
+                            k=tree%nodes(sub)%child
+                            do while(k/=j.and.known)
+                                if (facts(k)%integer_value==facts(j)%integer_value) call answer%reject(reason)
+                                k=tree%nodes(k)%next
+                            end do
+                            j=tree%nodes(j)%next
+                        end do
+                        if (.not.known) call answer%uncertain(reason)
+                    else if (facts(sub)%rank/=0) then
+                        call answer%uncertain(reason)
+                    end if
                 end if
                 sub=tree%nodes(sub)%next
             end do

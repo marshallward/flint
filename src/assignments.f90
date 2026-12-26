@@ -48,6 +48,7 @@ contains
         x%fact=facts(root)
         x%ref=refs(root)
         x%node=tree%nodes(root)%kind
+        if (x%fact%invalid_section.or.x%fact%shape_conflict) call pair%destination%reject(assignment_shape)
         n=x%fact%rank
         if (n>=1.and.n<=size(x%extent)) &
             call expression_extents(v,tree,facts,refs,shape_operand(tree,facts,root),x%extent(:n))

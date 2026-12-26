@@ -1,6 +1,7 @@
 ! Statement numbers and regions refer to the primary file. Tree nodes
 ! refer to the composed context when project-owned includes participate.
 module flint_semantics
+    use array_values, only: array_info,resolved_facts,unknown_bound
     use flint_effects, only: effect_workspace, statement_effects
     use flint_processor, only: processor_model, gfortran_model
     use procedure_interfaces, only: procedure_interface, dummy_characteristics, intent_unspecified, intent_in, &
@@ -75,6 +76,7 @@ module flint_semantics
               team_number_node, notify_node, multiple_node, multiple_triplet_node, node_label
     public :: concurrent_header, concurrent_control, locality_spec
     public :: cobound, coshape_spec
+    public :: array_info,unknown_bound
     public :: format_spec, format_item, format_label, &
         fmt_group, fmt_unlimited, fmt_string, fmt_h, fmt_p, fmt_i, fmt_b, fmt_o, fmt_z, fmt_l, fmt_f, fmt_e, &
         fmt_g, fmt_d, fmt_a, fmt_slash, fmt_colon, fmt_x, fmt_t, fmt_s, fmt_en, fmt_es, fmt_ex, fmt_dt, fmt_at, &
@@ -155,6 +157,7 @@ module flint_semantics
         procedure :: form
         procedure :: parts
         procedure :: shape
+        procedure :: array
         procedure :: requirement
         procedure :: concurrent
         procedure :: may_subscript
@@ -491,6 +494,30 @@ contains
         type(scope_parts), intent(out) :: layout
         call read_parts(self%file%source%index%view,self%items,s,layout)
     end subroutine
+
+    function array(self,s,k) result(info)
+        use declared_types, only: entity_ref,declaration_facts
+        class(semantic_index), intent(inout) :: self
+        integer, intent(in) :: s,k
+        type(array_info) :: info
+        type(entity_ref) :: ref
+        type(declaration_facts) :: facts
+        integer :: current,shift,t
+        if (.not.self%typed.or..not.self%trees) return
+        if (k<1.or.k>self%entity_count(s)) return
+        call self%translate(s,current,shift)
+        if (current==0) return
+        associate(v=>self%context)
+            t=self%scopes(current)%decl%entities(k)%tokens%first
+            ref=self%names%find(v%text,v%lo,v%hi,v%hash,t,self%scopes(current)%scope,.false.)
+            if (ref%statement/=current.or.ref%entity/=k) return
+            if (associated(self%lookup)) then
+                call resolved_facts(v,self%scopes,self%names,ref,facts,info,self%lookup)
+            else
+                call resolved_facts(v,self%scopes,self%names,ref,facts,info)
+            end if
+        end associate
+    end function
 
     subroutine shape(self,s,k,spec)
         class(semantic_index), intent(in) :: self

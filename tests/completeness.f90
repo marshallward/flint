@@ -626,6 +626,95 @@ contains
         if (sig%dummy(1)%declared%rank/=2) error stop 'host vector dummy rank'
     end subroutine
 
+    subroutine dimensions_review()
+        use flint_semantics, only: array_info
+        use flint_statements, only: stmt_declaration
+        type(array_info) :: info
+        type(type_fact) :: f
+        type(reference_binding) :: b
+        call inspect('program p; integer,parameter::n=3,m=2*n; real a(-1:n-1,0:m/2),b(4,4); a=b; end',4,stmt_assignment)
+        info=idx%array(3,1)
+        call report('extent-parameters',all(info%lower(:2)==[-1,0]).and.all(info%extent(:2)==4).and. &
+            checked(assignment_valid,0))
+        call inspect('subroutine s(n); integer n; integer a(n,3),b(n,4); a=b; end',4,stmt_assignment)
+        call report('extent-partial',checked(assignment_invalid,assignment_shape))
+        call inspect('program p; integer,parameter::n=3; integer a(n*n,2),b(9,2); a=b; end',4,stmt_assignment)
+        if (.not.checked(assignment_valid,0)) error stop 'symbolic product'
+        call inspect('program p; integer,parameter::n=3; real,allocatable,rank(n-1)::a; end',3,stmt_declaration)
+        info=idx%array(3,1)
+        call report('extent-rank-expression',info%rank==2.and.info%constraint==0)
+        call inspect('program p; real,allocatable,rank(16)::a; end',2,stmt_declaration)
+        info=idx%array(2,1)
+        call report('extent-rank-range',info%constraint==863)
+        call inspect('program p; real,rank(2)::a; end',2,stmt_declaration)
+        info=idx%array(2,1)
+        call report('extent-rank-role',info%constraint==864)
+        call inspect('program p; real,rank(0)::a; end',2,stmt_declaration)
+        info=idx%array(2,1)
+        if (info%rank/=0.or.info%constraint/=864) error stop 'scalar rank clause role'
+        call inspect('subroutine s(a); real,rank(0)::a; end',2,stmt_declaration)
+        info=idx%array(2,1)
+        if (info%rank/=0.or.info%constraint/=0) error stop 'scalar rank clause dummy'
+        call inspect('program p; integer a(1,1,1,1,1,1,1,1,1,1,1,1,1,1); codimension a[2,*]; end',2,stmt_declaration)
+        info=idx%array(2,1)
+        call report('extent-corank',info%corank==2.and.info%constraint==822)
+        call inspect('program p; real,allocatable::a(:)[*]; end',2,stmt_declaration)
+        info=idx%array(2,1)
+        call report('extent-alloc-co',info%constraint==827)
+        call inspect('program p; integer a[:]; end',2,stmt_declaration)
+        info=idx%array(2,1)
+        call report('extent-fixed-co',info%constraint==828)
+        call inspect('program p; integer a[2,*],b(2); b=lcobound(a); end',3,stmt_assignment)
+        if (.not.checked(assignment_valid,0)) error stop 'scalar coarray lower cobounds'
+        call inspect('program p; integer a(3)[2,*],b(2); b=ucobound(a); end',3,stmt_assignment)
+        if (.not.checked(assignment_valid,0)) error stop 'upper cobounds use corank'
+        call inspect('program p; integer a(3)[2,*],b(2); b=ubound(a); end',3,stmt_assignment)
+        if (.not.checked(assignment_invalid,assignment_shape)) error stop 'upper bounds use rank'
+        call inspect('subroutine s(a); real a(..)[*]; end',2,stmt_declaration)
+        info=idx%array(2,1)
+        call report('extent-assumed-co',info%constraint==839)
+        call inspect('program p; integer a(1,1,1,1,1,1,1,1,1,1,1,1,1,1)[*]; end',2,stmt_declaration)
+        info=idx%array(2,1)
+        if (info%constraint/=0.or.info%rank+info%corank/=15) error stop 'maximum rank and corank'
+        call inspect('program p; integer a([1,2]:[2,3,4]); end',2,stmt_declaration)
+        info=idx%array(2,1)
+        call report('extent-pair-size',info%constraint==832)
+        call inspect('subroutine s(l,u); integer l(2),u(3); real a(l:u); end',3,stmt_declaration)
+        info=idx%array(3,1)
+        if (info%constraint/=832) error stop 'unequal vector lengths with runtime values'
+        call inspect('program p; integer a(0:9,4),b(5,2); b=a(::2,4:1:-2); end',3,stmt_assignment)
+        call operand(2,f,b)
+        call report('section-stride',all(f%extent(:2)==[5,2]).and.checked(assignment_valid,0))
+        call inspect('program p; integer a(10),b(0); b=a(::-1); end',3,stmt_assignment)
+        call report('section-default',checked(assignment_valid,0))
+        call inspect('program p; integer a(10),b(2); b=a(3:11:7); end',3,stmt_assignment)
+        call report('section-stop',checked(assignment_valid,0))
+        call inspect('program p; integer a(10),b(2); b=a(3:12:7); end',3,stmt_assignment)
+        if (.not.checked(assignment_valid,0)) error stop 'unselected stop'
+        call inspect('program p; integer a(10),b(2); b=a(3:11:8); end',3,stmt_assignment)
+        call report('section-outside',checked(assignment_invalid,assignment_shape))
+        call inspect('program p; integer a(10); a(1:3:0)=1; end',3,stmt_assignment)
+        call report('section-zero',checked(assignment_invalid,assignment_shape))
+        call inspect('program p; integer a(10,2),b(3); b=a([2,2,5],1); end',3,stmt_assignment)
+        call report('section-indices',checked(assignment_valid,0))
+        call inspect('program p; integer a(10); a([2,2,5])=1; end',3,stmt_assignment)
+        call report('section-repeat',checked(assignment_invalid,assignment_destination))
+        call inspect('program p; integer a(10); a([2,3,5])=1; end',3,stmt_assignment)
+        if (.not.checked(assignment_valid,0)) error stop 'unique vector'
+        call inspect('program p; integer a(10),b(2); b=a([2,11]); end',3,stmt_assignment)
+        if (.not.checked(assignment_invalid,assignment_shape)) error stop 'outside vector index'
+        call inspect('subroutine s(n); integer n,a(10),b(2); b=a(1:n:2); end',3,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_shape)) error stop 'runtime triplet'
+        call inspect('program p; real a(2,3),b(2,3),c(3,2); c=abs(a+b*2); end',3,stmt_assignment)
+        call report('shape-elemental',checked(assignment_invalid,assignment_shape))
+        call inspect('program p; real a(2,3),b(3,2),c(2,3); c=a+b; end',3,stmt_assignment)
+        call report('shape-operands',checked(assignment_invalid,assignment_shape))
+        call inspect('program p; real a(2,3,4),b(2,4); b=sum(a,dim=2); end',3,stmt_assignment)
+        call report('shape-reduction',checked(assignment_valid,0))
+        call inspect('program p; integer a(6),b(2,3); b=reshape(a,[2,3]); end',3,stmt_assignment)
+        call report('shape-reshape',checked(assignment_valid,0))
+    end subroutine
+
     subroutine vector_review()
         use flint_semantics, only: arguments_invalid
         use argument_reasons, only: sequence_short
@@ -664,6 +753,15 @@ contains
         call inspect(pair//'integer a(lo:hi); call s(a(1,0)); '//callee,4,stmt_call)
         b=idx%call_binding(4)
         call report('array-tail',b%argument_status==arguments_valid,.true.)
+        call inspect('program p; integer a(6); call s(a(::2)); '//callee,3,stmt_call)
+        b=idx%call_binding(3)
+        if (b%argument_status/=arguments_valid) error stop 'strided actual size'
+        call inspect('program p; integer a(6); call s(a(::3)); '//callee,3,stmt_call)
+        b=idx%call_binding(3)
+        if (b%argument_reason/=sequence_short) error stop 'short strided actual'
+        call inspect('program p; integer a(6); call s(a(::0)); '//callee,3,stmt_call)
+        b=idx%call_binding(3)
+        if (b%argument_status/=arguments_invalid) error stop 'zero stride actual'
         call inspect(pair//'integer a(lo:hi); call s(a(0,1)); '//callee,4,stmt_call)
         b=idx%call_binding(4)
         call report('array-short',b%argument_status==arguments_invalid.and.b%argument_reason==sequence_short,.true.)
@@ -685,6 +783,7 @@ contains
         type(span) :: bounds
         integer :: t
         call vector_review()
+        call dimensions_review()
         call inspect('program p; integer,dimension(4)::x,y(2,2); x=1; y=1; end',3,stmt_assignment)
         call operand(1,f,b)
         if (f%rank/=1) error stop 'shared dimension'
@@ -728,7 +827,7 @@ contains
         call inspect('program p; integer,parameter::n(0:1)=[2,3]; integer a(n),b(3,2); a=b; end',4,stmt_assignment)
         if (.not.checked(assignment_invalid,assignment_shape)) error stop 'vector bound shape mismatch'
         call inspect('program p; integer,parameter::n(2)=[1+1,3]; integer a(n),b(2,3); a=b; end',4,stmt_assignment)
-        if (.not.checked(assignment_unknown,assignment_shape)) error stop 'symbolic vector values'
+        if (.not.checked(assignment_valid,0)) error stop 'symbolic vector values'
         call inspect('program p; integer,parameter::n(0)=[integer::]; integer a(n); a=1; end',4,stmt_assignment)
         call operand(1,f,b)
         if (f%rank/=0) error stop 'empty bounds vector'
@@ -832,8 +931,9 @@ contains
         if (.not.ok) error stop 'protected source'
         call project%capture(2,provider,ok,types=.true.,operands=.false.)
         if (.not.ok) error stop 'protected capture'
-        call file%load_string('p.f90','program p; use m,only:z=>x,y,a,b,n,k,t,u,q,matrix; y=z; z=1; '// &
-            'b=[1,2]; a=[1,2]; y=k; y=n; y=u; y=t; n=1; q=2; matrix=1; end',ok)
+        call file%load_string('p.f90','program p; use m,only:z=>x,y,a,b,n,k,t,u,q,matrix,sz=>dims; y=z; z=1; '// &
+            'b=[1,2]; a=[1,2]; y=k; y=n; y=u; y=t; n=1; q=2; matrix=1; block; '// &
+            'integer v(sz),w(n,k+1),bad(3,2); v=matrix; w=v; bad=matrix; end block; end',ok)
         if (.not.ok) error stop 'protected consumer'
         call project%capture(1,file,ok,types=.true.,operands=.false.)
         if (.not.ok) error stop 'protected consumer capture'
@@ -878,6 +978,12 @@ contains
         call idx%regions(13,regions,access=.true.)
         call operand(1,f,b)
         if (f%rank/=2) error stop 'linked named vector'
+        verdict=idx%assignment(16)
+        call report('extent-import-vector',verdict%status==assignment_valid)
+        verdict=idx%assignment(17)
+        call report('extent-import-scalar',verdict%status==assignment_valid)
+        verdict=idx%assignment(18)
+        call report('extent-import-array',verdict%status==assignment_invalid.and.verdict%reason==assignment_shape)
         call project%select_file(2,provider,ok)
         if (.not.ok) error stop 'protected provider view'
         call idx%build(provider,lookup=project%imports)

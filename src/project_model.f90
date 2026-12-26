@@ -2,6 +2,7 @@
 ! its units and their spellings. A project_unit borrows a unit_model and
 ! stores the bindings specific to one link.
 module project_model
+    use array_values, only: array_info
     use kind_queries, only: kind_query
     use procedure_interfaces, only: procedure_interface
     use iso_fortran_env, only: int16
@@ -52,6 +53,7 @@ module project_model
     ! is local to this summary; its binding belongs to one project link.
     integer, parameter :: default_kind = -1, double_kind = -2
     type object_type
+        type(array_info), allocatable :: bounds
         integer :: category = unknown, rank = -1, kind = 0, site = 0
         integer :: name_token = 0, initializer=0
         integer :: char_length=-1
@@ -78,6 +80,7 @@ module project_model
         integer(int16) :: attributes = 0
         type(kind_query) :: query
         logical :: use_associated=.false.
+        type(array_info) :: bounds
         integer :: char_length=-1
         integer(int16) :: storage_bytes=0
     end type
@@ -169,6 +172,7 @@ contains
             info%storage_bytes=t%storage_bytes
             info%char_length=t%char_length
             info%rank = t%rank
+            if (allocated(t%bounds)) info%bounds=t%bounds
             info%attributes = t%attributes
             info%default_kind = t%kind == default_kind
             info%double_precision = t%kind == double_kind

@@ -240,6 +240,11 @@ contains
         integer, intent(in) :: j
         integer, intent(out) :: values(:)
         values=-1
+        if (size(values)>15) return
+        if (any(facts(j)%extent(:size(values))>=0)) then
+            values=facts(j)%extent(:size(values))
+            return
+        end if
         select case(tree%nodes(j)%kind)
         case(name_node)
             associate(b=>bindings(j))
@@ -260,6 +265,10 @@ contains
         integer :: j
         total=-1
         j=operand(tree,node)
+        if (facts(j)%rank==1.and.facts(j)%extent(1)>=0) then
+            total=facts(j)%extent(1)
+            return
+        end if
         select case(tree%nodes(j)%kind)
         case(array_node)
             total=constructor_size(tree,facts,j)

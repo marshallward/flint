@@ -1,10 +1,11 @@
 ! Result characteristics computed from child facts. These rules never
 ! look up declarations or change the syntax tree or reference bindings.
 module expression_results
+    use array_values, only: unknown_bound
     use array_specs, only: literal_bound
     use declarations, only: span
     use flint_processor, only: processor_model
-    use expressions, only: expression_tree, type_spec_node, control_node, absent_node, triplet_node, name_node, &
+    use expressions, only: expression_tree, type_spec_node, control_node, absent_node, triplet_node, name_node, array_node, &
         power, multiply, divide, add, subtract, concat, eq, ne, lt, le, gt, ge, logical_and, logical_or, &
         equivalent, inequivalent
     use type_facts, only: type_fact, same_kind
@@ -24,6 +25,8 @@ contains
         type(type_fact) :: f
         integer :: j
         f=facts(a)
+        f%integer_value=unknown_bound
+        f%extent=-1
         f%inquiry_value=0
         f%rank=1
         f%index_token=0
@@ -128,7 +131,7 @@ contains
         type(type_fact), intent(in) :: facts(:)
         integer, intent(in) :: base
         type(type_fact) :: f
-        integer :: j,count,rank
+        integer :: j,count,rank,k
         f=facts(base)
         j=tree%nodes(base)%next
         if (f%category==string_type.and.j/=0) then
@@ -143,18 +146,71 @@ contains
         count=0
         rank=0
         f%rank=-1
+        f%extent=-1
         do while(j/=0)
             count=count+1
+            if (count>15) return
             if (tree%nodes(j)%kind==triplet_node) then
                 rank=rank+1
+                call triplet(j,count,rank)
             else if (facts(j)%category==whole.and.facts(j)%rank>=0.and.facts(j)%rank<=1) then
                 rank=rank+facts(j)%rank
+                if (facts(j)%rank==1) then
+                    f%extent(rank)=facts(j)%extent(1)
+                    if (tree%nodes(j)%kind==array_node) then
+                        k=tree%nodes(j)%child
+                        do while(k/=0)
+                            call check_index(count,facts(k)%integer_value)
+                            k=tree%nodes(k)%next
+                        end do
+                    end if
+                end if
             else
                 return
             end if
             j=tree%nodes(j)%next
         end do
         if (count>0.and.count==facts(base)%rank) f%rank=rank
+    contains
+        subroutine check_index(axis,index)
+            integer, intent(in) :: axis,index
+            integer :: lo,n
+            lo=facts(base)%lower(axis)
+            n=facts(base)%extent(axis)
+            if (index==unknown_bound.or.lo==unknown_bound.or.n<0) return
+            if (index<lo.or.index>=lo+n) f%invalid_section=.true.
+        end subroutine
+
+        ! 9.5.3.4.2: the omitted endpoints are the declared lower
+        ! and upper bounds even for a negative stride.
+        subroutine triplet(node,axis,out)
+            integer, intent(in) :: node,axis,out
+            integer :: x(3),p,step,lo,n,last
+            lo=facts(base)%lower(axis)
+            n=facts(base)%extent(axis)
+            x=[lo,unknown_bound,1]
+            if (lo/=unknown_bound.and.n>=0) x(2)=lo+n-1
+            p=tree%nodes(node)%child
+            do while(p/=0)
+                if (tree%nodes(p)%slot<1.or.tree%nodes(p)%slot>3) return
+                x(tree%nodes(p)%slot)=facts(p)%integer_value
+                p=tree%nodes(p)%next
+            end do
+            step=x(3)
+            if (step==0) then
+                f%invalid_section=.true.
+                return
+            end if
+            if (any(x==unknown_bound)) return
+            if ((step>0.and.x(2)<x(1)).or.(step<0.and.x(2)>x(1))) then
+                f%extent(out)=0
+                return
+            end if
+            f%extent(out)=1+(x(2)-x(1))/step
+            last=x(1)+(f%extent(out)-1)*step
+            if (lo==unknown_bound.or.n<0) return
+            if (min(x(1),last)<lo.or.max(x(1),last)>=lo+n) f%invalid_section=.true.
+        end subroutine
     end function
 
     integer function substring_length(v,tree,triplet,length) result(n)
@@ -230,6 +286,14 @@ contains
         end select
         if (a%rank<0.or.b%rank<0) return
         if (a%rank==0.or.b%rank==0.or.a%rank==b%rank) f%rank=max(a%rank,b%rank)
+        if (a%rank==0) then
+            f%extent=b%extent
+        else if (b%rank==0) then
+            f%extent=a%extent
+        else
+            f%shape_conflict=a%rank/=b%rank.or.any(a%extent>=0.and.b%extent>=0.and.a%extent/=b%extent)
+            where(a%extent==b%extent) f%extent=a%extent
+        end if
     end function
 
     function complex_result(a,b) result(f)

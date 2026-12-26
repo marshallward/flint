@@ -9,7 +9,7 @@ module array_specs
     implicit none
     private
     public :: array_spec, dimension_spec, read_array_spec, array_spec_rank, literal_extents
-    public :: element_count, literal_bound
+    public :: element_count, literal_bound, sequence_size
     public :: bounds_rank, constructor_extent
     integer, parameter, public :: ordinary_bound=-2
     type dimension_spec
@@ -31,14 +31,15 @@ contains
         call scan(v, tokens, spec, deferred, allocation, pointer_bounds)
     end subroutine read_array_spec
 
-    integer function array_spec_rank(v, tokens, rule, candidate) result(rank)
+    integer function array_spec_rank(v, tokens, rule, candidate,axes) result(rank)
+        type(dimension_spec), optional, intent(out) :: axes(:)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: tokens
         integer, optional, intent(out) :: rule
         type(dimension_spec), optional, intent(out) :: candidate
         type(array_spec) :: spec
 
-        call scan(v, tokens, spec, rank=rank,candidate=candidate)
+        call scan(v, tokens, spec, rank=rank,candidate=candidate,axes=axes)
         if (present(rule)) rule=merge(spec%rule,0,spec%complete)
     end function array_spec_rank
 
@@ -117,10 +118,19 @@ contains
         integer, intent(in) :: rank
         integer, optional, intent(in) :: indices(:)
         type(span), optional, intent(in) :: upper_vector,lower_vector
-        integer :: extents(15),lower(15),i,offset,stride
+        integer :: extents(15),lower(15)
         n=-1
         if (rank<1.or.rank>size(extents).or.tokens%first==0) return
         call literal_extents(v,tokens,extents(:rank),lower(:rank),upper_vector,lower_vector)
+        n=sequence_size(rank,extents,lower,indices)
+    end function
+
+    integer function sequence_size(rank,extents,lower,indices) result(n)
+        integer, intent(in) :: rank,extents(:),lower(:)
+        integer, optional, intent(in) :: indices(:)
+        integer :: i,offset,stride
+        n=-1
+        if (rank<1.or.rank>size(extents).or.rank>size(lower)) return
         if (present(indices)) then
             if (size(indices)/=rank) return
         else if (any(extents(:rank)==0)) then
@@ -191,7 +201,8 @@ contains
 
     ! Rank inquiries need only the current dimension and list summary.
     ! Materialize the ordered spans only for structural inquiries.
-    subroutine scan(v, tokens, spec, deferred, allocation, pointer_bounds, rank, extents, lower,candidate)
+    subroutine scan(v, tokens, spec, deferred, allocation, pointer_bounds, rank, extents, lower,candidate,axes)
+        type(dimension_spec), optional, intent(out) :: axes(:)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: tokens
         type(array_spec), intent(out) :: spec
@@ -250,6 +261,9 @@ contains
                     open_ends = open_ends + 1
                 end if
                 n = n + 1
+                if (present(axes)) then
+                    if (n<=size(axes)) axes(n)=d
+                end if
                 if (present(extents)) then
                     if (n<=size(extents)) then
                         extents(n)=literal_extent(v,d,low)

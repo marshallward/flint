@@ -1,7 +1,7 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
     use declared_types, only: declaration_lookup, is_protected
-    use flint_statements, only: stmt_protected
+    use flint_statements, only: stmt_protected, stmt_codimension
     use kind_queries, only: kind_query, read_query
     use intrinsic_catalog, only: procedures, kind_check, module_function
     use type_facts, only: kind_default, kind_double
@@ -261,7 +261,7 @@ contains
                 end do
             else if (items(s)%kind == stmt_type .and. items(s)%name > 0) then
                 call self%add(hash,entity_ref(items(s)%scope,s,0,items(s)%name))
-            else if (items(s)%kind == stmt_dimension .or. items(s)%kind == stmt_target .or. &
+            else if (items(s)%kind == stmt_dimension .or. items(s)%kind == stmt_target .or. items(s)%kind==stmt_codimension.or. &
                      items(s)%kind == stmt_allocatable .or. items(s)%kind == stmt_pointer .or. &
                      items(s)%kind == stmt_common .or. items(s)%kind == stmt_parameter .or. &
                      items(s)%kind == stmt_optional .or. items(s)%kind == stmt_intent.or.items(s)%kind==stmt_protected) then
@@ -470,10 +470,10 @@ contains
                     end if
                     call self%add(v%hash,ref)
                 end do
-            case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer, stmt_common)
+            case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer, stmt_common,stmt_codimension)
                 objects = read_objects(v, items(s), s)
                 do while (objects%next(v, object))
-                    if (object%shape%first == 0) then
+                    if (object%shape%first == 0.and.object%coshape%first==0) then
                         if (items(s)%kind == stmt_common) call self%add(v%hash, entity_ref(scope,s,hides_intrinsic,object%name))
                         if (items(s)%kind/=stmt_allocatable.and.items(s)%kind/=stmt_pointer.and.items(s)%kind/=stmt_target) cycle
                     end if
@@ -481,6 +481,7 @@ contains
                     if (ref%statement==0.and.object%shape%first==0) cycle
                     if (ref%statement == 0) ref = entity_ref(scope, s, attribute_name, object%name)
                     if (object%shape%first/=0) ref%separate_shape = object%shape
+                    if (object%coshape%first/=0) ref%separate_coshape=object%coshape
                     if (items(s)%kind==stmt_allocatable) ref%attributes=ior(ref%attributes,is_allocatable)
                     if (items(s)%kind==stmt_pointer) ref%attributes=ior(ref%attributes,is_pointer)
                     if (items(s)%kind==stmt_target) ref%attributes=ior(ref%attributes,is_target)

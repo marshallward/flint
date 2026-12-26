@@ -147,3 +147,27 @@ array-empty-lower,8.5.8.3(2),R821,,Infer,verified,observed,Does an empty vector 
 array-tail,15.5.2.12(3),R818 R917 R1521,,Infer,verified,observed,Does the fourth element of a six-element array supply a three-element sequence?
 array-short,15.5.2.12(6),R818 R917 R1521,,Infer,verified,observed,Does the fifth element of that array fail with a short sequence?
 array-dummy-size,15.5.2.12(6),R818 R1521 R1524,,Infer,verified,observed,Do vector bounds on the dummy require six elements when only five are supplied?
+extent-parameters,8.5.8.2(2),R815 R816 R817 R1029,,Infer,partial,observed,Can two axes use arithmetic on named constants and retain their separate lower bounds?
+extent-partial,10.2.1.2,R815 R1033,,Infer,verified,observed,Does a known extent mismatch take precedence over an unknown dimension?
+extent-rank-expression,8.5.17(2),R829 R1032,C863,Infer,partial,observed,Does a rank clause using a named constant minus one establish rank?
+extent-rank-range,8.5.17,R829,C863,Infer,partial,observed,Does a rank clause of sixteen report C863?
+extent-rank-role,8.5.17,R829,C864,Infer,verified,observed,Does a rank clause on an ordinary local object report C864?
+extent-corank,8.5.6.1,R809 R814 R837,C822,Infer,verified,observed,Does separate CODIMENSION combine with rank to expose a total above fifteen?
+extent-alloc-co,8.5.6.2,R809 R811,C827,Infer,verified,observed,Does explicit coshape on an allocatable report C827?
+extent-fixed-co,8.5.6.3,R809 R810,C828,Infer,verified,observed,Does deferred coshape on a nonallocatable report C828?
+extent-assumed-co,8.5.8.7,R809 R827,C839,Infer,partial,observed,Does an assumed-rank coarray dummy report C839?
+extent-pair-size,8.5.8.2,R818 R819,C832,Infer,verified,observed,Do integer constructors of different sizes report C832?
+section-stride,9.5.3.4.2(3-4),R918 R922 R924,,Infer,verified,observed,Do mixed strides retain the ordered extents of the selected axes?
+section-default,9.5.3.4.2(1),R918 R922 R924,,Infer,verified,observed,Do omitted endpoints still use the declared lower and upper bounds with negative stride?
+section-stop,9.5.3.4.1(1),R918 R922,,Infer,verified,observed,Can a triplet end beyond the array when its last selected element is in bounds?
+section-outside,9.5.3.4.1(1),R918 R922,,Infer,verified,observed,Does selecting an element past the upper bound invalidate the assignment?
+section-zero,9.5.3.4.2(2),R918 R922 R924,,Infer,verified,observed,Does a zero stride invalidate a section destination even with a scalar source?
+section-indices,9.5.3.4.1(2),R918 R919 R925,,Infer,verified,observed,Does a repeated index contribute to vector length while a scalar index removes an axis?
+section-repeat,9.5.3.4.3(3),R918 R925 R1033,,Infer,partial,observed,Does a repeated integer in a destination vector constructor prevent definition?
+shape-elemental,15.9.2,R1007 R1520 R1033,,Infer,partial,observed,Does ABS preserve the shape of an array sum with scalar expansion?
+shape-operands,10.1.10(2),R1007 R1033,,Infer,partial,observed,Does an extent mismatch within an intrinsic addition reach assignment validation?
+shape-reduction,16.9.201,R1520 R1033,,Infer,partial,observed,Does SUM with DIM=2 remove only the second axis?
+shape-reshape,16.9.175,R1520 R1033,,Infer,partial,observed,Does RESHAPE with a literal shape vector expose two result extents?
+extent-import-vector,8.5.8.2(1),R818 R1409,,Infer,partial,observed,Does a renamed imported vector establish the local rank and extents?
+extent-import-scalar,8.5.8.2(2),R815 R1409,,Infer,partial,observed,Can separate and inline imported constants participate in multidimensional bounds?
+extent-import-array,10.2.1.2,R1409 R1033,,Infer,partial,observed,Does an imported matrix retain enough shape information to reject a transposed destination?
