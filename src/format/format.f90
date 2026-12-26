@@ -1,4 +1,6 @@
 module formatting
+    use format_rules, only: rules, assignment, operators, commas, indentation, addition
+    use format_rules, only: trailing, statement_length, line_length, mixed_indent, statement_tabs
     use iso_fortran_env, only: error_unit, output_unit
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
@@ -13,12 +15,6 @@ module formatting
     public :: policy, rules, propose_spacing
     public :: assignment, operators, commas, indentation, addition
     public :: trailing, statement_length, line_length, mixed_indent, statement_tabs
-    integer, parameter :: assignment=1, operators=2, commas=3
-    integer, parameter :: indentation=4, addition=5
-    integer, parameter :: trailing=6, statement_length=7, line_length=8, mixed_indent=9, statement_tabs=10
-    character(25), parameter :: rules(*) = [character(25) :: &
-        'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses', &
-        'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs']
     type policy
         logical :: strict(size(rules))=.false., controls=.false., diff=.false., write_file=.false.
         logical :: module_contents=.false., strict_set=.false., controls_set=.false.

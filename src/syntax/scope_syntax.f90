@@ -3,10 +3,9 @@
 ! contained procedure's body to find its parent's CONTAINS or first action.
 module scope_syntax
     use syntax, only: statement
-    use declarations, only: span, spelling, group_end
+    use declarations, only: span, spelling, group_end, same_name
     use semantic_views, only: semantic_source
     use control_syntax, only: control_header, read_control
-    use declared_types, only: same_name
     use attribute_objects, only: object_list, attribute_object, read_objects
     use flint_statements, only: stmt_allocatable, stmt_assignment, stmt_associate, stmt_asynchronous, stmt_bind, &
         stmt_block, stmt_block_data, stmt_branch, stmt_change, stmt_codimension, stmt_common, stmt_contains, &

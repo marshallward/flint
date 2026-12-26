@@ -4,7 +4,8 @@ module format_config
     use iso_fortran_env, only: error_unit
     use preprocessing, only: read_source
     use paths, only: canonical, lower, exclusions, filter
-    use cli_help, only: argument, usage
+    use cli_arguments, only: argument
+    use cli_help, only: usage
     use conditions, only: identifier
     use formatting, only: policy, rules, commas, assignment, indentation
     implicit none

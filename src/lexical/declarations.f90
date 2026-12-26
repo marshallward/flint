@@ -2,11 +2,11 @@
 ! semantic token arrays. Zero means absent. Expressions remain opaque.
 module declarations
     use iso_c_binding, only: c_bool
-    use bulk_scanner, only: matches_key, fold_span
+    use bulk_scanner, only: matches_key, fold_span, folded_code
     implicit none
     private
     public :: span, entity, declaration, parse_declaration, declared_names, spelling, group_end, keyword_length
-    public :: attribute_spec, attribute_kind
+    public :: attribute_spec, attribute_kind, same_name
     integer, parameter :: keyword_length = 16
 
     integer, parameter, public :: attr_unknown = 0, attr_pointer = 1, attr_private = 2, attr_public = 3, &
@@ -175,6 +175,19 @@ contains
             end associate
         end do
     end function declaration_coshape
+
+    ! Hashes reject mismatches cheaply; compare the full folded spelling on a hit.
+    pure logical function same_name(text,lo,hi,hash,a,b) result(equal)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: lo(:),hi(:),hash(:),a,b
+        integer :: k
+        equal=.false.
+        if (hash(a)/=hash(b).or.hi(a)-lo(a)/=hi(b)-lo(b)) return
+        do k=1,hi(a)-lo(a)
+            if (folded_code(text(lo(a)+k))/=folded_code(text(lo(b)+k))) return
+        end do
+        equal=.true.
+    end function
 
     function spelling(text,lo,hi,t) result(word)
         character, intent(in) :: text(:)

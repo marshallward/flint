@@ -95,6 +95,12 @@ directory can contain modules at several compilation stages.
 * ``cli/`` handles commands and configuration, ``output/`` renders reports,
   and ``platform/`` handles paths, file replacement and process termination.
 
+For token comparisons, import ``same_name`` from ``declarations``.
+The CLI reads feature names and standard labels from ``feature_catalog``
+and formatting rule names from ``format_rules``. Both catalogs compile
+independently of analysis. The existing ``declared_types``, ``flint_standards``
+and ``formatting`` exports remain available to library clients.
+
 Keep Fortran basenames unique: the Makefile puts objects in one build
 directory. Add new files to ``FRONTEND_SOURCES`` or ``CLI_SOURCES`` and
 record their build prerequisites. Keep checked-in includes next to their

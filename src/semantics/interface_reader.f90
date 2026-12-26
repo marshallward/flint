@@ -7,12 +7,12 @@ submodule (procedure_interfaces) interface_reader
     use bound_expressions, only: bound_term
     use expressions, only: expression_tree,read_expression,parse_complete,reference_node
     use action_syntax, only: assignment_spec,read_assignment
-    use declared_types, only: whole,same_name,read_specification,type_specification,facts_for
+    use declared_types, only: whole,read_specification,type_specification,facts_for
     use flint_statements, only: stmt_assignment,stmt_function,stmt_implicit,stmt_declaration
     use array_specs, only: sequence_size
     use kind_queries, only: read_query
     use procedure_headers, only: header_spec, read_procedure_header
-    use declarations, only: attr_intent, attr_contiguous, attr_value, span
+    use declarations, only: attr_intent, attr_contiguous, attr_value, span, same_name
     use declared_types, only: entity_ref, declaration_facts
     use declared_types, only: is_optional, is_pointer, is_allocatable, &
                               is_assumed_shape, is_assumed_size, record_shape

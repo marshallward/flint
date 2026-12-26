@@ -12,7 +12,8 @@ module argument_checks
     use expressions, only: type_spec_node, logical_not, power, multiply, divide, add, subtract, concat, &
                            eq, ne, lt, le, gt, ge, logical_and, logical_or, equivalent, inequivalent
     use array_specs, only: literal_extents, element_count,sequence_size
-    use declared_types, only: same_name, unknown
+    use declarations, only: same_name
+    use declared_types, only: unknown
     use binding_maps, only: data_binding, intrinsic_binding
     use flint_lexical, only: lexical_form, describe_atom, integer_rule, real_rule
     use semantic_views, only: semantic_source

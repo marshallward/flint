@@ -4,7 +4,7 @@ module expression_bindings
     use project_reader, only: project_lookup
     use iso_fortran_env, only: int16
     use control_syntax, only: control_header, read_control
-    use declarations, only: span
+    use declarations, only: span, same_name
     use semantic_views, only: semantic_source
     use expressions, only: expression_tree, reference_node, coindexed_node, literal_node, name_node
     use expression_regions, only: region_list, collect_regions
@@ -14,7 +14,7 @@ module expression_bindings
     use syntax, only: statement
     use type_facts, only: reference_binding
     use symbols, only: local_names
-    use declared_types, only: entity_ref, same_name, declared_shape
+    use declared_types, only: entity_ref, declared_shape
     use binding_maps, only: binding_map, binding_result, unbound, data_binding, &
                            procedure_binding, intrinsic_binding, indirect_binding, type_binding
     implicit none

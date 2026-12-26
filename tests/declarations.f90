@@ -11,12 +11,23 @@ program test_declarations
         attr_public
     use flint_statements, only: stmt_declaration
     implicit none
+    call check_name_comparison()
     call check_header_readers()
     call check_action_parts()
     call check_declaration_facts()
     call check_declaration_parts()
     call check_references()
 contains
+    subroutine check_name_comparison()
+        use declarations, only: same_name
+        ! Deliberately collide all hashes to exercise the spelling comparison.
+        character, parameter :: text(*) = ['A','b','a','B','a','c','a']
+        integer, parameter :: lo(*)=[1,3,5,7], hi(*)=[2,4,6,7], hash(4)=1
+        if (.not.same_name(text,lo,hi,hash,1,2)) error stop 'Case folding failed'
+        if (same_name(text,lo,hi,hash,1,3)) error stop 'Hash collision matched'
+        if (same_name(text,lo,hi,hash,1,4)) error stop 'Prefix matched'
+    end subroutine
+
     subroutine check_header_readers()
         use header_syntax, only: header_spec, read_header
         use statement_forms, only: statement_form, read_form

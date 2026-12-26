@@ -4,14 +4,14 @@ module expression_results
     use array_characteristics, only: unknown_bound,trip_count
     use integer_values, only: integer_operation
     use array_specs, only: literal_bound
-    use declarations, only: span
+    use declarations, only: span, same_name
     use flint_processor, only: processor_model
     use expressions, only: expression_tree, type_spec_node, control_node, absent_node, triplet_node, name_node, array_node, &
         power, multiply, divide, add, subtract, concat, eq, ne, lt, le, gt, ge, logical_and, logical_or, &
         equivalent, inequivalent
     use type_facts, only: type_fact, same_kind
     use type_facts, only: kind_default, kind_unknown
-    use declared_types, only: same_name, unknown, whole, floating, cmplx_type, boolean, string_type, derived
+    use declared_types, only: unknown, whole, floating, cmplx_type, boolean, string_type, derived
     use semantic_views, only: semantic_source
     implicit none
     private

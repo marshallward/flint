@@ -87,13 +87,13 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
                    project_names.f90 storage_layouts.f90 project_model.f90 project_summary.f90 project_resolution.f90 \
                    project_link.f90 project_reader.f90 project.f90 \
                    inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
-                   format.f90 diagnostics.f90 line_checks.f90 documentation.f90 \
+                   format_rules.f90 format.f90 diagnostics.f90 line_checks.f90 documentation.f90 \
                    flint_analysis.f90 flint_semantics.f90 assignments.f90 statement_effects.f90 flint_flow.f90 \
-                   flint_standards.f90 call_graph.f90 flint_project.f90 flint_macros.f90
+                   feature_catalog.f90 flint_standards.f90 call_graph.f90 flint_project.f90 flint_macros.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
 CLI_SOURCES = termination.f90 graphs.f90 paths.f90 json_output.f90 grammar_output.f90 source_output.f90 cli_help.f90 \
               tag_reports.f90 tag.f90 doc_checks.f90 index_output.f90 rst.f90 format_output.f90 \
-              config.f90 navigation.f90 macros.f90 cli_options.f90 cli.f90 main.f90
+              cli_arguments.f90 cli_completion.f90 config.f90 navigation.f90 macros.f90 cli_options.f90 cli.f90 main.f90
 CLI_OBJECTS = $(addprefix $(OUT)/,$(CLI_SOURCES:.f90=.o))
 # paths.c and paths.f90 both contribute to the executable.
 C_OBJECTS = $(OUT)/paths_c.o $(OUT)/replace_c.o
@@ -191,7 +191,6 @@ $(OUT)/statement_forms.o: $(OUT)/coarrays.o
 $(OUT)/symbols.o $(OUT)/statement_forms.o $(OUT)/project_summary.o: $(OUT)/association_syntax.o
 $(OUT)/declaration_regions.o $(OUT)/regions.o $(OUT)/statement_forms.o: $(OUT)/procedure_headers.o
 $(OUT)/declaration_regions.o $(OUT)/concurrent.o: $(OUT)/type_selectors.o
-$(OUT)/scope_syntax.o: $(OUT)/declared_types.o
 $(OUT)/statement_forms.o: $(OUT)/scope_syntax.o $(OUT)/array_specs.o
 $(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/call_graph.o
 $(OUT)/flint_macros.o: $(OUT)/project_names.o
@@ -236,7 +235,7 @@ $(OUT)/expression_types.o: $(OUT)/procedure_resolution.o $(OUT)/array_values.o $
 $(OUT)/expression_types.o: $(OUT)/intrinsic_types.o $(OUT)/intrinsic_checks.o $(OUT)/expression_bindings.o $(OUT)/bulk.o $(OUT)/symbols.o \
                            $(OUT)/declarations.o $(OUT)/project_reader.o
 $(OUT)/access.o: $(OUT)/flint_roles.o $(OUT)/expressions.o $(OUT)/type_facts.o
-$(OUT)/flint_standards.o: $(OUT)/flint_semantics.o
+$(OUT)/flint_standards.o: $(OUT)/flint_semantics.o $(OUT)/feature_catalog.o
 $(OUT)/json_output.o: $(OUT)/declarations.o
 $(OUT)/grammar_output.o: $(OUT)/flint_semantics.o $(OUT)/json_output.o
 $(OUT)/source_output.o: $(OUT)/flint_source.o $(OUT)/json_output.o
@@ -257,16 +256,19 @@ $(OUT)/inclusion.o: $(OUT)/project.o $(OUT)/frontend.o $(OUT)/bulk.o $(OUT)/synt
 $(OUT)/navigation.o: $(OUT)/flint_project.o $(OUT)/json_output.o $(OUT)/paths.o
 $(OUT)/macros.o: $(OUT)/flint_macros.o $(OUT)/json_output.o
 $(OUT)/rst.o: src/documentation/markup.inc $(OUT)/documentation.o $(OUT)/project.o $(OUT)/graphs.o $(OUT)/paths.o
-$(OUT)/format.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/frontend.o $(OUT)/syntax.o $(OUT)/symbols.o $(OUT)/edits.o \
+$(OUT)/format.o: $(OUT)/format_rules.o $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/frontend.o $(OUT)/syntax.o $(OUT)/symbols.o $(OUT)/edits.o \
                  $(OUT)/expansion.o
 $(OUT)/diff.o: $(OUT)/edits.o
 $(OUT)/format_output.o: $(OUT)/edits.o $(OUT)/diff.o $(OUT)/format.o
 $(OUT)/line_checks.o: $(OUT)/bulk.o $(OUT)/format.o $(OUT)/edits.o
-$(OUT)/config.o: src/cli/toml.inc $(OUT)/explanations.inc $(OUT)/cli_help.o $(OUT)/preprocess.o $(OUT)/paths.o $(OUT)/format.o
+$(OUT)/config.o: src/cli/toml.inc $(OUT)/explanations.inc $(OUT)/cli_arguments.o $(OUT)/cli_help.o \
+                 $(OUT)/preprocess.o $(OUT)/paths.o $(OUT)/format.o
 $(OUT)/diagnostics.o: $(OUT)/format.o $(OUT)/semantic_views.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o \
                       $(OUT)/expression_types.o
-$(OUT)/cli_help.o: src/cli/completion.inc src/cli/help.inc $(OUT)/format.o $(OUT)/flint_standards.o $(OUT)/termination.o
-$(OUT)/cli_options.o: $(OUT)/version.inc $(OUT)/cli_help.o $(OUT)/config.o $(OUT)/tag_reports.o $(OUT)/rst.o $(OUT)/flint_project.o
+$(OUT)/cli_help.o: src/cli/help.inc $(OUT)/termination.o
+$(OUT)/cli_completion.o: $(OUT)/cli_arguments.o $(OUT)/format_rules.o $(OUT)/feature_catalog.o
+$(OUT)/cli_options.o: $(OUT)/version.inc $(OUT)/cli_arguments.o $(OUT)/cli_completion.o $(OUT)/cli_help.o \
+                      $(OUT)/config.o $(OUT)/tag_reports.o $(OUT)/rst.o $(OUT)/flint_project.o
 $(OUT)/cli.o: \
               $(filter-out $(OUT)/main.o $(OUT)/cli.o,$(CLI_OBJECTS)) $(OUT)/frontend.o $(OUT)/flint_source.o
 $(OUT)/main.o: $(OUT)/cli.o

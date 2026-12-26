@@ -9,8 +9,8 @@ module flint_flow
     use flint_effects, only: effect_pending, effect_wait, effect_undefine, gap_io
     use flint_statements, only: stmt_read, stmt_write, stmt_wait
     use flint_statements, only: stmt_if, stmt_branch, stmt_end_construct
-    use declarations, only: attr_volatile, attr_asynchronous, span
-    use declared_types, only: is_dummy, is_constant, argument_lists, same_name
+    use declarations, only: attr_volatile, attr_asynchronous, span, same_name
+    use declared_types, only: is_dummy, is_constant, argument_lists
     use flint_statements, only: stmt_module, stmt_submodule
     use flint_statements, only: stmt_assignment, stmt_if_stmt, stmt_program, stmt_function, stmt_subroutine, stmt_interface, &
         stmt_block, stmt_contains, stmt_empty, stmt_equivalence, stmt_common, stmt_volatile, stmt_asynchronous

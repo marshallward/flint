@@ -7,11 +7,11 @@ module array_values
     use intrinsic_catalog, only: intrinsic_id,procedures
     use flint_statements, only: stmt_function,stmt_subroutine
     use bulk_scanner, only: fold_span
-    use declarations, only: span, attr_rank,attr_value,spelling
+    use declarations, only: span, attr_rank,attr_value,spelling,same_name
     use semantic_views, only: semantic_source
     use syntax, only: statement
     use declared_types, only: entity_ref, declaration_lookup, declaration_facts, facts_for, &
-        is_pointer,is_allocatable,is_dummy,is_assumed_rank,is_assumed_shape,whole,mark_optional_dummy,declared_shape,same_name
+        is_pointer,is_allocatable,is_dummy,is_assumed_rank,is_assumed_shape,whole,mark_optional_dummy,declared_shape
     use expressions, only: implied_do_node,control_node,triplet_node
     use array_specs, only: dimension_spec,literal_bound,literal_extents,sequence_size
     use coarray_syntax, only: coshape_spec,read_coshape

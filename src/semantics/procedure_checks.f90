@@ -8,9 +8,8 @@ module procedure_checks
     use procedure_interfaces, only: procedure_interface, dummy_characteristics
     use declared_types, only: intent_in, intent_out, intent_inout
     use array_specs, only: literal_bound
-    use declarations, only: span
+    use declarations, only: span, same_name
     use bulk_scanner, only: lower
-    use declared_types, only: same_name
     use argument_reasons, only: sequence_short
     use declared_types, only: is_assumed_shape, is_assumed_type, is_unlimited, is_polymorphic, attributes_known
     use expressions, only: array_node, triplet_node

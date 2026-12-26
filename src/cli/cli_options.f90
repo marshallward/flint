@@ -5,7 +5,9 @@ module command_line
     use iso_fortran_env, only: output_unit, error_unit
     use iso_c_binding, only: c_int
     use termination, only: exit_status
-    use cli_help, only: argument, candidates, usage
+    use cli_arguments, only: argument
+    use cli_completion, only: candidates
+    use cli_help, only: usage
     use paths, only: exclusions, lower, collect, doc_discovery
     use conditions, only: identifier
     use preprocessing, only: options, validate_macro

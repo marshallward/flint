@@ -18,7 +18,7 @@ module symbols
     use declared_types, only: is_constant, is_pointer, is_optional, is_allocatable, is_target, mark_optional_dummy
     use scope_syntax, only: statement_dummy_end
     use intrinsic_modules, only: intrinsic_module, parameter_id
-    use declared_types, only: function_header, entity_ref, declared_entity, same_name, prefix_result, &
+    use declared_types, only: function_header, entity_ref, declared_entity, prefix_result, &
         declaration_facts, facts_for, type_specification, unknown, whole
     use binding_maps, only: binding_result, binding_map, unbound, data_binding, procedure_binding
     use attribute_objects, only: object_list, attribute_object, read_objects
@@ -27,7 +27,7 @@ module symbols
     use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, use_generic, &
                                  import_spec, read_import, isolated_interface, restricts_host, import_none
     use bulk_scanner, only: fold_span
-    use declarations, only: spelling, group_end, declared_names, attr_intrinsic, span
+    use declarations, only: spelling, group_end, declared_names, attr_intrinsic, span, same_name
     use syntax, only: statement
     use semantic_views, only: semantic_source, name_hash
     use flint_statements, only: stmt_assignment, stmt_common, stmt_dimension, stmt_external, stmt_function, &

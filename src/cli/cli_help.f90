@@ -1,22 +1,11 @@
-! Read command words and present help and shell completions.
+! Print command usage and help.
 module cli_help
     use iso_fortran_env, only: error_unit
     use termination, only: exit_status
-    use formatting, only: rules
-    use flint_standards, only: catalog
     implicit none
     private
-    public :: argument, candidates, usage
+    public :: usage
 contains
-    function argument(k) result(value)
-        integer, intent(in) :: k
-        character(:), allocatable :: value
-        integer :: length
-        call get_command_argument(k, length=length)
-        allocate(character(length) :: value)
-        call get_command_argument(k, value=value)
-    end function
-
     subroutine find_help(out)
         integer, intent(in) :: out
         write(out,'(a)') 'Usage: flint find NAME [OPTIONS] [PATH...]', '', &
@@ -43,6 +32,4 @@ contains
     end subroutine
 
     include 'help.inc'
-
-    include 'completion.inc'
 end module cli_help

@@ -3,10 +3,10 @@
 module attribute_inquiries
     use declarations, only: span, spelling, attribute_kind, attr_save, attr_allocatable, attr_parameter, &
         attr_pointer, attr_target, attr_dimension, attr_codimension, attr_intrinsic, attr_rank, attr_external, &
-        attr_protected,attr_bind
+        attr_protected,attr_bind,same_name
     use semantic_views, only: semantic_source
     use syntax, only: statement
-    use declared_types, only: declaration_lookup,entity_ref,declared_shape,is_constant,read_specification,whole,same_name, &
+    use declared_types, only: declaration_lookup,entity_ref,declared_shape,is_constant,read_specification,whole, &
         declaration_facts,facts_for,is_assumed_shape,is_allocatable,is_pointer,unknown,derived,string_type
     use intrinsic_catalog, only: intrinsic_id,procedures,forms,kind_check,size_check,length_check,abs_check, &
         extrema_check,remainder_check

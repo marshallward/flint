@@ -42,10 +42,10 @@ module expression_types
     use semantic_views, only: semantic_source
     use project_reader, only: project_lookup,linked_characteristics
     use project_model, only: linked_type, parameter_type
-    use declarations, only: spelling, span
+    use declarations, only: spelling, span, same_name
     use syntax, only: statement
     use symbols, only: local_names
-    use declared_types, only: entity_ref, same_name, declaration_facts, &
+    use declared_types, only: entity_ref, declaration_facts, &
                        type_specification, read_specification, unknown, whole, floating, cmplx_type, boolean, string_type, derived
     implicit none
     private

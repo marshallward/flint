@@ -88,6 +88,11 @@ class CLITests(unittest.TestCase):
         self.assertEqual(candidates('format', '--explain=ind'), ['--explain=indentation'])
         self.assertEqual(candidates('format', '--only', ''),
                          subprocess.check_output([cli, 'format', '--list-rules'], text=True).splitlines())
+        features = subprocess.check_output([cli, 'tag', '--list-features'], text=True).splitlines()
+        for option in ('--enable-feature', '--disable-feature'):
+            self.assertEqual(candidates('tag', option, ''), [line.split()[0] for line in features])
+        self.assertEqual(candidates('tag', '--std=f20'),
+                         ['--std=f2003', '--std=f2008', '--std=f2018', '--std=f2023'])
         self.assertEqual(candidates('format', '--skip=indentation,ass'), ['--skip=indentation,assignment-spacing'])
         self.assertEqual(candidates('gendoc', '--call-graphs', 'd'), ['dot', 'd2'])
         self.assertEqual(candidates('gendoc', '--markup=do'), ['--markup=doxygen'])

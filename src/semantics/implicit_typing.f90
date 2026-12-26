@@ -5,8 +5,8 @@ module implicit_typing
     use semantic_views, only: semantic_source
     use syntax, only: statement
     use symbols, only: local_names
-    use declarations, only: span, spelling
-    use declared_types, only: type_specification,read_specification,same_name,whole,floating,derived,entity_ref
+    use declarations, only: span, spelling, same_name
+    use declared_types, only: type_specification,read_specification,whole,floating,derived,entity_ref
     use statement_forms, only: statement_form,read_form
     use flint_statements, only: stmt_program,stmt_module,stmt_function,stmt_subroutine,stmt_block, &
         stmt_assignment,stmt_implicit,stmt_interface

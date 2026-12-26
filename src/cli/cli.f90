@@ -13,7 +13,7 @@ module flint_cli
     use source_output, only: show_match, show_outline
     use doc_checks, only: check_docs
     use rst, only: generate
-    use formatting, only: addition
+    use format_rules, only: addition
     use format_output, only: finish_spacing
     use format_config, only: configure
     use omp_lib, only: omp_set_num_threads, omp_get_max_threads, omp_get_num_procs

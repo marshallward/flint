@@ -3,11 +3,10 @@ module declared_types
     use iso_fortran_env, only: int16
     use array_specs, only: array_spec_rank, literal_bound, literal_extents, dimension_spec, ordinary_bound, bounds_rank
     use array_specs, only: constructor_extent
-    use declarations, only: attr_rank, attr_protected
+    use declarations, only: attr_rank, attr_protected, same_name
     use type_selectors, only: type_selector, read_selector
     use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
     use declarations, only: span, spelling, attr_optional, attr_allocatable, attr_target, attr_intent, attr_external
-    use bulk_scanner, only: folded_code
     use syntax, only: statement
     use semantic_views, only: semantic_source
     use flint_statements, only: stmt_type, stmt_function, stmt_subroutine
@@ -408,18 +407,6 @@ contains
             attributes=ior(attributes,is_assumed_rank)
         end select
     end subroutine
-
-    pure logical function same_name(text,lo,hi,hash,a,b) result(equal)
-        character, intent(in) :: text(:)
-        integer, intent(in) :: lo(:),hi(:),hash(:),a,b
-        integer :: k
-        equal=.false.
-        if (hash(a)/=hash(b).or.hi(a)-lo(a)/=hi(b)-lo(b)) return
-        do k=1,hi(a)-lo(a)
-            if (folded_code(text(lo(a)+k))/=folded_code(text(lo(b)+k))) return
-        end do
-        equal=.true.
-    end function
 
     pure function declared_entity(items,s,j) result(ref)
         type(statement), intent(in) :: items(0:)
