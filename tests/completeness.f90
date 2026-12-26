@@ -23,7 +23,7 @@ program test_completeness
     use flint_lexical, only: lexical_form
     implicit none
     type(analysis_file), target :: file
-    type(semantic_index) :: idx
+    type(semantic_index), target :: idx
     type(region_list) :: regions
     type(expression_tree) :: tree
     type(reference_binding), allocatable :: refs(:)
@@ -163,6 +163,11 @@ program test_completeness
     call linked_assignment()
     call pointer_assignments()
     call controlled_assignments()
+    call declaration_review()
+    call shape_review()
+    call scope_review()
+    call storage_review()
+    call linked_declarations()
 contains
     logical function checked(status,reason)
         integer, intent(in) :: status,reason
@@ -524,6 +529,313 @@ contains
             if (n<minimum) mask=-1
         end if
     end function
+
+    ! Clause 8: compare source evidence with what a later use actually sees.
+    subroutine declaration_review()
+        use flint_statements, only: stmt_declaration, stmt_data, stmt_parameter
+        use flint_semantics, only: procedure_interface, intent_inout
+        use declarations, only: attr_pointer, attr_target
+        use declared_types, only: is_constant, is_optional, is_assumed_shape
+        use flint_roles, only: role_initializer, role_data_repeat, role_parameter, role_bind_name
+        type(type_fact) :: f
+        type(reference_binding) :: b
+        type(procedure_interface), pointer :: sig
+        integer :: j
+
+        call inspect('program p; real, target :: a(2),b(3,4); end',2,stmt_declaration)
+        call idx%form(2,form_detail)
+        call report('decl-list',form_detail%complete.and.form_detail%rule==801.and.idx%entity_count(2)==2.and. &
+            idx%items(2)%decl%has(attr_target),.true.)
+        call inspect('program p; character(3) :: x,y*5; x=y; end',3,stmt_assignment)
+        call operand(1,f,b)
+        if (f%char_length/=3) error stop 'declaration length'
+        call operand(2,f,b)
+        call report('decl-length',f%char_length==5,contrary=f%char_length>=0)
+        call inspect("module m; use iso_c_binding; integer(c_int),bind(c,name='var')::x; end module",3,stmt_declaration)
+        found=.false.
+        do j=1,regions%count
+            if (regions%items(j)%role/=role_bind_name) cycle
+            call idx%requirement(3,regions%items(j),requirement)
+            found=requirement%constant.and.requirement%default_kind.and.requirement%rule==1031
+        end do
+        call report('decl-bind-name',found)
+        call inspect('program p; integer,save,save::x; end',2,stmt_declaration)
+        call report('decl-duplicate',size(idx%items(2)%decl%attributes)==2)
+        call inspect('program p; integer,pointer,target::x; end',2,stmt_declaration)
+        call report('decl-incompatible',idx%items(2)%decl%has(attr_pointer).and.idx%items(2)%decl%has(attr_target))
+        call inspect('program p; integer,target::x; target x; x=1; end',4,stmt_assignment)
+        call idx%form(3,form_detail)
+        call report('decl-duplicate-separate',idx%items(2)%decl%has(attr_target).and.form_detail%complete.and. &
+            form_detail%rule==862)
+        call inspect('program p; integer,pointer::x=>null(); end',2,stmt_declaration)
+        call idx%form(2,form_detail)
+        call report('decl-null',form_detail%complete.and.any(form_detail%parts(:form_detail%count)%rule==806))
+        call inspect('program p; integer,parameter::n=3; end',2,stmt_declaration)
+        call idx%requirement(2,regions%items(1),requirement)
+        call report('decl-init',regions%items(1)%role==role_initializer.and.requirement%constant,.true.)
+        call inspect('program p; integer n; parameter(n=3); n=2; end',4,stmt_assignment)
+        call operand(1,f,b)
+        verdict=idx%assignment(4)
+        call report('decl-parameter',iand(b%attributes,is_constant)/=0.and.verdict%status==assignment_invalid.and. &
+            verdict%reason==assignment_destination)
+        call inspect('program p; integer n; parameter(n=3); end',3,stmt_parameter)
+        call idx%requirement(3,regions%items(1),requirement)
+        call report('decl-param-expr',regions%items(1)%role==role_parameter.and.requirement%constant)
+        call inspect('program p; integer a(2); data a/2*0/; end',3,stmt_data)
+        found=.false.
+        do j=1,regions%count
+            if (regions%items(j)%role/=role_data_repeat) cycle
+            call idx%requirement(3,regions%items(j),requirement)
+            found=requirement%constant.and.requirement%rule==847
+        end do
+        call report('decl-data-repeat',found)
+
+        call inspect('program p; real,pointer::a(:); a=1; end',3,stmt_assignment)
+        call operand(1,f,b)
+        if (f%rank/=1.or.iand(b%attributes,is_pointer)==0) error stop 'inline pointer'
+        call inspect('program p; pointer a(:); real a; a=1; end',4,stmt_assignment)
+        call operand(1,f,b)
+        call report('decl-pointer',f%rank==1.and.f%category==floating.and.iand(b%attributes,is_pointer)/=0.and. &
+            iand(b%attributes,is_assumed_shape)==0)
+        call inspect('program p; integer a; allocatable a(:); a=[1,2]; end',4,stmt_assignment)
+        call operand(1,f,b)
+        call report('decl-allocatable',f%rank==1.and.iand(b%attributes,is_allocatable)/=0.and.has(effect_allocate,'a'))
+        call inspect('program p; integer a,b; target a; b=a; end',4,stmt_assignment)
+        call operand(1,f,b)
+        if (iand(b%attributes,is_target)/=0) error stop 'target leaked to sibling'
+        call operand(2,f,b)
+        call report('decl-target',iand(b%attributes,is_target)/=0)
+        call inspect('subroutine s(a); integer a; intent(in) a; a=1; end',4,stmt_assignment)
+        call report('decl-input',checked(assignment_invalid,assignment_destination))
+        call inspect('subroutine s(a); integer,pointer,intent(in)::a; a=1; end',3,stmt_assignment)
+        call report('decl-input-target',checked(assignment_valid,0))
+        call inspect('program p; integer a(2); call s(a); contains; subroutine s(x,y); integer x(:),y; '// &
+            'contiguous x; intent(in out) x; optional y; value y; end subroutine; end',3,stmt_call)
+        call_ref=idx%call_binding(3)
+        sig=>idx%signature(call_ref)
+        if (.not.associated(sig)) error stop 'declaration review interface'
+        call report('decl-contiguous',sig%dummy(1)%contiguous.and.sig%dummy(1)%assumed_shape.and. &
+            sig%dummy(1)%intent==intent_inout.and..not.sig%dummy(2)%contiguous)
+        call report('decl-optional',iand(sig%dummy(2)%attributes,is_optional)/=0.and.sig%dummy(2)%value.and. &
+            call_ref%argument_status==arguments_valid)
+        call inspect('program p; integer,parameter::n(2)=[2,3]; integer a(2,3); call s(a); contains; '// &
+            'subroutine s(x); dimension x(n); integer x; end subroutine; end',4,stmt_call)
+        call_ref=idx%call_binding(4)
+        sig=>idx%signature(call_ref)
+        if (.not.associated(sig)) error stop 'vector bound interface'
+        if (sig%dummy(1)%declared%rank/=2) error stop 'host vector dummy rank'
+    end subroutine
+
+    subroutine shape_review()
+        use flint_statements, only: stmt_declaration, stmt_codimension
+        use flint_semantics, only: array_spec, coshape_spec
+        use declarations, only: span
+        use declared_types, only: is_assumed_rank, is_assumed_shape, is_constant
+        type(type_fact) :: f
+        type(reference_binding) :: b
+        type(array_spec) :: spec
+        type(coshape_spec) :: co
+        type(span) :: bounds
+        integer :: t
+        call inspect('program p; integer,dimension(4)::x,y(2,2); x=1; y=1; end',3,stmt_assignment)
+        call operand(1,f,b)
+        if (f%rank/=1) error stop 'shared dimension'
+        call idx%regions(4,regions,access=.true.)
+        call idx%statement_effects(4,r,w)
+        call operand(1,f,b)
+        call report('decl-override',f%rank==2,contrary=f%rank>=0)
+        call inspect('program p; real,codimension[*]::x,y[2,*]; end',2,stmt_declaration)
+        call idx%declarator(2,1,t,bounds,coshape=co)
+        if (co%corank/=1) error stop 'shared codimension'
+        call idx%declarator(2,2,t,bounds,coshape=co)
+        call report('decl-co-override',co%complete.and.co%corank==2)
+        call inspect('program p; integer a(1,1,1,1,1,1,1,1,1,1,1,1,1,1)[2,*]; end',2,stmt_declaration)
+        call idx%declarator(2,1,t,bounds,coshape=co)
+        call idx%shape(2,1,spec)
+        if (.not.spec%complete.or..not.co%complete) error stop 'rank and corank syntax'
+        call report('decl-rank-limit',size(spec%dims)==14.and.co%corank==2)
+        call inspect('subroutine s(n); integer n; real a(0:n); end',3,stmt_declaration)
+        call idx%shape(3,1,spec)
+        if (.not.spec%complete.or.spec%rule/=815.or.regions%count/=2) error stop 'explicit bounds'
+        call operand(2,f,b)
+        call report('decl-bound',f%category==whole.and.f%rank==0.and.b%declaration_token/=0.and. &
+            spec%dims(1)%upper%first==regions%items(2)%tokens%first)
+        call inspect('program p; real a(.true.); end',2,stmt_declaration)
+        call operand(1,f,b)
+        call idx%requirement(2,regions%items(1),requirement)
+        call report('decl-bound-type',requirement%compare(f)=='conflict')
+        call inspect('program p; integer a(4:2),b(0); a=b; end',3,stmt_assignment)
+        call report('decl-empty',checked(assignment_valid,0))
+        call inspect('program p; integer a([2,3]); a=1; end',3,stmt_assignment)
+        call operand(1,f,b)
+        call report('decl-vector',f%rank==2,contrary=f%rank>=0)
+        call inspect('program p; integer a([2,3]),b(2,3); a=b; end',3,stmt_assignment)
+        if (.not.checked(assignment_valid,0)) error stop 'inline vector shape'
+        call inspect('program p; integer,parameter::n(2)=[2,3]; integer a(n); a=1; end',4,stmt_assignment)
+        call operand(1,f,b)
+        call report('decl-vector-name',f%rank==2,.true.)
+        call inspect('program p; integer,parameter::n(2)=[2,3]; integer a(n),b(2,3); a=b; end',4,stmt_assignment)
+        verdict=idx%assignment(4)
+        call report('decl-vector-copy',verdict%status==assignment_valid,.true.)
+        call inspect('program p; integer,parameter::n(0:1)=[2,3]; integer a(n),b(3,2); a=b; end',4,stmt_assignment)
+        if (.not.checked(assignment_invalid,assignment_shape)) error stop 'vector bound shape mismatch'
+        call inspect('program p; integer,parameter::n(2)=[1+1,3]; integer a(n),b(2,3); a=b; end',4,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_shape)) error stop 'symbolic vector values'
+        call inspect('program p; integer,parameter::n(0)=[integer::]; integer a(n); a=1; end',4,stmt_assignment)
+        call operand(1,f,b)
+        if (f%rank/=0) error stop 'empty bounds vector'
+        call inspect('subroutine s(x); real,rank(0)::x; x=1; end',3,stmt_assignment)
+        call operand(1,f,b)
+        if (f%rank/=0.or.iand(b%attributes,is_assumed_shape)/=0) error stop 'scalar rank clause'
+        call inspect('subroutine s(x); real x(0:,:); x=1; end',3,stmt_assignment)
+        call operand(1,f,b)
+        call report('decl-assumed',f%rank==2.and.iand(b%attributes,is_assumed_shape)/=0)
+        call inspect('program p; integer,parameter::x(*)=[1,2]; integer y(2); y=x; end',4,stmt_assignment)
+        call operand(2,f,b)
+        call report('decl-implied',f%rank==1.and.iand(b%attributes,is_constant)/=0.and.iand(b%attributes,is_assumed_size)==0)
+        call inspect('subroutine s(x); real x(..); integer n; n=rank(x); end',4,stmt_assignment)
+        call operand(2,f,b)
+        call report('decl-assumed-rank',any(iand(refs(:tree%count)%attributes,is_assumed_rank)/=0))
+        call inspect('program p; real,allocatable,rank(2)::a; a=1; end',3,stmt_assignment)
+        call operand(1,f,b)
+        call report('decl-rank',f%rank==2.and.iand(b%attributes,is_assumed_shape)==0,.true.)
+        call idx%regions(2,regions)
+        if (regions%count/=1) error stop 'rank expression'
+        call idx%requirement(2,regions%items(1),requirement)
+        call report('decl-rank-expr',requirement%constant.and.requirement%rule==1032)
+        call inspect('program p; real,allocatable::a(:)[:,:]; end',2,stmt_declaration)
+        call idx%declarator(2,1,t,bounds,coshape=co)
+        call idx%shape(2,1,spec)
+        call report('decl-deferred',co%complete.and.co%deferred.and.co%corank==2.and.spec%rule==822)
+        call inspect('program p; integer a(3)[0:2,*]; end',2,stmt_declaration)
+        call idx%declarator(2,1,t,bounds,coshape=co)
+        if (.not.co%complete.or.co%corank/=2) error stop 'explicit coshape'
+        call report('decl-corank',.not.co%deferred.and.co%bounds(1)%lower%first/=0.and.co%bounds(2)%star/=0)
+        call inspect('program p; integer a; codimension a[2,*]; end',3,stmt_codimension)
+        call report('decl-codimension',regions%ncoshapes==1)
+    end subroutine
+
+    subroutine scope_review()
+        use flint_statements, only: stmt_implicit
+        use declared_types, only: unknown
+        type(type_fact) :: f
+        type(reference_binding) :: b
+        call inspect('program p; implicit none(type,external); end',2,stmt_implicit)
+        call idx%form(2,form_detail)
+        call report('decl-none',form_detail%complete.and.count(form_detail%parts(:form_detail%count)%rule==869)==2)
+        call inspect('program p; i=1; end',2,stmt_assignment)
+        call operand(1,f,b)
+        call report('decl-default',f%category==whole.and.f%rank==0,contrary=f%category/=unknown)
+        call inspect('program p; implicit real(i-n); i=1; end',3,stmt_assignment)
+        call idx%form(2,form_detail)
+        call report('decl-letters',form_detail%complete.and.any(form_detail%parts(:form_detail%count)%rule==868))
+        call operand(1,f,b)
+        call report('decl-map',f%category==floating.and.f%rank==0,contrary=f%category/=unknown)
+        call inspect('program p; implicit none; integer i; i=1; end',4,stmt_assignment)
+        call operand(1,f,b)
+        if (f%category/=whole) error stop 'explicit under implicit none'
+        call inspect('program p; implicit none; i=1; end',3,stmt_assignment)
+        call operand(1,f,b)
+        if (f%category/=unknown) error stop 'implicit none invented type'
+        call inspect('program p; integer i; block; real i; i=1; end block; end',5,stmt_assignment)
+        call operand(1,f,b)
+        call report('decl-shadow',f%category==floating.and.b%declaration_token==idx%items(4)%decl%entities(1)%tokens%first)
+        call inspect('program p; integer i; block; import,only:i; i=1; end block; end',5,stmt_assignment)
+        call operand(1,f,b)
+        call report('decl-import',f%category==whole.and.b%declaration_token==idx%items(2)%decl%entities(1)%tokens%first)
+        call inspect('program p; integer i; block; import,none; i=1; end block; end',5,stmt_assignment)
+        call operand(1,f,b)
+        call report('decl-no-host',b%declaration_token==0,contrary=b%declaration_token/=0)
+    end subroutine
+
+    subroutine storage_review()
+        type(type_fact) :: f
+        type(reference_binding) :: b
+        call inspect('program p; block; integer,allocatable::x,y; save x; allocate(x,y); end block; end',6,stmt_end_construct)
+        call report('decl-save',has(effect_deallocate,'y',phase_termination).and..not.has(effect_deallocate,'x'))
+        call inspect('program p; block; integer x; allocatable x; allocate(x); end block; end',6,stmt_end_construct)
+        call report('decl-exit',has(effect_deallocate,'x',phase_termination),.true.)
+        call inspect('module m; type t; integer n; contains; final :: finish; end type; contains; '// &
+            'subroutine run; block; type(t) :: x=t(1), y; end block; end subroutine; '// &
+            'subroutine finish(a); type(t) a; end subroutine; end module',11,stmt_end_construct)
+        call report('decl-init-save',has(effect_finalize,'y').and..not.has(effect_finalize,'x'))
+        call inspect('program p; integer a; common /buf/a(2); a(1)=1; end',4,stmt_assignment)
+        call report('decl-common',preliminary(1)==data_binding)
+        call operand(1,f,b)
+        call report('decl-common-element',f%category==whole.and.f%rank==0.and.has(effect_define,'a'))
+        call inspect('program p; integer a(2); real x; equivalence(a(2),x); a(1)=1; a(2)=1; end',5,stmt_assignment)
+        if (has(effect_undefine,'x')) error stop 'wrong overlay offset'
+        call idx%statement_effects(6,r,w)
+        call report('decl-offset',has(effect_undefine,'x'))
+    end subroutine
+
+    subroutine linked_declarations()
+        use declared_types, only: is_constant
+        type(analysis_set), target :: project
+        type(analysis_file), target :: provider
+        type(type_fact) :: f
+        type(reference_binding) :: b
+        logical :: ok
+        call project%reserve(2)
+        call provider%load_string('m.f90','module m; integer,protected::x; integer y; integer a,n,t; '// &
+            'allocatable a(:); parameter(n=2); target t; integer,allocatable::b(:); integer,parameter::k=2; '// &
+            'integer,target::u; protected q; integer q; integer,parameter::dims(2)=[2,3]; '// &
+            'dimension matrix(dims); integer matrix; contains; subroutine update; q=1; end subroutine; end module',ok)
+        if (.not.ok) error stop 'protected source'
+        call project%capture(2,provider,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'protected capture'
+        call file%load_string('p.f90','program p; use m,only:z=>x,y,a,b,n,k,t,u,q,matrix; y=z; z=1; '// &
+            'b=[1,2]; a=[1,2]; y=k; y=n; y=u; y=t; n=1; q=2; matrix=1; end',ok)
+        if (.not.ok) error stop 'protected consumer'
+        call project%capture(1,file,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'protected consumer capture'
+        call project%link(.true.,ok)
+        if (.not.ok) error stop 'protected link'
+        call project%select_file(1,file,ok)
+        if (.not.ok) error stop 'protected view'
+        call idx%build(file,lookup=project%imports)
+        verdict=idx%assignment(3)
+        if (verdict%status/=assignment_valid) error stop 'read protected variable'
+        verdict=idx%assignment(4)
+        call report('decl-protected',verdict%status==assignment_invalid.and.verdict%reason==assignment_destination,.true.)
+        call idx%statement_effects(5,r,w)
+        if (.not.has(effect_allocate,'b')) error stop 'inline linked allocatable'
+        call idx%statement_effects(6,r,w)
+        call report('decl-linked-alloc',has(effect_allocate,'a'),.true.)
+        call idx%regions(6,regions,access=.true.)
+        call operand(1,f,b)
+        call report('decl-linked-shape',f%rank==1.and.f%category==whole.and.b%object_owner/=0)
+        call report('decl-linked-flag',iand(b%attributes,is_allocatable)/=0,.true.)
+        call idx%statement_effects(7,r,w)
+        call idx%regions(7,regions,access=.true.)
+        call operand(2,f,b)
+        if (iand(b%attributes,is_constant)==0) error stop 'inline linked parameter'
+        call idx%statement_effects(8,r,w)
+        call idx%regions(8,regions,access=.true.)
+        call operand(2,f,b)
+        call report('decl-linked-constant',iand(b%attributes,is_constant)/=0,.true.)
+        call idx%statement_effects(9,r,w)
+        call idx%regions(9,regions,access=.true.)
+        call operand(2,f,b)
+        if (iand(b%attributes,is_target)==0) error stop 'inline linked target'
+        call idx%statement_effects(10,r,w)
+        call idx%regions(10,regions,access=.true.)
+        call operand(2,f,b)
+        call report('decl-linked-target',iand(b%attributes,is_target)/=0,.true.)
+        verdict=idx%assignment(11)
+        call report('decl-linked-write',verdict%status==assignment_invalid.and.verdict%reason==assignment_destination,.true.)
+        verdict=idx%assignment(12)
+        if (verdict%status/=assignment_invalid) error stop 'separate protected'
+        call idx%statement_effects(13,r,w)
+        call idx%regions(13,regions,access=.true.)
+        call operand(1,f,b)
+        if (f%rank/=2) error stop 'linked named vector'
+        call project%select_file(2,provider,ok)
+        if (.not.ok) error stop 'protected provider view'
+        call idx%build(provider,lookup=project%imports)
+        verdict=idx%assignment(18)
+        if (verdict%status/=assignment_valid) error stop 'host protected definition'
+    end subroutine
 
     subroutine inspect(source,s,kind)
         character(*), intent(in) :: source

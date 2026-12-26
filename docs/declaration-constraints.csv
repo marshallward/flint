@@ -1,0 +1,126 @@
+constraint,section,review_question
+C801,8.2,Which attribute kinds recur in one statement?
+C802,8.2,Does BIND with NAME cover exactly one declarator?
+C803,8.2,Does the BIND list contain a procedure name?
+C804,8.2,Does the type allow an entity-specific character length?
+C805,8.2,Is the written length a permitted marker or specification expression?
+C806,8.2,Is the double colon present before an initialized list?
+C807,8.2,Does each PARAMETER declarator have its own initializer?
+C808,8.2,Does the object's role or storage forbid initialization here?
+C809,8.2,Is the function name in an eligible procedure category?
+C810,8.2,Does this object name denote a data object?
+C811,8.2,Does the initialization operator agree with pointer status?
+C812,8.2,Is the initial target compatible with this data pointer?
+C813,8.2,Is this the intrinsic NULL with no arguments?
+C814,8.3,Is SAVE applied to an automatic object?
+C815,8.5.1,Do distinct explicit specifications give the same entity an attribute twice?
+C816,8.5.1,Does an ordinary array function result use an explicit shape list?
+C817,8.5.2,Is the accessibility specifier in a module specification part?
+C818,8.5.5,Is the entity eligible for BIND?
+C819,8.5.5,Is the bound variable declared in a module specification part?
+C820,8.5.5,Is the bound variable interoperable under 18.3?
+C821,8.5.5,Is each member of the bound common block interoperable?
+C822,8.5.6.1,Is the sum of rank and corank at most fifteen?
+C823,8.5.6.1,Is the coarray a component or a variable other than a function result?
+C824,8.5.6.1,Does the coarray have a prohibited intrinsic module type?
+C825,8.5.6.1,Does a coarray potential subobject conflict with pointer or coarray or result status?
+C826,8.5.6.1,Does the entity have a permitted role or allocation and persistence attributes?
+C827,8.5.6.2,Does an allocatable coarray have deferred coshape?
+C828,8.5.6.3,Does a nonallocatable coarray have explicit coshape?
+C829,8.5.6.3,Is a nonconstant cobound permitted in the enclosing scope?
+C830,8.5.7,Does the shape and pointer or dummy status permit CONTIGUOUS?
+C831,8.5.8.2,Is the scope permitted for nonconstant explicit bounds?
+C832,8.5.8.2,Do the two vector bounds have equal size?
+C833,8.5.8.2,Is each vector bound a restricted rank-one integer expression of constant size?
+C834,8.5.8.4,Is the shape form permitted for a pointer or allocatable array?
+C835,8.5.8.5,Does an assumed-size list belong to a dummy data object?
+C836,8.5.8.5,Can this assumed-size type undergo INTENT(OUT) entry processing?
+C837,8.5.8.5,Does the single starred dimension belong to a dummy or named constant?
+C838,8.5.8.6,Is the implied-shape array a named constant?
+C839,8.5.8.7,Is this an eligible assumed-rank associate name or dummy?
+C840,8.5.8.7,Is each use of the assumed-rank name in an allowed context?
+C841,8.5.8.7,Is this actual eligible for an assumed-rank OUT dummy?
+C842,8.5.9,Are EXTERNAL and INTRINSIC both specified?
+C843,8.5.9,Does EXTERNAL redeclare a procedure defined by this external subprogram?
+C844,8.5.9,Does EXTERNAL redeclare the procedure of the interface body?
+C845,8.5.10,Does INTENT belong to a dummy data object or dummy procedure pointer?
+C846,8.5.10,Does a nonpointer IN dummy appear in a variable definition context?
+C847,8.5.10,Does an IN pointer appear in a pointer association context?
+C848,8.5.10,Would OUT affect an allocatable coarray including a subobject?
+C849,8.5.10,Does OUT affect a prohibited synchronization type including a subcomponent?
+C850,8.5.11,Do an explicitly intrinsic generic and visible extensions agree on procedure class?
+C851,8.5.12,Is the OPTIONAL entity a dummy argument?
+C852,8.5.13,Is named constant status consistent with the entity's other roles?
+C853,8.5.13,Are bounds and length parameters of a named constant constant expressions?
+C854,8.5.14,Does POINTER conflict with ALLOCATABLE or INTRINSIC or TARGET or coarray status?
+C855,8.5.14,Does a named procedure pointer have EXTERNAL?
+C856,8.5.15,Is PROTECTED specified in a module specification part?
+C857,8.5.15,Is the protected entity a variable or procedure pointer?
+C858,8.5.15,Is a protected entity in a common block?
+C859,8.5.15,Is a use-associated protected nonpointer used in a definition context or as a data target?
+C860,8.5.15,Is a use-associated protected pointer used in a pointer association context?
+C861,8.5.16,Is the saved entity a variable or procedure pointer or common block?
+C862,8.5.16,Is explicit SAVE barred by the entity's role or storage?
+C863,8.5.17,Is the rank constant in the supported nonnegative range?
+C864,8.5.17,Does a rank clause belong to a dummy data object or pointer or allocatable?
+C865,8.5.18,Is the TARGET entity a variable?
+C866,8.5.18,Does a TARGET entity also have POINTER?
+C867,8.5.19,Is VALUE applied to an eligible dummy data object?
+C868,8.5.19,Are other attributes and intent compatible with VALUE?
+C869,8.5.19,Does a BIND dummy combine OPTIONAL with VALUE?
+C870,8.5.20,Is VOLATILE applied to a variable other than an IN dummy?
+C871,8.5.20,Is VOLATILE being added to an associated coarray or object with a coarray potential subobject?
+C872,8.5.20,Is a coarray-related VOLATILE specification local to this BLOCK?
+C873,8.6.1,Is access specified in a module with at most one default statement?
+C874,8.6.1,Does each access name denote an eligible entity?
+C875,8.6.1,Is the named module referenced by USE in this scope?
+C876,8.6.1,Is the module named only once across access lists?
+C877,8.6.4,Does BIND with NAME specify one entity?
+C878,8.6.7,Does a DATA object include coindexing?
+C879,8.6.7,Is the DATA variable a designator with constant selection expressions?
+C880,8.6.7,Do origin and storage permit DATA initialization here?
+C881,8.6.7,Does a pointer occur before the final whole part of a DATA designator?
+C882,8.6.7,Is the implied-DO array element a variable?
+C883,8.6.7,Is the implied-DO scalar component a variable?
+C884,8.6.7,Is a subscript list present in the component path?
+C885,8.6.7,Do implied-DO subscripts meet the constant and loop-variable scope rules?
+C886,8.6.7,Is the repeat count nonnegative and any named repeat previously defined?
+C887,8.6.7,Is the DATA value's named constant or constructor type previously defined?
+C888,8.6.7,Is the DATA constructor a constant expression?
+C889,8.6.7,Is the repeat subobject integer?
+C890,8.6.7,Is the selected subobject part of a constant?
+C891,8.6.7,Are all subscript and substring bounds of the constant subobject constant expressions?
+C892,8.6.12,Does the procedure pointer entity have EXTERNAL?
+C893,8.6.14,Does a listless SAVE coexist with another explicit SAVE?
+C894,8.6.14,Does the saved procedure pointer name resolve to a procedure pointer?
+C895,8.7,Is IMPLICIT NONE unique and before every PARAMETER statement?
+C896,8.7,Does TYPE or EXTERNAL recur in one IMPLICIT NONE?
+C897,8.7,Is a null type mapping combined with another IMPLICIT statement?
+C898,8.7,Is the final letter strictly later than the initial letter?
+C899,8.7,Is the explicit interface or EXTERNAL requirement respected in nested scopes?
+C8100,8.8,Is IMPORT permitted in this scope?
+C8101,8.8,Does each import name denote a host entity?
+C8102,8.8,Are ONLY and other import forms mixed in one scope?
+C8103,8.8,Is IMPORT NONE used in a submodule?
+C8104,8.8,Is IMPORT NONE or ALL the only IMPORT in its scope?
+C8105,8.8,Is the interface body's host entity available at the required point?
+C8106,8.8,Is an explicitly imported or ALL-imported host entity hidden locally?
+C8107,8.9,Does the group name conflict with a use-associated name?
+C8108,8.9,Is an assumed-size array listed in a namelist?
+C8109,8.9,Is the member or a direct component of enumeration type?
+C8110,8.10.1.1,Is the base object eligible for EQUIVALENCE?
+C8111,8.10.1.1,Is the designator limited to one part reference?
+C8112,8.10.1.1,Does an equivalence object have TARGET?
+C8113,8.10.1.1,Are subscript and substring range expressions integer constant expressions?
+C8114,8.10.1.1,Is every member of a numeric storage set in the permitted family?
+C8115,8.10.1.1,Is every member of a character storage set in the permitted family?
+C8116,8.10.1.1,Do other sequence objects have the required shared type?
+C8117,8.10.1.1,Do other intrinsic objects have the required shared type and kind?
+C8118,8.10.1.1,Does protection agree throughout the equivalence set?
+C8119,8.10.1.1,Is an equivalence object accessed by use association?
+C8120,8.10.1.1,Does an equivalenced substring have zero length?
+C8121,8.10.2.1,Is the COMMON array specification an explicit shape list?
+C8122,8.10.2.1,Does a variable occur twice across COMMON lists in this scope?
+C8123,8.10.2.1,Is the entity eligible for common block storage?
+C8124,8.10.2.1,Is the derived type BIND or SEQUENCE without default initialization?
+C8125,8.10.2.1,Is a COMMON variable accessed by use association?

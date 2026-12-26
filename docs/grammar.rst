@@ -2,13 +2,16 @@ Fortran grammar and feature history
 ===================================
 
 The `grammar inventory <grammar.csv>`_ lists the 502 distinct numbered
-rules in `J3/24-007 <https://j3-fortran.org/doc/year/24/24-007.pdf>`_,
+syntax rules in `J3/24-007 <https://j3-fortran.org/doc/year/24/24-007.pdf>`_,
 the Fortran 2023 working document. The first three describe notation.
 Rule numbers are specific to this edition. A rule can span several
 editions of the language: for example, R1130 includes both the 2018
 locality specifiers and the 2023 REDUCE specifier.
 
-The ``review`` column records the evidence examined so far:
+Subclause 4.1.1 calls these **syntax rules** and describes the variant
+of Backus–Naur form used to write them. In grammar terminology they
+are also called productions. The identifiers and rule names come from
+the draft. Flint supplies the ``review`` column:
 
 * ``notation``: a convention for reading other rules.
 * ``partial``: some structure represented by the frontend, for example

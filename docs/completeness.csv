@@ -78,3 +78,58 @@ forall-destination,10.2.4.1,R1053 R1054,C1039,Infer,partial,observed,Does the il
 forall-procedure,10.2.4.1,R1053 R1520,C1040,Infer,partial,observed,Can an explicit function call in a FORALL body be linked to its local definition?
 forall-action,10.2.4.3,R1054 R1056,,Effects,partial,observed,Is the embedded FORALL assignment recognized with a destination definition?
 forall-index,10.2.4.3(3),R1056 R1125,,Infer,partial,observed,Does a FORALL index use retain its local identity?
+decl-list,8.2,R801 R802 R803,,Parse,verified,observed,Does one typed statement retain TARGET and two distinct declarators?
+decl-length,8.2,R803,C804,Infer,partial,observed,Does an entity length override just that character declarator?
+decl-bind-name,8.5.5,R801 R808,C802,Infer,partial,observed,Does the BIND name require a default character constant expression?
+decl-duplicate-separate,8.5.1,R801 R802 R862,C815,Parse,partial,observed,Can both the inline and separate TARGET specifications be located?
+decl-override,8.2(2),R801 R803 R814,,Infer,partial,observed,Does an entity array spec override shared DIMENSION for just that name?
+decl-co-override,8.2(2),R801 R803 R809,,Parse,partial,observed,Does an entity coarray spec override shared CODIMENSION for just that name?
+decl-rank-limit,8.5.6.1,R809 R814,C822,Parse,partial,observed,Can the two inquiries expose rank 14 and corank two in a prohibited combination?
+decl-duplicate,8.2,R801 R802,C801,Parse,partial,observed,Are both occurrences of a duplicate SAVE attribute preserved?
+decl-incompatible,8.5.14,R802,C854,Parse,partial,observed,Are both POINTER and TARGET preserved in the prohibited combination?
+decl-null,8.2,R803 R805 R806,C813,Parse,partial,observed,Is the NULL() initialization recognized as R806?
+decl-init,8.2,R801 R803 R805,C807,Infer,verified,observed,Does the parameter initializer carry a constant expression requirement?
+decl-parameter,8.5.13,R854 R855 R1033,C852,Infer,partial,observed,Does a separate PARAMETER statement prevent a later definition by assignment?
+decl-param-expr,8.6.11,R854 R855,,Infer,partial,observed,Does the separate PARAMETER value carry a constant requirement?
+decl-data-repeat,8.6.7,R840 R841 R846 R847,C886,Infer,partial,observed,Is a DATA repetition count identified with a constant requirement?
+decl-pointer,8.6.12,R856 R857 R822,C834,Infer,partial,observed,Does POINTER preceding a type declaration give the array deferred rather than assumed shape?
+decl-allocatable,8.6.2,R832 R833 R822 R1033,,Effects,partial,observed,Does a separate ALLOCATABLE statement allow whole-array assignment to allocate?
+decl-target,8.6.15,R862 R863,C865,Infer,partial,observed,Does a separate TARGET statement mark only the specified entity?
+decl-input,8.5.10,R828 R852 R1033,C846,Infer,partial,observed,Does separate INTENT(IN) prohibit assignment to a nonpointer dummy?
+decl-input-target,8.5.10,R828 R1033,C847,Infer,partial,observed,Does INTENT(IN) on a pointer permit assignment through it?
+decl-contiguous,8.5.7,R820 R828 R839 R852,C830,Infer,partial,observed,Does the interface retain separate CONTIGUOUS and IN OUT on an assumed-shape dummy?
+decl-optional,8.5.12,R853 R864,C851,Infer,partial,observed,Does the interface retain separate OPTIONAL and VALUE and accept omission?
+decl-bound,8.5.8.2,R815 R816 R817,C831,Infer,partial,observed,Can the upper bound of an automatic array be resolved to a scalar integer dummy?
+decl-bound-type,8.5.8.2,R815 R817,,Infer,partial,observed,Does a logical upper bound conflict with the bound requirement?
+decl-empty,8.5.8.2(4),R815 R1033,,Infer,partial,observed,Does 4:2 conform to a zero extent?
+decl-vector,8.5.8.2(1),R818 R819,C833,Infer,partial,observed,Does a two-element integer constructor as upper bounds yield rank two?
+decl-vector-name,8.5.8.2(1),R818 R819,C833,Infer,partial,observed,Does a named two-element integer vector of upper bounds yield rank two?
+decl-vector-copy,8.5.8.2(1),R818 R819 R1033,,Infer,partial,observed,Does assignment from an explicitly conforming matrix pass with named vector bounds?
+decl-assumed,8.5.8.3,R820,,Infer,partial,observed,Does a dummy with 0: and : have rank two and assumed shape?
+decl-implied,8.5.8.6,R825 R826,C838,Infer,partial,observed,Is a parameter with one star distinguished from an assumed-size dummy?
+decl-assumed-rank,8.5.8.7,R827,C840,Infer,partial,observed,Does RANK(x) preserve the assumed-rank attribute of x?
+decl-rank,8.5.17(2),R829,C864,Infer,partial,observed,Does a literal RANK(2) on an allocatable yield rank two?
+decl-rank-expr,8.5.17,R829 R1032,C863,Infer,partial,observed,Does the RANK argument require a scalar integer constant expression?
+decl-deferred,8.5.6.2,R809 R810 R822,C827,Parse,partial,observed,Are deferred array shape and two deferred codimensions distinguished?
+decl-corank,8.5.6.3,R809 R811 R812 R813,C828,Parse,partial,observed,Are explicit corank two and the lower cobound and final star retained?
+decl-codimension,8.6.5,R837 R838 R809,,Parse,partial,observed,Does a separate CODIMENSION statement supply a coshape region?
+decl-none,8.7,R866 R869,C896,Parse,partial,observed,Does IMPLICIT NONE retain both TYPE and EXTERNAL?
+decl-default,8.7(3),R866 R1033,,Infer,unsupported,missing,Does an otherwise undeclared i acquire default scalar integer type?
+decl-letters,8.7,R866 R867 R868,C898,Parse,partial,observed,Does an implicit type specification retain its letter range?
+decl-map,8.7(3),R866 R867 R868,,Infer,unsupported,missing,Does IMPLICIT REAL(I-N) change the type of i?
+decl-shadow,8.7,R801 R1033,,Infer,partial,observed,Does the inner explicit declaration hide a same-named host variable?
+decl-import,8.8,R870,C8101,Infer,partial,observed,Does IMPORT ONLY preserve the host declaration identity of a listed name?
+decl-no-host,8.8,R870,C8104,Infer,partial,observed,Does IMPORT NONE prevent an unlisted name from acquiring the host declaration?
+decl-save,8.5.16(2),R859 R860,,Effects,partial,observed,Does a separate SAVE list suppress END BLOCK deallocation only for its member?
+decl-exit,8.6.2,R832 R833,,Effects,partial,observed,Does an allocated local with separate ALLOCATABLE get END BLOCK cleanup?
+decl-init-save,8.4(3),R803 R805,,Effects,partial,observed,Does explicit initialization suppress END BLOCK finalization for just that declarator?
+decl-common,8.10.2.1,R876 R877,C8121,Bind,partial,observed,Does a COMMON array specification establish an array reference before inference?
+decl-common-element,8.10.2.1,R876 R877 R1033,,Effects,partial,observed,Is the COMMON element a scalar integer with a recorded definition?
+decl-offset,8.10.1.2,R873 R874 R875,,Effects,unsupported,missing,Does defining just the overlaid second array element undefine the differently typed scalar?
+decl-protected,8.5.15,R802 R1033,C859,Infer,partial,observed,Does assignment reject a renamed use-associated protected variable while allowing a read?
+decl-linked-alloc,8.6.2,R832 R833 R1033,,Effects,partial,observed,Does imported separate ALLOCATABLE yield the same potential allocation as the inline form?
+decl-linked-shape,8.6.2,R832 R833,,Infer,partial,observed,Does a separate ALLOCATABLE array specification supply rank and type across files?
+decl-linked-flag,8.6.2,R832 R833,,Infer,partial,observed,Does the imported binding retain separate ALLOCATABLE?
+decl-linked-constant,8.6.11,R854 R855,,Infer,partial,observed,Does the imported binding retain separate PARAMETER?
+decl-linked-target,8.6.15,R862 R863,,Infer,partial,observed,Does the imported binding retain separate TARGET?
+decl-linked-write,8.5.13,R854 R855 R1033,C852,Infer,partial,observed,Does assignment reject an imported separately declared named constant?

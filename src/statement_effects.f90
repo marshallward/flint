@@ -699,7 +699,7 @@ contains
             associate(v=>self%context)
                 ref=self%names%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.)
                 if (ref%statement==0.or.ref%entity<=0.or.ref%callable) return
-                info=facts_for(v,self%scopes,ref)
+                info=facts_for(v,self%scopes,ref,self%names)
                 f%rank=info%rank
                 f%category=info%spec%category
                 name=info%spec%type_name
@@ -752,12 +752,12 @@ contains
                             end do
                         end associate
                         if (.not.implicit_object(t,opening,f)) cycle
-                        if (iand(obj%root%attributes,is_pointer)/=0) cycle
-                        if (f%category/=derived.and..not.d%has(attr_allocatable)) cycle
+                        if (iand(obj%root%attributes,ior(is_pointer,is_constant))/=0) cycle
+                        if (f%category/=derived.and.iand(obj%root%attributes,is_allocatable)==0) cycle
                         call result%add_subject(obj)
                         subject=result%nsubjects
                         if (f%category==derived) call finalize(f)
-                        if (d%has(attr_allocatable)) call emit(effect_deallocate,.true.)
+                        if (iand(obj%root%attributes,is_allocatable)/=0) call emit(effect_deallocate,.true.)
                     end do entity
                 end associate
             end do
@@ -1341,14 +1341,14 @@ contains
             associate(v=>self%context)
                 ref=self%names%find(v%text,v%lo,v%hi,v%hash,token,self%scopes(current)%scope,.true.)
                 if (ref%name/=token.or.ref%statement==0) return
-                info=facts_for(v,self%scopes,ref)
+                info=facts_for(v,self%scopes,ref,self%names)
                 if (info%rank/=0.or..not.info%spec%default_kind) return
                 do j=1,size(work%group_members)
                     t=work%group_members(j)
                     if (work%groups(t)/=group.or.t==token) cycle
                     ref=self%names%find(v%text,v%lo,v%hi,v%hash,t,self%scopes(current)%scope,.true.)
                     if (ref%name/=t.or.ref%statement==0) cycle
-                    info=facts_for(v,self%scopes,ref)
+                    info=facts_for(v,self%scopes,ref,self%names)
                     if (info%rank/=0.or..not.info%spec%default_kind.or.info%spec%category==category) cycle
                     if (.not.any(info%spec%category==[whole,floating,boolean])) cycle
                     if (.not.implicit_object(t,ref%scope,f)) cycle

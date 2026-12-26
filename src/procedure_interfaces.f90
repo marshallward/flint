@@ -7,7 +7,8 @@ module procedure_interfaces
     use syntax, only: statement
     use procedure_headers, only: header_spec, read_procedure_header
     use declarations, only: attr_intent, attr_contiguous, attr_value, span
-    use declared_types, only: declared_entity, facts_for, declaration_facts, is_optional, is_pointer, is_allocatable, &
+    use declared_types, only: declaration_lookup, entity_ref, facts_for, declaration_facts
+    use declared_types, only: is_optional, is_pointer, is_allocatable, &
                               is_assumed_shape, is_assumed_size, record_shape
     use declared_types, only: read_intent, intent_unspecified, intent_in, intent_out, intent_inout
     use type_facts, only: type_fact, selector, kind_default, kind_double
@@ -34,7 +35,9 @@ module procedure_interfaces
         type(dummy_characteristics), allocatable :: dummy(:)
     end type
 contains
-    subroutine read_interface(v,st,s,sig)
+    subroutine read_interface(v,st,s,sig,names)
+        class(declaration_lookup), intent(in) :: names
+        type(entity_ref) :: ref
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: st(0:)
         integer, intent(in) :: s
@@ -67,7 +70,9 @@ contains
                     do j=1,size(decl%entities)
                         d=slot(decl%entities(j)%tokens%first)
                         if (d==0) cycle
-                        info=facts_for(v,st,declared_entity(st,i,j))
+                        ref=names%find(v%text,v%lo,v%hi,v%hash,decl%entities(j)%tokens%first,s,.false.)
+                        if (ref%statement/=i.or.ref%entity/=j) cycle
+                        info=facts_for(v,st,ref,names)
                         associate(arg=>sig%dummy(d),f=>sig%dummy(d)%declared)
                             arg%attributes=ior(arg%attributes,info%attributes)
                             f%category=info%spec%category
@@ -118,6 +123,10 @@ contains
                     do while(objects%next(v,obj))
                         d=slot(obj%name)
                         if (d==0) cycle
+                        ! Explicitly typed dummies already have the merged
+                        ! attributes and shape, in either statement order.
+                        ref=names%find(v%text,v%lo,v%hi,v%hash,obj%name,s,.false.)
+                        if (ref%entity>0) cycle
                         associate(flags=>sig%dummy(d)%attributes)
                             if (st(i)%kind==stmt_pointer) flags=ior(flags,is_pointer)
                             if (st(i)%kind==stmt_allocatable) flags=ior(flags,is_allocatable)

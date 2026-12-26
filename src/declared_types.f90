@@ -1,7 +1,8 @@
 ! Local declaration identities and type, rank and role inquiries.
 module declared_types
     use iso_fortran_env, only: int16
-    use array_specs, only: array_spec_rank, literal_bound
+    use array_specs, only: array_spec_rank, literal_bound, literal_extents, dimension_spec, ordinary_bound, bounds_rank
+    use declarations, only: attr_rank, attr_protected
     use type_selectors, only: type_selector, read_selector
     use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
     use declarations, only: span, spelling, attr_optional, attr_allocatable, attr_target, attr_intent, attr_external
@@ -26,7 +27,7 @@ module declared_types
     integer(int16), parameter, public :: attributes_known=1, is_constant=2, is_pointer=4, is_allocatable=8, &
         is_optional=16, is_assumed_size=32, is_assumed_rank=64, is_target=128, is_dummy=256, &
         is_procedure=512, is_assumed_type=1024, is_unlimited=2048, is_input=4096, is_assumed_shape=8192, &
-        is_polymorphic=16384
+        is_polymorphic=16384, is_protected=ibset(0_int16,15)
     public :: mark_optional_dummy, record_shape
     integer, parameter, public :: intent_unspecified=0, intent_in=1, intent_out=2, intent_inout=3
     public :: read_intent
@@ -38,6 +39,23 @@ module declared_types
         type(span) :: separate_shape
         integer(int16) :: attributes=0
     end type
+    ! A declaration can refer to other entities in its declaring scope.
+    ! Keep lookup independent of the procedure and project summaries.
+    type, abstract, public :: declaration_lookup
+    contains
+        procedure(find_entity), deferred :: find
+    end type
+    abstract interface
+        function find_entity(self,text,lo,hi,hash,t,owner,host,derived,procedures) result(ref)
+            import declaration_lookup, entity_ref
+            class(declaration_lookup), intent(in) :: self
+            character, intent(in) :: text(:)
+            integer, intent(in) :: lo(:),hi(:),hash(:),t,owner
+            logical, intent(in) :: host
+            logical, optional, intent(in) :: derived,procedures
+            type(entity_ref) :: ref
+        end function
+    end interface
     integer, parameter :: prefix_result=-2
     ! Borrow token spans from the same view as the entity_ref. The selector
     ! may be an expression; its meaning belongs to the declaring scope.
@@ -52,6 +70,7 @@ module declared_types
     type declaration_facts
         type(type_specification) :: spec
         type(span) :: shape
+        type(span) :: upper_vector
         integer :: rank=-1
         integer(int16) :: attributes=0
     end type
@@ -203,7 +222,8 @@ contains
         if (shape%first == 0) shape = ref%separate_shape
     end function
 
-    function facts_for(v,items,ref) result(f)
+    function facts_for(v,items,ref,names) result(f)
+        class(declaration_lookup), optional, intent(in) :: names
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: items(0:)
         type(entity_ref), intent(in) :: ref
@@ -219,17 +239,20 @@ contains
                     items(ref%statement)%decl%entities(ref%entity)%length_spec(),f%spec%char_length)
             end associate
         end if
-        f%rank=declared_rank(v,items,ref,f%shape,f%attributes)
+        f%rank=declared_rank(v,items,ref,f%shape,f%attributes,names,f%upper_vector)
         f%attributes=ior(f%attributes,f%spec%attributes)
     end function
 
-    integer function declared_rank(v,items,ref,bounds,attributes) result(rank)
+    integer function declared_rank(v,items,ref,bounds,attributes,names,upper_vector) result(rank)
+        type(span), optional, intent(out) :: upper_vector
+        class(declaration_lookup), optional, intent(in) :: names
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: items(0:)
         type(entity_ref), intent(in) :: ref
         type(span), optional, intent(out) :: bounds
         integer(int16), optional, intent(out) :: attributes
-        integer :: rule,i
+        integer :: rule,i,value,sizes(2)
+        type(dimension_spec) :: candidate
         type(span) :: shape
         logical :: rank_unknown
         rank=-1
@@ -255,13 +278,64 @@ contains
         if (ref%entity <= 0 .and. ref%entity /= prefix_result .and. ref%separate_shape%first == 0) return
         shape = declared_shape(items, ref, rank_unknown)
         if (present(bounds)) bounds=shape
-        if (rank_unknown) return
+        if (rank_unknown) then
+            associate(attrs=>items(ref%statement)%decl%attributes)
+                do i=1,size(attrs)
+                    if (attrs(i)%kind/=attr_rank.or.attrs(i)%last<attrs(i)%first+3) cycle
+                    if (.not.literal_bound(v,span(attrs(i)%first+2,attrs(i)%last-1),value)) return
+                    if (value<0.or.value>15) return
+                    rank=value
+                    if (rank>0.and.present(attributes)) call record_shape(820,attributes)
+                    return
+                end do
+            end associate
+            return
+        end if
         if (shape%first == 0) then
             rank = 0
         else
-            rank = array_spec_rank(v, shape, rule)
+            rank = array_spec_rank(v, shape, rule,candidate)
+            if (present(names).and.candidate%rule/=0) then
+                sizes(1)=named_size(candidate%lower)
+                sizes(2)=named_size(candidate%upper,upper_vector)
+                if (any(sizes/=ordinary_bound)) rank=bounds_rank(v,candidate,sizes)
+                if (present(upper_vector).and.candidate%lower%first==0.and.candidate%upper%first>0) then
+                    select case(spelling(v%text,v%lo,v%hi,candidate%upper%first))
+                    case('[','(/')
+                        upper_vector=candidate%upper
+                    end select
+                end if
+            end if
             if (present(attributes)) call record_shape(rule,attributes)
         end if
+    contains
+        ! R818/R821: the vector's extent determines rank. Its values
+        ! are not needed. Never recurse into another symbolic bound.
+        integer function named_size(bound,initializer) result(n)
+            type(span), optional, intent(out) :: initializer
+            type(span), intent(in) :: bound
+            type(entity_ref) :: source
+            type(span) :: dims
+            integer :: t,extent(1)
+            logical :: unresolved
+            n=ordinary_bound
+            t=bound%first
+            if (t==0.or.t/=bound%last) return
+            if (v%hash(t)==0) return
+            source=names%find(v%text,v%lo,v%hi,v%hash,t,ref%scope,.true.)
+            if (source%statement==0) return
+            dims=declared_shape(items,source,unresolved)
+            if (unresolved) n=-1
+            if (dims%first==0) return
+            call literal_extents(v,dims,extent)
+            n=extent(1)
+            if (n>15) n=-1
+            if (.not.present(initializer).or.n<=0.or.candidate%lower%first/=0) return
+            if (source%entity<=0.or.iand(source%attributes,is_constant)==0) return
+            associate(init=>items(source%statement)%decl%entities(source%entity)%initialization)
+                if (init%first>0) initializer=span(init%first+1,init%last)
+            end associate
+        end function
     end function
 
     pure subroutine record_shape(rule,attributes)
@@ -303,6 +377,7 @@ contains
             if (decl%has(attr_allocatable)) ref%attributes=ior(ref%attributes,is_allocatable)
             if (decl%has(attr_optional)) ref%attributes=ior(ref%attributes,is_optional)
             if (decl%has(attr_target)) ref%attributes=ior(ref%attributes,is_target)
+            if (decl%has(attr_protected)) ref%attributes=ior(ref%attributes,is_protected)
         end associate
     end function
 

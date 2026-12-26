@@ -10,6 +10,8 @@ module array_specs
     private
     public :: array_spec, dimension_spec, read_array_spec, array_spec_rank, literal_extents
     public :: element_count, literal_bound
+    public :: bounds_rank, vector_extents
+    integer, parameter, public :: ordinary_bound=-2
     type dimension_spec
         type(span) :: lower, upper
         integer :: colon = 0, star = 0, rule = 0
@@ -29,15 +31,41 @@ contains
         call scan(v, tokens, spec, deferred, allocation, pointer_bounds)
     end subroutine read_array_spec
 
-    integer function array_spec_rank(v, tokens, rule) result(rank)
+    integer function array_spec_rank(v, tokens, rule, candidate) result(rank)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: tokens
         integer, optional, intent(out) :: rule
+        type(dimension_spec), optional, intent(out) :: candidate
         type(array_spec) :: spec
 
-        call scan(v, tokens, spec, rank=rank)
+        call scan(v, tokens, spec, rank=rank,candidate=candidate)
         if (present(rule)) rule=merge(spec%rule,0,spec%complete)
     end function array_spec_rank
+
+    ! Only a simple integer constructor with default lower bounds.
+    ! Read the values lazily; knowing the vector size alone suffices for rank.
+    subroutine vector_extents(v,tokens,extents)
+        type(semantic_source), intent(in) :: v
+        type(span), intent(in) :: tokens
+        integer, intent(out) :: extents(:)
+        type(expression_tree) :: tree
+        integer :: i,item,x,values(size(extents))
+        extents=-1
+        if (tokens%first<=0.or.tokens%last<=tokens%first+1) return
+        call read_expression(v,tokens,tree)
+        if (tree%root==0) return
+        if (tree%nodes(tree%root)%kind/=array_node) return
+        item=tree%nodes(tree%root)%child
+        i=0
+        do while(item/=0)
+            if (i==size(values)) return
+            if (.not.literal_bound(v,span(tree%nodes(item)%first,tree%nodes(item)%last),x)) return
+            i=i+1
+            values(i)=max(0,x)
+            item=tree%nodes(item)%next
+        end do
+        if (i==size(values)) extents=values
+    end subroutine
 
     ! Use the rank-only scan to avoid allocating a dimension list for
     ! conformance checks. A negative extent means insufficient evidence.
@@ -134,7 +162,7 @@ contains
 
     ! Rank inquiries need only the current dimension and list summary.
     ! Materialize the ordered spans only for structural inquiries.
-    subroutine scan(v, tokens, spec, deferred, allocation, pointer_bounds, rank, extents, lower)
+    subroutine scan(v, tokens, spec, deferred, allocation, pointer_bounds, rank, extents, lower,candidate)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: tokens
         type(array_spec), intent(out) :: spec
@@ -142,6 +170,7 @@ contains
         integer, optional, intent(out) :: rank
         integer, optional, intent(inout) :: extents(:)
         integer, optional, intent(out) :: lower(:)
+        type(dimension_spec), optional, intent(out) :: candidate
         integer :: low
         type(dimension_spec), allocatable :: dims(:), more(:)
         type(dimension_spec) :: d
@@ -236,7 +265,10 @@ contains
         end if
         if (present(rank)) then
             rank = n
-            if (spec%vector_rule /= 0) rank = bounds_rank(v, d)
+            if (spec%vector_rule /= 0) then
+                if (present(candidate)) candidate=d
+                rank = bounds_rank(v, d)
+            end if
         else if (n == 1) then
             spec%dims = [d]
         else
@@ -283,14 +315,21 @@ contains
 
     ! R818 allows either or both bounds to be vectors. R821 has only a
     ! lower bound. Zero is a genuine vector size, hence a scalar entity.
-    integer function bounds_rank(v, d) result(rank)
+    integer function bounds_rank(v, d, sizes) result(rank)
         type(semantic_source), intent(in) :: v
         type(dimension_spec), intent(in) :: d
         integer :: lower, upper
-        integer, parameter :: ordinary = -2
+        integer, optional, intent(in) :: sizes(2)
+        integer, parameter :: ordinary = ordinary_bound
 
-        lower = vector_size(d%lower)
-        upper = vector_size(d%upper)
+        lower=ordinary
+        upper=ordinary
+        if (present(sizes)) then
+            lower=sizes(1)
+            upper=sizes(2)
+        end if
+        if (lower==ordinary) lower = vector_size(d%lower)
+        if (upper==ordinary) upper = vector_size(d%upper)
         if (lower == ordinary .and. upper == ordinary) then
             rank = 1
         else if (lower == ordinary) then

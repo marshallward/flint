@@ -333,10 +333,11 @@ contains
             type(declaration_facts) :: info
             type(kind_query) :: q
             if (ref%statement==0) return
-            info=facts_for(v,st,ref)
+            info=facts_for(v,st,ref,names)
             if (present(part).and.present(bindings)) then
                 bindings(part)%attributes=info%attributes
                 bindings(part)%declared_shape=info%shape
+                bindings(part)%upper_vector=info%upper_vector
             end if
             f=specification(v,names,info%spec,ref%scope)
             if (info%spec%selector%last>info%spec%selector%first) then
@@ -514,6 +515,7 @@ contains
                 bindings(part)%object_owner=owner
                 bindings(part)%object_slot=slot
                 bindings(part)%attributes=info%attributes
+                bindings(part)%use_associated=info%use_associated
             end if
             f=linked_fact(info,owner)
             if (owner==0.and.f%category==string_type) &

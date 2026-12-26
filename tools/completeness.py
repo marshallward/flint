@@ -21,20 +21,30 @@ def inventory(name):
         return list(csv.DictReader(stream))
 
 
-def draft_links(path, rules):
+def draft_links(path, rules, declarations):
     text = path.read_text(encoding='utf-8')
-    # A few productions have several alternatives on separately numbered lines.
+    # A few syntax rules have several alternatives on separately numbered lines.
     if set(re.findall(r'^\s*\d+\s+(R\d{3,})\b', text, re.M)) != rules:
-        raise ValueError('draft productions disagree with grammar.csv')
+        raise ValueError('draft syntax rules disagree with grammar.csv')
     rows = re.findall(r'^\s*\d+\s+(C\d{3,})\b(?:[ \t]+\((R[\d R]+)\))?', text, re.M)
     if [key for key, _ in rows] != CONSTRAINTS:
         raise ValueError('expected J3/24-007 constraint sequence; use pdftotext -layout')
+    # Numbered section headings in the body have a printed line number.
+    # The table of contents and inline references are not section starts.
+    section = None
+    for line in text.splitlines():
+        heading = re.match(r'^\s*\d+\s+(8(?:\.\d+)+)\s+[A-Z]', line)
+        if heading:
+            section = heading[1]
+        constraint = re.match(r'^\s*\d+\s+(C8\d+)\b', line)
+        if constraint and declarations[constraint[1]]['section'] != section:
+            raise ValueError(f'check draft section for {constraint[1]}')
     links = {key: value.split() for key, value in rows}
     referenced = {rule for group in links.values() for rule in group}
     count = sum(bool(group) for group in links.values())
     if count != 415 or len(referenced) != 197 or not referenced <= rules:
         raise ValueError('check constraint headings, including the three rules on C726')
-    print(f'{count} constraints explicitly cite {len(referenced)} productions; '
+    print(f'{count} constraints explicitly cite {len(referenced)} syntax rules; '
           f'{len(links) - count} have no heading reference')
     return links
 
@@ -50,10 +60,17 @@ def main():
     grammar = inventory('grammar.csv')
     rules = {row['rule'] for row in grammar}
     if len(rules) != 502 or len(grammar) != len(rules):
-        raise ValueError('expected 502 distinct productions')
-    print(f'{len(rules)} productions; {len(CONSTRAINTS)} constraints; '
+        raise ValueError('expected 502 distinct syntax rules')
+    print(f'{len(rules)} syntax rules; {len(CONSTRAINTS)} constraints; '
           f'{len(inventory("intrinsics.csv"))} intrinsic inventory entries')
-    links = draft_links(args.draft, rules) if args.draft else None
+    worksheet = inventory('declaration-constraints.csv')
+    if [r['constraint'] for r in worksheet] != [c for c in CONSTRAINTS if c.startswith('C8')]:
+        raise ValueError('expected C801 through C8125 in declaration review order')
+    declarations = {r['constraint']: r for r in worksheet}
+    for key, row in declarations.items():
+        if None in row or not row['review_question'] or not re.fullmatch(r'8(?:\.\d+)+', row['section']):
+            raise ValueError(f'check declaration review question for {key}')
+    links = draft_links(args.draft, rules, declarations) if args.draft else None
     rows = inventory('completeness.csv')
     probes = {}
     for row in rows:
@@ -80,6 +97,8 @@ def main():
     if absent:
         raise ValueError(f'missing assignment review links: {sorted(absent)}')
     print(f'10.2: {len(assignments)} constraints with related probes')
+    related = {row['constraint'] for row in rows} & declarations.keys()
+    print(f'8: {len(declarations)} constraint questions; {len(related)} constraints with related probes')
 
     output = subprocess.check_output([args.probe.resolve()], text=True)
     observed = {}

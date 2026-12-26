@@ -439,12 +439,13 @@ contains
         type(binding_result) :: answer
         character(v%hi(t)-v%lo(t)) :: name
         integer :: via,current
-        logical :: incomplete
+        logical :: incomplete,by_use
         opening = 0
         owner = 0
         slot = 0
         name = transfer(v%text(v%lo(t)+1:v%hi(t)), name)
         answer = self%lookup_name(v, scope, lower(name), site_operand, incomplete, via)
+        by_use=via/=0
         current=self%scope_owner(v,scope)
         if (current<=1) return
         ! Host association can cross a submodule boundary without USE.
@@ -472,6 +473,7 @@ contains
         owner = answer%owner
         slot = answer%entity
         info = self%entries(owner)%type_of(answer%entity)
+        info%use_associated=by_use
     end subroutine
 
     integer function guard_definition(self,v,scope,name) result(definition)

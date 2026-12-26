@@ -1,5 +1,7 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
+    use declared_types, only: declaration_lookup, is_protected
+    use flint_statements, only: stmt_protected
     use kind_queries, only: kind_query, read_query
     use intrinsic_catalog, only: procedures, kind_check, module_function
     use type_facts, only: kind_default, kind_double
@@ -52,7 +54,7 @@ module symbols
 
     ! Both the streaming and classified paths use the same scope/name
     ! buckets. Parent links are indexed by scope, never by nesting depth.
-    type local_names
+    type, extends(declaration_lookup) :: local_names
         private
         type(processor_model), public :: processor
         integer, allocatable :: head(:), parent(:)
@@ -262,7 +264,7 @@ contains
             else if (items(s)%kind == stmt_dimension .or. items(s)%kind == stmt_target .or. &
                      items(s)%kind == stmt_allocatable .or. items(s)%kind == stmt_pointer .or. &
                      items(s)%kind == stmt_common .or. items(s)%kind == stmt_parameter .or. &
-                     items(s)%kind == stmt_optional .or. items(s)%kind == stmt_intent) then
+                     items(s)%kind == stmt_optional .or. items(s)%kind == stmt_intent.or.items(s)%kind==stmt_protected) then
                 if (first_attribute == 0) first_attribute = s
             else if (full .and. items(s)%kind == stmt_use) then
                 last=imports%stmt(s+1)
@@ -371,7 +373,7 @@ contains
             do s=1,size(imports%stmt)-1
                 if (items(s)%kind/=stmt_function.and.items(s)%kind/=stmt_subroutine) cycle
                 j=j+1
-                call read_interface(imports,items,s,self%interfaces(j))
+                call read_interface(imports,items,s,self%interfaces(j),self)
                 if (.not.allocated(self%interfaces(j)%dummy)) cycle
                 do p=1,size(self%interfaces(j)%dummy)
                     associate(f=>self%interfaces(j)%dummy(p)%declared)
@@ -446,7 +448,7 @@ contains
                     ref%attributes=ior(ref%attributes,is_constant)
                     call self%add(v%hash,ref)
                 end do
-            case (stmt_optional,stmt_intent)
+            case (stmt_optional,stmt_intent,stmt_protected)
                 i=items(s)%code+1
                 if (items(s)%kind==stmt_intent) then
                     if (i+3>v%stmt(s+1)) cycle
@@ -457,7 +459,9 @@ contains
                     if (v%hash(t)==0) cycle
                     ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.false.)
                     if (ref%entity<=0) cycle
-                    if (items(s)%kind==stmt_optional) then
+                    if (items(s)%kind==stmt_protected) then
+                        ref%attributes=ior(ref%attributes,is_protected)
+                    else if (items(s)%kind==stmt_optional) then
                         ref%attributes=ior(ref%attributes,is_optional)
                         call mark_optional_dummy(v,items,ref)
                     else
@@ -873,7 +877,7 @@ contains
                 return
             end if
             if (ref%entity<=0.or.iand(ref%attributes,is_constant)==0) return
-            info=facts_for(v,items,ref)
+            info=facts_for(v,items,ref,self)
             if (info%rank/=0.or.info%spec%category/=whole) return
             associate(init=>items(ref%statement)%decl%entities(ref%entity)%initialization)
                 if (init%first==0) return
@@ -912,7 +916,7 @@ contains
         if (procedures(q%id)%check/=kind_check.or.q%name=='') return
         origin=self%kind_origin(v,scope,q%name,ref)
         if (ref%statement<=0.or.ref%entity<=0) return
-        info=facts_for(v,items,ref)
+        info=facts_for(v,items,ref,self)
         f%category=info%spec%category
         f%storage_bytes=info%spec%storage_bytes
         if (info%spec%default_kind) call f%set_kind(kind_default)

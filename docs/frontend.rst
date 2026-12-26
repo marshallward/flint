@@ -429,6 +429,14 @@ own view. ``call idx%location(t,line,column,exact)`` returns zero locations
 for tokens outside the primary source. ``exact`` tests whether the physical
 bytes spell the token verbatim; it does not establish edit safety.
 
+Use the inferred ``type_fact%rank`` for the number of dimensions.
+For example, ``integer, parameter :: n(2)=[2,3]`` followed by
+``integer a(n)`` gives one written bound and rank two. An unknown
+extent can coexist with a known rank. The binding's ``upper_vector``
+is a local token span for lazy extent checks when available. Its
+``use_associated`` flag distinguishes a resolved USE path from host
+access when checking definitions of protected objects.
+
 ``call idx%provider(binding,file,dependency_path)`` looks up the file
 owning a linked object or selected procedure after inference. ``file``
 is a one-based summary index, or zero without a linked identity. The

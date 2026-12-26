@@ -14,10 +14,9 @@ module project_summary
     use declarations, only: spelling, group_end, span
     use attribute_objects, only: object_list, attribute_object, read_objects
     use action_syntax, only: call_spec, read_call
-    use array_specs, only: array_spec_rank
     use declared_types, only: declared_length, string_type
     use declarations, only: attr_unknown, attr_public, attr_private, attr_external, attr_intrinsic
-    use symbols, only: declared_entity, declared_rank, type_specification, read_specification, &
+    use symbols, only: local_names, entity_ref, declared_entity, declared_rank, type_specification, read_specification, &
                        unknown, function_header, argument_lists, numeric_type
     use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, use_generic, &
                                  import_spec, read_import, isolated_interface, restricts_host, import_none
@@ -186,6 +185,7 @@ contains
         logical, intent(out) :: ok
         type(source_map), intent(out) :: map
         type(statement), allocatable :: st(:)
+        type(local_names) :: locals
         type(span), allocatable :: args(:)
         integer, allocatable :: owner(:),wildcards(:)
         character, contiguous, pointer :: text(:)
@@ -209,6 +209,7 @@ contains
         hash => view%hash
         stmt => view%stmt
         call classify(text, lo, hi, hash, stmt, view%units, st)
+        if (typed) call locals%build(st,hash,view,linked=.true.)
         call argument_lists(text, lo, hi, stmt, st, args)
 
         call prepare_units(ok)
@@ -289,7 +290,7 @@ contains
                     if (d%kind==stmt_function) call record_result(d)
                     if (.not.allocated(d%types)) allocate(d%types)
                     allocate(d%types%interface)
-                    call read_interface(view,st,s,d%types%interface)
+                    call read_interface(view,st,s,d%types%interface,locals)
                 end associate
             end do
         end if
@@ -574,6 +575,7 @@ contains
 
         subroutine record_shapes(d)
             type(unit_model), intent(inout) :: d
+            type(entity_ref) :: ref
             type(object_list) :: objects
             type(attribute_object) :: object
             integer :: slot
@@ -590,7 +592,10 @@ contains
                     slot = d%objects%n
                 end if
                 d%facts(slot)%scalar_type_only = .false.
-                if (typed) d%types%objects(slot)%rank = array_spec_rank(view, object%shape)
+                if (typed) then
+                    ref=locals%find(text,lo,hi,hash,object%name,st(s)%scope,.false.)
+                    d%types%objects(slot)%rank=declared_rank(view,st,ref,names=locals)
+                end if
             end do
         end subroutine record_shapes
 
@@ -671,6 +676,7 @@ contains
 
         subroutine declare(d)
             type(unit_model), intent(inout) :: d
+            type(entity_ref) :: ref
             character(:), allocatable :: key
             integer :: h, access
             logical :: external,intrinsic
@@ -701,7 +707,9 @@ contains
                 do h=1,size(decl%entities)
                     if (typed .and. main_file) info%name_token = decl%entities(h)%tokens%first
                     if (typed) then
-                        info%rank = declared_rank(view, st, declared_entity(st, s, h), attributes=info%attributes)
+                        ref=locals%find(text,lo,hi,hash,decl%entities(h)%tokens%first,st(s)%scope,.false.)
+                        if (ref%statement/=s.or.ref%entity/=h) ref=declared_entity(st,s,h)
+                        info%rank = declared_rank(view,st,ref,attributes=info%attributes,names=locals)
                         if (info%category==string_type) info%char_length=declared_length(view, &
                             decl%entities(h)%length_spec(),spec%char_length)
                         info%initializer=0

@@ -21,7 +21,7 @@ module procedure_checks
     use project_reader, only: project_lookup
     use argument_reasons, only: actual_unknown, derived_compatibility, procedure_dummy, rank_unknown
     use declared_types, only: unknown, derived, string_type, is_assumed_rank, is_optional, is_constant, &
-        is_procedure, is_allocatable, is_pointer, is_target, is_assumed_size, is_input
+        is_procedure, is_allocatable, is_pointer, is_target, is_assumed_size, is_input, is_protected
     use semantic_views, only: semantic_source
     use expressions, only: expression_tree, name_node, component_node, reference_node, literal_node, keyword_node, &
                            conditional_node, coindexed_node
@@ -331,10 +331,7 @@ contains
         logical, intent(in) :: actual_argument
         select case(tree%nodes(j)%kind)
         case(name_node)
-            associate(flags=>bindings(j)%attributes)
-                if (iand(flags,is_constant)/=0.or.(iand(flags,is_input)/=0.and. &
-                    iand(flags,is_pointer)==0)) call answer%reject(reason)
-            end associate
+            if (read_only(j)) call answer%reject(reason)
         case(reference_node)
             call output_reference(j)
         case(component_node)
@@ -345,17 +342,27 @@ contains
             call answer%reject(reason)
         end select
     contains
+        logical function read_only(node)
+            integer, intent(in) :: node
+            associate(flags=>bindings(node)%attributes)
+                read_only=iand(flags,is_constant)/=0.or.(iand(flags,is_pointer)==0.and. &
+                    (iand(flags,is_input)/=0.or.(bindings(node)%use_associated.and.iand(flags,is_protected)/=0)))
+            end associate
+        end function
+
         subroutine output_reference(node)
             integer, intent(in) :: node
             integer :: base
             base=tree%nodes(node)%child
+            if (read_only(node).or.read_only(base)) then
+                call answer%reject(reason)
+                return
+            end if
             associate(flags=>bindings(node)%attributes)
                 if (facts(base)%rank<=0.or.iand(flags,attributes_known)==0) then
                     call answer%uncertain(reason)
                     return
                 end if
-                if (iand(flags,is_constant)/=0.or.(iand(flags,is_input)/=0.and.iand(flags,is_pointer)==0)) &
-                    call answer%reject(reason)
             end associate
             call check_subscripts(base)
         end subroutine
@@ -381,7 +388,7 @@ contains
                 associate(flags=>bindings(part)%attributes)
                     if (part==tree%nodes(node)%child.and.iand(flags,attributes_known)==0) &
                         call answer%uncertain(reason)
-                    if (iand(flags,ior(is_input,is_constant))/=0) restricted=.true.
+                    if (read_only(part).or.read_only(base)) restricted=.true.
                     if (iand(flags,is_pointer)/=0) restricted=.false.
                 end associate
                 part=tree%nodes(part)%next

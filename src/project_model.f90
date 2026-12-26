@@ -77,6 +77,7 @@ module project_model
         logical :: default_kind = .false., double_precision = .false.
         integer(int16) :: attributes = 0
         type(kind_query) :: query
+        logical :: use_associated=.false.
         integer :: char_length=-1
         integer(int16) :: storage_bytes=0
     end type

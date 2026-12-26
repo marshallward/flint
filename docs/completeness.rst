@@ -7,11 +7,17 @@ and corpus measurements use ``d3128ec``. The `assignment review
 <assignment-review.rst>`_ uses ``d92b76e`` and covers 10.2, including
 all 27 numbered constraints and selected prose requirements.
 
-**Current result:** 79 questions across Recognize, Parse, Bind, Infer
-and Effects. The probes observed 78 requested answers, found one
-missing and contradicted none. The missing answer is specific to the
-type-only expression requirement. The new statement inquiry detects
-the violation.
+The `declaration review <declaration-review.rst>`_ uses ``b6d6567``
+and covers clause 8. Its `worksheet <declaration-constraints.csv>`_
+lists all 125 constraints. The checker verifies their order and, with
+``--draft``, the section containing each one.
+
+**Current result:** 134 questions across Recognize, Parse, Bind, Infer
+and Effects. The probes observed 130 requested answers, found four
+missing and contradicted none. Of the 55 declaration questions,
+52 are observed. The three missing concern implicit typing and
+storage offsets. The earlier
+``whole-lhs`` gap remains specific to the type-only inquiry.
 
 The most important finding is that **the evidence needed to answer a
 question can already exist in another stage**. For example, Flint knows
@@ -23,13 +29,13 @@ must check legality separately.
 What is being counted
 ----------------------
 
-* `Grammar <grammar.csv>`_: 502 distinct numbered productions, including
+* `Grammar <grammar.csv>`_: 502 distinct numbered syntax rules, including
   three notation rules. The previous structural review recorded 76
   structure, 392 partial, 30 context and one runtime entry in addition
   to those three. See `the grammar definitions <grammar.rst>`_.
 * **666 numbered constraints**. Of these, 415 explicitly cite 197
-  distinct productions in their headings; 251 have no such heading
-  reference. C726 cites three productions. C15100 through C15121
+  distinct syntax rules in their headings; 251 have no such heading
+  reference. C726 cites three rules. C15100 through C15121
   belong to clause 15. The worksheet below enumerates the constraints;
   it does not assign implementation credit based on a heading.
 * `Intrinsic inventory <intrinsics.csv>`_: 498 entries across clauses
@@ -43,7 +49,7 @@ What is being counted
   Other prose requirements still need inventories.
 
 These populations overlap. An individual question can involve several
-productions, a constraint and multiple paragraphs. Summing them would
+syntax rules, a constraint and multiple paragraphs. Summing them would
 give a misleading measure of language coverage.
 
 Evidence and reproduction
@@ -67,7 +73,7 @@ To regenerate the full constraint worksheet from a local draft::
     pdftotext -layout 24-007.pdf 24-007.txt
     python tools/completeness.py --draft 24-007.txt --constraints constraints.csv
 
-The `checker <../tools/completeness.py>`_ compares production identifiers
+The `checker <../tools/completeness.py>`_ compares syntax rule identifiers
 with the grammar inventory and checks the complete constraint sequence
 against the clause ranges. ``heading_rules`` records explicit citations
 only. ``related_probes`` can include a check of prerequisite information.
@@ -153,12 +159,12 @@ witness. Gaps remain where a more precise answer needs additional facts.
    logical scalars sharing one numeric storage unit. Same-type overlays,
    selected objects and general storage layouts require different rules.
 
-The assignment review follows a whole-object restriction, generic
-dispatch and an implicit call through R1033. Next review object lifetimes
-and storage identity, then procedure
-effects during expression evaluation and I/O. For each, add an adjacent
-case where the operation must be absent. Keep explicit uncertainty
-when a required provider, dynamic type or runtime value is unavailable.
+The declaration review follows these effects back to their source.
+Separate ALLOCATABLE now supplies both rank and the attribute needed
+for assignment and cleanup effects in the tested cases.
+Next extend the review of lifetimes,
+storage identity, expression evaluation and I/O. For each operation add
+an adjacent case where it must be absent.
 
 Corpus baseline
 ---------------
