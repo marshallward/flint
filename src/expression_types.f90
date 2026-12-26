@@ -3,7 +3,8 @@
 module expression_types
     use array_characteristics, only: array_info,unknown_bound
     use intrinsic_catalog, only: reshape_result,numeric_reduction,ordered_reduction
-    use array_values, only: constant_vector,resolved_facts,integer_intrinsic,array_inquiry
+    use array_values, only: constant_vector,resolved_facts,array_inquiry
+    use integer_values, only: integer_intrinsic
     use array_specs, only: literal_bound
     use intrinsic_catalog, only: extremum,absolute_value,arithmetic_pair,array_size,bound_result
     use intrinsic_catalog, only: elemental_function

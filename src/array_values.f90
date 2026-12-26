@@ -1,7 +1,7 @@
 ! Selected-view array characteristics. No provider token survives a link.
 module array_values
     use array_characteristics, only: array_info,unknown_bound
-    use iso_fortran_env, only: int64
+    use integer_values, only: integer_operation,integer_intrinsic,integer_instruction,max_terms,integer_limit
     use intrinsic_catalog, only: intrinsic_id,procedures
     use flint_statements, only: stmt_function,stmt_subroutine
     use bulk_scanner, only: fold_span
@@ -17,11 +17,9 @@ module array_values
         group_node,positive,negative,add,subtract,multiply,divide,power,array_node,type_spec_node,reference_node,keyword_node
     implicit none
     private
-    integer, parameter :: limit=huge(0)/2-1
     ! Only unresolved module expressions need owned storage. In postfix
     ! order operands precede their operator; no selected-view tokens remain.
-    type, public :: bound_term
-        integer :: op=0,value=0
+    type, extends(integer_instruction), public :: bound_term
         character(63) :: name=''
     end type
     ! Axis zero is the scalar initializer, -i and i are lower and
@@ -62,7 +60,7 @@ module array_values
             type(array_info), intent(out) :: result
         end subroutine
     end interface
-    public :: resolved_facts, integer_operation,integer_intrinsic,array_inquiry,integer_terms,constant_vector
+    public :: resolved_facts,array_inquiry,integer_terms,constant_vector
 contains
     ! DIM=0 here denotes an omitted argument. Empty axes have inquiry
     ! bounds 1:0 irrespective of their written bounds (16.9.119, 16.9.215).
@@ -74,7 +72,7 @@ contains
         if (axis==0) then
             if (name/='size') return
             x=sequence_size(rank,extent,lower)
-            if (x<0.or.x>limit) x=unknown_bound
+            if (x<0.or.x>integer_limit) x=unknown_bound
             return
         end if
         if (extent(axis)<0) return
@@ -90,80 +88,7 @@ contains
                 x=lower(axis)+extent(axis)-1
             end if
         end select
-        if (abs(x)>limit) x=unknown_bound
-    end function
-
-    ! The same checked arithmetic applies to local bounds, linked summaries
-    ! and postorder expression facts. Never evaluate a host-sized power first.
-    pure integer function integer_operation(op,l,r) result(x)
-        integer, intent(in) :: op,l,r
-        integer(int64) :: wide,factor
-        integer :: exponent
-        x=unknown_bound
-        if (l==unknown_bound.or.r==unknown_bound) return
-        wide=l
-        select case(op)
-        case(add)
-            wide=wide+r
-        case(subtract)
-            wide=wide-r
-        case(multiply)
-            wide=wide*r
-        case(divide)
-            if (r==0) return
-            wide=wide/r
-        case(power)
-            if (l==0.and.r<=0) return
-            if (r<0.and.abs(l)>1) then
-                x=0
-                return
-            end if
-            exponent=abs(r)
-            factor=l
-            wide=1
-            do while(exponent>0)
-                if (btest(exponent,0)) wide=wide*factor
-                if (abs(wide)>limit) return
-                exponent=exponent/2
-                if (exponent==0) exit
-                factor=factor*factor
-                if (abs(factor)>limit) return
-            end do
-        case default
-            return
-        end select
-        if (abs(wide)<=limit) x=int(wide)
-    end function
-
-    pure integer function integer_intrinsic(id,values) result(x)
-        integer, intent(in) :: id,values(:)
-        integer :: n
-        x=unknown_bound
-        n=size(values)
-        if (id<=0.or.n<1.or.any(values==unknown_bound)) return
-        select case(procedures(id)%name)
-        case('abs')
-            if (n==1) x=abs(values(1))
-        case('max')
-            if (n>=2) x=maxval(values)
-        case('min')
-            if (n>=2) x=minval(values)
-        case('mod','modulo','sign','dim')
-            if (n/=2) return
-            associate(a=>values(1),b=>values(2))
-                select case(procedures(id)%name)
-                case('mod')
-                    if (b/=0) x=mod(a,b)
-                case('modulo')
-                    if (b/=0) x=modulo(a,b)
-                case('sign')
-                    x=sign(a,b)
-                case('dim')
-                    x=dim(a,b)
-                    if (x>limit) x=unknown_bound
-                end select
-            end associate
-        end select
+        if (abs(x)>integer_limit) x=unknown_bound
     end function
 
     ! Only small integer operations required for bounds. Keep intermediate
@@ -727,7 +652,7 @@ contains
         type(expression_tree), intent(in) :: tree
         integer, intent(in) :: root
         type(bound_term), allocatable, intent(out) :: terms(:)
-        type(bound_term) :: stack(128)
+        type(bound_term) :: stack(max_terms)
         integer :: used
         logical :: ok
         used=0

@@ -2,8 +2,9 @@
 ! prevent a token from another view being interpreted as a local reference.
 module project_reader
     use array_characteristics, only: array_info,unknown_bound
-    use array_values, only: bound_provider,integer_operation,integer_intrinsic
-    use expressions, only: name_node,literal_node,negative,reference_node
+    use array_values, only: bound_provider
+    use integer_values, only: integer_stack
+    use expressions, only: name_node,reference_node
     use intrinsic_catalog, only: intrinsic_id
     use kind_queries, only: kind_query
     use intrinsic_catalog, only: procedures, kind_check
@@ -484,7 +485,8 @@ contains
         type(array_info) :: remote
         type(kind_lookup) :: item
         type(binding_result) :: answer
-        integer :: i,j,k,axis,n,stack(128),upper(15),count,vector_size
+        type(integer_stack) :: stack
+        integer :: i,j,k,axis,value,id,upper(15),count,vector_size
         logical :: incomplete
         if (depth>24.or.budget<=0.or.owner<=1.or.slot<=0) return
         associate(obj=>self%entries(owner)%unit%types%objects(slot))
@@ -496,16 +498,15 @@ contains
             vector_size=-1
             expressions: do i=1,size(obj%pending%list)
                 axis=obj%pending%list(i)%axis
-                n=0
+                call stack%reset()
                 associate(terms=>obj%pending%list(i)%terms)
                     do j=1,size(terms)
                         budget=budget-1
                         if (budget<0) return
                         associate(term=>terms(j))
+                            value=term%value
+                            id=0
                             select case(term%op)
-                            case(literal_node)
-                                n=n+1
-                                stack(n)=term%value
                             case(name_node)
                                 item=parameter_at(self,owner,trim(term%name))
                                 if (item%owner<=1) cycle expressions
@@ -531,36 +532,28 @@ contains
                                     cycle expressions
                                 end if
                                 if (remote%rank/=0.or.remote%count/=0) cycle expressions
-                                n=n+1
-                                stack(n)=remote%value(1)
-                            case(negative)
-                                stack(n)=-stack(n)
+                                value=remote%value(1)
                             case(reference_node)
                                 answer=self%lookup_unit(owner,trim(term%name),site_designator,incomplete)
                                 if (incomplete.or.(answer%kind/=unbound.and.answer%kind/=intrinsic_binding)) cycle expressions
-                                k=n-term%value+1
-                                if (k>n) cycle expressions
-                                stack(k)=integer_intrinsic(intrinsic_id(term%name),stack(k:n))
-                                n=k
-                            case default
-                                n=n-1
-                                stack(n)=integer_operation(term%op,stack(n),stack(n+1))
+                                id=intrinsic_id(term%name)
                             end select
-                            if (stack(n)==unknown_bound) cycle expressions
+                            if (.not.stack%apply(term%op,value,id)) cycle expressions
                         end associate
                     end do
                 end associate
-                if (n/=1) cycle
+                value=stack%result()
+                if (value==unknown_bound) cycle
                 if (axis==0) then
-                    result%value(1)=stack(1)
+                    result%value(1)=value
                 else if (axis<0) then
-                    result%lower(-axis)=stack(1)
-                    if (obj%pending%single) result%lower=stack(1)
+                    result%lower(-axis)=value
+                    if (obj%pending%single) result%lower=value
                 else if (axis<=15) then
-                    upper(axis)=stack(1)
-                    if (obj%pending%single) upper=stack(1)
+                    upper(axis)=value
+                    if (obj%pending%single) upper=value
                 else
-                    result%value(axis-15)=stack(1)
+                    result%value(axis-15)=value
                     count=count+1
                 end if
             end do expressions

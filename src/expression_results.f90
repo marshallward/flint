@@ -2,7 +2,7 @@
 ! look up declarations or change the syntax tree or reference bindings.
 module expression_results
     use array_characteristics, only: unknown_bound,trip_count
-    use array_values, only: integer_operation
+    use integer_values, only: integer_operation
     use array_specs, only: literal_bound
     use declarations, only: span
     use flint_processor, only: processor_model

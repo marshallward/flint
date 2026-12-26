@@ -2,8 +2,9 @@
 ! in the caller's view. Only typed indexes need this information.
 module procedure_interfaces
     use array_characteristics, only: array_info,unknown_bound
-    use array_values, only: resolved_facts,bound_term,integer_terms,integer_operation
-    use expressions, only: expression_tree,read_expression,parse_complete,name_node,literal_node,negative,reference_node
+    use array_values, only: resolved_facts,bound_term,integer_terms
+    use integer_values, only: integer_instruction,integer_stack
+    use expressions, only: expression_tree,read_expression,parse_complete,name_node,reference_node
     use action_syntax, only: assignment_spec,read_assignment
     use declared_types, only: whole,same_name,read_specification,type_specification,facts_for
     use flint_statements, only: stmt_assignment,stmt_function,stmt_implicit,stmt_declaration
@@ -40,7 +41,7 @@ module procedure_interfaces
         logical :: elemental=.false.
         character(63), allocatable :: names(:)
         type(dummy_characteristics), allocatable :: dummy(:)
-        type(bound_term), allocatable :: formula(:)
+        type(integer_instruction), allocatable :: formula(:)
     contains
         procedure :: integer_result
     end type
@@ -48,30 +49,19 @@ contains
     integer function integer_result(self,values) result(x)
         class(procedure_interface), intent(in) :: self
         integer, intent(in) :: values(:)
-        integer :: stack(128),i,n
+        type(integer_stack) :: stack
+        integer :: i,value
         x=unknown_bound
         if (.not.allocated(self%formula)) return
         if (size(values)/=size(self%dummy).or.any(values==unknown_bound)) return
-        n=0
         do i=1,size(self%formula)
             associate(term=>self%formula(i))
-                select case(term%op)
-                case(name_node)
-                    n=n+1
-                    stack(n)=values(term%value)
-                case(literal_node)
-                    n=n+1
-                    stack(n)=term%value
-                case(negative)
-                    stack(n)=-stack(n)
-                case default
-                    n=n-1
-                    stack(n)=integer_operation(term%op,stack(n),stack(n+1))
-                end select
-                if (stack(n)==unknown_bound) return
+                value=term%value
+                if (term%op==name_node) value=values(term%value)
+                if (.not.stack%apply(term%op,value)) return
             end associate
         end do
-        if (n==1) x=stack(1)
+        x=stack%result()
     end function
 
     subroutine read_interface(v,st,s,sig,names)
@@ -240,7 +230,7 @@ contains
                 if (q==0) return
                 terms(p)%value=q
             end do
-            call move_alloc(terms,sig%formula)
+            sig%formula=terms%integer_instruction
         end subroutine
 
         integer function slot(token)
