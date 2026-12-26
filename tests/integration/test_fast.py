@@ -6200,7 +6200,7 @@ end module user
     def test_native_scanner_table(self):
         with tempfile.TemporaryDirectory() as tmp:
             write_states(Path(tmp))
-            self.assertEqual((HERE.parent / 'src/states.inc').read_text(),
+            self.assertEqual((HERE.parent / 'src/lexical/states.inc').read_text(),
                              (Path(tmp) / 'states.inc').read_text())
 
     def test_host_and_import_bindings(self):

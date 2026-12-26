@@ -37,4 +37,4 @@ def write_states(directory):
 
 
 if __name__ == '__main__':
-    write_states(HERE.parent / 'src')
+    write_states(HERE.parent / 'src/lexical')

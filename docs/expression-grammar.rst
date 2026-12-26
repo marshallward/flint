@@ -139,7 +139,7 @@ the tentative tree and sets ``tree%root`` and ``tree%count`` to zero.
 Ordinary indexing is independent of the parser.
 
 Before migrating ``real-addition-parentheses``, compare the new reader
-with ``check_additions`` in ``src/diagnostics.f90`` on MOM6 and the
+with ``check_additions`` in ``src/diagnostics/diagnostics.f90`` on MOM6 and the
 LFortran integration tests. The current diagnostic scans whole statements;
 switching to regions alone could silently lose findings. Track missing
 regions, unsupported expressions and unresolved bindings separately.

@@ -73,11 +73,94 @@ argument association rules. An uncertain competing candidate can prevent
 selection. Selection, validity, result characteristics and body effects
 remain separate answers.
 
+Source tree
+-----------
+
+Start at ``src/main.f90`` for the executable or ``src/frontend/`` for
+the public analysis API. The directories group related work. A single
+directory can contain modules at several compilation stages.
+
+* ``lexical/`` owns the scanner, token helpers and generated scanner table.
+  ``source/`` handles physical records, source selection and continuations.
+  ``preprocess/`` selects branches and expands macros.
+* ``syntax/`` recognizes statements, program units and expression structure.
+  Its ``semantic_views`` connects expanded tokens to the original source.
+* ``semantics/`` binds names and infers types, shapes and procedure interfaces.
+  ``intrinsics/`` supplies the intrinsic catalog and argument rules.
+  ``effects/`` tracks access, storage, lifetimes and flow.
+* ``project/`` links summaries, composes includes and builds call graphs.
+  ``frontend/`` exposes these operations to clients.
+* ``format/`` proposes and applies edits. ``diagnostics/`` checks lines and
+  formatting proposals. ``documentation/`` extracts, checks and renders docs.
+* ``cli/`` handles commands and configuration, ``output/`` renders reports,
+  and ``platform/`` handles paths, file replacement and process termination.
+
+Keep Fortran basenames unique: the Makefile puts objects in one build
+directory. Add new files to ``FRONTEND_SOURCES`` or ``CLI_SOURCES`` and
+record their build prerequisites. Keep checked-in includes next to their
+consumers.
+
+Run ``make source-graph`` to regenerate the file graph from Flint's
+``tag --expanded --json --cpp --openmp`` output. Each arrow points from
+a consumer to a local module provider or submodule parent. For example,
+these paths explain why include composition lives in ``project/``::
+
+    flint_project  ----> inclusion --------+
+                            ^              |
+                            |              v
+    flint_analysis ---------+           project ---> project_reader
+          |                                ^  |
+          +--------> documentation --------+  +----> project_summary
+
+With Graphviz installed, run ``make source-views`` and open
+``build/source-views/index.html`` for a weighted directory matrix,
+internal diagrams, dependency layers and per-file coupling counts.
+Two directories can depend on each other through different files
+without introducing a compilation cycle. The matrix highlights these
+pairs for inspection.
+
+The full DOT file includes every direct edge. With Graphviz installed,
+hide edges already implied by longer paths for a smaller diagram::
+
+    tred build/source-graph.dot | dot -Tsvg -o build/source-graph.svg
+
+``make check-integration`` runs the graph check in CI. It checks for
+cycles, missing providers, duplicate source basenames and dependencies
+from the frontend archive on executable-only sources. C and external
+compiler modules are outside this graph.
+
 Dependency review
 -----------------
 
+Growth in shared dependencies
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Running the same Flint scanner on five native source snapshots gives
+these counts. A direct edge counts once per consumer/provider file pair,
+even if several statements import the same module.
+
+===========  =====  ======  ==============  =======
+Revision     Files  Direct  Mean per file   Reduced
+===========  =====  ======  ==============  =======
+``1f4575d``     29     116            4.00       47
+``961444f``     60     298            4.97       99
+``80a030b``    104     617            5.93      196
+``91dfa45``    110     690            6.27      208
+``231fe38``    121     808            6.68      232
+===========  =====  ======  ==============  =======
+
+Of the 191 additional edges between ``80a030b`` and ``231fe38``, 123
+run from new files to existing providers. Among the original 104 files,
+24 edges appeared and 17 disappeared. For example, nine of the 17 new
+files consume ``semantic_views``. These are compile-time relationships;
+the counts do not measure how often a procedure runs.
+
+Earlier review
+~~~~~~~~~~~~~~
+
 These counts are the distinct other native source files reachable by
-following local USE statements and submodule parent links in ``src/*.f90``.
+following local USE statements and submodule parent links under ``src/``
+at the time of the review.
 They describe compilation dependencies, not runtime calls or timings.
 
 ========================  ======  =====

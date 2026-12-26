@@ -95,7 +95,7 @@ def inventory():
     if counts != {'intrinsic': 296, 'ieee_arithmetic': 78, 'ieee_exceptions': 20,
                   'ieee_features': 13, 'iso_c_binding': 49, 'iso_fortran_env': 42}:
         raise ValueError(f'check the J3/24-007 inventory: {counts}')
-    native = (ROOT / 'src/intrinsics.inc').read_text()
+    native = (ROOT / 'src/intrinsics/intrinsics.inc').read_text()
     entries = re.findall(r"intrinsic_entry\('([a-z0-9_]+)',\s*([a-z_]+)", native)
     catalog = dict(entries)
     if len(catalog) != len(entries) or len(entries) != native.count('intrinsic_entry('):

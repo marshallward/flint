@@ -32,7 +32,7 @@ From the repository root::
     python tools/semantic_review.py --details > review.txt
 
 The default check also runs under ``make check-integration``. It uses
-the checked-in CSV, ``src/intrinsics.inc``, the native executable and
+the checked-in CSV, ``src/intrinsics/intrinsics.inc``, the native executable and
 the integration test names. It requires no compiler for the fixtures,
 sample checkouts, PDF or network access.
 
@@ -73,7 +73,7 @@ Reading the inventory
   determine rank. A reduction without DIM is scalar; with DIM it removes
   one dimension. A location inquiry such as MAXLOC has its own rule.
   The sketches omit detailed dummy constraints and value semantics.
-* ``callable_list`` checks exact spelling against ``src/intrinsics.inc``.
+* ``callable_list`` checks exact spelling against ``src/intrinsics/intrinsics.inc``.
   ``listed`` also occurs for some module names and extensions. The
   parser recognizes ordinary reference syntax independently of this list.
 * ``binding`` records dedicated entity recognition observable after

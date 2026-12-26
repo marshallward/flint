@@ -226,14 +226,14 @@ the characteristics allowed for generic resolution can distinguish
 candidates; a runtime constraint such as the value of DIM cannot.
 
 To model an existing spelling, move its entry from the listed range to
-the modeled range in ``src/intrinsics.inc``. Keep each range sorted.
+the modeled range in ``src/intrinsics/intrinsics.inc``. Keep each range sorted.
 Reuse argument forms, checks and result rules independently. Catalog indices
 can change when entries move. Update the `semantic inventory
 <semantic-completeness.rst>`_ and run ``make check check-integration``.
 
 To inspect both descriptions of a statement in Flint's own source::
 
-    build/flint tag --grammar --access --json src/declaration_regions.f90
+    build/flint tag --grammar --access --json src/syntax/declaration_regions.f90
 
 Tracing a decision through Flint
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -387,7 +387,7 @@ To inspect Flint's use of these readers from the repository root::
 
     build/flint callers action_syntax::read_call src
     build/flint callers control_syntax::read_control src
-    build/flint tag --grammar --access --json src/regions.f90
+    build/flint tag --grammar --access --json src/syntax/regions.f90
 
 Standalone array attributes
 ---------------------------

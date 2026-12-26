@@ -119,16 +119,16 @@ unknown. Supplying both files to ``tag`` still analyzes each separately.
 
 The relevant decisions in the native frontend are:
 
-* ``src/cli.f90`` requests project summaries for selected formatting
-  rules. ``tag_source`` in ``src/tag.f90`` builds a file-local name table.
+* ``src/cli/cli.f90`` requests project summaries for selected formatting
+  rules. ``tag_source`` in ``src/cli/tag.f90`` builds a file-local name table.
   The ``-L`` filter selects output after classification.
-* ``bind_references`` in ``src/expression_bindings.f90`` can accept a checked
+* ``bind_references`` in ``src/semantics/expression_bindings.f90`` can accept a checked
   binding map. It annotates bare names with lists. The independent
-  ``infer_types`` pass in ``src/expression_types.f90`` follows local and
+  ``infer_types`` pass in ``src/semantics/expression_types.f90`` follows local and
   host declarations. Its ``declared`` routine correctly starts type
   lookup in the declaring scope, but ``definition`` is a local statement
   number. There is no way to follow it into another file.
-* ``summarize_source`` in ``src/project_summary.f90`` records a site of form
+* ``summarize_source`` in ``src/project/project_summary.f90`` records a site of form
   ``site_type`` for a declared type name when navigation is requested. The
   linker can follow a USE rename at that site. The ordinary formatter
   summary omits those sites. Its operand selection is tailored to sums
@@ -932,7 +932,7 @@ The catalog covers 36 integer constants from ``iso_fortran_env`` and
 has an identity independent of its local spelling. For example, inspect
 the result selector of ``is_terminal`` in Flint itself::
 
-    build/flint tag --access --json -L 38 src/cli_options.f90
+    build/flint tag --access --json -L 38 src/cli/cli_options.f90
 
 The interface body imports ``c_int`` from its host. The prefix selector
 reports ``iso_c_binding::c_int``, a scalar default integer. No numerical

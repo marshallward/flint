@@ -905,7 +905,7 @@ For ``real a(3)`` and ``integer i``, ``size(a,1)`` is
 ``dim_unknown``. All three have scalar integer results. An absent status
 means the call was unchecked. To inspect calls in Flint itself::
 
-    flint tag --types --json src/expression_types.f90 |
+    flint tag --types --json src/semantics/expression_types.f90 |
       jq -c '.expressions[].tree.nodes[]? | select(.argument_status)'
 
 For a directory or multiple files, ``tag --types`` also looks up imported

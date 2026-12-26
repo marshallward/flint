@@ -146,14 +146,19 @@ type checking, overload selection, or dynamic-dispatch resolution.
 Development
 ===========
 
-The executable and its analysis library live in ``src/``. Run these
-targets from the repository root:
+The executable and its analysis library live in ``src/``. See the
+`source tree and dependency graph <docs/architecture.rst#source-tree>`_.
+Run these targets from the repository root:
 
 * ``make check`` runs the standalone tests in ``tests/`` without Python.
 * ``make check-integration`` exercises the CLI and compares results with
   the Python implementation.
 * ``make check-python`` runs the optional package's own tests.
 * ``make check-all`` runs all three suites.
+* ``make source-graph`` uses Flint to write ``build/source-graph.dot``.
+* ``make source-views`` uses Graphviz to build a browsable report at
+  ``build/source-views/index.html``.
+* ``make self-analysis`` also reports assignment and access coverage on Flint.
 
 See the `Python guide <python/docs/guide.rst#installation>`_ for test
 dependencies. The scripts in ``tools/`` regenerate scanner tables,

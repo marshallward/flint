@@ -64,7 +64,7 @@ uninstall:
 	rm -f "$(DESTDIR)$(BASH_COMPLETION)" "$(DESTDIR)$(ZSH_COMPLETION)" \
 	      "$(DESTDIR)$(FISH_COMPLETION)" "$(DESTDIR)$(TCSH_COMPLETION)"
 
-$(LIB): src/bulk.f90 src/states.inc Makefile
+$(LIB): src/lexical/bulk.f90 src/lexical/states.inc Makefile
 	mkdir -p $(OUT)/shared
 	$(FC) -O3 $(RECURSIVE_FLAG) -fPIC -shared $(call module_dir,$(OUT)/shared) $< -o $@
 
@@ -122,19 +122,22 @@ clean:
 	$(RM) $(CLI) $(LIB) $(OUT)/test_liminals $(OUT)/shared/bulk_scanner.mod $(OUT)/tests/bulk_scanner.mod
 	$(RM) $(OUT)/version.inc $(OUT)/version.inc.tmp $(OUT)/explanations.inc
 	$(RM) $(OUT)/toolchain $(OUT)/toolchain.tmp $(OUT)/toolchain.f90 $(OUT)/toolchain.probe
-	$(RM) $(OUT)/self-assignments.jsonl
+	$(RM) $(OUT)/self-assignments.jsonl $(OUT)/source-graph.dot
+	$(RM) $(OUT)/source-views/index.html $(OUT)/source-views/*.svg
 
-$(OUT)/%_c.o: src/%.c Makefile
+$(OUT)/%_c.o: src/platform/%.c Makefile
 	mkdir -p $(OUT)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-$(OUT)/%.o: src/%.f90 Makefile
+# Keep object names flat; Fortran source basenames are unique across subsystems.
+vpath %.f90 src $(wildcard src/*/)
+$(OUT)/%.o: %.f90 Makefile
 	mkdir -p $(OUT)
 	$(FC) -O3 $(OMP_FLAG) $(FFLAGS) $(call module_dir,$(OUT)) -I$(OUT) -c $< -o $@
 
 # Each module's object is built in the same invocation as its .mod file.
 # List USE dependencies so independent modules can compile in parallel.
-$(OUT)/bulk.o: src/states.inc
+$(OUT)/bulk.o: src/lexical/states.inc
 $(OUT)/paths.o $(OUT)/graphs.o $(OUT)/config.o $(OUT)/rst.o: $(OUT)/termination.o
 $(OUT)/graphs.o: $(OUT)/call_graph.o
 $(OUT)/conditions.o: $(OUT)/bulk.o
@@ -196,7 +199,7 @@ $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o $(OUT)/proj
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/program_units.o: $(OUT)/statement_heads.o
 $(OUT)/statement_heads.o: $(OUT)/declarations.o $(OUT)/flint_statements.o
-$(OUT)/intrinsic_catalog.o: src/intrinsics.inc
+$(OUT)/intrinsic_catalog.o: src/intrinsics/intrinsics.inc
 $(OUT)/syntax.o: $(OUT)/intrinsic_catalog.o $(OUT)/program_units.o $(OUT)/statement_heads.o
 $(OUT)/binding_maps.o: $(OUT)/semantic_views.o
 $(OUT)/declared_types.o: $(OUT)/procedure_headers.o $(OUT)/type_selectors.o $(OUT)/array_specs.o
@@ -253,16 +256,16 @@ $(OUT)/project.o: $(OUT)/project_summary.o $(OUT)/project_reader.o
 $(OUT)/inclusion.o: $(OUT)/project.o $(OUT)/frontend.o $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/expansion.o $(OUT)/preprocess.o
 $(OUT)/navigation.o: $(OUT)/flint_project.o $(OUT)/json_output.o $(OUT)/paths.o
 $(OUT)/macros.o: $(OUT)/flint_macros.o $(OUT)/json_output.o
-$(OUT)/rst.o: src/markup.inc $(OUT)/documentation.o $(OUT)/project.o $(OUT)/graphs.o $(OUT)/paths.o
+$(OUT)/rst.o: src/documentation/markup.inc $(OUT)/documentation.o $(OUT)/project.o $(OUT)/graphs.o $(OUT)/paths.o
 $(OUT)/format.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/frontend.o $(OUT)/syntax.o $(OUT)/symbols.o $(OUT)/edits.o \
                  $(OUT)/expansion.o
 $(OUT)/diff.o: $(OUT)/edits.o
 $(OUT)/format_output.o: $(OUT)/edits.o $(OUT)/diff.o $(OUT)/format.o
 $(OUT)/line_checks.o: $(OUT)/bulk.o $(OUT)/format.o $(OUT)/edits.o
-$(OUT)/config.o: src/toml.inc $(OUT)/explanations.inc $(OUT)/cli_help.o $(OUT)/preprocess.o $(OUT)/paths.o $(OUT)/format.o
+$(OUT)/config.o: src/cli/toml.inc $(OUT)/explanations.inc $(OUT)/cli_help.o $(OUT)/preprocess.o $(OUT)/paths.o $(OUT)/format.o
 $(OUT)/diagnostics.o: $(OUT)/format.o $(OUT)/semantic_views.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o \
                       $(OUT)/expression_types.o
-$(OUT)/cli_help.o: src/completion.inc src/help.inc $(OUT)/format.o $(OUT)/flint_standards.o $(OUT)/termination.o
+$(OUT)/cli_help.o: src/cli/completion.inc src/cli/help.inc $(OUT)/format.o $(OUT)/flint_standards.o $(OUT)/termination.o
 $(OUT)/cli_options.o: $(OUT)/version.inc $(OUT)/cli_help.o $(OUT)/config.o $(OUT)/tag_reports.o $(OUT)/rst.o $(OUT)/flint_project.o
 $(OUT)/cli.o: \
               $(filter-out $(OUT)/main.o $(OUT)/cli.o,$(CLI_OBJECTS)) $(OUT)/frontend.o $(OUT)/flint_source.o
@@ -289,7 +292,7 @@ $(FRONTEND): $(FRONTEND_OBJECTS)
 $(CLI): $(CLI_OBJECTS) $(C_OBJECTS) $(FRONTEND)
 	$(FC) -O3 $(OMP_FLAG) $(FFLAGS) $^ -o $@
 
-$(OUT)/test_liminals: src/bulk.f90 src/states.inc tests/liminals.f90 Makefile
+$(OUT)/test_liminals: src/lexical/bulk.f90 src/lexical/states.inc tests/liminals.f90 Makefile
 	mkdir -p $(OUT)/tests
 	$(FC) -g $(CHECK_FLAGS) $(call module_dir,$(OUT)/tests) $< tests/liminals.f90 -o $@
 
@@ -339,8 +342,14 @@ review-completeness: $(OUT)/test_completeness
 # uncertain sites to regression tests; compare locations as well as totals.
 # These counts describe implemented checks only. Keep this informational:
 # source edits change the denominators, and unknown is not a diagnosis.
-.PHONY: self-analysis
-self-analysis: $(CLI)
+.PHONY: self-analysis source-graph source-views
+source-views: $(CLI)
+	$(PYTHON) tools/source_views.py $(CLI)
+
+source-graph: $(CLI)
+	$(PYTHON) tools/source_graph.py $(CLI) $(FRONTEND_SOURCES)
+
+self-analysis: source-graph
 	$(PYTHON) tools/self_analysis.py $(CLI)
 
 check-python:
@@ -348,7 +357,7 @@ check-python:
 
 # Keep the Python source distribution self-contained even on systems
 # that check out symbolic links as plain text.
-check-integration: $(CLI) $(LIB) $(OUT)/index_case
+check-integration: $(CLI) $(LIB) $(OUT)/index_case source-graph
 	cmp data/explanations.txt python/flint/formatting/explanations.txt
 	@for f in LICENSE NOTICE AUTHORS; do cmp $$f python/$$f || exit 1; done
 	PYTHONPATH="$(CURDIR)/tools:$(CURDIR)/python" FLINT_NATIVE=$(abspath $(CLI)) \
