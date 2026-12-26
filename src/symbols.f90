@@ -63,7 +63,6 @@ module symbols
         integer, allocatable :: host(:)
         type(binding), allocatable :: entries(:)
         type(procedure_interface), allocatable :: interfaces(:)
-        logical :: interfaces_ready=.false.
         integer :: used=0
     contains
         procedure :: init
@@ -235,6 +234,7 @@ contains
         integer :: s,j,last,p,a,b,role
         integer :: first_attribute
         type(entity_ref) :: declared
+        type(procedure_interface), allocatable :: interfaces(:)
         logical :: elemental, full, direct
         type(use_spec) :: use_stmt
         type(use_item) :: item
@@ -365,19 +365,21 @@ contains
         end do
         if (first_attribute > 0 .and. present(imports)) call attach_attributes(self, imports, items, first_attribute)
         if (full.and.direct) then
-            allocate(self%interfaces(count(items%kind==stmt_function.or.items%kind==stmt_subroutine)))
+            ! A bound inquiry during capture must never search a partially
+            ! populated table. Publish all interfaces in one move.
+            allocate(interfaces(count(items%kind==stmt_function.or.items%kind==stmt_subroutine)))
             j=0
             do s=1,size(imports%stmt)-1
                 if (items(s)%kind/=stmt_function.and.items(s)%kind/=stmt_subroutine) cycle
                 j=j+1
-                call read_interface(imports,items,s,self%interfaces(j),self)
-                if (.not.allocated(self%interfaces(j)%dummy)) cycle
-                do p=1,size(self%interfaces(j)%dummy)
-                    associate(f=>self%interfaces(j)%dummy(p)%declared)
+                call read_interface(imports,items,s,interfaces(j),self)
+                if (.not.allocated(interfaces(j)%dummy)) cycle
+                do p=1,size(interfaces(j)%dummy)
+                    associate(f=>interfaces(j)%dummy(p)%declared)
                         if (f%kind_form==kind_explicit) f%kind_owner=self%kind_origin(imports,s,f%kind)
                         call f%resolve_kind(self%processor)
-                        if (allocated(self%interfaces(j)%dummy(p)%query)) then
-                            f%kind_value=self%query_value(imports,items,s,self%interfaces(j)%dummy(p)%query,0)
+                        if (allocated(interfaces(j)%dummy(p)%query)) then
+                            f%kind_value=self%query_value(imports,items,s,interfaces(j)%dummy(p)%query,0)
                         end if
                         if (f%kind_owner<0) call self%resolve_selector(imports,items,f)
                         if (f%type_name/=0) then
@@ -387,7 +389,7 @@ contains
                     end associate
                 end do
             end do
-            self%interfaces_ready=.true.
+            call move_alloc(interfaces,self%interfaces)
         end if
     end subroutine
 
@@ -399,7 +401,7 @@ contains
         integer :: target,parent
         type(procedure_interface), pointer :: sig
         x=unknown_bound
-        if (.not.self%interfaces_ready) return
+        if (.not.allocated(self%interfaces)) return
         target=self%local_specific(v,items,t,scope,stmt_function)
         if (target<=0.or.target==scope) return
         parent=items(target)%scope

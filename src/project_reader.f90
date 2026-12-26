@@ -2,7 +2,7 @@
 ! prevent a token from another view being interpreted as a local reference.
 module project_reader
     use array_characteristics, only: array_info,unknown_bound
-    use array_values, only: bound_provider
+    use bound_expressions, only: bound_provider
     use integer_values, only: integer_stack
     use expressions, only: name_node,reference_node
     use intrinsic_catalog, only: intrinsic_id

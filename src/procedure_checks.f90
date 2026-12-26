@@ -4,8 +4,8 @@ module procedure_checks
     use array_specs, only: sequence_size
     use array_characteristics, only: unknown_bound
     use flint_processor, only: processor_model
-    use procedure_interfaces, only: procedure_interface, intent_in, intent_out, intent_inout
-    use procedure_interfaces, only: dummy_characteristics
+    use procedure_interfaces, only: procedure_interface, dummy_characteristics
+    use declared_types, only: intent_in, intent_out, intent_inout
     use array_specs, only: literal_bound
     use declarations, only: span
     use bulk_scanner, only: lower

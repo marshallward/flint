@@ -199,12 +199,13 @@ modules identify where to change a reader or trace a result:
   procedure family. Expression inference checks visibility before applying
   a modeled entry's argument form, checker and result rule. The optional Python
   frontend maintains its own list.
-* ``procedure_interfaces`` collects dummy characteristics from classified
-  headers, declarations and separate attribute statements. Typed local
-  indexes and linked summaries own the interface records. For a named
-  generic, ``procedure_checks`` tests candidate applicability before
-  checking the selected specific. Function references and CALL use the
-  same comparisons.
+* ``procedure_interfaces`` defines the interface records owned by typed
+  local indexes and project summaries. Its ``interface_reader`` submodule
+  collects dummy characteristics from classified headers, declarations
+  and separate attribute statements. ``procedure_resolution`` selects
+  among visible candidates for function references, CALL and defined
+  assignment. ``procedure_checks`` separates type, kind and rank
+  applicability from the checks on a selected specific.
 * ``argument_association`` maps positional and keyword actuals to
   caller-owned slots. Declared interfaces size these by the dummy count;
   intrinsics retain fixed storage and their own alternative forms.

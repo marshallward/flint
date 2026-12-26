@@ -6,8 +6,8 @@ module flint_semantics
     use array_values, only: resolved_facts
     use flint_effects, only: effect_workspace, statement_effects
     use flint_processor, only: processor_model, gfortran_model
-    use procedure_interfaces, only: procedure_interface, dummy_characteristics, intent_unspecified, intent_in, &
-                                   intent_out, intent_inout
+    use procedure_interfaces, only: procedure_interface, dummy_characteristics
+    use declared_types, only: intent_unspecified, intent_in, intent_out, intent_inout
     use procedure_checks, only: check_specific
     use argument_checks, only: argument_check
     use action_syntax, only: read_call, call_spec

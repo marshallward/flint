@@ -1,7 +1,8 @@
 ! Selected-view array characteristics. No provider token survives a link.
 module array_values
     use array_characteristics, only: array_info,unknown_bound
-    use integer_values, only: integer_operation,integer_intrinsic,integer_instruction,max_terms,integer_limit
+    use integer_values, only: integer_operation,integer_intrinsic,max_terms,integer_limit
+    use bound_expressions, only: bound_term,pending_bound,pending_bounds,bound_provider
     use intrinsic_catalog, only: intrinsic_id,procedures
     use flint_statements, only: stmt_function,stmt_subroutine
     use bulk_scanner, only: fold_span
@@ -17,49 +18,6 @@ module array_values
         group_node,positive,negative,add,subtract,multiply,divide,power,array_node,type_spec_node,reference_node,keyword_node
     implicit none
     private
-    ! Only unresolved module expressions need owned storage. In postfix
-    ! order operands precede their operator; no selected-view tokens remain.
-    type, extends(integer_instruction), public :: bound_term
-        character(63) :: name=''
-    end type
-    ! Axis zero is the scalar initializer, -i and i are lower and
-    ! upper bounds, and 15+i is element i of a vector initializer.
-    type pending_bound
-        integer :: axis=0
-        type(bound_term), allocatable :: terms(:)
-    end type
-    type, public :: pending_bounds
-        logical :: single=.false.
-        type(pending_bound), allocatable :: list(:)
-    end type
-    type, abstract, public :: bound_provider
-    contains
-        procedure(get_parameter), deferred :: bound_parameter
-        procedure(visible_function), deferred :: allows_intrinsic
-        procedure(spec_value), deferred :: specification_value
-    end type
-    abstract interface
-        integer function spec_value(self,v,scope,t,values)
-            import bound_provider,semantic_source
-            class(bound_provider), intent(inout) :: self
-            type(semantic_source), intent(in) :: v
-            integer, intent(in) :: scope,t,values(:)
-        end function
-        logical function visible_function(self,v,scope,name)
-            import bound_provider,semantic_source
-            class(bound_provider), intent(inout) :: self
-            type(semantic_source), intent(in) :: v
-            integer, intent(in) :: scope
-            character(*), intent(in) :: name
-        end function
-        subroutine get_parameter(self,v,scope,t,result)
-            import bound_provider,semantic_source,array_info
-            class(bound_provider), intent(inout) :: self
-            type(semantic_source), intent(in) :: v
-            integer, intent(in) :: scope,t
-            type(array_info), intent(out) :: result
-        end subroutine
-    end interface
     public :: resolved_facts,array_inquiry,integer_terms,constant_vector
 contains
     ! DIM=0 here denotes an omitted argument. Empty axes have inquiry
