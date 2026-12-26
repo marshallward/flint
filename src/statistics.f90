@@ -3,7 +3,7 @@ module index_statistics
     use iso_fortran_env, only: int8, int64
     use bulk_scanner, only: inactive_bit, newline, space_gap, comment, directive, signature
     use declarations, only: span
-    use symbols, only: argument_lists, declared_entity, entity_role, component_role, parameter_role, dummy_role, object_role
+    use declared_types, only: argument_lists, declared_entity, entity_role, component_role, parameter_role, dummy_role, object_role
     use syntax, only: classify, statement, unit
     use flint_statements, only: stmt_declaration, stmt_interface, stmt_type
     implicit none

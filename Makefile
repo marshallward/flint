@@ -183,7 +183,7 @@ $(OUT)/declaration_regions.o $(OUT)/concurrent.o: $(OUT)/type_selectors.o
 $(OUT)/scope_syntax.o: $(OUT)/declared_types.o
 $(OUT)/statement_forms.o: $(OUT)/scope_syntax.o $(OUT)/array_specs.o
 $(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/graphs.o
-$(OUT)/flint_macros.o: $(OUT)/project.o
+$(OUT)/flint_macros.o: $(OUT)/project_names.o
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o $(OUT)/project_names.o
 $(OUT)/declarations.o: $(OUT)/bulk.o
 $(OUT)/program_units.o: $(OUT)/statement_heads.o
@@ -197,7 +197,7 @@ $(OUT)/integer_values.o: $(OUT)/expressions.o $(OUT)/intrinsic_catalog.o $(OUT)/
 $(OUT)/array_values.o: $(OUT)/declared_types.o $(OUT)/coarrays.o $(OUT)/integer_values.o
 $(OUT)/procedure_interfaces.o: $(OUT)/kind_queries.o $(OUT)/attribute_objects.o $(OUT)/array_values.o $(OUT)/action_syntax.o
 $(OUT)/symbols.o: $(OUT)/procedure_interfaces.o $(OUT)/header_syntax.o $(OUT)/specification_syntax.o
-$(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
+$(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/declared_types.o
 $(OUT)/index_output.o: $(OUT)/flint_source.o
 $(OUT)/concurrent.o: $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/semantic_views.o
 $(OUT)/coarrays.o: $(OUT)/declarations.o $(OUT)/semantic_views.o
@@ -220,7 +220,7 @@ $(OUT)/intrinsic_checks.o: $(OUT)/intrinsic_arguments.o $(OUT)/argument_checks.o
 $(OUT)/procedure_resolution.o: $(OUT)/procedure_checks.o $(OUT)/symbols.o
 $(OUT)/expression_types.o: $(OUT)/procedure_resolution.o
 $(OUT)/expression_types.o: $(OUT)/intrinsic_types.o $(OUT)/intrinsic_checks.o $(OUT)/expression_bindings.o $(OUT)/bulk.o $(OUT)/symbols.o \
-                           $(OUT)/declarations.o $(OUT)/project.o
+                           $(OUT)/declarations.o $(OUT)/project_reader.o
 $(OUT)/access.o: $(OUT)/flint_roles.o $(OUT)/expressions.o $(OUT)/type_facts.o
 $(OUT)/flint_standards.o: $(OUT)/flint_semantics.o
 $(OUT)/json_output.o: $(OUT)/declarations.o
@@ -229,7 +229,7 @@ $(OUT)/source_output.o: $(OUT)/flint_source.o $(OUT)/json_output.o
 $(OUT)/tag_reports.o: $(OUT)/json_output.o $(OUT)/flint_standards.o $(OUT)/flint_semantics.o
 $(OUT)/tag.o: $(OUT)/grammar_output.o $(OUT)/tag_reports.o
 $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/semantic_views.o \
-                        $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o $(OUT)/frontend.o $(OUT)/project.o
+                        $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/frontend.o $(OUT)/project.o
 $(OUT)/doc_checks.o: $(OUT)/paths.o $(OUT)/documentation.o
 $(OUT)/project_names.o: $(OUT)/bulk.o $(OUT)/preprocess.o
 $(OUT)/project_model.o: $(OUT)/project_names.o $(OUT)/procedure_interfaces.o

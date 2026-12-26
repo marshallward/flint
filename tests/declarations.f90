@@ -3,8 +3,8 @@ program test_declarations
     use frontend, only: analysis_request, source_file, analyze_buffer, index_buffer, source_index
     use preprocessing, only: options
     use expression_regions, only: region_list, collect_regions
-    use expression_types, only: floating
-    use symbols, only: declared_entity, declaration_facts, facts_for, derived, entity_ref, local_names
+    use declared_types, only: floating, declared_entity, declaration_facts, facts_for, derived, entity_ref
+    use symbols, only: local_names
     use bulk_scanner, only: matches_key
     use syntax, only: statement, classify
     use declarations, only: span, declared_names, attr_dimension, attr_codimension, attr_target, attr_save, &

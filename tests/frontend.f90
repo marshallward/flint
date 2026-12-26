@@ -8,7 +8,7 @@ program test_frontend
     use expressions, only: expression_tree, read_expression, multiply, literal_node, parse_complete
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, file_bindings, &
         project_lookup
-    use symbols, only: data_binding, binding_map, binding_result, projected, uncovered, unresolved, &
+    use binding_maps, only: data_binding, binding_map, binding_result, projected, uncovered, unresolved, &
         conflicting, nonprojectable, unbound
     use bulk_scanner, only: inactive_bit, matches_key
     use syntax, only: statement, classify

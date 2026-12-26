@@ -13,8 +13,10 @@ module expression_bindings
                                stmt_select, stmt_guard
     use syntax, only: statement
     use type_facts, only: reference_binding
-    use symbols, only: local_names, entity_ref, same_name, binding_map, binding_result, unbound, data_binding, &
-                       procedure_binding, intrinsic_binding, indirect_binding, type_binding, declared_shape
+    use symbols, only: local_names
+    use declared_types, only: entity_ref, same_name, declared_shape
+    use binding_maps, only: binding_map, binding_result, unbound, data_binding, &
+                           procedure_binding, intrinsic_binding, indirect_binding, type_binding
     implicit none
     private
     public :: association_name, association_at, collect_association_names, bind_references

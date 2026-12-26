@@ -9,8 +9,8 @@ module documentation
     use semantic_views, only: semantic_source
     use bulk_scanner, only: lower
     use syntax, only: statement
-    use symbols, only: entity_role, component_role, parameter_role, dummy_role, procedure_role
-    use symbols, only: entity_ref, declared_entity
+    use declared_types, only: entity_role, component_role, parameter_role, dummy_role, procedure_role
+    use declared_types, only: entity_ref, declared_entity
     use declarations, only: spelling, attr_intent
     use flint_statements, only: stmt_block, stmt_declaration, stmt_final, stmt_generic, stmt_procedure, stmt_use
     implicit none

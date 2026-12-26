@@ -18,13 +18,9 @@ module symbols
     use declared_types, only: is_constant, is_pointer, is_optional, is_allocatable, is_target, mark_optional_dummy
     use scope_syntax, only: statement_dummy_end
     use intrinsic_modules, only: intrinsic_module, parameter_id
-    use declared_types, only: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role, &
-        argument_lists, function_header, entity_ref, declared_entity, same_name, prefix_result, declaration_facts, &
-        facts_for, declared_shape, declared_rank, type_specification, read_specification, numeric_type, integer_type, &
-        real_type, unknown, whole, floating, cmplx_type, boolean, string_type, derived
-    use binding_maps, only: binding_result, binding_map, unbound, data_binding, procedure_binding, intrinsic_binding, &
-        indirect_binding, type_binding, ambiguous_binding, opaque_binding, complex_part_binding, type_parameter_binding, &
-        projected, uncovered, unresolved, conflicting, nonprojectable
+    use declared_types, only: function_header, entity_ref, declared_entity, same_name, prefix_result, &
+        declaration_facts, facts_for, type_specification, unknown, whole
+    use binding_maps, only: binding_result, binding_map, unbound, data_binding, procedure_binding
     use attribute_objects, only: object_list, attribute_object, read_objects
     use association_syntax, only: assignment_generic
     use specification_syntax, only: next_parameter
@@ -39,14 +35,7 @@ module symbols
         stmt_target, stmt_allocatable, stmt_pointer, stmt_parameter, stmt_optional
     implicit none
     private
-    public :: entity_role, object_role, parameter_role, component_role, dummy_role, procedure_role
-    public :: argument_lists, function_header
-    public :: local_names, entity_ref, declared_entity, same_name
-    public :: declaration_facts, facts_for, declared_shape, declared_rank, type_specification, read_specification
-    public :: unknown, whole, floating, cmplx_type, boolean, string_type, derived
-    public :: complex_part_binding, type_parameter_binding, projected, uncovered, unresolved, conflicting, nonprojectable
-    public :: binding_result, binding_map, unbound, data_binding, procedure_binding, intrinsic_binding, &
-              indirect_binding, type_binding, ambiguous_binding, opaque_binding, numeric_type, integer_type, real_type
+    public :: local_names
     ! Special entries have no ordinary declarator index. Prefix results
     ! are data objects; the function itself is a separate scoped name.
     integer, parameter :: imported_name=-1, attribute_name=-3, function_name=-4

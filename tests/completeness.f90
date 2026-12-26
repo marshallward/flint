@@ -13,7 +13,7 @@ program test_completeness
         select_vector, mask_true, phase_success, phase_completion, phase_error, phase_termination
     use flint_flow, only: flow_cursor
     use flint_analysis, only: analysis_set
-    use symbols, only: procedure_binding
+    use binding_maps, only: procedure_binding
     use declarations, only: attr_volatile
     use flint_roles, only: role_pointer, role_target
     use flint_effects, only: effect_define, effect_read, effect_invoke, effect_finalize, effect_undefine, &

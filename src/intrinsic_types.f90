@@ -24,7 +24,8 @@ module intrinsic_types
     use type_facts, only: type_fact, same_kind, selector
     use type_facts, only: kind_default, kind_unknown
     use expressions, only: expression_tree, name_node, literal_node
-    use symbols, only: local_names, unknown, whole, floating, cmplx_type, boolean, string_type, derived
+    use symbols, only: local_names
+    use declared_types, only: unknown, whole, floating, cmplx_type, boolean, string_type, derived
     use semantic_views, only: semantic_source
     implicit none
     private

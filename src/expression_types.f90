@@ -36,23 +36,20 @@ module expression_types
     use intrinsic_checks, only: check_intrinsic
     use argument_checks, only: argument_check, literal_axis
     use intrinsic_types, only: intrinsic_result
-    use symbols, only: data_binding, intrinsic_binding, procedure_binding
-    use symbols, only: complex_part_binding, type_parameter_binding
+    use binding_maps, only: data_binding, intrinsic_binding, procedure_binding, complex_part_binding, type_parameter_binding
     use expression_bindings, only: association_name, association_at, collect_association_names
     use semantic_views, only: semantic_source
-    use project, only: project_lookup, linked_type, parameter_type
+    use project_reader, only: project_lookup
+    use project_model, only: linked_type, parameter_type
     use declarations, only: spelling, span
     use syntax, only: statement
-    use symbols, only: local_names, entity_ref, same_name, declaration_facts, &
+    use symbols, only: local_names
+    use declared_types, only: entity_ref, same_name, declaration_facts, &
                        type_specification, read_specification, unknown, whole, floating, cmplx_type, boolean, string_type, derived
     use bulk_scanner, only: lower
     implicit none
     private
-    public :: type_fact, reference_binding, infer_types, type_label
-    public :: association_table, collect_associations
-    public :: unknown, whole, floating, cmplx_type, boolean, string_type, derived
-    character(10), parameter :: type_label(0:6)=[character(10):: &
-        'unknown','integer','real','complex','logical','character','derived']
+    public :: infer_types, association_table, collect_associations
 
     type association_table
         type(association_name), allocatable :: names(:)

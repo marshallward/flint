@@ -48,7 +48,7 @@ submodule (flint_semantics) statement_effect_analysis
     use flint_roles, only: role_format, role_output
     use flint_statements, only: stmt_namelist, stmt_save
     use declarations, only: attr_save
-    use symbols, only: entity_ref
+    use declared_types, only: entity_ref
     use specification_syntax, only: equivalence_object, next_equivalence, next_storage_object
     use flint_statements, only: stmt_equivalence
     use flint_roles, only: role_wait_id

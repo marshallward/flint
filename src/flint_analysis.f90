@@ -9,7 +9,7 @@ module flint_analysis
     use project, only: project_file, project_unit, unit_model, project_lookup, project_map
     use project, only: summarize, collect_project, file_bindings
     use syntax, only: statement
-    use symbols, only: binding_map
+    use binding_maps, only: binding_map
     use formatting, only: policy, propose_spacing, commas, indentation, addition
     use format_diagnostics, only: diagnose, diagnostic_batch
     use source_edits, only: edit_batch

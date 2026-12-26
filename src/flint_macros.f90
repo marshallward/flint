@@ -4,7 +4,7 @@ module flint_macros
     use bulk_scanner, only: scan_file, directive, code_token, signature
     use preprocessing, only: string, read_source, clean
     use conditions, only: identifier
-    use project, only: names
+    use project_names, only: names
     implicit none
     private
     public :: macro_index, string, macro_visitor

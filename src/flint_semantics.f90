@@ -45,11 +45,10 @@ module flint_semantics
     use expression_bindings, only: bind_references, collect_association_names
     use expressions, only: component_node, triplet_node, coindexed_node, image_node, stat_node, team_node, &
                            team_number_node, notify_node, multiple_node, multiple_triplet_node, node_label
-    use symbols, only: local_names, data_binding
-    use symbols, only: procedure_binding
+    use symbols, only: local_names
+    use binding_maps, only: data_binding, procedure_binding, complex_part_binding, type_parameter_binding
     use declared_types, only: is_optional, is_pointer, is_allocatable, is_assumed_rank, is_assumed_size, &
                               is_procedure, is_assumed_type, is_unlimited
-    use symbols, only: complex_part_binding, type_parameter_binding
     use expression_types, only: association_table, collect_associations, infer_types
     use type_facts, only: type_fact, reference_binding
     use procedure_resolution, only: choose_specific,bound_signature

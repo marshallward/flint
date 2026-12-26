@@ -6,11 +6,12 @@ module format_diagnostics
     use formatting, only: policy, indentation, addition
     use semantic_views, only: semantic_source
     use expression_bindings, only: association_at
-    use expression_types, only: association_table, collect_associations, whole, floating, derived
+    use expression_types, only: association_table, collect_associations
     use syntax, only: statement, classify
     use declarations, only: spelling
-    use symbols, only: local_names, entity_ref, binding_result, binding_map, unbound, intrinsic_binding, &
-                       numeric_type, integer_type, real_type
+    use symbols, only: local_names
+    use declared_types, only: whole, floating, derived, entity_ref, numeric_type, integer_type, real_type
+    use binding_maps, only: binding_result, binding_map, unbound, intrinsic_binding
     use flint_statements, only: stmt_branch, stmt_contains, stmt_declaration, stmt_function, stmt_guard, stmt_module, &
         stmt_program, stmt_submodule, stmt_subroutine
     implicit none

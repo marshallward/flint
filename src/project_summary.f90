@@ -19,8 +19,9 @@ module project_summary
     use action_syntax, only: call_spec, read_call
     use declared_types, only: declared_length, string_type
     use declarations, only: attr_unknown, attr_public, attr_private, attr_external, attr_intrinsic
-    use symbols, only: local_names, entity_ref, declared_entity, declared_rank, type_specification, read_specification, &
-                       unknown, function_header, argument_lists, numeric_type
+    use symbols, only: local_names
+    use declared_types, only: entity_ref, declared_entity, declared_rank, type_specification, read_specification, &
+                              unknown, function_header, argument_lists, numeric_type
     use association_syntax, only: use_spec, use_item, read_use, next_use_item, use_name, use_rename, use_generic, &
                                  import_spec, read_import, isolated_interface, restricts_host, import_none
     use project_names, only: names

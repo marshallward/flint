@@ -3,7 +3,8 @@ module formatting
     use iso_fortran_env, only: error_unit, output_unit
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
-    use symbols, only: local_names, binding_result, binding_map, unbound, opaque_binding, projected
+    use symbols, only: local_names
+    use binding_maps, only: binding_result, binding_map, unbound, opaque_binding, projected
     use semantic_views, only: occurrence_set
     use syntax, only: intrinsic_name, unit_cursor, statement_head, classify_head
     use frontend, only: source_index, token_view, analysis_tokens

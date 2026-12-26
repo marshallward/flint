@@ -19,6 +19,8 @@ module declared_types
     public :: declaration_facts, facts_for, declared_shape, declared_rank, type_specification, read_specification
     public :: declared_length
     integer, parameter, public :: unknown=0, whole=1, floating=2, cmplx_type=3, boolean=4, string_type=5, derived=6
+    character(10), parameter, public :: type_label(0:6)=[character(10):: &
+        'unknown','integer','real','complex','logical','character','derived']
     public :: numeric_type, integer_type, real_type, prefix_result
     integer, parameter :: integer_type=-1,real_type=-2
     integer, parameter :: object_role=1, parameter_role=2, component_role=3, dummy_role=4, procedure_role=5

@@ -21,10 +21,9 @@ module tagging
     use expression_regions, only: region_list
     use expressions, only: expression_tree, node_label, name_node, literal_node, &
                            reference_node, keyword_node, control_node, defined_unary, defined_binary
-    use symbols, only: data_binding, procedure_binding, intrinsic_binding
-    use symbols, only: complex_part_binding, type_parameter_binding
-    use expression_types, only: type_fact, type_label, derived, unknown
-    use expression_types, only: reference_binding
+    use binding_maps, only: data_binding, procedure_binding, intrinsic_binding, complex_part_binding, type_parameter_binding
+    use declared_types, only: type_label, derived, unknown
+    use flint_semantics, only: type_fact, reference_binding
     use flint_semantics, only: arguments_unchecked, argument_status_label, argument_reason_label
     use expression_access, only: access_label, write_value
     use flint_roles, only: role_label

@@ -10,7 +10,7 @@ module flint_project
     use frontend, only: source_file, analysis_request, analyze_file
     use project, only: project_file, project_unit, unit_model, collect_project, names
     use project, only: site_call, site_import, site_extends, site_type, site_dispatch
-    use symbols, only: procedure_binding, type_binding, ambiguous_binding, indirect_binding
+    use binding_maps, only: procedure_binding, type_binding, ambiguous_binding, indirect_binding
     use graphs, only: graph_node, connect
     implicit none
     private

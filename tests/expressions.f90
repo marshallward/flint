@@ -6,7 +6,9 @@ program test_expressions
     use flint_roles, only: role_count, role_label, role_lhs, role_rhs, role_input, role_output
     use expression_access, only: root_access, access_label, write_value
     use expressions, only: expression_tree, read_expression, multiply
-    use expression_types, only: association_table, collect_associations, type_fact, infer_types, floating, whole
+    use expression_types, only: association_table, collect_associations, infer_types
+    use declared_types, only: floating, whole
+    use type_facts, only: type_fact
     use symbols, only: local_names
     use syntax, only: statement, classify
     implicit none
@@ -96,7 +98,7 @@ contains
         use flint_semantics, only: kind_default, kind_explicit, kind_unknown, expression_requirement, &
             require_character, require_scalar, require_scalar_or_vector
         use type_facts, only: same_kind
-        use symbols, only: string_type
+        use declared_types, only: string_type
         type(type_fact) :: a, b, f
         type(expression_requirement) :: expected
         integer :: rank
@@ -164,7 +166,7 @@ contains
     subroutine check_reduction_arguments()
         use intrinsic_catalog, only: intrinsic_id, procedures, forms
         use intrinsic_arguments, only: argument_map, match_arguments, matched
-        use symbols, only: boolean
+        use declared_types, only: boolean
         character(*), parameter :: code='program p; print *,sum(a,x); end'
         type(source_file) :: file
         type(statement), allocatable :: st(:)

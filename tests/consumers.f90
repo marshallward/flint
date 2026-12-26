@@ -4,7 +4,7 @@ program consumers
     use frontend, only: source_file, token_view, analysis_request, analyze_buffer, logical_tokens
     use preprocessing, only: options
     use project, only: project_file, project_unit, unit_model, summarize, collect_project, file_bindings
-    use symbols, only: binding_map
+    use binding_maps, only: binding_map
     use formatting, only: policy, commas, addition, propose_spacing
     use format_diagnostics, only: diagnose, diagnostic_batch
     use source_edits, only: edit_batch

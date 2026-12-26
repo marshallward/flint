@@ -2,11 +2,11 @@
 program test_project
     use frontend, only: index_buffer, source_index
     use preprocessing, only: macro_table
-    use expression_types, only: floating
+    use declared_types, only: floating, boolean, unknown, derived, real_type
     use project, only: project_file, unit_model, project_unit, summarize, collect_project, names, sort_names, &
         linked_type, site_call, site_designator, site_operand, site_import, site_extends, site_type, site_dispatch
-    use symbols, only: boolean, unknown, derived, data_binding, procedure_binding, intrinsic_binding, &
-        indirect_binding, ambiguous_binding, type_binding, real_type, binding_result, unbound
+    use binding_maps, only: data_binding, procedure_binding, intrinsic_binding, &
+        indirect_binding, ambiguous_binding, type_binding, binding_result, unbound
     use flint_statements, only: stmt_program
     implicit none
     call check_project()
