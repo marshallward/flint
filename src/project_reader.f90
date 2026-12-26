@@ -26,7 +26,7 @@ module project_reader
     use project_resolution, only: lookup_cache, resolve, child
     implicit none
     private
-    public :: project_lookup, file_bindings
+    public :: project_lookup, file_bindings, linked_characteristics
     public :: name_resolution, resolution_label
     integer, parameter, public :: name_unknown=0, name_local=1, name_project=2, name_dependency=3, &
         name_intrinsic=4, name_unavailable=5, name_unverified=6, name_ambiguous=7
@@ -733,6 +733,24 @@ contains
         value=self%query_value(model,owner,q,0)
     end function
 
+    ! Project only owned evidence. Provider token indices cannot be
+    ! interpreted in a consumer view. Processor-dependent queries follow.
+    function linked_characteristics(info,owner) result(f)
+        type(linked_type), intent(in) :: info
+        integer, intent(in) :: owner
+        type(type_fact) :: f
+        f%category=info%category
+        f%storage_bytes=info%storage_bytes
+        f%char_length=info%char_length
+        call f%set_bounds(info%rank,info%bounds)
+        f%project_definition=info%definition
+        if (info%default_kind) call f%set_kind(kind_default)
+        if (info%double_precision) call f%set_kind(kind_double)
+        if (.not.allocated(info%selector)) return
+        if (len(info%selector)==0.or.len(info%selector)>len(f%kind).or.index(info%selector,' ')/=0) return
+        call f%set_selector(lower(info%selector),merge(owner,0,index('0123456789',info%selector(:1))==0))
+    end function
+
     recursive integer function query_value(self,model,scope,q,depth) result(value)
         class(project_lookup), intent(inout) :: self
         type(processor_model), intent(in) :: model
@@ -757,16 +775,14 @@ contains
         else
             info=self%entries(owner)%type_of(answer%entity)
         end if
-        f%category=info%category
-        f%storage_bytes=info%storage_bytes
-        if (info%default_kind) call f%set_kind(kind_default)
-        if (info%double_precision) call f%set_kind(kind_double)
-        call f%resolve_kind(model)
-        value=f%kind_value
         if (info%query%id/=0) then
             value=self%query_value(model,owner,info%query,depth+1)
         else if (allocated(info%selector)) then
             value=selector_value(self,model,owner,lower(info%selector),depth)
+        else
+            f=linked_characteristics(info,owner)
+            call f%resolve_kind(model)
+            value=f%kind_value
         end if
     end function
 

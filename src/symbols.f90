@@ -8,7 +8,6 @@ module symbols
     use flint_statements, only: stmt_protected, stmt_codimension
     use kind_queries, only: kind_query, read_query
     use intrinsic_catalog, only: procedures, kind_check, module_function
-    use type_facts, only: kind_default, kind_double
     use flint_processor, only: processor_model, decimal_kind
     use procedure_interfaces, only: procedure_interface, read_interface
     use type_facts, only: kind_explicit, type_fact, selector
@@ -921,11 +920,10 @@ contains
         type(statement), intent(in) :: items(0:)
         type(kind_query), intent(in) :: q
         integer, intent(in) :: scope,depth
-        integer :: origin,t
+        integer :: origin
         type(entity_ref) :: ref
         type(declaration_facts) :: info
         type(type_fact) :: f
-        character(63) :: key
         value=0
         if (q%id==0.or.depth>32) return
         origin=self%kind_origin(v,scope,procedures(q%id)%name,ref)
@@ -938,18 +936,13 @@ contains
         origin=self%kind_origin(v,scope,q%name,ref)
         if (ref%statement<=0.or.ref%entity<=0) return
         info=facts_for(v,items,ref,self)
-        f%category=info%spec%category
-        f%storage_bytes=info%spec%storage_bytes
-        if (info%spec%default_kind) call f%set_kind(kind_default)
-        if (info%spec%double_precision) call f%set_kind(kind_double)
-        t=info%spec%selector%first
-        if (t>0) then
-            if (t/=info%spec%selector%last) then
-                value=self%query_value(v,items,ref%scope,read_query(v,info%spec%selector),depth+1)
-                return
-            end if
-            key=selector(v,v%lo(t),v%hi(t))
-            call f%set_selector(key,self%kind_origin(v,ref%scope,key))
+        if (info%spec%selector%last>info%spec%selector%first) then
+            value=self%query_value(v,items,ref%scope,read_query(v,info%spec%selector),depth+1)
+            return
+        end if
+        call f%set_specification(v,info%spec)
+        if (f%kind_form==kind_explicit) then
+            f%kind_owner=self%kind_origin(v,ref%scope,f%kind)
             if (f%kind_owner<0) call self%resolve_selector(v,items,f,depth+1)
         end if
         call f%resolve_kind(self%processor)

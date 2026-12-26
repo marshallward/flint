@@ -5,7 +5,7 @@ module type_facts
     use declared_types, only: whole, floating, cmplx_type, boolean, string_type
     use iso_fortran_env, only: int8, int16
     use intrinsic_modules, only: parameter_name
-    use declared_types, only: unknown
+    use declared_types, only: unknown,type_specification
     use declarations, only: span
     use binding_maps, only: unbound
     use semantic_views, only: semantic_source
@@ -59,6 +59,7 @@ module type_facts
     contains
         procedure :: set_kind
         procedure :: set_bounds
+        procedure :: set_specification
         procedure :: set_selector
         procedure :: copy_kind
         procedure :: resolve_kind
@@ -70,6 +71,30 @@ contains
         name=''
         if (self%object_owner==0) name=parameter_name(self%object_slot)
     end function
+
+    ! Copy the written type independently of rank and scope. A single
+    ! selector token has a spelling here; its owner and processor value
+    ! are supplied by the caller. Longer selectors require a kind query.
+    subroutine set_specification(self,v,spec)
+        class(type_fact), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        type(type_specification), intent(in) :: spec
+        integer :: t
+        self%category=spec%category
+        self%char_length=spec%char_length
+        self%type_name=spec%type_name
+        t=spec%selector%first
+        if (spec%double_precision) then
+            call self%set_kind(kind_double)
+        else if (spec%default_kind) then
+            call self%set_kind(kind_default)
+        else if (t/=0.and.t==spec%selector%last) then
+            call self%set_selector(selector(v,v%lo(t),v%hi(t)),0)
+        else
+            call self%set_kind(kind_unknown)
+            self%storage_bytes=spec%storage_bytes
+        end if
+    end subroutine
 
     ! Rank is also available on summaries that omit the optional bounds
     ! record. A vector's first element is never a scalar expression value.

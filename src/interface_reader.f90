@@ -16,7 +16,7 @@ submodule (procedure_interfaces) interface_reader
     use declared_types, only: is_optional, is_pointer, is_allocatable, &
                               is_assumed_shape, is_assumed_size, record_shape
     use declared_types, only: read_intent, intent_in
-    use type_facts, only: selector, kind_default, kind_double
+    use type_facts, only: selector, kind_default
     use attribute_objects, only: object_list, attribute_object, read_objects
     use array_specs, only: array_spec_rank, element_count
     use flint_statements, only: stmt_contains, stmt_optional, stmt_dimension, stmt_pointer, stmt_allocatable, stmt_intent, &
@@ -62,26 +62,14 @@ contains
                         call resolved_facts(v,st,names,ref,info,bounds)
                         associate(arg=>sig%dummy(d),f=>sig%dummy(d)%declared)
                             arg%attributes=ior(arg%attributes,info%attributes)
-                            f%category=info%spec%category
-                            f%storage_bytes=info%spec%storage_bytes
-                            f%char_length=info%spec%char_length
-                            if (info%spec%type_name/=0) then
-                                f%type_name=info%spec%type_name
-                                arg%parameterized=decl%spec%last>f%type_name+1
-                            end if
+                            call f%set_specification(v,info%spec)
+                            if (f%type_name/=0) arg%parameterized=decl%spec%last>f%type_name+1
                             if (f%rank<0) f%rank=info%rank
                             if (info%shape%first/=0.or.info%rank>0) then
                                 call f%set_bounds(bounds%rank,bounds)
                                 if (info%shape%first/=0) call count_elements(d,info%shape)
                             end if
-                            if (info%spec%default_kind) call f%set_kind(kind_default)
-                            if (info%spec%double_precision) call f%set_kind(kind_double)
-                            t=info%spec%selector%first
-                            if (t/=0.and.t==info%spec%selector%last) then
-                                call f%set_selector(selector(v,v%lo(t),v%hi(t)),0)
-                            else if (t/=0) then
-                                arg%query=read_query(v,info%spec%selector)
-                            end if
+                            if (info%spec%selector%last>info%spec%selector%first) arg%query=read_query(v,info%spec%selector)
                             arg%contiguous=arg%contiguous.or.decl%has(attr_contiguous)
                             arg%value=arg%value.or.decl%has(attr_value)
                             do k=1,size(decl%attributes)

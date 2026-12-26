@@ -25,7 +25,7 @@ module expression_types
         type_spec_node, conditional_node, coindexed_node, positive, negative, logical_not, power, multiply, divide, &
         add, subtract, concat, eq, ne, lt, le, gt, ge, logical_and, logical_or, equivalent, inequivalent
     use type_facts, only: type_fact, reference_binding, selector
-    use type_facts, only: kind_default, kind_double, kind_unknown, arguments_valid
+    use type_facts, only: kind_default, kind_double, kind_unknown, kind_explicit, arguments_valid
     use declared_types, only: is_constant, is_assumed_type, is_unlimited, is_assumed_size, is_assumed_rank, &
                              is_dummy, is_optional, is_polymorphic, is_pointer, is_procedure
     use control_syntax, only: control_header, read_control
@@ -39,14 +39,13 @@ module expression_types
     use binding_maps, only: data_binding, intrinsic_binding, procedure_binding, complex_part_binding, type_parameter_binding
     use expression_bindings, only: association_name, association_at, collect_association_names
     use semantic_views, only: semantic_source
-    use project_reader, only: project_lookup
+    use project_reader, only: project_lookup,linked_characteristics
     use project_model, only: linked_type, parameter_type
     use declarations, only: spelling, span
     use syntax, only: statement
     use symbols, only: local_names
     use declared_types, only: entity_ref, same_name, declaration_facts, &
                        type_specification, read_specification, unknown, whole, floating, cmplx_type, boolean, string_type, derived
-    use bulk_scanner, only: lower
     implicit none
     private
     public :: infer_types, association_table, collect_associations
@@ -187,21 +186,8 @@ contains
         type(type_specification), intent(in) :: spec
         integer, intent(in) :: owner
         type(type_fact) :: f
-        integer :: k
-        character(63) :: key
-        f%category=spec%category
-        f%storage_bytes=spec%storage_bytes
-        f%char_length=spec%char_length
-        f%type_name=spec%type_name
-        k=spec%selector%first
-        if (spec%double_precision) then
-            call f%set_kind(kind_double)
-        else if (spec%default_kind) then
-            call f%set_kind(kind_default)
-        else if (k/=0.and.k==spec%selector%last) then
-            key=selector(v,v%lo(k),v%hi(k))
-            call f%set_selector(key,names%kind_origin(v,owner,key))
-        end if
+        call f%set_specification(v,spec)
+        if (f%kind_form==kind_explicit) f%kind_owner=names%kind_origin(v,owner,f%kind)
     end function
 
     subroutine infer_types(v,tree,st,scope,names,facts,aliases,lookup,bindings,access,arguments_only,dummy_slots)
@@ -484,19 +470,8 @@ contains
             type(linked_type), intent(in) :: info
             integer, intent(in) :: owner
             type(type_fact) :: f
-            f%category=info%category
-            f%storage_bytes=info%storage_bytes
-            f%char_length=info%char_length
-            call f%set_bounds(info%rank,info%bounds)
-            f%project_definition=info%definition
+            f=linked_characteristics(info,owner)
             if (present(lookup).and.info%query%id/=0) f%kind_value=lookup%query_value(names%processor,owner,info%query,0)
-            if (info%default_kind) call f%set_kind(kind_default)
-            if (info%double_precision) call f%set_kind(kind_double)
-            if (allocated(info%selector)) then
-                if (len(info%selector)>0.and.len(info%selector)<=len(f%kind).and.index(info%selector,' ')==0) then
-                    call f%set_selector(lower(info%selector),merge(owner,0,index('0123456789',info%selector(:1))==0))
-                end if
-            end if
         end function
 
         function name_type(id) result(f)
