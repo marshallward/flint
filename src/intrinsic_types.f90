@@ -71,6 +71,7 @@ contains
                         j=tree%nodes(j)%child
                         do while(j/=0)
                             if (tree%nodes(j)%kind/=type_spec_node) then
+                                if (facts(j)%rank/=0) exit
                                 k=k+1
                                 if (k>f%rank) exit
                                 if (facts(j)%integer_value>=0) f%extent(k)=facts(j)%integer_value

@@ -1,6 +1,8 @@
 ! Optional facts indexed by expression node. The syntax tree stays reusable
 ! even when a declaration or the meaning of an operator is unknown.
 module expression_types
+    use array_values, only: constant_vector
+    use intrinsic_catalog, only: reshape_result,numeric_reduction,ordered_reduction
     use array_values, only: array_info,resolved_facts,unknown_bound,integer_intrinsic,array_inquiry
     use array_specs, only: literal_bound
     use intrinsic_catalog, only: extremum,absolute_value,arithmetic_pair,array_size,bound_result
@@ -682,7 +684,7 @@ contains
                 if (associated(sig)) then
                     if (allocated(sig%dummy)) then
                         call check_specific(sig,v,tree,base,facts,bindings,checked,binding%project_function, &
-                                            names%processor,lookup,dummy_slots)
+                                            names%processor,lookup,dummy_slots,integer_value=f%integer_value)
                         binding%argument_status=checked%status
                         binding%argument_reason=checked%reason
                     end if
@@ -724,12 +726,18 @@ contains
             integer :: values(16),n,j
             type(type_fact) :: f
             type(argument_map) :: args
+            type(array_info) :: vector
             type(argument_check) :: checked
             type(kind_query) :: q
             associate(proc=>procedures(id))
                 call match_arguments(forms(proc%form),v,tree,base,args,facts)
+                if (proc%rule==reshape_result.and.args%status==matched) then
+                    j=args%value(2)
+                    if (facts(j)%rank==1.and.facts(j)%category==whole.and.vector_scope()) &
+                        call constant_vector(v,st,names,scope,tree,j,vector,lookup)
+                end if
                 if (present(bindings).and.proc%check/=no_check) then
-                    checked=check_intrinsic(proc%check,args,v,tree,facts,bindings,base,names%processor)
+                    checked=check_intrinsic(proc%check,args,v,tree,facts,bindings,base,names%processor,vector)
                     bindings(call_node)%argument_status=checked%status
                     bindings(call_node)%argument_reason=checked%reason
                     ! 10.1.12: the kind of a typed variable or literal is
@@ -743,9 +751,21 @@ contains
                 end if
                 f=intrinsic_result(proc%rule,args,v,tree,scope,names,facts,base,bindings)
                 if (args%status/=matched) return
+                if (proc%rule==reshape_result.and.vector%rank==1.and.vector%count>0) then
+                    n=vector%count
+                    if (all(vector%value(:n)>=0)) then
+                        f%rank=n
+                        f%extent(:n)=vector%value(:n)
+                    end if
+                end if
                 if (elemental_function(proc)) call elemental_shape(f,base)
                 if (f%rank==0.and.f%category==whole) then
                     select case(proc%rule)
+                    case(numeric_reduction,ordered_reduction)
+                        if (vector_scope().and.facts(args%value(1))%rank==1) then
+                            call constant_vector(v,st,names,scope,tree,call_node,vector,lookup)
+                            if (vector%rank==0) f%integer_value=vector%value(1)
+                        end if
                     case(array_size,bound_result)
                         j=0
                         if (args%value(2)/=0) then
@@ -785,9 +805,17 @@ contains
             end associate
         end function
 
+        ! Reusing the declaration evaluator requires the same lexical
+        ! environment. Implied DOs and associations add local identities.
+        logical function vector_scope()
+            vector_scope=nested==0
+            if (present(aliases)) vector_scope=vector_scope.and.aliases%count==0
+        end function
+
         subroutine evaluate(id)
             integer, intent(in) :: id
             integer :: a,b
+            type(array_info) :: vector
             associate(node=>tree%nodes(id),f=>facts(id))
                 a=node%child
                 select case(node%kind)
@@ -811,12 +839,20 @@ contains
                             return
                         end if
                     end if
-                    if (.not.function_call(id,a,f)) f=section_result(v,tree,facts,a)
+                    if (.not.function_call(id,a,f)) then
+                        f=section_result(v,tree,facts,a)
+                        if (present(bindings).and.f%rank==0.and.f%category==whole.and.facts(a)%rank==1) then
+                            if (iand(bindings(id)%attributes,is_constant)/=0.and.vector_scope()) then
+                                call constant_vector(v,st,names,scope,tree,id,vector,lookup)
+                                if (vector%rank==0) f%integer_value=vector%value(1)
+                            end if
+                        end if
+                    end if
                 case (conditional_node)
                     f=conditional_result(v,tree,facts,a)
                 case (array_node,implied_do_node)
                     f=sequence_result(v,tree,facts,a)
-                    if (node%kind==array_node) f%extent(1)=constructor_size(tree,facts,id)
+                    f%extent(1)=constructor_size(tree,facts,id)
                     ! An implied DO contributes values, not an array expression.
                     if (node%kind==implied_do_node) f%rank=-1
                 case (type_spec_node)

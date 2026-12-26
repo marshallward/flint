@@ -4646,7 +4646,9 @@ end program
                 self.assertEqual(entity['shape']['vector_rule'], 818)
                 self.assertEqual(len(entity['shape']['dimensions']), 1)
             self.assertEqual(local[str(provider), 9]['entities'][0]['shape']['vector_rule'], 821)
-            expected = [2, 2, 2, 2, 0, 3, 3, None, None, None, 2, 1, 5, 1, 3, 2]
+            # [(j,j=1,3)] supplies three bounds. The adjacent mismatched
+            # and unresolved bound vectors still have unknown rank.
+            expected = [2, 2, 2, 2, 0, 3, 3, None, 3, None, 2, 1, 5, 1, 3, 2]
             self.assertEqual(ranks(local[str(provider), 10]), expected)
             linked = rows(root)
             self.assertEqual(ranks(linked[str(provider), 10]), expected)

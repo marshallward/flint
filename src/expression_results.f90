@@ -17,22 +17,23 @@ module expression_results
     public :: sequence_result, conditional_result, elemental_rank, section_result, binary_result, complex_result
     public :: include_rank
     public :: section_span,section_spans,same_span
-    ! If stride is known, the two origins and difference of offsets
-    ! determine the trip count even when the count itself is unknown.
+    ! Compare the endpoint difference and the stride expression. Equal
+    ! runtime strides imply equal trip counts for every legal nonzero value.
     type section_span
-        integer :: origin(2)=0,difference=0,stride=0
+        integer :: origin(3)=0,difference=0,stride=0
     end type
 contains
     pure logical function same_span(a,b)
         type(section_span), intent(in) :: a,b
-        same_span=a%stride/=0.and.a%stride==b%stride.and.a%difference==b%difference.and.all(a%origin==b%origin)
+        same_span=(a%stride/=0.or.a%origin(3)/=0).and.a%stride==b%stride.and. &
+            a%difference==b%difference.and.all(a%origin==b%origin)
     end function
 
     subroutine endpoints(tree,facts,base,node,axis,x,origin)
         type(expression_tree), intent(in) :: tree
         type(type_fact), intent(in) :: facts(:)
         integer, intent(in) :: base,node,axis
-        integer, intent(out) :: x(3),origin(2)
+        integer, intent(out) :: x(3),origin(3)
         integer :: lo,n,p,slot
         lo=facts(base)%lower(axis)
         n=facts(base)%extent(axis)
@@ -47,7 +48,7 @@ contains
                 return
             end if
             x(slot)=facts(p)%integer_value
-            if (slot<=2.and.facts(p)%relative_to/=0) then
+            if (facts(p)%relative_to/=0) then
                 origin(slot)=facts(p)%relative_to
                 x(slot)=facts(p)%displacement
             end if
@@ -61,7 +62,7 @@ contains
         type(type_fact), intent(in) :: facts(:)
         integer, intent(in) :: j
         type(section_span), intent(out) :: spans(:)
-        integer :: base,p,axis,out,x(3),origin(2)
+        integer :: base,p,axis,out,x(3),origin(3)
         if (tree%nodes(j)%kind/=reference_node) return
         base=tree%nodes(j)%child
         if (facts(base)%rank<1.or.facts(base)%rank>15) return
@@ -252,10 +253,17 @@ contains
         ! and upper bounds even for a negative stride.
         subroutine triplet(node,axis,out)
             integer, intent(in) :: node,axis,out
-            integer :: x(3),step,lo,n,last,origin(2)
+            integer :: x(3),step,lo,n,last,origin(3)
             lo=facts(base)%lower(axis)
             n=facts(base)%extent(axis)
             call endpoints(tree,facts,base,node,axis,x,origin)
+            if (origin(3)/=0) then
+                if (origin(1)==origin(2).and.x(1)==x(2).and.x(1)/=unknown_bound) then
+                    f%extent(out)=1
+                    if (origin(1)==0) call check_index(axis,x(1))
+                end if
+                return
+            end if
             step=x(3)
             if (step==0) then
                 f%invalid_section=.true.

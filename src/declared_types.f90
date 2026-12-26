@@ -50,8 +50,16 @@ module declared_types
     contains
         procedure(find_entity), deferred :: find
         procedure(visible_function), deferred :: allows_intrinsic
+        procedure(local_value), deferred :: specification_value
     end type
     abstract interface
+        integer function local_value(self,v,items,scope,t,values)
+            import declaration_lookup,semantic_source,statement
+            class(declaration_lookup), target, intent(in) :: self
+            type(semantic_source), intent(in) :: v
+            type(statement), intent(in) :: items(0:)
+            integer, intent(in) :: scope,t,values(:)
+        end function
         logical function visible_function(self,v,items,t,scope,linked)
             import declaration_lookup,semantic_source,statement
             class(declaration_lookup), intent(in) :: self

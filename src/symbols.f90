@@ -1,5 +1,7 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
+    use array_values, only: unknown_bound
+    use flint_statements, only: stmt_submodule
     use flint_statements, only: stmt_volatile,stmt_asynchronous
     use declarations, only: attr_volatile,attr_asynchronous
     use declared_types, only: declaration_lookup, is_protected
@@ -72,6 +74,7 @@ module symbols
         integer, allocatable :: host(:)
         type(binding), allocatable :: entries(:)
         type(procedure_interface), allocatable :: interfaces(:)
+        logical :: interfaces_ready=.false.
         integer :: used=0
     contains
         procedure :: init
@@ -81,6 +84,7 @@ module symbols
         procedure :: build
         procedure :: find
         procedure :: allows_intrinsic
+        procedure :: specification_value
         procedure :: module_parameter
         procedure :: local_function
         procedure :: specific_result
@@ -394,8 +398,26 @@ contains
                     end associate
                 end do
             end do
+            self%interfaces_ready=.true.
         end if
     end subroutine
+
+    integer function specification_value(self,v,items,scope,t,values) result(x)
+        class(local_names), target, intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        integer, intent(in) :: scope,t,values(:)
+        integer :: target,parent
+        type(procedure_interface), pointer :: sig
+        x=unknown_bound
+        if (.not.self%interfaces_ready) return
+        target=self%local_specific(v,items,t,scope,stmt_function)
+        if (target<=0.or.target==scope) return
+        parent=items(target)%scope
+        if (items(parent)%kind/=stmt_module.and.items(parent)%kind/=stmt_submodule) return
+        sig=>self%signature(target)
+        if (associated(sig)) x=sig%integer_result(values)
+    end function
 
     function signature(self,target) result(sig)
         class(local_names), target, intent(in) :: self

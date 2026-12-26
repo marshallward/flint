@@ -12,10 +12,10 @@ and covers clause 8. Its `worksheet <declaration-constraints.csv>`_
 lists all 125 constraints. The checker verifies their order and, with
 ``--draft``, the section containing each one.
 
-**Current result:** 189 questions across Recognize, Parse, Bind, Infer
-and Effects. The probes observed 185 requested answers, found four
+**Current result:** 207 questions across Recognize, Parse, Bind, Infer
+and Effects. The probes observed 203 requested answers, found four
 missing and contradicted none. Of the 55 declaration questions,
-52 are observed. All 55 additional questions about integer expressions,
+52 are observed. All 73 additional questions about integer expressions,
 array bounds, linked providers, sections, expression shapes and sequence
 association are observed.
 The three missing declaration

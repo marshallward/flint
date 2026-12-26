@@ -111,7 +111,9 @@ module intrinsic_checks
         dummy_requirement(expression_requirement(category=require_ordered,rank=require_array), &
                           ordered_array,array_unknown,availability=availability),dimension_arg,optional_mask]
 contains
-    function check_intrinsic(check,args,v,tree,facts,bindings,base,model) result(answer)
+    function check_intrinsic(check,args,v,tree,facts,bindings,base,model,shape_values) result(answer)
+        use array_values, only: array_info
+        type(array_info), intent(in) :: shape_values
         type(processor_model), intent(in) :: model
         integer, intent(in) :: check,base
         type(argument_map), intent(in) :: args
@@ -303,6 +305,7 @@ contains
         end subroutine
 
         subroutine check_reshape()
+            use array_specs, only: sequence_size
             type(dummy_requirement), parameter :: array=dummy_requirement(expression_requirement(rank=require_array), &
                 array_required,array_unknown,availability=source_availability)
             type(dummy_requirement), parameter :: vector=dummy_requirement(expression_requirement( &
@@ -317,6 +320,7 @@ contains
             if (facts(shape)%rank>1) call answer%reject(rank_mismatch)
             n=array_elements(v,tree,facts,shape,bindings)
             if (n==0.or.n>15) call answer%reject(shape_mismatch)
+            if (n<0.and.shape_values%rank==1) n=shape_values%count
             if (n<0) call answer%uncertain(shape_unknown)
             fill=0
             if (pad/=0) then
@@ -365,32 +369,45 @@ contains
                     end do
                 end if
             end if
-            if (tree%nodes(shape)%kind/=array_node) then
-                call answer%uncertain(shape_unknown)
-                return
-            end if
-            total=1
-            known=.true.
-            zero=.false.
-            j=tree%nodes(shape)%child
-            do while(j/=0)
-                associate(node=>tree%nodes(j))
-                    if (node%kind/=type_spec_node) then
-                        if (.not.literal_bound(v,span(node%first,node%last),extent)) then
-                            known=.false.
-                        else if (extent<0) then
-                            call answer%reject(value_domain)
-                        else if (extent==0) then
-                            zero=.true.
-                        else if (total>huge(total)/extent) then
-                            known=.false.
-                        else
-                            total=total*extent
-                        end if
+            if (shape_values%rank==1.and.shape_values%count>0) then
+                associate(dims=>shape_values%value(:shape_values%count))
+                    if (any(dims<0)) then
+                        call answer%reject(value_domain)
+                        return
                     end if
-                    j=node%next
+                    if (any(dims==0).or.fill>0) return
+                    total=sequence_size(size(dims),dims,shape_values%lower)
                 end associate
-            end do
+                known=total>=0
+                zero=.false.
+            else
+                if (tree%nodes(shape)%kind/=array_node) then
+                    call answer%uncertain(shape_unknown)
+                    return
+                end if
+                total=1
+                known=.true.
+                zero=.false.
+                j=tree%nodes(shape)%child
+                do while(j/=0)
+                    associate(node=>tree%nodes(j))
+                        if (node%kind/=type_spec_node) then
+                            if (.not.literal_bound(v,span(node%first,node%last),extent)) then
+                                known=.false.
+                            else if (extent<0) then
+                                call answer%reject(value_domain)
+                            else if (extent==0) then
+                                zero=.true.
+                            else if (total>huge(total)/extent) then
+                                known=.false.
+                            else
+                                total=total*extent
+                            end if
+                        end if
+                        j=node%next
+                    end associate
+                end do
+            end if
             if (.not.known) call answer%uncertain(shape_unknown)
             if (zero.or..not.known.or.fill>0) return
             available=array_elements(v,tree,facts,source,bindings)

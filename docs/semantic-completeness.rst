@@ -149,7 +149,7 @@ The current generic rules have different limits:
    "SELECTED_INT_KIND, SELECTED_REAL_KIND, SELECTED_LOGICAL_KIND, SELECTED_CHAR_KIND", "Scalar arguments and positive selections from literal requests", "General constant expressions, negative failure codes and nonbinary reals"
    SHAPE, "Integer vector, assumed-size exclusion and simple KIND checks", "Dynamic availability, general constant expressions"
    HUGE, "Integer or real argument, scalar result of the same kind", "Numeric value of the model limit"
-   RESHAPE, "Source type and kind, rank from SHAPE length, literal extents, source capacity, PAD and ORDER checks", "Dynamic sizes, general constant expressions, derived and character parameters"
+   RESHAPE, "Source type and kind, rank from SHAPE length, selected constant vector extents, source capacity, PAD and ORDER checks", "Dynamic sizes, general constant expressions, derived and character parameters"
    "Unary mathematics, AIMAG, CONJG", "Element category, component kind, rank and simple literal domain checks", "General value ranges, complex zero and processor rounding"
    "Binary mathematics and angles", "Unary or binary ATAN forms, scalar expansion, category, kind and nonzero constraints", "Symbolic kind equality, array values and general conformance"
    "AINT, ANINT, FLOOR, CEILING, NINT, EXPONENT", "Real operand, elemental rank, default or selected kind", "Representability and general kind expressions"

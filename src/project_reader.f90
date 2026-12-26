@@ -72,6 +72,7 @@ module project_reader
         procedure :: select_view
         procedure :: imported_object
         procedure :: bound_parameter
+        procedure :: specification_value
         procedure :: imported_reference
         procedure :: resolve_name
         procedure :: local_object
@@ -432,6 +433,23 @@ contains
             found = .true.
         end associate
     end subroutine
+
+    integer function specification_value(self,v,scope,t,values) result(x)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,t,values(:)
+        type(procedure_interface), pointer :: sig
+        integer :: target,parent
+        x=unknown_bound
+        target=self%specific_procedure(v,scope,t,stmt_function)
+        if (target<=1) return
+        parent=self%entries(target)%parent
+        if (parent<=1) return
+        if (self%entries(parent)%unit%kind/=stmt_module.and.self%entries(parent)%unit%kind/=stmt_submodule) return
+        if (self%scope_owner(v,scope)==target) return
+        sig=>self%signature(target)
+        if (associated(sig)) x=sig%integer_result(values)
+    end function
 
     subroutine bound_parameter(self,v,scope,t,result)
         class(project_lookup), intent(inout) :: self

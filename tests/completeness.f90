@@ -785,6 +785,8 @@ contains
         call vector_review()
         call dimensions_review()
         call constant_review()
+        call vector_values_review()
+        call function_values_review()
         call provider_review()
         call inspect('program p; integer,dimension(4)::x,y(2,2); x=1; y=1; end',3,stmt_assignment)
         call operand(1,f,b)
@@ -975,6 +977,116 @@ contains
         if (.not.checked(assignment_unknown,assignment_shape)) error stop 'volatile endpoints'
         call inspect('subroutine s(i); integer i,a(20),b(4); b=a(i:i+3:i); end',3,stmt_assignment)
         if (.not.checked(assignment_unknown,assignment_shape)) error stop 'variable stride'
+    end subroutine
+
+    subroutine vector_values_review()
+        use flint_semantics, only: array_info,unknown_bound,arguments_invalid
+        use flint_statements, only: stmt_declaration
+        type(array_info) :: a
+        type(type_fact) :: f
+        type(reference_binding) :: b
+        call inspect('program p; integer,parameter::v(0:2)=[2,4,6],n=v(0)+v(2); integer a(n),b(8); a=b; end', &
+            4,stmt_assignment)
+        call report('vector-element',checked(assignment_valid,0))
+        call inspect('program p; integer,parameter::v(2)=[1,2],w(2)=v*2+1; integer a(w),b(3,5); a=b; end', &
+            4,stmt_assignment)
+        call report('vector-arithmetic',checked(assignment_valid,0))
+        call inspect('program p; integer,parameter::v(*)=[(i**2,i=3,1,-1)]; integer a(v),b(9,4,1); a=b; end', &
+            4,stmt_assignment)
+        call report('vector-implied',checked(assignment_valid,0))
+        call inspect('program p; integer,parameter::v(*)=[((10*i+j,j=1,2),i=1,2)]; end',2,stmt_declaration)
+        a=idx%array(2,1)
+        call report('vector-nested',a%count==4.and.all(a%value(:4)==[11,12,21,22]))
+        call inspect('program p; integer,parameter::n=sum([(j,j=1,2)]),v(*)=[(n+i,i=1,2)]; end',2,stmt_declaration)
+        a=idx%array(2,2)
+        if (a%count/=2.or.any(a%value(:2)/=[4,5])) error stop 'initializer changed enclosing implied DO'
+        call inspect('program p; integer,parameter::v(0:3)=[1,2,3,4],w(*)=[v(3:1:-2),v(0)]; end',2,stmt_declaration)
+        a=idx%array(2,2)
+        call report('vector-section',a%count==3.and.all(a%value(:3)==[4,2,1]))
+        call inspect('program p; integer,parameter::v(3)=[1,2,3],n=sum(v+1)+product(v)+maxval(v)-minval(v); end', &
+            2,stmt_declaration)
+        a=idx%array(2,2)
+        call report('vector-reduce',a%value(1)==17)
+        call inspect('program p; integer,parameter::v(*)=max(2,abs([-1,-3,4])); end',2,stmt_declaration)
+        a=idx%array(2,1)
+        call report('vector-elemental',a%count==3.and.all(a%value(:3)==[2,3,4]))
+        call inspect('program p; integer,parameter::v(3)=[1,2,3]; integer x; x=v(1)+sum(v(3:2:-1)); end',4,stmt_assignment)
+        call operand(2,f,b)
+        call report('vector-inquiry',f%integer_value==6)
+        call inspect('program p; integer,parameter::v(2)=[2,3]; integer a(6),b(2,3); b=reshape(a,v); end',4,stmt_assignment)
+        call report('vector-reshape',checked(assignment_valid,0))
+        call inspect('program p; integer a(5),b(2,3); integer,parameter::v(2)=[2,3]; b=reshape(a,v); end',4,stmt_assignment)
+        call operand(2,f,b)
+        if (b%argument_status/=arguments_invalid) error stop 'short reshape with parameter shape'
+        call inspect('program p; integer a(100),b(50); b=[(a(i),i=100,1,-2)]; end',3,stmt_assignment)
+        call report('vector-trip-count',checked(assignment_valid,0))
+        call inspect('program p; integer,parameter::v(2)=[1,2],n=v(3); end',2,stmt_declaration)
+        a=idx%array(2,2)
+        if (a%value(1)/=unknown_bound) error stop 'invalid constant subscript'
+        call inspect('program p; integer,parameter::v(*)=[(i,i=1,4,0)]; end',2,stmt_declaration)
+        a=idx%array(2,1)
+        if (a%count>=0) error stop 'zero implied do step'
+        call inspect('program p; integer a(2,3),b(7); b=[a,1]; end',3,stmt_assignment)
+        call report('vector-flatten',checked(assignment_valid,0))
+        call inspect('subroutine s(k); integer k,a(20),b(20); a(1:10:k)=b(2:11:k); end',3,stmt_assignment)
+        call operand(2,f,b)
+        call report('stride-common',f%extent(1)<0.and.checked(assignment_valid,0))
+        call inspect('subroutine s(k); integer k,a(20),b(20); a(1:10:k+1)=b(2:11:k+1); end',3,stmt_assignment)
+        call report('stride-offset',checked(assignment_valid,0))
+        call inspect('subroutine s(i,k); integer i,k,a(20),b(1); b=a(i:i:k); end',3,stmt_assignment)
+        call report('stride-singleton',checked(assignment_valid,0))
+        call inspect('subroutine s(k,m); integer k,m,a(20),b(20); a(1:10:k)=b(2:11:m); end',3,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_shape)) error stop 'different stride variables'
+        call inspect('subroutine s(k); integer k,a(20),b(20); volatile k; a(1:10:k)=b(2:11:k); end',4,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_shape)) error stop 'volatile stride'
+    end subroutine
+
+    subroutine function_values_review()
+        use flint_semantics, only: array_info,unknown_bound
+        type(analysis_set), target :: project
+        type(analysis_file), target :: source
+        type(array_info) :: a
+        type(type_fact) :: f
+        type(reference_binding) :: b
+        logical :: ok
+        character(*), parameter :: body='pure integer function width(n,pad) result(w); integer,intent(in)::n,pad; '// &
+            'w=n+2*pad; end function; '
+        call inspect('program p; integer x; x=width(pad=2,n=3); contains; '//body//'end',3,stmt_assignment)
+        call operand(2,f,b)
+        call report('pure-keywords',f%integer_value==7)
+        call inspect('module m; contains; subroutine s; integer a(width(3,2)),b(7); a=b; end subroutine; '// &
+            body//'end module',5,stmt_assignment)
+        if (.not.checked(assignment_valid,0)) error stop 'later module specification function'
+        call inspect('subroutine s; integer a(width(3,2)),b(7); a=b; contains; '//body//'end',3,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_shape)) error stop 'internal specification function'
+        call inspect('program p; integer x; x=width(3,2); contains; '//body(6:)//'end',3,stmt_assignment)
+        call operand(2,f,b)
+        if (f%integer_value/=unknown_bound) error stop 'impure body evaluated'
+        call inspect('program p; integer x; x=width(3,2); contains; pure integer function width(n,pad) result(w); '// &
+            'integer,intent(in)::n,pad; w=n; w=w+pad; end function; end',3,stmt_assignment)
+        call operand(2,f,b)
+        if (f%integer_value/=unknown_bound) error stop 'multiple assignments evaluated'
+        call project%reserve(2)
+        call source%load_string('width.f90','module m; contains; '//body//'end module',ok)
+        call project%capture(2,source,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'function capture'
+        call file%load_string('s.f90','subroutine s(n); use m,only:span=>width; integer n; integer a(span(3,2)),b(7); '// &
+            'integer,parameter::bad=span(3,2); integer v(span(n,2)); a=b; end',ok)
+        call project%capture(1,file,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'function consumer'
+        call project%link(.true.,ok)
+        if (.not.ok) error stop 'function link'
+        call project%select_file(1,file,ok)
+        if (.not.ok) error stop 'function selection'
+        call idx%build(file,lookup=project%imports)
+        a=idx%array(4,1)
+        call report('pure-specification',a%extent(1)==7)
+        a=idx%array(5,1)
+        call report('pure-constant',a%value(1)==unknown_bound)
+        a=idx%array(6,1)
+        if (a%extent(1)>=0) error stop 'runtime actual evaluated'
+        verdict=idx%assignment(7)
+        call report('pure-assignment',verdict%status==assignment_valid)
     end subroutine
 
     subroutine provider_review()

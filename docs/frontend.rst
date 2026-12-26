@@ -486,6 +486,27 @@ reference is valid. Its absolute position can remain unknown.
 A known value alone does not establish that the expression satisfies
 the constant expression requirements of 10.1.12.
 
+For integer vectors, ``idx%array`` can retain up to 15 elements.
+For example, ``integer, parameter :: v(0:2)=[2,4,6], w(*)=v(2:0:-1)+1``
+gives ``w`` the values ``[7,5,3]``. The evaluator supports nested
+implied DOs, selected elemental intrinsics and one-argument SUM,
+PRODUCT, MINVAL and MAXVAL. Constructor size can be known independently
+of element values. RESHAPE can use a named constant SHAPE vector for
+both result extents and the source capacity check.
+
+For selected pure functions Flint reads a single result assignment
+over integer literals and required scalar default integer arguments.
+It evaluates the arithmetic without executing user code. Ordinary
+calls can use keyword association. In automatic array bounds the
+supported calls use positional arguments and a module function
+visible locally or through supplied source. An internal function
+cannot be a specification function (10.1.11 paragraph 4).
+
+For stable local ``k``, ``a(1:10:k)`` and ``b(2:11:k)`` have equal
+lengths for every legal stride. Both individual extents can remain
+unknown. ``a(i:i:k)`` has one element when valid. These conclusions
+do not establish that ``k`` is nonzero at runtime.
+
 The evaluator limits integer magnitudes, work and recursion. It
 leaves unsupported expressions, cyclic definitions and out-of-range
 results unknown. The original expression tree and source remain

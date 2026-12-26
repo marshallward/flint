@@ -120,6 +120,7 @@ clean:
 	$(RM) $(CLI) $(LIB) $(OUT)/test_liminals $(OUT)/shared/bulk_scanner.mod $(OUT)/tests/bulk_scanner.mod
 	$(RM) $(OUT)/version.inc $(OUT)/version.inc.tmp $(OUT)/explanations.inc
 	$(RM) $(OUT)/toolchain $(OUT)/toolchain.tmp $(OUT)/toolchain.f90 $(OUT)/toolchain.probe
+	$(RM) $(OUT)/self-assignments.jsonl
 
 $(OUT)/%_c.o: src/%.c Makefile
 	mkdir -p $(OUT)
@@ -193,7 +194,7 @@ $(OUT)/binding_maps.o: $(OUT)/semantic_views.o
 $(OUT)/declared_types.o: $(OUT)/procedure_headers.o $(OUT)/type_selectors.o $(OUT)/array_specs.o
 $(OUT)/kind_queries.o: $(OUT)/intrinsic_arguments.o $(OUT)/array_specs.o
 $(OUT)/array_values.o: $(OUT)/declared_types.o $(OUT)/coarrays.o $(OUT)/intrinsic_catalog.o
-$(OUT)/procedure_interfaces.o: $(OUT)/kind_queries.o $(OUT)/attribute_objects.o $(OUT)/array_values.o
+$(OUT)/procedure_interfaces.o: $(OUT)/kind_queries.o $(OUT)/attribute_objects.o $(OUT)/array_values.o $(OUT)/action_syntax.o
 $(OUT)/symbols.o: $(OUT)/procedure_interfaces.o $(OUT)/header_syntax.o $(OUT)/specification_syntax.o
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
 $(OUT)/index_output.o: $(OUT)/flint_source.o
@@ -313,6 +314,20 @@ check-all: check check-integration check-python review-completeness
 .PHONY: review-completeness
 review-completeness: $(OUT)/test_completeness
 	$(PYTHON) tools/completeness.py --probe $< $(REVIEW_FLAGS)
+
+# Use Flint alongside MOM6 as a regression corpus: src/ exercises derived-type
+# constructors, character handling, bit masks and recursive tree walks.
+# 2026-12-26 development snapshot (--cpp --openmp): 31,865 statements;
+# 6,383 valid, 0 invalid and 1,468 unknown ordinary assignments (81.3% valid).
+# Unknown: dispatch 672, operand 416, destination 312, shape 59, rank 8,
+# types 1. The 114 unchecked pointer assignments have separate rules.
+# Investigate span(...) constructors and IOR in flint_flow::closure. Reduce
+# uncertain sites to regression tests; compare locations as well as totals.
+# These counts describe implemented checks only. Keep this informational:
+# source edits change the denominators, and unknown is not a diagnosis.
+.PHONY: self-analysis
+self-analysis: $(CLI)
+	$(PYTHON) tools/self_analysis.py $(CLI)
 
 check-python:
 	cd python && $(PYTHON) -m unittest discover -s tests

@@ -2,6 +2,11 @@
 ! in the caller's view. Only typed indexes need this information.
 module procedure_interfaces
     use array_values, only: array_info,resolved_facts
+    use array_values, only: bound_term,integer_terms,integer_operation,unknown_bound
+    use expressions, only: expression_tree,read_expression,parse_complete,name_node,literal_node,negative,reference_node
+    use action_syntax, only: assignment_spec,read_assignment
+    use declared_types, only: whole,same_name,read_specification,type_specification,facts_for
+    use flint_statements, only: stmt_assignment,stmt_function,stmt_implicit,stmt_declaration
     use array_specs, only: sequence_size
     use kind_queries, only: kind_query, read_query
     use iso_fortran_env, only: int16
@@ -35,8 +40,40 @@ module procedure_interfaces
         logical :: elemental=.false.
         character(63), allocatable :: names(:)
         type(dummy_characteristics), allocatable :: dummy(:)
+        type(bound_term), allocatable :: formula(:)
+    contains
+        procedure :: integer_result
     end type
 contains
+    integer function integer_result(self,values) result(x)
+        class(procedure_interface), intent(in) :: self
+        integer, intent(in) :: values(:)
+        integer :: stack(128),i,n
+        x=unknown_bound
+        if (.not.allocated(self%formula)) return
+        if (size(values)/=size(self%dummy).or.any(values==unknown_bound)) return
+        n=0
+        do i=1,size(self%formula)
+            associate(term=>self%formula(i))
+                select case(term%op)
+                case(name_node)
+                    n=n+1
+                    stack(n)=values(term%value)
+                case(literal_node)
+                    n=n+1
+                    stack(n)=term%value
+                case(negative)
+                    stack(n)=-stack(n)
+                case default
+                    n=n-1
+                    stack(n)=integer_operation(term%op,stack(n),stack(n+1))
+                end select
+                if (stack(n)==unknown_bound) return
+            end associate
+        end do
+        if (n==1) x=stack(1)
+    end function
+
     subroutine read_interface(v,st,s,sig,names)
         class(declaration_lookup), intent(in) :: names
         type(entity_ref) :: ref
@@ -62,7 +99,10 @@ contains
             sig%names(i)=selector(v,v%lo(t),v%hi(t))
         end do
         allocate(sig%dummy(n))
-        if (n==0) return
+        if (n==0) then
+            call result_formula()
+            return
+        end if
         do i=s+1,min(st(s)%closing-1,size(v%stmt)-1)
             if (st(i)%scope/=s) cycle
             if (st(i)%kind==stmt_contains) exit
@@ -150,7 +190,61 @@ contains
                                   iand(arg%attributes,ior(is_pointer,is_allocatable))==0
             end associate
         end do
+        call result_formula()
     contains
+        ! Retain only a straight-line pure function with a single result
+        ! assignment over required scalar integer dummies and literals.
+        ! No calls, host reads, control flow or provider tokens survive.
+        subroutine result_formula()
+            type(expression_tree) :: tree
+            type(assignment_spec) :: assignment
+            type(type_specification) :: spec
+            type(bound_term), allocatable :: terms(:)
+            integer :: result_token,body,p,q
+            if (st(s)%kind/=stmt_function.or.h%impure_prefix.or..not.(h%pure_prefix.or.h%elemental)) return
+            if (st(s)%closing>size(v%stmt)-1.or.n>16) return
+            do p=1,n
+                associate(arg=>sig%dummy(p))
+                    if (arg%declared%category/=whole.or.arg%declared%rank/=0) return
+                    if (arg%declared%kind_form/=kind_default.or.iand(arg%attributes,is_optional)/=0) return
+                    if (arg%intent/=intent_in.and..not.arg%value) return
+                    if (iand(arg%attributes,ior(is_pointer,is_allocatable))/=0) return
+                end associate
+            end do
+            result_token=h%name
+            if (h%result_name/=0) result_token=h%result_name
+            if (h%result_type%first/=0) then
+                spec=read_specification(v,h%result_type%first,h%result_type%last)
+            else
+                ref=names%find(v%text,v%lo,v%hi,v%hash,result_token,s,.false.)
+                if (ref%entity<=0) return
+                info=facts_for(v,st,ref,names)
+                if (info%rank/=0.or.iand(info%attributes,ior(is_pointer,is_allocatable))/=0) return
+                spec=info%spec
+            end if
+            if (spec%category/=whole.or..not.spec%default_kind) return
+            body=st(s)%closing-1
+            if (body<=s.or.st(body)%kind/=stmt_assignment) return
+            do p=s+1,body-1
+                if (st(p)%kind/=stmt_declaration.and.st(p)%kind/=stmt_implicit) return
+            end do
+            assignment=read_assignment(v,st(body)%code,v%stmt(body+1))
+            if (assignment%lhs%first==0.or.assignment%lhs%first/=assignment%lhs%last.or.assignment%pointer) return
+            if (.not.same_name(v%text,v%lo,v%hi,v%hash,result_token,assignment%lhs%first)) return
+            call read_expression(v,assignment%rhs,tree)
+            if (tree%status/=parse_complete.or.tree%root==0) return
+            call integer_terms(v,tree,tree%root,terms)
+            if (.not.allocated(terms)) return
+            do p=1,size(terms)
+                if (terms(p)%op==reference_node) return
+                if (terms(p)%op/=name_node) cycle
+                q=findloc(sig%names,terms(p)%name,dim=1)
+                if (q==0) return
+                terms(p)%value=q
+            end do
+            call move_alloc(terms,sig%formula)
+        end subroutine
+
         integer function slot(token)
             integer, intent(in) :: token
             slot=findloc(sig%names,selector(v,v%lo(token),v%hi(token)),dim=1)

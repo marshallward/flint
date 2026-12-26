@@ -18,7 +18,7 @@ module procedure_checks
     use expression_requirements, only: expression_requirement
     use argument_reasons, only: association, dummy_unknown, type_mismatch, kind_mismatch, kind_unknown, rank_mismatch, &
         shape_mismatch, shape_unknown, definable_required, sequence_association, pointer_required, allocatable_required
-    use type_facts, only: type_fact, reference_binding, kind_default, kind_double, kind_explicit
+    use type_facts, only: type_fact, reference_binding, kind_default, kind_double, kind_explicit,arguments_valid
     use project_reader, only: project_lookup
     use argument_reasons, only: actual_unknown, derived_compatibility, procedure_dummy, rank_unknown
     use declared_types, only: unknown, derived, string_type, is_assumed_rank, is_optional, is_constant, &
@@ -141,7 +141,8 @@ contains
         end subroutine
     end subroutine
 
-    subroutine check_specific(sig,v,tree,base,facts,bindings,answer,provider,model,lookup,dummy_slots,call_slots)
+    subroutine check_specific(sig,v,tree,base,facts,bindings,answer,provider,model,lookup,dummy_slots,call_slots,integer_value)
+        integer, optional, intent(out) :: integer_value
         integer, optional, intent(inout) :: dummy_slots(:)
         integer, allocatable, optional, intent(out) :: call_slots(:)
         type(processor_model), intent(in) :: model
@@ -154,8 +155,9 @@ contains
         type(type_fact), intent(in) :: facts(:)
         type(reference_binding), intent(in) :: bindings(:)
         type(argument_check), intent(out) :: answer
-        integer :: values(size(sig%names)),status,i,j,k,array
+        integer :: values(size(sig%names)),status,i,j,k,array,arguments(16)
         logical :: scalar_output,complete
+        if (present(integer_value)) integer_value=unknown_bound
         call associate_actuals(v,tree,base,sig%names,values,status,source_slots=call_slots)
         if (status/=matched) then
             if (present(call_slots)) deallocate(call_slots)
@@ -228,6 +230,14 @@ contains
             end associate
         end do
         if (array/=0.and.scalar_output) call answer%reject(rank_mismatch)
+        if (present(integer_value).and.allocated(sig%formula).and.answer%status==arguments_valid.and.array==0) then
+            if (all(values>0).and.size(values)<=size(arguments)) then
+                do i=1,size(values)
+                    arguments(i)=facts(values(i))%integer_value
+                end do
+                integer_value=sig%integer_result(arguments(:size(values)))
+            end if
+        end if
         ! Association survives an independent type or definability error.
         ! Publish only a complete map for the selected specific. The direct
         ! child (including a keyword wrapper) belongs to this argument list.

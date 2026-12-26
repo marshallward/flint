@@ -188,3 +188,21 @@ provider-vector,8.5.8.2(1),R818 R1409,,Infer,partial,observed,Can a vector initi
 provider-chain,14.2.2,R815 R1409,,Infer,partial,observed,Does an imported array recover its extent through a provider-local named constant?
 provider-mismatch,10.2.1.2,R1033 R1409,,Infer,partial,observed,Does the linked shape reject swapped extents despite equal element counts?
 provider-unavailable,14.2.2,R1409 R815,,Infer,partial,observed,Does a missing provider leave the extent unknown despite a matching consumer spelling?
+vector-element,10.1.12(1),R917 R919 R1032,,Infer,partial,observed,Does a constant element reference use the vector's nonunit lower bound?
+vector-arithmetic,10.1.10(2),R1006 R1007 R818,,Infer,partial,observed,Can a vector scaled and shifted by scalar constants supply two bounds?
+vector-implied,10.1.12(1),R777 R782 R783 R818,,Infer,partial,observed,Can a descending implied DO supply squared bounds in order?
+vector-nested,7.8,R777 R782 R783,,Infer,partial,observed,Do nested implied DO indices supply constructor elements in order?
+vector-section,9.5.3.4.2(4),R777 R918 R922,,Infer,partial,observed,Does a reversed strided constant section contribute all its elements before a scalar?
+vector-reduce,10.1.12(1),R1032 R1520,,Infer,partial,observed,Do SUM PRODUCT MAXVAL and MINVAL on integer vectors supply a scalar constant?
+vector-elemental,10.1.12(1),R777 R1520,,Infer,partial,observed,Can elemental ABS and MAX with scalar expansion supply a vector initializer?
+vector-inquiry,16.9.201,R917 R922 R1520,,Infer,partial,observed,Does expression inference combine an indexed constant with SUM of a reversed section?
+vector-reshape,16.9.175,R1520 R1033,,Infer,partial,observed,Can RESHAPE use a named constant shape vector to establish conformance?
+vector-trip-count,7.8,R782 R783 R1033,,Infer,partial,observed,Can an implied DO contribute fifty elements without evaluating their runtime values?
+vector-flatten,7.8,R777 R781 R1033,,Infer,verified,observed,Does a matrix contribute its full element count to a constructor?
+stride-common,9.5.3.4.2,R918 R922 R924,,Infer,partial,observed,Can equally shifted sections conform for any common nonzero stride?
+stride-offset,9.5.3.4.2,R922 R924 R1007,,Infer,partial,observed,Does a shared stride variable plus one preserve equal trip counts?
+stride-singleton,9.5.3.4.2,R922 R924,,Infer,partial,observed,Does a triplet with identical endpoints have length one for every permitted stride?
+pure-keywords,15.5.2,R1520 R1523 R1533,,Infer,partial,observed,Can a single assignment in a pure integer function use keyword-associated values in dummy order?
+pure-specification,10.1.11(4),R1029 R1409 R1533,,Infer,partial,observed,Can a renamed pure module function supply an automatic array extent?
+pure-constant,10.1.12(1),R1030 R1520,,Infer,partial,observed,Does the named constant inquiry withhold a value for an ordinary pure function call?
+pure-assignment,10.2.1.2,R815 R1033 R1520,,Infer,partial,observed,Does the inferred specification function value reach assignment conformance?

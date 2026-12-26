@@ -161,6 +161,30 @@ or could differ in length. Flint leaves that comparison unknown.
 These conclusions concern shape; the runtime indices still need to
 be in bounds whenever elements are selected.
 
+The next 18 questions extend this review in three directions:
+
+* Subclause 7.8 defines the sequence of constructor elements. A
+  two-by-three matrix contributes six elements to ``[a,1]``.
+  ``[(a(i),i=100,1,-2)]`` contributes fifty even when no element
+  value is known. For small integer vectors Flint also evaluates
+  nested implied DOs, element references, sections, arithmetic and
+  selected intrinsic calls. In ``reshape(a,v)``, a known ``v=[2,3]``
+  establishes the result shape and a requirement for six source
+  elements when PAD is absent (16.9.175).
+* Under 10.1.11 paragraphs 4 and 5 a specification function must be
+  pure, nonintrinsic and neither internal nor a statement function.
+  It cannot have a dummy procedure argument. Evaluation cannot
+  invoke a procedure defined by the enclosing subprogram, even
+  indirectly. The probes use a pure module function whose sole
+  assignment is ``w=n+2*pad``. With actuals 3 and 2 it supplies an
+  automatic array extent of seven. The same call cannot supply a
+  named constant under 10.1.12 paragraph 1. An ordinary expression
+  can still have a known value, even for an internal function.
+* Under 9.5.3.4.2 the stride must be nonzero. A shared stable stride
+  such as ``k+1`` preserves equal trip counts for equally shifted
+  endpoints, including descending and empty sections. Different
+  stride variables or a VOLATILE stride leave the comparison unknown.
+
 Definition restrictions
 -----------------------
 
@@ -334,9 +358,9 @@ Further work
    and more complex designators. Preserve legal writes inside the
    module and its descendants. LFortran's ``protected_stmt_01.f90``
    and ``submodule_62.f90`` provide useful controls.
-3. Extend evaluation to more array constructors, element references
-   and intrinsic inquiries across providers. Check further cases of
-   section conformance with variable strides.
+3. Extend evaluation to multidimensional constant arrays, masked
+   reductions and more specification functions. Check additional
+   relationships between distinct runtime strides.
 4. Add declaration validity checks using the collected evidence,
    then extend implicit maps, specification expression analysis and
    storage layout. Keep checks of lifetime and association distinct

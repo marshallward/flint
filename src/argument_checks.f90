@@ -1,6 +1,8 @@
 ! Requirements on a single associated actual. No procedure catalogue,
 ! source-name lookup or particular argument ordering is needed here.
 module argument_checks
+    use expressions, only: control_node,implied_do_node
+    use array_values, only: unknown_bound
     use expression_results, only: section_span,section_spans,same_span
     use iso_fortran_env, only: int8, int16
     use type_facts, only: type_fact, reference_binding, arguments_valid, arguments_invalid, arguments_unknown, &
@@ -9,7 +11,7 @@ module argument_checks
                            reference_node, array_node, complex_node
     use expressions, only: type_spec_node, logical_not, power, multiply, divide, add, subtract, concat, &
                            eq, ne, lt, le, gt, ge, logical_and, logical_or, equivalent, inequivalent
-    use array_specs, only: literal_extents, element_count
+    use array_specs, only: literal_extents, element_count,sequence_size
     use declared_types, only: same_name, unknown
     use binding_maps, only: data_binding, intrinsic_binding
     use flint_lexical, only: lexical_form, describe_atom, integer_rule, real_rule
@@ -289,16 +291,43 @@ contains
         type(expression_tree), intent(in) :: tree
         type(type_fact), intent(in) :: facts(:)
         integer, intent(in) :: j
-        integer :: item
+        integer :: item,n,limits(3),k,i,trips
         total=0
         item=tree%nodes(j)%child
         do while(item/=0)
-            if (tree%nodes(item)%kind/=type_spec_node) then
-                if (facts(item)%rank/=0) then
+            if (tree%nodes(item)%kind==control_node) then
+                ! Count the sequence independently of the values contributed
+                ! by each iteration. Nested implied DOs were visited first.
+                n=total
+                total=-1
+                limits=1
+                k=tree%nodes(item)%child
+                if (k==0) return
+                if (tree%nodes(k)%kind==type_spec_node) k=tree%nodes(k)%next
+                do i=1,3
+                    if (k==0) exit
+                    limits(i)=facts(k)%integer_value
+                    k=tree%nodes(k)%next
+                end do
+                if (any(limits==unknown_bound).or.limits(3)==0) return
+                trips=0
+                if ((limits(3)>0.and.limits(2)>=limits(1)).or.(limits(3)<0.and.limits(2)<=limits(1))) &
+                    trips=1+(limits(2)-limits(1))/limits(3)
+                if (trips>huge(n)/max(1,n)) return
+                total=n*trips
+                return
+            else if (tree%nodes(item)%kind/=type_spec_node) then
+                n=1
+                if (tree%nodes(item)%kind==implied_do_node) then
+                    n=facts(item)%extent(1)
+                else if (facts(item)%rank/=0) then
+                    n=sequence_size(facts(item)%rank,facts(item)%extent,facts(item)%lower)
+                end if
+                if (n<0.or.n>huge(total)-total) then
                     total=-1
                     return
                 end if
-                total=total+1
+                total=total+n
             end if
             item=tree%nodes(item)%next
         end do
