@@ -3,6 +3,7 @@
 module procedure_checks
     use array_specs, only: sequence_size
     use array_characteristics, only: unknown_bound
+    use integer_values, only: max_integer_args
     use flint_processor, only: processor_model
     use procedure_interfaces, only: procedure_interface, dummy_characteristics
     use declared_types, only: intent_in, intent_out, intent_inout
@@ -155,7 +156,7 @@ contains
         type(type_fact), intent(in) :: facts(:)
         type(reference_binding), intent(in) :: bindings(:)
         type(argument_check), intent(out) :: answer
-        integer :: values(size(sig%names)),status,i,j,k,array,arguments(16)
+        integer :: values(size(sig%names)),status,i,j,k,array,arguments(max_integer_args)
         logical :: scalar_output,complete
         if (present(integer_value)) integer_value=unknown_bound
         call associate_actuals(v,tree,base,sig%names,values,status,source_slots=call_slots)

@@ -7,8 +7,10 @@ module integer_values
     use intrinsic_catalog, only: procedures
     implicit none
     private
-    public :: integer_operation,integer_intrinsic,integer_stack,integer_instruction
+    public :: integer_operation,integer_intrinsic,integer_stack,integer_instruction,reduce_integer
+    ! Implementation limits, independent of the selected Fortran processor.
     integer, parameter, public :: max_terms=128,integer_limit=huge(0)/2-1
+    integer, parameter, public :: max_integer_args=16, evaluation_depth=24
     ! Names in a closed procedure formula have already become dummy slots.
     type integer_instruction
         integer :: op=0,value=0
@@ -103,6 +105,27 @@ contains
             return
         end select
         if (abs(wide)<=integer_limit) x=int(wide)
+    end function
+
+    pure integer function reduce_integer(name,values) result(x)
+        character(*), intent(in) :: name
+        integer, intent(in) :: values(:)
+        integer :: i,op
+        x=unknown_bound
+        if (any(values==unknown_bound)) return
+        select case(name)
+        case('sum','product')
+            op=merge(add,multiply,name=='sum')
+            x=merge(0,1,op==add)
+            do i=1,size(values)
+                x=integer_operation(op,x,values(i))
+                if (x==unknown_bound) return
+            end do
+        case('minval')
+            if (size(values)>0) x=minval(values)
+        case('maxval')
+            if (size(values)>0) x=maxval(values)
+        end select
     end function
 
     pure integer function integer_intrinsic(id,values) result(x)

@@ -2,6 +2,7 @@
 module array_values
     use array_characteristics, only: array_info,unknown_bound
     use integer_values, only: integer_operation,integer_intrinsic,max_terms,integer_limit
+    use integer_values, only: max_integer_args,evaluation_depth,reduce_integer
     use bound_expressions, only: bound_term,pending_bound,pending_bounds,bound_provider
     use intrinsic_catalog, only: intrinsic_id,procedures
     use flint_statements, only: stmt_function,stmt_subroutine
@@ -18,6 +19,7 @@ module array_values
         group_node,positive,negative,add,subtract,multiply,divide,power,array_node,type_spec_node,reference_node,keyword_node
     implicit none
     private
+    integer, parameter :: evaluation_budget=512
     public :: resolved_facts,array_inquiry,integer_terms,constant_vector
 contains
     ! DIM=0 here denotes an omitted argument. Empty axes have inquiry
@@ -60,7 +62,7 @@ contains
         type(array_info), intent(out) :: out
         class(bound_provider), optional, intent(inout) :: imports
         integer :: budget,scalar
-        budget=512
+        budget=evaluation_budget
         scalar=integer_expression(v,items,names,scope,span(tree%nodes(root)%first,tree%nodes(root)%last), &
                                   imports,budget,out,source=tree,root=root)
     end subroutine
@@ -105,7 +107,7 @@ contains
             integer, intent(in) :: owner,depth
             type(expression_tree) :: tree
             x=unknown_bound
-            if (s%first==0.or.depth>24.or.budget<=0) return
+            if (s%first==0.or.depth>evaluation_depth.or.budget<=0) return
             if (literal_bound(v,s,x)) return
             x=unknown_bound
             if (s%first==s%last) then
@@ -125,7 +127,7 @@ contains
             logical :: caller
             x=unknown_bound
             budget=budget-1
-            if (budget<0.or.depth>24) return
+            if (budget<0.or.depth>evaluation_depth) return
             ref=names%find(v%text,v%lo,v%hi,v%hash,t,owner,.true.)
             if (present(imports).and.(ref%statement==0.or.ref%scope/=owner)) then
                 call imports%bound_parameter(v,owner,t,remote)
@@ -156,7 +158,7 @@ contains
             type(array_info) :: a
             integer :: t,k,axis
             x=unknown_bound
-            if (j==0.or.depth>24.or.budget<=0) return
+            if (j==0.or.depth>evaluation_depth.or.budget<=0) return
             axis=0
             k=tree%nodes(j)%next
             if (k/=0) then
@@ -227,6 +229,14 @@ contains
             if (a%count/=a%extent(1)) a%count=-1
         end subroutine
 
+        integer function index_slot(t) result(slot)
+            integer, intent(in) :: t
+            do slot=active,hidden+1,-1
+                if (same_name(v%text,v%lo,v%hi,v%hash,t,indices(slot))) return
+            end do
+            slot=0
+        end function
+
         recursive subroutine elements(tree,j,owner,depth,out)
             type(expression_tree), intent(in) :: tree
             integer, intent(in) :: j,owner,depth
@@ -234,7 +244,7 @@ contains
             type(array_info) :: left,right
             integer :: a,b,k,n,i,t,ctrl,limits(3),step,first,last,x,id
             budget=budget-1
-            if (j==0.or.depth>24.or.budget<=0) return
+            if (j==0.or.depth>evaluation_depth.or.budget<=0) return
             associate(node=>tree%nodes(j))
                 a=node%child
                 select case(node%kind)
@@ -313,10 +323,13 @@ contains
                 case default
                     if (node%kind==name_node) then
                         t=node%token
-                        do i=active,hidden+1,-1
-                            if (same_name(v%text,v%lo,v%hi,v%hash,t,indices(i))) exit
-                        end do
-                        if (i==hidden) then
+                        i=index_slot(t)
+                        if (i/=0) then
+                            out%rank=0
+                            out%count=0
+                            out%value(1)=iteration(i)
+                            return
+                        else
                             call named_vector(t,owner,left)
                             if (left%rank==1) then
                                 out=left
@@ -375,8 +388,8 @@ contains
             integer, intent(in) :: first,owner,depth,id
             type(array_info), intent(out) :: out
             type(array_info) :: arg
-            integer :: j,n,i,m,values(16,15)
-            if (depth>24) return
+            integer :: j,n,i,m,values(max_integer_args,15)
+            if (depth>evaluation_depth) return
             n=0
             m=-1
             j=first
@@ -405,23 +418,23 @@ contains
         recursive integer function evaluate(tree,j,owner,depth) result(x)
             type(expression_tree), intent(in) :: tree
             integer, intent(in) :: j,owner,depth
-            integer :: a,b,l,r,t,id,n,values(16)
+            integer :: a,b,l,r,t,id,n,values(max_integer_args)
             type(array_info) :: vector_arg
             x=unknown_bound
             budget=budget-1
-            if (depth>24.or.budget<0.or.j==0) return
+            if (depth>evaluation_depth.or.budget<0.or.j==0) return
             associate(node=>tree%nodes(j))
                 a=node%child
                 select case(node%kind)
                 case(literal_node)
                     if (.not.literal_bound(v,span(node%first,node%last),x)) x=unknown_bound
                 case(name_node)
-                    do n=active,hidden+1,-1
-                        if (.not.same_name(v%text,v%lo,v%hi,v%hash,node%token,indices(n))) cycle
+                    n=index_slot(node%token)
+                    if (n/=0) then
                         x=iteration(n)
-                        return
-                    end do
-                    x=parameter(node%token,owner,depth+1)
+                    else
+                        x=parameter(node%token,owner,depth+1)
+                    end if
                 case(group_node,positive,negative)
                     x=evaluate(tree,a,owner,depth+1)
                     if (node%kind==negative.and.x/=unknown_bound) x=-x
@@ -441,48 +454,23 @@ contains
                         end if
                     end if
                     id=intrinsic_at(t,owner)
-                    n=0
-                    b=tree%nodes(a)%next
-                    if (id==0) then
-                        if (.not.allow_function) return
-                        do while(b/=0)
-                            if (n==size(values)) return
-                            n=n+1
-                            values(n)=evaluate(tree,b,owner,depth+1)
-                            if (values(n)==unknown_bound) return
-                            b=tree%nodes(b)%next
-                        end do
-                        if (present(imports)) then
-                            x=imports%specification_value(v,owner,t,values(:n))
-                        else
-                            x=names%specification_value(v,items,owner,t,values(:n))
-                        end if
-                        return
-                    end if
-                    select case(procedures(id)%name)
-                    case('sum','product','minval','maxval')
-                        if (b==0) return
-                        if (tree%nodes(b)%next/=0) return
-                        call elements(tree,b,owner,depth+1,vector_arg)
-                        n=vector_arg%count
-                        if (vector_arg%rank/=1.or.n<0) return
+                    if (id==0.and..not.allow_function) return
+                    if (id/=0) then
                         select case(procedures(id)%name)
-                        case('sum','product')
-                            l=merge(add,multiply,procedures(id)%name=='sum')
-                            x=merge(0,1,l==add)
-                            do r=1,n
-                                x=integer_operation(l,x,vector_arg%value(r))
-                            end do
-                        case('minval')
-                            if (n>0) x=minval(vector_arg%value(:n))
-                        case('maxval')
-                            if (n>0) x=maxval(vector_arg%value(:n))
+                        case('sum','product','minval','maxval')
+                            if (b==0) return
+                            if (tree%nodes(b)%next/=0) return
+                            call elements(tree,b,owner,depth+1,vector_arg)
+                            n=vector_arg%count
+                            if (vector_arg%rank/=1.or.n<0) return
+                            x=reduce_integer(procedures(id)%name,vector_arg%value(:n))
+                            return
+                        case('size','lbound','ubound')
+                            x=inquiry(tree,b,id,owner,depth+1)
+                            return
                         end select
-                        return
-                    case('size','lbound','ubound')
-                        x=inquiry(tree,b,id,owner,depth+1)
-                        return
-                    end select
+                    end if
+                    n=0
                     do while(b/=0)
                         if (n==size(values)) return
                         n=n+1
@@ -490,7 +478,13 @@ contains
                         if (values(n)==unknown_bound) return
                         b=tree%nodes(b)%next
                     end do
-                    x=integer_intrinsic(id,values(:n))
+                    if (id/=0) then
+                        x=integer_intrinsic(id,values(:n))
+                    else if (present(imports)) then
+                        x=imports%specification_value(v,owner,t,values(:n))
+                    else
+                        x=names%specification_value(v,items,owner,t,values(:n))
+                    end if
                 case(add,subtract,multiply,divide,power)
                     b=tree%nodes(a)%next
                     l=evaluate(tree,a,owner,depth+1)
@@ -527,7 +521,7 @@ contains
                 end if
             end associate
         end if
-        budget=512
+        budget=evaluation_budget
         call resolve_array(v,items,names,ref,info,axes,result,budget,imports)
         if (present(pending)) call capture_bounds(v,ref,info,axes,result,pending)
         info%rank=result%rank
@@ -622,7 +616,7 @@ contains
             integer, intent(in) :: k,depth
             integer :: child,t
             type(bound_term) :: term
-            if (depth>24.or.used>=size(stack)) then
+            if (depth>evaluation_depth.or.used>=size(stack)) then
                 ok=.false.
                 return
             end if

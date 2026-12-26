@@ -2,6 +2,7 @@
 ! module's records, never these syntax readers or the declaration evaluator.
 submodule (procedure_interfaces) interface_reader
     use array_characteristics, only: array_info
+    use integer_values, only: max_integer_args
     use array_values, only: resolved_facts,integer_terms
     use bound_expressions, only: bound_term
     use expressions, only: expression_tree,read_expression,parse_complete,reference_node
@@ -132,7 +133,7 @@ contains
             type(bound_term), allocatable :: terms(:)
             integer :: result_token,body,p,q
             if (st(s)%kind/=stmt_function.or.h%impure_prefix.or..not.(h%pure_prefix.or.h%elemental)) return
-            if (st(s)%closing>size(v%stmt)-1.or.n>16) return
+            if (st(s)%closing>size(v%stmt)-1.or.n>max_integer_args) return
             do p=1,n
                 associate(arg=>sig%dummy(p))
                     if (arg%declared%category/=whole.or.arg%declared%rank/=0) return

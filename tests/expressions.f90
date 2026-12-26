@@ -19,7 +19,34 @@ program test_expressions
     call check_intrinsic_arguments()
     call check_reduction_arguments()
     call check_dummy_requirements()
+    call check_integer_evidence()
 contains
+    subroutine check_integer_evidence()
+        use array_characteristics, only: trip_count,unknown_bound
+        use integer_values, only: integer_stack,integer_limit,reduce_integer
+        use expressions, only: literal_node,name_node,negative,reference_node,subtract,divide
+        use intrinsic_catalog, only: intrinsic_id
+        type(integer_stack) :: stack
+        if (trip_count(5,2,-2)/=2.or.trip_count(2,5,-2)/=0) error stop 'descending progression'
+        if (trip_count(1,1,0)/=-1.or.trip_count(1,unknown_bound,1)/=-1) error stop 'unsupported progression'
+        if (trip_count(-huge(0)+1,huge(0),1)/=-1) error stop 'unrepresentable trip count'
+        if (stack%apply(negative,0)) error stop 'missing operand'
+        if (.not.stack%apply(literal_node,2)) error stop 'literal operand'
+        if (.not.stack%apply(name_node,5)) error stop 'resolved operand'
+        if (stack%result()/=unknown_bound) error stop 'unfinished expression'
+        if (.not.stack%apply(subtract,0)) error stop 'binary operation'
+        if (stack%result()/=-3) error stop 'operand order'
+        if (.not.stack%apply(reference_node,1,intrinsic_id('abs'))) error stop 'intrinsic operation'
+        if (stack%result()/=3) error stop 'intrinsic result'
+        if (.not.stack%apply(literal_node,0)) error stop 'zero operand'
+        if (stack%apply(divide,0)) error stop 'division by zero'
+        call stack%reset()
+        if (stack%result()/=unknown_bound) error stop 'stale formula'
+        if (reduce_integer('sum',[integer_limit,1])/=unknown_bound) error stop 'overflow in reduction'
+        if (reduce_integer('minval',[unknown_bound,1])/=unknown_bound) error stop 'unknown element'
+        if (reduce_integer('product',[integer::])/=1) error stop 'empty product'
+    end subroutine
+
     subroutine check_dummy_requirements()
         use argument_checks, only: dummy_requirement, argument_check
         use declared_types, only: attributes_known, is_pointer, is_optional

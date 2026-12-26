@@ -3,7 +3,7 @@
 module project_reader
     use array_characteristics, only: array_info,unknown_bound
     use bound_expressions, only: bound_provider
-    use integer_values, only: integer_stack
+    use integer_values, only: integer_stack,evaluation_depth
     use expressions, only: name_node,reference_node
     use intrinsic_catalog, only: intrinsic_id
     use kind_queries, only: kind_query
@@ -28,6 +28,7 @@ module project_reader
     private
     public :: project_lookup, file_bindings, linked_characteristics
     public :: name_resolution, resolution_label
+    integer, parameter :: linked_budget=256
     integer, parameter, public :: name_unknown=0, name_local=1, name_project=2, name_dependency=3, &
         name_intrinsic=4, name_unavailable=5, name_unverified=6, name_ambiguous=7
     character(12), parameter :: resolution_label(0:*)=[character(12)::'unknown','local','project','dependency', &
@@ -469,7 +470,7 @@ contains
             if (.not.allocated(d%types)) return
             associate(obj=>d%types%objects(answer%entity))
                 if (iand(obj%attributes,is_constant)==0.or..not.allocated(obj%bounds)) return
-                budget=256
+                budget=linked_budget
                 call linked_bounds(self,answer%owner,answer%entity,result,budget,0)
             end associate
         end associate
@@ -488,7 +489,7 @@ contains
         type(integer_stack) :: stack
         integer :: i,j,k,axis,value,id,upper(15),count,vector_size
         logical :: incomplete
-        if (depth>24.or.budget<=0.or.owner<=1.or.slot<=0) return
+        if (depth>evaluation_depth.or.budget<=0.or.owner<=1.or.slot<=0) return
         associate(obj=>self%entries(owner)%unit%types%objects(slot))
             if (.not.allocated(obj%bounds)) return
             result=obj%bounds
@@ -611,7 +612,7 @@ contains
         info = self%entries(owner)%type_of(answer%entity)
         if (allocated(self%entries(owner)%unit%types)) then
             if (allocated(self%entries(owner)%unit%types%objects(slot)%pending)) then
-                budget=256
+                budget=linked_budget
                 call linked_bounds(self,owner,slot,info%bounds,budget,0)
                 info%rank=info%bounds%rank
             end if

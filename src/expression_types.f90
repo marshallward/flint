@@ -4,7 +4,7 @@ module expression_types
     use array_characteristics, only: array_info,unknown_bound
     use intrinsic_catalog, only: reshape_result,numeric_reduction,ordered_reduction
     use array_values, only: constant_vector,resolved_facts,array_inquiry
-    use integer_values, only: integer_intrinsic
+    use integer_values, only: integer_intrinsic,max_integer_args
     use array_specs, only: literal_bound
     use intrinsic_catalog, only: extremum,absolute_value,arithmetic_pair,array_size,bound_result
     use intrinsic_catalog, only: elemental_function
@@ -617,7 +617,7 @@ contains
 
         function intrinsic_call(id,base,call_node) result(f)
             integer, intent(in) :: id,base,call_node
-            integer :: values(16),n,j
+            integer :: values(max_integer_args),n,j
             type(type_fact) :: f
             type(argument_map) :: args
             type(array_info) :: vector
