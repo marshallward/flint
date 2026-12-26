@@ -154,7 +154,8 @@ $(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/r
 $(OUT)/flint_semantics.o: $(OUT)/array_specs.o $(OUT)/statement_forms.o $(OUT)/requirements.o
 $(OUT)/flint_effects.o: $(OUT)/type_facts.o $(OUT)/region_model.o
 $(OUT)/flint_semantics.o: $(OUT)/flint_effects.o
-$(OUT)/attribute_inquiries.o: $(OUT)/statement_forms.o $(OUT)/declared_types.o
+$(OUT)/attribute_inquiries.o: $(OUT)/statement_forms.o $(OUT)/declared_types.o $(OUT)/declaration_regions.o
+$(OUT)/attribute_inquiries.o: $(OUT)/intrinsic_catalog.o
 $(OUT)/flint_semantics.o: $(OUT)/attribute_inquiries.o
 $(OUT)/intrinsic_actions.o: $(OUT)/flint_effects.o $(OUT)/argument_association.o $(OUT)/intrinsic_catalog.o
 $(OUT)/storage_association.o: $(OUT)/flint_effects.o $(OUT)/specification_syntax.o

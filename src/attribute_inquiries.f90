@@ -5,7 +5,15 @@ module attribute_inquiries
         attr_pointer, attr_target, attr_dimension, attr_codimension, attr_intrinsic, attr_rank, attr_external
     use semantic_views, only: semantic_source
     use syntax, only: statement
-    use declared_types, only: declaration_lookup,entity_ref
+    use declared_types, only: declaration_lookup,entity_ref,declared_shape,is_constant,read_specification,whole, &
+        declaration_facts,facts_for,is_assumed_shape,is_allocatable,is_pointer,unknown,derived
+    use intrinsic_catalog, only: intrinsic_id,procedures,kind_check,size_check
+    use array_specs, only: element_count
+    use declaration_regions, only: declaration_type
+    use region_model, only: region_list
+    use flint_roles, only: role_kind,role_type_source,role_length
+    use expressions, only: expression_tree,read_expression,parse_complete,name_node,literal_node,group_node, &
+        positive,negative,power,multiply,divide,add,subtract,array_node,reference_node
     use flint_statements, only: stmt_program,stmt_module,stmt_submodule,stmt_subroutine,stmt_function, &
         stmt_declaration,stmt_save,stmt_data,stmt_common,stmt_parameter,stmt_optional,stmt_volatile, &
         stmt_equivalence,stmt_public,stmt_private,stmt_type,stmt_entry
@@ -20,6 +28,7 @@ module attribute_inquiries
         integer :: name=0,dummy=0,result_name=0,initializer=0,data_object=0,common_object=0,save_all=0
         integer :: first(attr_codimension)=0,repeated(attr_codimension)=0
         logical :: scope_save=.false.,saved=.false.,incomplete=.false.
+        logical :: automatic_known=.false.,automatic=.false.
         logical, private :: conflict(801:893)=.false.
     contains
         procedure :: violates
@@ -163,10 +172,145 @@ contains
         end subroutine
     end subroutine
 
-    function describe(self,v,items,s,k) result(a)
+    ! 8.3: examine the effective bounds and type parameters, not the
+    ! computed extent. Even n:n has a nonconstant bound when n is a dummy.
+    subroutine classify_automatic(v,items,names,s,k,a)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: items(0:)
+        class(declaration_lookup), intent(in) :: names
+        integer, intent(in) :: s,k
+        type(attribute_info), intent(inout) :: a
+        type(region_list) :: regions
+        type(expression_tree) :: tree
+        type(entity_ref) :: ref
+        type(span) :: shape,length
+        integer :: scope,i
+        logical :: uncertain
+
+        a%automatic_known=.true.
+        if (a%dummy/=0) return
+        scope=items(s)%scope
+        ref=names%find(v%text,v%lo,v%hi,v%hash,a%name,scope,.false.)
+        shape=declared_shape(items,ref)
+        if (shape%first/=0) call regions%bounds(v,shape%first,shape%last)
+        associate(d=>items(s)%decl)
+            length=d%entities(k)%length_spec()
+            if (length%first/=0) then
+                call regions%add(length%first,length%last,role_length)
+            else
+                call declaration_type(v,regions,d%spec)
+            end if
+        end associate
+        uncertain=.not.regions%complete().or.(a%first(attr_dimension)/=0.and.shape%first==0)
+        do i=1,regions%count
+            associate(r=>regions%items(i))
+                select case(r%role)
+                case(role_kind)
+                    cycle
+                case(role_type_source)
+                    uncertain=.true.
+                case default
+                    call classify_expression(r%tokens)
+                    if (a%automatic) return
+                end select
+            end associate
+        end do
+        a%automatic_known=.not.uncertain
+    contains
+        ! Only value operands of supported intrinsic arithmetic count.
+        ! A name inside KIND(x), for example, need not supply a value.
+        subroutine classify_expression(tokens)
+            type(span), intent(in) :: tokens
+            type(entity_ref) :: operand
+            integer :: j,t,p
+            logical :: runtime
+            runtime=.false.
+            call read_expression(v,tokens,tree)
+            if (tree%status/=parse_complete) then
+                uncertain=.true.
+                return
+            end if
+            do j=1,tree%count
+                select case(tree%nodes(j)%kind)
+                case(literal_node,group_node,positive,negative,power,multiply,divide,add,subtract,array_node)
+                    cycle
+                case(name_node)
+                    p=tree%nodes(j)%parent
+                    if (p/=0) then
+                        if (tree%nodes(p)%kind==reference_node) cycle ! handled at the reference
+                    end if
+                    t=tree%nodes(j)%token
+                    operand=names%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.)
+                    if (operand%entity<=0.or.operand%callable) then
+                        uncertain=.true.
+                        return
+                    end if
+                    associate(spec=>items(operand%statement)%decl%spec)
+                        associate(info=>read_specification(v,spec%first,spec%last))
+                            if (info%category/=whole) then
+                                uncertain=.true.
+                                return
+                            end if
+                        end associate
+                    end associate
+                    if (iand(operand%attributes,is_constant)==0) runtime=.true.
+                case(reference_node)
+                    if (.not.inquiry(j,runtime)) then
+                        uncertain=.true.
+                        return
+                    end if
+                case default
+                    uncertain=.true.
+                    return
+                end select
+            end do
+            a%automatic=runtime
+        end subroutine
+
+        ! 10.1.12 paragraph 1(6): only the property being queried matters.
+        ! Limit this to a visible intrinsic with one bare data argument.
+        logical function inquiry(j,runtime) result(known)
+            integer, intent(in) :: j
+            logical, intent(inout) :: runtime
+            integer :: head,arg,t,id
+            type(entity_ref) :: operand
+            type(declaration_facts) :: info
+            known=.false.
+            head=tree%nodes(j)%child
+            if (tree%nodes(head)%kind/=name_node) return
+            arg=tree%nodes(head)%next
+            if (arg==0) return
+            if (tree%nodes(arg)%kind/=name_node.or.tree%nodes(arg)%next/=0) return
+            t=tree%nodes(head)%token
+            id=intrinsic_id(spelling(v%text,v%lo,v%hi,t))
+            if (id==0) return
+            if (.not.names%allows_intrinsic(v,items,t,scope,.false.)) return
+            t=tree%nodes(arg)%token
+            operand=names%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.)
+            if (operand%entity<=0.or.operand%callable) return
+            info=facts_for(v,items,operand,names)
+            select case(procedures(id)%check)
+            case(kind_check)
+                known=info%spec%category/=unknown.and.info%spec%category/=derived
+            case(size_check)
+                if (info%rank<=0) return
+                if (iand(info%attributes,is_assumed_shape)/=0.or. &
+                    (iand(info%attributes,ior(is_allocatable,is_pointer))/=0.and.info%shape%first/=0)) then
+                    runtime=.true.
+                    known=.true.
+                else
+                    known=element_count(v,info%shape,info%rank,upper_vector=info%upper_vector, &
+                        lower_vector=info%lower_vector)>=0
+                end if
+            end select
+        end function
+    end subroutine
+
+    function describe(self,v,items,names,s,k) result(a)
         class(scope_evidence), intent(in) :: self
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: items(0:)
+        class(declaration_lookup), intent(in) :: names
         integer, intent(in) :: s,k
         type(attribute_info) :: a
         type(span) :: shape,coshape
@@ -228,10 +372,20 @@ contains
                 a%conflict(808)=a%dummy/=0.or.a%result_name/=0.or.f(attr_allocatable)/=0
                 a%conflict(811)=pointer.neqv.(spelling(v%text,v%lo,v%hi,a%initializer)=='=>')
             end if
-            if (.not.variable.or.restricted) return
+            if (.not.variable) return
+            call classify_automatic(v,items,names,s,k,a)
+            if (.not.a%automatic_known) a%incomplete=.true.
+            ! C814 includes implied SAVE. C862 concerns explicit
+            ! specification. R859 without a list includes only allowed items.
+            if (a%automatic.and.f(attr_save)/=0) then
+                a%conflict(814)=.true.
+                a%conflict(862)=.true.
+            end if
+            if (restricted) return
             a%scope_save=any(items(scope)%kind==[stmt_program,stmt_module,stmt_submodule])
-            a%saved=a%scope_save.or.f(attr_save)/=0.or.a%initializer/=0.or.a%data_object/=0
-            if (a%save_all/=0) a%saved=.true.
+            if (a%automatic.and.(a%scope_save.or.a%initializer/=0.or.a%data_object/=0)) a%conflict(814)=.true.
+            if (a%automatic.or..not.a%automatic_known) return
+            a%saved=a%scope_save.or.f(attr_save)/=0.or.a%initializer/=0.or.a%data_object/=0.or.a%save_all/=0
         end associate
     end function
 end module

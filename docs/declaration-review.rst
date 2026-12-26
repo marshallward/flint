@@ -28,7 +28,7 @@ zero contradicted. The three gaps concerned default and explicit
 implicit typing and an EQUIVALENCE offset.
 
 **After the declaration and Effects pass:** all 55 original questions
-are observed. The expanded suite has related probes for 37 of the 125
+are observed. The expanded suite has related probes for 38 of the 125
 numbered constraints. These figures describe the individual questions;
 they do not establish compliance with Clause 8.
 
@@ -309,6 +309,25 @@ dummy ``n``. The bound has a declaration link. A logical bound gives
 a category conflict. A specification expression can depend on permitted
 entry-time information; a constant expression has stricter rules.
 
+``idx%attributes`` classifies effective bounds, character lengths and
+explicit derived type parameters using the declaring scope. The tests
+cover separate DIMENSION, declarator overrides, integer arithmetic,
+named constants and a host variable used in a BLOCK. Deferred shape
+and deferred length alone do not make an allocatable automatic.
+Under 10.1.12 paragraph 1(6), ``kind(n)`` can be constant even for
+a dummy variable. ``size(a)`` depends on runtime information for an
+assumed-shape dummy. These checks cover a single bare argument.
+Unresolved names, general procedure calls and more complex inquiries
+can leave automatic status unknown. Establishing the value of an
+expression alone does not establish that it is a constant expression.
+
+C814 prohibits SAVE on an automatic object, including SAVE implied by
+initialization. C862 also prohibits explicit specification. Under
+8.6.14 paragraph 1 a SAVE statement without a list applies only to
+eligible entities. ``auto-cleanup`` checks that END BLOCK retains
+possible finalization for an automatic array while preserving its
+fixed-size sibling.
+
 The initializers of inline and separate named constants carry constant
 requirements. DATA repetition counts and NULL initialization have
 distinct syntax. Proof of constant or restricted expression status,
@@ -362,7 +381,7 @@ Declaration identity and lifetime
 
 The `attribute inquiry <frontend.rst#attribute-evidence>`_ connects
 separate specifications to local declaration tokens. It checks selected
-requirements of C801, C807, C808, C811, C815, C854, C861, C862, C866
+requirements of C801, C807, C808, C811, C814, C815, C854, C861, C862, C866
 and C893. Explicit initialization implies SAVE under 8.4 paragraph 3.
 DATA initialization of a component can save the whole named variable
 (8.6.7 paragraph 4). END BLOCK now uses this same evidence to decide
@@ -377,7 +396,6 @@ body. This resolves the inherited dummy example in the
 `architecture review <architecture.rst>`_. A missing ancestor still
 leaves the interface unknown.
 
-The expanded review has 37 Clause 8 constraints with related probes.
 The storage tests exercise array element order, nonunit lower bounds,
 both directions of a scalar/element association and a runtime index.
 The numeric-unit cases use 19.5.3.2 paragraph 2(1) and 19.6.6
@@ -386,8 +404,9 @@ paragraph 1(1). They retain the alias gap for unmodeled effects.
 Further work
 ------------
 
-1. Extend attribute evidence to automatic objects, common blocks,
-   equivalence-set persistence and declarations without an explicit type.
+1. Extend automatic object checks to more specification expressions,
+   and attribute evidence to common blocks, equivalence-set persistence
+   and declarations without an explicit type.
 2. Extend PROTECTED checks to initial targets, pointer association
    and more complex designators. Preserve legal writes inside the
    module and its descendants. LFortran's ``protected_stmt_01.f90``

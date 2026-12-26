@@ -1018,6 +1018,7 @@ contains
     end subroutine
 
     subroutine storage_review()
+        use flint_statements, only: stmt_declaration
         use flint_semantics, only: attribute_info
         type(attribute_info) :: a
         type(type_fact) :: f
@@ -1038,6 +1039,58 @@ contains
         call inspect('subroutine s; integer,save::x; block; integer,allocatable::x; end block; end',5,stmt_end_construct)
         a=idx%attributes(4,1)
         call report('attr-local',.not.a%saved.and.has(effect_deallocate,'x'))
+        call inspect('subroutine s(n); integer n; integer,save::x(0:n+1); end',3,stmt_declaration)
+        a=idx%attributes(3,1)
+        call report('auto-explicit',a%automatic.and.a%violates(814).and.a%violates(862).and..not.a%saved)
+        call inspect('subroutine s(n); integer n; real x; dimension x(n:20); save x; end',3,stmt_declaration)
+        a=idx%attributes(3,1)
+        call report('auto-separate',a%automatic.and.a%violates(862).and..not.a%saved)
+        call inspect('subroutine s(n); integer n; real :: x(n)=0; end',3,stmt_declaration)
+        a=idx%attributes(3,1)
+        call report('auto-implied',a%violates(814).and..not.a%violates(862).and..not.a%saved)
+        call inspect('subroutine s(n,y); integer n; integer,parameter::k=3; save; '// &
+            'real,dimension(n)::x,z(k+1),y; end',5,stmt_declaration)
+        a=idx%attributes(5,1)
+        call report('auto-blanket',a%automatic.and..not.a%saved.and..not.a%violates(814).and..not.a%violates(862))
+        a=idx%attributes(5,2)
+        if (.not.a%saved.or.a%automatic) error stop 'constant override of automatic shape'
+        a=idx%attributes(5,3)
+        if (a%automatic.or.a%saved.or.a%dummy==0) error stop 'explicit shape dummy'
+        call inspect('subroutine s(n); integer n; save; character(len=n)::x,y*4; character::z*(n+1); end',4,stmt_declaration)
+        a=idx%attributes(4,1)
+        call report('auto-length',a%automatic.and..not.a%saved)
+        a=idx%attributes(4,2)
+        if (.not.a%saved.or.a%automatic) error stop 'length override'
+        a=idx%attributes(5,1)
+        if (.not.a%automatic.or.a%saved) error stop 'entity length'
+        call inspect('subroutine s(n,a); integer n,a(:),b(3); save; real x(size(a)),y(kind(n)+size(b)),z(n:n); end', &
+            4,stmt_declaration)
+        a=idx%attributes(4,1)
+        call report('auto-inquiry',a%automatic.and..not.a%saved)
+        a=idx%attributes(4,2)
+        call report('auto-fixed',a%automatic_known.and..not.a%automatic.and.a%saved)
+        a=idx%attributes(4,3)
+        if (.not.a%automatic.or.a%saved) error stop 'fixed extent with runtime bounds'
+        call inspect('subroutine s(n); integer n; type box(length); integer,len::length; character(length)::v; '// &
+            'end type; save; type(box(length=n)) :: x; end',8,stmt_declaration)
+        a=idx%attributes(8,1)
+        if (.not.a%automatic.or.a%saved) error stop 'runtime derived type parameter'
+        call inspect('subroutine s(n); integer n; integer,external::kind; save; real x(kind(n)); end',5,stmt_declaration)
+        a=idx%attributes(5,1)
+        if (a%automatic_known.or.a%saved) error stop 'shadowed KIND inquiry'
+        call inspect('subroutine s; use missing,only:n; save; real x(n); end',4,stmt_declaration)
+        a=idx%attributes(4,1)
+        call report('auto-unknown',.not.a%automatic_known.and..not.a%saved.and.a%incomplete.and..not.a%violates(814))
+        call inspect('subroutine s(n); integer n; block; save; character(:),allocatable::text; '// &
+            'real,allocatable::buffer(:); end block; end',7,stmt_end_construct)
+        a=idx%attributes(5,1)
+        if (.not.a%saved.or.a%automatic.or.has(effect_deallocate,'text')) error stop 'deferred length'
+        a=idx%attributes(6,1)
+        if (.not.a%saved.or.a%automatic.or.has(effect_deallocate,'buffer')) error stop 'deferred shape'
+        call inspect('module m; type t; integer n; contains; final :: finish; end type; contains; '// &
+            'subroutine run(n); integer n; block; save; type(t) :: x(n),y(2); end block; end subroutine; '// &
+            'subroutine finish(a); type(t) a(:); end subroutine; end module',13,stmt_end_construct)
+        call report('auto-cleanup',has(effect_finalize,'x',phase_termination).and..not.has(effect_finalize,'y'))
         call inspect('program p; integer a; common /buf/a(2); a(1)=1; end',4,stmt_assignment)
         call report('decl-common',preliminary(1)==data_binding)
         call operand(1,f,b)

@@ -525,7 +525,7 @@ contains
             ref=self%names%find(v%text,v%lo,v%hi,v%hash,t,scope,.false.)
             if (ref%statement/=current.or.ref%entity/=k) return
             call evidence%collect(v,self%scopes,self%names,scope)
-            info=evidence%describe(v,self%scopes,current,k)
+            info=evidence%describe(v,self%scopes,self%names,current,k)
         end associate
     end function
 

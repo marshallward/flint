@@ -670,8 +670,8 @@ contains
                 associate(d=>self%scopes(j)%decl)
                     if (d%is_parameter.or.d%is_pointer.or.d%is_procedure) cycle
                     entity: do l=1,size(d%entities)
-                        attrs=evidence%describe(self%context,self%scopes,j,l)
-                        if (attrs%incomplete.or.attrs%violates(893)) call gap(gap_implicit)
+                        attrs=evidence%describe(self%context,self%scopes,self%names,j,l)
+                        if (attrs%incomplete.or.attrs%violates(814).or.attrs%violates(893)) call gap(gap_implicit)
                         if (attrs%saved) cycle
                         t=attrs%name
                         if (.not.implicit_object(t,opening,f)) cycle

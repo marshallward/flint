@@ -97,6 +97,15 @@ attr-module,8.5.16(4),R801,,Infer,partial,observed,Does a module variable have S
 attr-save-all,8.6.14,R859,C893,Infer,partial,observed,Does blanket SAVE conflict with a list elsewhere in the scope?
 attr-data,8.6.7(4),R840 R842,,Effects,partial,observed,Does DATA initialization of a component preserve the whole block local at exit?
 attr-local,8.5.16(2),R801,,Effects,partial,observed,Does an inner allocatable retain cleanup when a host namesake has SAVE?
+auto-explicit,8.3,R801 R815,C814,Infer,partial,observed,Does explicit SAVE conflict with a runtime upper bound?
+auto-separate,8.5.16,R859 R815,C862,Infer,partial,observed,Does named SAVE conflict with a separate runtime lower bound?
+auto-implied,8.3,R803 R805,C814,Infer,partial,observed,Does initialization imply forbidden SAVE without an explicit specification?
+auto-blanket,8.6.14(1),R859 R815,,Infer,partial,observed,Does blanket SAVE omit an automatic array without a violation?
+auto-length,8.3(2),R721 R803,,Infer,partial,observed,Does a dummy-dependent character length establish an automatic object?
+auto-inquiry,10.1.12(1),R815 R817,,Infer,partial,observed,Does SIZE of an assumed-shape dummy make the local array automatic?
+auto-fixed,10.1.12(1),R815 R817,,Infer,partial,observed,Do fixed properties queried by KIND and SIZE preserve blanket SAVE eligibility?
+auto-unknown,8.3(1),R815 R859,,Infer,partial,observed,Does a missing bound provider leave blanket SAVE eligibility open?
+auto-cleanup,8.5.16(2),R859 R815,,Effects,partial,observed,Does END BLOCK retain finalization for just the automatic array under blanket SAVE?
 attr-inherit,15.6.2.5(3),R1541 R1542,C1577,Bind,partial,observed,Does a separate module body inherit the ancestor dummy instead of a host namesake?
 attr-inherit-result,15.6.2.5(3),R1533 R1541 R1542,,Effects,partial,observed,Does assignment define the result named by the ancestor function?
 attr-inherit-input,8.5.10,R828 R1541 R1542,C846,Infer,partial,observed,Does inherited INTENT(IN) prevent assignment in a separate body?

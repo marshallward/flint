@@ -464,9 +464,21 @@ record additional contributions. ``save_all`` is a blanket SAVE token;
 
 For ``integer :: x=1,y`` in a subroutine, only ``x`` has initialization
 evidence. A following ``save x`` confirms its implied SAVE. It takes a
-second explicit specification to trigger C815. ``saved`` records evidence
-for persistence; the inquiry cannot establish all eligibility requirements
-for automatic objects, common blocks or equivalence sets. ``incomplete``
+second explicit specification to trigger C815.
+
+Check ``automatic_known`` before interpreting ``automatic``. In a
+subroutine with integer dummy ``n``, ``real :: a(n:n), b(1)`` declares
+two arrays of extent one. Only ``a`` is automatic because its bounds
+depend on ``n``. With a blanket ``save``, the inquiry reports
+``saved`` for ``b`` and leaves ``a`` eligible for cleanup.
+An explicit ``save a`` instead triggers C814 and C862. Initialization
+alone can trigger C814 through implied SAVE.
+
+``saved`` records positive evidence for persistence. When automatic
+status is unresolved, the inquiry retains the written SAVE sites,
+withholds ``saved`` and marks the result incomplete. END BLOCK then
+retains possible cleanup and reports ``gap_implicit``. Common blocks
+and equivalence sets still require additional eligibility checks. ``incomplete``
 flags detected gaps while reading the scope. A false ``violates(c)``
 means no violation detected by the implemented checks. This on-demand
 inquiry scans the declaring scope; END BLOCK shares one scan for its locals.
