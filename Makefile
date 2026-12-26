@@ -86,11 +86,11 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
                    project_names.f90 project_model.f90 project_summary.f90 project_resolution.f90 \
                    project_link.f90 project_reader.f90 project.f90 \
                    inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
-                   termination.f90 format.f90 diagnostics.f90 line_checks.f90 documentation.f90 \
+                   format.f90 diagnostics.f90 line_checks.f90 documentation.f90 \
                    flint_analysis.f90 flint_semantics.f90 assignments.f90 statement_effects.f90 flint_flow.f90 \
-                   flint_standards.f90 graphs.f90 flint_project.f90 flint_macros.f90
+                   flint_standards.f90 call_graph.f90 flint_project.f90 flint_macros.f90
 FRONTEND_OBJECTS = $(addprefix $(OUT)/,$(FRONTEND_SOURCES:.f90=.o))
-CLI_SOURCES = paths.f90 json_output.f90 grammar_output.f90 source_output.f90 cli_help.f90 \
+CLI_SOURCES = termination.f90 graphs.f90 paths.f90 json_output.f90 grammar_output.f90 source_output.f90 cli_help.f90 \
               tag_reports.f90 tag.f90 doc_checks.f90 index_output.f90 rst.f90 format_output.f90 \
               config.f90 navigation.f90 macros.f90 cli_options.f90 cli.f90 main.f90
 CLI_OBJECTS = $(addprefix $(OUT)/,$(CLI_SOURCES:.f90=.o))
@@ -134,7 +134,8 @@ $(OUT)/%.o: src/%.f90 Makefile
 # Each module's object is built in the same invocation as its .mod file.
 # List USE dependencies so independent modules can compile in parallel.
 $(OUT)/bulk.o: src/states.inc
-$(OUT)/paths.o $(OUT)/graphs.o $(OUT)/format.o $(OUT)/config.o $(OUT)/rst.o: $(OUT)/termination.o
+$(OUT)/paths.o $(OUT)/graphs.o $(OUT)/config.o $(OUT)/rst.o: $(OUT)/termination.o
+$(OUT)/graphs.o: $(OUT)/call_graph.o
 $(OUT)/conditions.o: $(OUT)/bulk.o
 $(OUT)/macro_records.o: $(OUT)/conditions.o
 $(OUT)/source_input.o $(OUT)/source_selection.o: $(OUT)/bulk.o
@@ -144,7 +145,7 @@ $(OUT)/semantic_views.o: $(OUT)/program_units.o $(OUT)/macro_records.o
 $(OUT)/macro_definitions.o: $(OUT)/semantic_views.o
 $(OUT)/expansion.o: $(OUT)/macro_definitions.o
 $(OUT)/continuations.o: $(OUT)/bulk.o
-$(OUT)/fixed.o: $(OUT)/bulk.o $(OUT)/continuations.o $(OUT)/preprocess.o
+$(OUT)/fixed.o: $(OUT)/bulk.o $(OUT)/continuations.o
 $(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/expansion.o $(OUT)/syntax.o $(OUT)/continuations.o $(OUT)/fixed.o
 $(OUT)/flint_lexical.o: $(OUT)/bulk.o $(OUT)/declarations.o
 $(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/statistics.o $(OUT)/semantic_views.o $(OUT)/conditions.o $(OUT)/flint_lexical.o
@@ -153,7 +154,7 @@ $(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/r
 $(OUT)/flint_semantics.o: $(OUT)/array_specs.o $(OUT)/statement_forms.o $(OUT)/requirements.o
 $(OUT)/flint_effects.o: $(OUT)/type_facts.o $(OUT)/region_model.o
 $(OUT)/flint_semantics.o: $(OUT)/flint_effects.o
-$(OUT)/intrinsic_actions.o: $(OUT)/flint_effects.o $(OUT)/intrinsic_arguments.o
+$(OUT)/intrinsic_actions.o: $(OUT)/flint_effects.o $(OUT)/argument_association.o $(OUT)/intrinsic_catalog.o
 $(OUT)/statement_effects.o: $(OUT)/flint_semantics.o $(OUT)/intrinsic_actions.o
 $(OUT)/assignments.o: $(OUT)/flint_semantics.o
 $(OUT)/flint_flow.o: $(OUT)/flint_semantics.o
@@ -183,7 +184,7 @@ $(OUT)/declaration_regions.o $(OUT)/regions.o $(OUT)/statement_forms.o: $(OUT)/p
 $(OUT)/declaration_regions.o $(OUT)/concurrent.o: $(OUT)/type_selectors.o
 $(OUT)/scope_syntax.o: $(OUT)/declared_types.o
 $(OUT)/statement_forms.o: $(OUT)/scope_syntax.o $(OUT)/array_specs.o
-$(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/graphs.o
+$(OUT)/flint_project.o: $(OUT)/inclusion.o $(OUT)/call_graph.o
 $(OUT)/flint_macros.o: $(OUT)/project_names.o
 $(OUT)/paths.o: $(OUT)/preprocess.o $(OUT)/bulk.o $(OUT)/inclusion.o $(OUT)/project_names.o
 $(OUT)/declarations.o: $(OUT)/bulk.o

@@ -7,7 +7,8 @@ module rst
     use iso_fortran_env, only: error_unit
     use documentation, only: document, unit_doc
     use project, only: project_unit, unit_model, collect_project, published, names, sort_names
-    use graphs, only: graph_options, graph_node, connect, export_graphs, graph_none
+    use graphs, only: graph_options, graph_node, export_graphs, graph_none
+    use call_graph, only: connect
     use paths, only: lower, open_output
     implicit none
     private

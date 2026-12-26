@@ -11,7 +11,7 @@ module flint_project
     use project, only: project_file, project_unit, unit_model, collect_project, names
     use project, only: site_call, site_import, site_extends, site_type, site_dispatch
     use binding_maps, only: procedure_binding, type_binding, ambiguous_binding, indirect_binding
-    use graphs, only: graph_node, connect
+    use call_graph, only: call_node, connect
     implicit none
     private
     public :: project_index, string, options, include_policy, project_visitor
@@ -155,7 +155,7 @@ contains
         character(*), intent(in) :: query
         integer, intent(out) :: status
         class(project_event_visitor), intent(inout) :: callback
-        type(graph_node), allocatable :: nodes(:)
+        type(call_node), allocatable :: nodes(:)
         integer, allocatable :: visited(:)
         integer :: root
 

@@ -6,11 +6,31 @@ module format_config
     use paths, only: canonical, lower, exclusions, filter
     use cli_help, only: argument, usage
     use conditions, only: identifier
-    use formatting
+    use formatting, only: policy, rules, commas, assignment, indentation
     implicit none
     private
     public :: configure, format_option
 contains
+    subroutine select_rules(names,selected)
+        character(*), intent(in) :: names
+        logical, intent(inout) :: selected(:)
+        character(:), allocatable :: name
+        integer :: first,last
+        first = 1
+        do
+            last = index(names(first:),',')+first-1
+            if (last < first) last = len(names)+1
+            name = trim(adjustl(names(first:last-1)))
+            if (.not. any(rules == name)) then
+                write(error_unit,'(a)') 'flint format: unknown rule: '//name
+                call exit_status(2)
+            end if
+            selected = selected .or. rules == name
+            if (last > len(names)) exit
+            first = last+1
+        end do
+    end subroutine
+
     logical function format_option(option,first,n,style,config_file) result(handled)
         integer, intent(inout) :: first
         integer, intent(in) :: n

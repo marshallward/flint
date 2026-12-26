@@ -1,5 +1,4 @@
 module formatting
-    use termination, only: exit_status
     use iso_fortran_env, only: error_unit, output_unit
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
@@ -11,7 +10,7 @@ module formatting
     use source_edits, only: edit_batch
     implicit none
     private
-    public :: policy, rules, select_rules, propose_spacing
+    public :: policy, rules, propose_spacing
     public :: assignment, operators, commas, indentation, addition
     public :: trailing, statement_length, line_length, mixed_indent, statement_tabs
     integer, parameter :: assignment=1, operators=2, commas=3
@@ -39,26 +38,6 @@ contains
         class(policy), intent(in) :: self
         diagnostic_unit=merge(error_unit,output_unit,self%diff)
     end function
-
-    subroutine select_rules(names,selected)
-        character(*), intent(in) :: names
-        logical, intent(inout) :: selected(:)
-        character(:), allocatable :: name
-        integer :: first,last
-        first = 1
-        do
-            last = index(names(first:),',')+first-1
-            if (last < first) last = len(names)+1
-            name = trim(adjustl(names(first:last-1)))
-            if (.not. any(rules == name)) then
-                write(error_unit,'(a)') 'flint format: unknown rule: '//name
-                call exit_status(2)
-            end if
-            selected = selected .or. rules == name
-            if (last > len(names)) exit
-            first = last+1
-        end do
-    end subroutine
 
     subroutine propose_spacing(opts,tokens,idx,linked,changes,ok)
         type(policy), intent(in) :: opts

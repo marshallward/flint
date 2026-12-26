@@ -1,11 +1,12 @@
 ! Resolved calls use project-wide unit indices. A traversal follows either
 ! adjacency list, but every exported edge points from caller to callee.
 module graphs
+    use call_graph, only: call_node, adjacency
     use termination, only: exit_status
     use iso_fortran_env, only: error_unit
     implicit none
     private
-    public :: graph_options, graph_node, connect, export_graphs
+    public :: graph_options, graph_node, export_graphs
     integer, parameter, public :: graph_none = 0, graph_dot = 1, graph_d2 = 2
     character(3), parameter, public :: graph_label(*) = [character(3) :: 'dot', 'd2']
     type graph_options
@@ -13,66 +14,10 @@ module graphs
         integer :: depth = 1
         logical :: include_private = .false., html = .false.
     end type
-    type adjacency
-        integer :: count = 0
-        integer, allocatable :: ids(:)
-    contains
-        procedure :: insert
-    end type
-    type graph_node
-        character(:), allocatable :: key, id, page, module_name, label
-        logical :: root = .false.
-        type(adjacency) :: calls, callers
+    type, extends(call_node) :: graph_node
+        character(:), allocatable :: id, page, module_name
     end type
 contains
-    subroutine insert(self, position, id)
-        class(adjacency), intent(inout) :: self
-        integer, intent(in) :: position, id
-        integer, allocatable :: larger(:)
-        integer :: n
-
-        n = self%count
-        if (.not. allocated(self%ids)) allocate(self%ids(4))
-        if (n == size(self%ids)) then
-            allocate(larger(2*n))
-            larger(:n) = self%ids
-            call move_alloc(larger, self%ids)
-        end if
-        if (position <= n) self%ids(position+1:n+1) = self%ids(position:n)
-        self%ids(position) = id
-        self%count = n + 1
-    end subroutine insert
-
-    subroutine connect(nodes, caller, callee)
-        type(graph_node), intent(inout) :: nodes(:)
-        integer, intent(in) :: caller, callee
-        integer :: i, limit, middle
-        ! Two local aliases can resolve to the same procedure. Keep the
-        ! forward list unique and ordered for deterministic edge output.
-        associate(a => nodes(caller), b => nodes(callee))
-            ! Find the first matching key. Distinct targets can share a
-            ! label, so preserve discovery order within each equal run.
-            i = 1
-            limit = a%calls%count + 1
-            do while (i < limit)
-                middle = i + (limit - i) / 2
-                if (nodes(a%calls%ids(middle))%key < b%key) then
-                    i = middle + 1
-                else
-                    limit = middle
-                end if
-            end do
-            do while (i <= a%calls%count)
-                if (a%calls%ids(i) == callee) return
-                if (nodes(a%calls%ids(i))%key > b%key) exit
-                i = i + 1
-            end do
-            call a%calls%insert(i, callee)
-            i = b%callers%count + 1
-            call b%callers%insert(i, caller)
-        end associate
-    end subroutine connect
-
     subroutine export_graphs(nodes, dir, options, ok)
         type(graph_node), intent(in) :: nodes(:)
         character(*), intent(in) :: dir
