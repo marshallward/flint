@@ -132,6 +132,15 @@ exit-component,9.7.3.2(9),R753,,Effects,partial,observed,Does cleanup retain nes
 exit-cycle,9.7.3.2(3),R1135,,Effects,partial,observed,Does CYCLE close just the BLOCK inside its target loop?
 exit-named,11.1.12(3),R1158,,Effects,partial,observed,Does a named EXIT clean up the targeted BLOCK?
 exit-coarray,9.7.3.2(10),R1545,,Effects,partial,observed,Does automatic coarray deallocation retain possible synchronization?
+entry-default,19.6.5(23),R1538,,Effects,partial,observed,Does procedure entry define default components of unsaved local objects?
+entry-out,19.6.5(24),R1538,,Effects,partial,observed,Does entry define default components of an OUT dummy and leave an IN dummy alone?
+entry-null,19.5.2.4(5),R1538,,Effects,partial,observed,Does a NULL component initializer disassociate the pointer at entry?
+entry-saved,19.6.3(1),R1538,,Effects,partial,observed,Does entry avoid replaying DATA and explicit initialization?
+entry-block,19.6.5(28),R1108,,Effects,partial,observed,Does BLOCK entry define nested default components?
+exit-empty,19.6.2(1),R1540,,Effects,partial,observed,Do zero-sized arrays and zero-length strings stay defined at procedure END?
+initial-decl,19.6.3(1),R801 R805,,Effects,partial,observed,Is an explicit initial value distinct from an entry write?
+initial-pointer,19.5.2.2(1),R805,,Effects,partial,observed,Do initial target and NULL establish different association states?
+initial-data,19.6.3(1),R840 R842,,Effects,partial,observed,Does DATA distinguish a whole object from initialization of one part?
 layout-numeric,19.5.3.2(2),R876 R877,,Infer,partial,observed,Do double precision and default complex occupy four numeric units across continued lists?
 layout-save,8.5.16(4),R859 R876,,Infer,partial,observed,Are inconsistent SAVE attributes reported across subprograms?
 layout-size,8.10.2.5(1),R876,,Infer,partial,observed,Do unequal named common sizes conflict across supplied files?

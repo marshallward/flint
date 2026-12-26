@@ -170,7 +170,48 @@ program test_completeness
     call linked_declarations()
     call inherited_declarations()
     call linked_storage()
+    call lifetime_review()
 contains
+    subroutine lifetime_review()
+        use flint_statements, only: stmt_subroutine,stmt_block,stmt_end,stmt_declaration
+        use flint_effects, only: select_component,phase_initial
+        integer :: j
+        call inspect('subroutine s(arg,input); type t; integer :: n=3; integer m; integer,pointer :: p=>null(); '// &
+            'end type; type(t) x,y,arg,input; intent(out) arg; intent(in) input; save y; type(t),allocatable::a; '// &
+            'integer :: z=2; integer k; data k/4/; return; end',1,stmt_subroutine)
+        call report('entry-default',has(effect_define,'x',phase_entry,evidence_implicit).and. &
+            .not.has(effect_define,'y').and..not.has(effect_define,'a'))
+        call report('entry-out',has(effect_define,'arg',phase_entry).and..not.has(effect_define,'input'))
+        call report('entry-null',has(effect_disassociate,'x',phase_entry).and..not.has(effect_disassociate,'y'))
+        call report('entry-saved',.not.has(effect_define,'z').and..not.has(effect_define,'k').and.has(effect_define,'x'))
+        do j=1,r%count
+            if (r%events(j)%operation/=effect_define) cycle
+            associate(o=>r%subjects(r%events(j)%subject))
+                if (o%last/=o%first) error stop 'default initialization of entire object'
+                if (r%selections(o%first)%kind/=select_component.or. &
+                    idx%spelling(r%selections(o%first)%tokens%first)/='n') error stop 'wrong default component'
+            end associate
+        end do
+        call idx%statement_effects(16,r,w)
+        if (has(effect_undefine,'arg').or.has(effect_undefine,'input')) error stop 'dummy cleanup'
+        call idx%statement_effects(1,r,w)
+        if (.not.has(effect_define,'x',phase_entry)) error stop 'reused lifetime plan'
+        call inspect('subroutine s; type t; integer :: n=1; end type; type outer; type(t) inner; end type; '// &
+            'block; type(outer) x; end block; end',8,stmt_block)
+        call report('entry-block',has(effect_define,'x',phase_entry).and.r%nselections>=2)
+        call inspect('subroutine s; integer a(0),b; character(0) text; end',4,stmt_end)
+        call report('exit-empty',has(effect_undefine,'b').and..not.has(effect_undefine,'a').and. &
+            .not.has(effect_undefine,'text'))
+        call inspect('subroutine s; integer,target :: x=1; integer,pointer :: p=>x,q=>null(); integer a(2),b; '// &
+            'data a(1),b/2,3/; end',2,stmt_declaration)
+        call report('initial-decl',has(effect_define,'x',phase_initial).and..not.has(effect_define,'x',phase_entry))
+        call idx%statement_effects(3,r,w)
+        call report('initial-pointer',has(effect_associate,'p',phase_initial).and.has(effect_disassociate,'q',phase_initial) &
+            .and..not.has(effect_define,'x'))
+        call idx%statement_effects(5,r,w)
+        call report('initial-data',has(effect_define,'b',phase_initial).and..not.has(effect_define,'a'))
+    end subroutine
+
     subroutine linked_storage()
         use flint_semantics, only: storage_info,numeric_storage,character_storage
         type(analysis_set), target :: project

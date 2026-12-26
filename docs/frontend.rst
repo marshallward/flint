@@ -860,6 +860,23 @@ For a potentially unnecessary function operand of logical AND or OR,
 that the function could define can have a possible implicit undefinition
 at this phase, independently of whether the invocation occurs.
 
+**Declaration and lifetime events.** Use ``phase_initial`` from
+``flint_effects`` for one-time initial state.
+For example, querying ``integer :: n=1`` gives an initial definition of
+``n``. Querying the procedure header again does not repeat that write.
+A pointer initializer can instead establish association or disassociation.
+DATA currently reports whole, explicitly declared nonpointer objects.
+Initializing one array element can imply SAVE for the array without
+establishing a definition of every element.
+
+On a procedure or BLOCK opening, ``phase_entry`` can describe default
+initialization of components of unsaved locals. A procedure can also
+initialize components of an INTENT (OUT) dummy. Inspect the component
+selections: a definition of ``x%n`` alone cannot establish that all of
+``x`` is defined. A component initialized with intrinsic NULL() produces
+``effect_disassociate``. The workspace reuses local declaration facts
+across queries in the same semantic view, including out-of-order queries.
+
 For finalization,
 ``effect_finalize`` can be accompanied by possible implicit invocations
 whose tokens point into a local FINAL declaration. This includes
@@ -917,6 +934,9 @@ summaries separately while each view is selected, concatenate the
 arrays from the same link, then ``call propagate(units)`` from
 ``flint_flow``. This uses project identities across source files,
 including renamed imports.
+
+Summaries include procedure entry and END effects, including possible
+calls to FINAL subroutines at END. They exclude ``phase_initial``.
 
 For explicitly declared dummies, ``units(i)%arguments(d)`` gives the
 effects on dummy position ``d``. Its ``direct`` mask excludes permissions

@@ -1,6 +1,7 @@
 ! Storage descriptions are relative to the semantic view of the query.
 ! Multiple events (e.g. OUT entry and body) share one subject.
 module flint_effects
+    use local_lifetimes, only: lifetime_cache
     use storage_layouts, only: storage_layout
     use declarations, only: span
     use type_facts, only: reference_binding, type_fact
@@ -27,6 +28,7 @@ module flint_effects
     integer, parameter, public :: phase_iteration=6
     integer, parameter, public :: phase_completion=7, phase_eof=8, phase_eor=9
     integer, parameter, public :: phase_iteration_end=10, phase_termination=11
+    integer, parameter, public :: phase_initial=12
     integer, parameter, public :: evidence_direct=1, evidence_interface=2, evidence_intrinsic=3, evidence_implicit=4
     integer, parameter, public :: gap_syntax=1, gap_identity=2, gap_interface=4, gap_body=8, gap_implicit=16, &
         gap_control=32, gap_io=64, gap_intrinsic=128, gap_statement=256, gap_alias=512, gap_environment=1024
@@ -86,6 +88,7 @@ module flint_effects
         procedure :: append
     end type
     type effect_workspace
+        type(lifetime_cache) :: lifetimes
         type(region_list) :: regions
         type(expression_tree) :: tree
         type(type_fact), allocatable :: facts(:)

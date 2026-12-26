@@ -80,7 +80,8 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
                    formats.f90 region_model.f90 declaration_regions.f90 regions.f90 flint_processor.f90 type_facts.f90 expression_bindings.f90 \
                    expression_results.f90 argument_association.f90 argument_reasons.f90 intrinsic_arguments.f90 \
                    argument_checks.f90 procedure_checks.f90 procedure_resolution.f90 intrinsic_checks.f90 intrinsic_types.f90 \
-                   expression_types.f90 access.f90 flint_effects.f90 storage_association.f90 intrinsic_actions.f90 scope_syntax.f90 \
+                   expression_types.f90 access.f90 local_lifetimes.f90 flint_effects.f90 storage_association.f90 \
+                   intrinsic_actions.f90 scope_syntax.f90 \
                    header_syntax.f90 form_model.f90 \
                    execution_forms.f90 statement_forms.f90 attribute_inquiries.f90 implicit_typing.f90 requirements.f90 \
                    project_names.f90 storage_layouts.f90 project_model.f90 project_summary.f90 project_resolution.f90 \
@@ -152,7 +153,8 @@ $(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/statistics.o $(OUT)/semantic_vie
 $(OUT)/flint_analysis.o: $(OUT)/inclusion.o $(OUT)/diagnostics.o $(OUT)/line_checks.o $(OUT)/documentation.o
 $(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/regions.o $(OUT)/access.o $(OUT)/expression_types.o $(OUT)/formats.o
 $(OUT)/flint_semantics.o: $(OUT)/array_specs.o $(OUT)/statement_forms.o $(OUT)/requirements.o
-$(OUT)/flint_effects.o: $(OUT)/type_facts.o $(OUT)/region_model.o $(OUT)/storage_layouts.o
+$(OUT)/local_lifetimes.o: $(OUT)/attribute_inquiries.o $(OUT)/array_values.o $(OUT)/procedure_interfaces.o
+$(OUT)/flint_effects.o: $(OUT)/type_facts.o $(OUT)/region_model.o $(OUT)/storage_layouts.o $(OUT)/local_lifetimes.o
 $(OUT)/flint_semantics.o: $(OUT)/flint_effects.o
 $(OUT)/attribute_inquiries.o: $(OUT)/statement_forms.o $(OUT)/declared_types.o $(OUT)/declaration_regions.o
 $(OUT)/attribute_inquiries.o: $(OUT)/intrinsic_arguments.o

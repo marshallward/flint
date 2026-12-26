@@ -3,7 +3,7 @@
 module flint_flow
     use flint_semantics, only: semantic_index, effect_workspace, statement_effects
     use flint_effects, only: effect_read, effect_define, effect_associate, effect_target, effect_invoke, gap_alias, &
-        evidence_direct, evidence_interface, phase_body
+        evidence_direct, evidence_interface, phase_body,phase_initial
     use flint_effects, only: subscript_range, select_component, select_index, select_range
     use flint_effects, only: locality_shared, condition_true, condition_false
     use flint_effects, only: effect_pending, effect_wait, effect_undefine, gap_io
@@ -13,7 +13,7 @@ module flint_flow
     use declared_types, only: is_dummy, is_constant, argument_lists, same_name
     use flint_statements, only: stmt_module, stmt_submodule
     use flint_statements, only: stmt_assignment, stmt_if_stmt, stmt_program, stmt_function, stmt_subroutine, stmt_interface, &
-        stmt_block, stmt_end, stmt_contains, stmt_empty, stmt_equivalence, stmt_common, stmt_volatile, stmt_asynchronous
+        stmt_block, stmt_contains, stmt_empty, stmt_equivalence, stmt_common, stmt_volatile, stmt_asynchronous
     implicit none
     private
     public :: procedure_summary, dummy_effects, storage_effects, summarize, propagate, flow_cursor
@@ -384,6 +384,7 @@ contains
         do i=1,r%count
             associate(e=>r%events(i))
                 if (e%subject==0) cycle
+                if (e%phase==phase_initial) cycle
                 ! Intent grants permission. Only propagate effects observed
                 ! in a body or imposed by argument evaluation and entry.
                 if (e%evidence==evidence_interface.and.e%phase==phase_body) cycle
@@ -494,6 +495,7 @@ contains
         do s=1,idx%count()
             call idx%translate(s,current,shift)
             i=idx%scopes(current)%scope
+            if (any(idx%items(s)%kind==[stmt_function,stmt_subroutine])) i=current
             do while(i>0)
                 if (idx%scopes(i)%kind/=stmt_block) exit
                 i=idx%scopes(i)%scope
@@ -501,7 +503,7 @@ contains
             u=unit(i)
             if (u==0) cycle
             select case(idx%items(s)%kind)
-            case(stmt_end,stmt_contains,stmt_empty,stmt_function,stmt_subroutine)
+            case(stmt_contains,stmt_empty)
                 cycle
             end select
             call idx%statement_effects(s,r,work)
@@ -509,6 +511,7 @@ contains
             call project_arguments(idx,r,units(u),slots,unit)
             do j=1,r%count
                 associate(e=>r%events(j))
+                    if (e%phase==phase_initial) cycle
                     units(u)%direct=ibset(units(u)%direct,e%operation)
                     if (e%operation/=effect_invoke.or.e%subject==0) cycle
                     associate(b=>r%subjects(e%subject)%root)

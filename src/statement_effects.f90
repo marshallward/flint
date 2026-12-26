@@ -17,8 +17,10 @@ submodule (flint_semantics) statement_effect_analysis
         stmt_select, stmt_guard, stmt_forall, stmt_forall_stmt, stmt_critical, stmt_change, stmt_end_construct, &
         stmt_allocate, stmt_deallocate, stmt_read, stmt_write, stmt_endfile, stmt_lock, stmt_notify_wait
     use binding_maps, only: intrinsic_binding
-    use declared_types, only: derived, unknown, whole, string_type, floating, cmplx_type, is_constant,declared_entity
-    use flint_statements, only: stmt_declaration,stmt_exit,stmt_cycle
+    use declared_types, only: derived, unknown, whole, string_type, floating, cmplx_type, is_constant,declared_entity,is_procedure
+    use flint_statements, only: stmt_declaration,stmt_exit,stmt_cycle,stmt_type,stmt_data
+    use flint_effects, only: phase_initial
+    use token_syntax, only: token_word
     use scope_syntax, only: read_link
     use type_facts, only: selector
     use procedure_resolution, only: visible_intrinsic
@@ -418,6 +420,22 @@ contains
         dispatch=.false.
         component_budget=512
         select case(kind)
+        case(stmt_declaration,stmt_data)
+            ! Static initialization is independent of enclosing runtime
+            ! guards, including those surrounding a BLOCK declaration.
+            result%ncontrols=0
+            guard=0
+            masked=.false.
+            phase=phase_initial
+            call initial_objects()
+            call gap(gap_statement)
+            return
+        case(stmt_subroutine,stmt_function,stmt_block)
+            if (self%scopes(self%scopes(current)%scope)%kind==stmt_interface) return
+            call scope_events(current,phase_entry)
+            ! Specification expressions and implicit locals are still open.
+            call gap(gap_statement)
+            return
         case(stmt_call,stmt_nullify,stmt_branch)
         case(stmt_return,stmt_end,stmt_exit,stmt_cycle)
             ! Other procedure termination effects are still open.
@@ -465,7 +483,7 @@ contains
         case(stmt_end_construct)
             select case(self%scopes(self%scopes(current)%parent)%kind)
             case(stmt_block)
-                call scope_exit(self%scopes(current)%parent)
+                call scope_events(self%scopes(current)%parent,phase_termination)
             case(stmt_if,stmt_where,stmt_select)
                 return
             case(stmt_do)
@@ -624,6 +642,80 @@ contains
         end if
         call iteration_names(self,result,merge(current,0,kind==stmt_do.and.loop%concurrent/=0))
     contains
+        ! R805: an initial data/procedure target and a null initializer
+        ! change association status, never the definition of the target.
+        integer function pointer_initializer(scope,init) result(op)
+            integer, intent(in) :: scope
+            type(span), intent(in) :: init
+            integer :: t
+            op=0
+            t=init%first+1
+            if (t>init%last) return
+            associate(v=>self%context)
+                if (token_word(v,init%first,init%last)/='=>') return
+                if (v%hash(t)==0) return
+                if (token_word(v,t,init%last)=='null'.and.t<init%last) then
+                    if (token_word(v,t+1,init%last)=='(') then
+                        if (visible_intrinsic(v,self%scopes,scope,self%names,t,self%lookup)/=intrinsic_id('null')) return
+                        op=effect_disassociate
+                        return
+                    end if
+                end if
+                op=effect_associate
+            end associate
+        end function
+
+        subroutine initial_objects()
+            type(statement_form) :: form
+            type(type_fact) :: f
+            integer :: scope,j,t,op
+            scope=self%scopes(current)%scope
+            if (self%scopes(scope)%kind==stmt_type) return
+            if (kind==stmt_data) then
+                call read_form(self%context,self%scopes,current,form)
+                if (.not.form%complete) return
+                do j=1,form%count
+                    if (form%parts(j)%role/='data_object') cycle
+                    t=form%parts(j)%tokens%first
+                    ! A part or implied DO does not establish whole-object
+                    ! definition. Pointer DATA needs value correspondence.
+                    if (t/=form%parts(j)%tokens%last) cycle
+                    if (.not.implicit_object(t,scope,f)) cycle
+                    if (iand(obj%root%attributes,ior(is_pointer,is_constant))/=0) cycle
+                    call result%add_subject(obj)
+                    subject=result%nsubjects
+                    call emit(effect_define)
+                end do
+                return
+            end if
+            if (.not.allocated(self%scopes(current)%decl)) return
+            associate(d=>self%scopes(current)%decl)
+                if (d%is_parameter) return
+                do j=1,size(d%entities)
+                    associate(init=>d%entities(j)%initialization)
+                        if (init%first==0.or.init%last<=init%first) cycle
+                        t=d%entities(j)%tokens%first
+                        if (d%is_procedure) then
+                            if (.not.d%is_pointer) cycle
+                            obj=effect_subject(tokens=span(t,t),token=t,rank=0)
+                            obj%root=reference_binding(kind=procedure_binding,declaration_token=t,attributes=is_pointer)
+                        else
+                            if (.not.implicit_object(t,scope,f)) cycle
+                            if (iand(obj%root%attributes,is_constant)/=0) cycle
+                        end if
+                        op=effect_define
+                        if (iand(obj%root%attributes,is_pointer)/=0) then
+                            op=pointer_initializer(scope,init)
+                            if (op==0) cycle
+                        end if
+                        call result%add_subject(obj)
+                        subject=result%nsubjects
+                        call emit(op)
+                    end associate
+                end do
+            end associate
+        end subroutine
+
         subroutine construct_exit()
             type(construct_link) :: link
             integer :: p
@@ -631,7 +723,7 @@ contains
             if (.not.link%matches.or.link%target==0) return
             p=self%scopes(current)%parent
             do while(p>0)
-                if (self%scopes(p)%kind==stmt_block) call scope_exit(p)
+                if (self%scopes(p)%kind==stmt_block) call scope_events(p,phase_termination)
                 if (p==link%target) exit
                 p=self%scopes(p)%parent
             end do
@@ -690,66 +782,73 @@ contains
             integer :: p
             p=self%scopes(current)%scope
             do while(self%scopes(p)%kind==stmt_block)
-                call scope_exit(p)
+                call scope_events(p,phase_termination)
                 p=self%scopes(p)%scope
             end do
             if (.not.any(self%scopes(p)%kind==[stmt_function,stmt_subroutine,stmt_procedure])) return
             if (self%scopes(self%scopes(p)%scope)%kind==stmt_interface) return
-            call scope_exit(p)
+            call scope_events(p,phase_termination)
         end subroutine
 
         ! 7.5.6.3, 9.7.3.2 and 19.6.6(3,23). Use the declaring
         ! scope even when an inner BLOCK shadows the local on RETURN.
-        subroutine scope_exit(opening)
-            integer, intent(in) :: opening
-            integer :: j,l,t
-            logical :: possible,alloc
-            type(scope_evidence) :: evidence
-            type(attribute_info) :: attrs
+        subroutine scope_events(opening,when)
+            integer, intent(in) :: opening,when
+            integer :: j,t
+            logical :: alloc,ptr
+            type(procedure_interface), pointer :: sig
             type(type_fact) :: f
-            call evidence%collect(self%context,self%scopes,self%names,opening)
-            if (evidence%storage_count()>0) call gap(gap_alias)
+            sig=>self%names%signature(opening)
+            call work%lifetimes%collect(self%context,self%scopes,self%names,opening,sig)
             source=evidence_implicit
-            phase=phase_termination
-            do j=opening+1,current-1
-                if (self%scopes(j)%scope/=opening.or..not.allocated(self%scopes(j)%decl)) cycle
-                associate(d=>self%scopes(j)%decl)
-                    if (d%is_parameter.or.(d%is_procedure.and..not.d%is_pointer)) cycle
-                    entity: do l=1,size(d%entities)
-                        attrs=evidence%describe(self%context,self%scopes,self%names,j,l)
-                        if (any(attrs%first([attr_external,attr_intrinsic])/=0).and.attrs%first(attr_pointer)==0) cycle
-                        possible=attrs%incomplete.or.attrs%violates(814).or.attrs%violates(893).or. &
-                            attrs%violates(862).or.attrs%violates(8122).or.attrs%violates(8123)
-                        if (possible) call gap(gap_implicit)
-                        if (attrs%saved.or.attrs%blank_common.or.attrs%dummy/=0.or.attrs%result_name/=0) cycle
-                        possible=possible.or.attrs%common_name/=0
-                        t=attrs%name
-                        if (d%is_procedure) then
-                            obj=effect_subject(tokens=span(t,t),token=t)
-                            obj%root=reference_binding(kind=procedure_binding,declaration_token=t,attributes=is_pointer)
+            phase=when
+            associate(range=>work%lifetimes%scopes(opening))
+                if (range%storage) call gap(gap_alias)
+                if (range%incomplete) call gap(gap_implicit)
+                do j=range%first,range%last
+                    associate(local=>work%lifetimes%locals(j))
+                        ptr=iand(local%attributes,is_pointer)/=0
+                        alloc=iand(local%attributes,is_allocatable)/=0
+                        if (when==phase_entry) then
+                            if (ptr.or.alloc.or.(local%category/=derived.and..not.local%automatic_empty)) cycle
                         else
-                            if (.not.implicit_object(t,opening,f)) cycle
-                            if (iand(obj%root%attributes,is_constant)/=0) cycle
+                            if (local%out_dummy.or.local%automatic_empty) cycle
                         end if
+                        t=local%token
+                        obj=effect_subject(tokens=span(t,t),token=t,rank=local%rank)
+                        obj%root=reference_binding(kind=data_binding,declaration_token=t,attributes=local%attributes)
+                        if (iand(local%attributes,is_procedure)/=0) obj%root%kind=procedure_binding
+                        call locate_storage(work,result,obj)
+                        if (ptr.or.obj%storage_group/=0) call gap(gap_alias)
                         call result%add_subject(obj)
                         subject=result%nsubjects
-                        if (iand(obj%root%attributes,is_pointer)/=0) then
-                            call emit(effect_invalidate,possible)
+                        if (ptr) then
+                            call emit(effect_invalidate,local%possible)
                             cycle
                         end if
-                        alloc=iand(obj%root%attributes,is_allocatable)/=0
-                        if (f%category==derived) call finalize(f,0)
+                        if (local%automatic_empty) then
+                            call emit(effect_define,local%possible)
+                            cycle
+                        end if
+                        if (local%category==derived) then
+                            f=type_fact(derived,local%rank,definition=local%definition)
+                            conditional=local%possible
+                            call derived_events(f,0)
+                            conditional=.false.
+                        end if
+                        if (when==phase_entry) cycle
                         if (alloc) then
                             call emit(effect_deallocate,.true.)
-                            if (attrs%first(attr_codimension)/=0) then
+                            if (local%coarray) then
                                 call emit(effect_sync,.true.)
                                 call gap(gap_environment)
                             end if
                         end if
-                        call emit(effect_undefine,possible.or.alloc)
-                    end do entity
-                end associate
-            end do
+                        call emit(effect_undefine,local%possible.or.alloc)
+                    end associate
+                end do
+            end associate
+            subject=0
             source=evidence_direct
             phase=phase_evaluate
         end subroutine
@@ -958,7 +1057,12 @@ contains
         ! Retain candidate FINAL procedures as implicit calls. Local type
         ! bodies provide concrete names and often ranks; dynamic types,
         ! component lifetimes and finalization order still require a gap.
-        recursive subroutine finalize(f,level)
+        subroutine finalize(f)
+            type(type_fact), intent(in) :: f
+            call derived_events(f)
+        end subroutine
+
+        recursive subroutine derived_events(f,level)
             type(type_fact), intent(in) :: f
             integer, optional, intent(in) :: level
             type(statement_form) :: form
@@ -969,12 +1073,13 @@ contains
             saved=subject
             previous_source=source
             source=evidence_implicit
-            call emit(effect_finalize,.true.)
+            if (.not.present(level).or.phase/=phase_entry) call emit(effect_finalize,.true.)
             call gap(gap_implicit)
             def=f%definition
             do while(def>0.and.def<=ubound(self%scopes,1))
                 scope=self%scopes(def)%scope
                 do j=def+1,self%scopes(def)%closing-1
+                    if (present(level).and.phase==phase_entry) exit
                     if (self%scopes(j)%scope/=def.or.self%scopes(j)%kind/=stmt_final) cycle
                     call read_form(self%context,self%scopes,j,form)
                     if (.not.form%complete) cycle
@@ -1000,7 +1105,7 @@ contains
                         call gap(gap_body)
                     end do
                 end do
-                if (present(level)) call component_exit(def,saved,level)
+                if (present(level)) call component_events(def,saved,level)
                 ! The parent component also undergoes finalization.
                 ! An extensible parent must already have been defined;
                 ! decreasing openings bound even malformed ancestry.
@@ -1024,16 +1129,16 @@ contains
             source=previous_source
         end subroutine
 
-        ! At scope exit, describe component paths relative to the local
+        ! At scope boundaries describe component paths relative to the local
         ! object, never as independent variables of the type definition.
         ! One path represents the components of all array elements.
-        recursive subroutine component_exit(def,parent,level)
+        recursive subroutine component_events(def,parent,level)
             integer, intent(in) :: def,parent,level
             type(effect_subject) :: part
             type(entity_ref) :: ref,definition
             type(declaration_facts) :: info
             type(type_fact) :: f
-            integer :: j,l,t,h,saved
+            integer :: j,l,t,h,saved,init,op
             logical :: alloc
             if (level>=16.or.component_budget<=0) then
                 call gap(gap_implicit)
@@ -1044,12 +1149,28 @@ contains
                 if (self%scopes(j)%scope/=def.or.self%scopes(j)%kind/=stmt_declaration) cycle
                 if (.not.allocated(self%scopes(j)%decl)) cycle
                 associate(d=>self%scopes(j)%decl,v=>self%context)
-                    if (d%is_procedure.or.d%is_pointer.or.d%is_parameter) cycle
+                    if (d%is_parameter) cycle
+                    if (phase/=phase_entry.and.(d%is_procedure.or.d%is_pointer)) cycle
                     do l=1,size(d%entities)
                         ref=declared_entity(self%scopes,j,l)
                         info=facts_for(v,self%scopes,ref,self%names)
                         alloc=iand(info%attributes,is_allocatable)/=0
-                        if (.not.alloc.and.info%spec%category/=derived) cycle
+                        op=0
+                        if (phase==phase_entry) then
+                            if (alloc) cycle
+                            init=d%entities(l)%initialization%first
+                            if (d%is_pointer) then
+                                if (init==0) cycle
+                                op=pointer_initializer(self%scopes(def)%scope,d%entities(l)%initialization)
+                                if (op==0) cycle
+                            else if (init/=0) then
+                                op=effect_define
+                            else if (info%spec%category/=derived) then
+                                cycle
+                            end if
+                        else if (.not.alloc.and.info%spec%category/=derived) then
+                            cycle
+                        end if
                         if (component_budget<=0) then
                             call gap(gap_implicit)
                             subject=saved
@@ -1070,16 +1191,25 @@ contains
                         part%last=result%nselections
                         call result%add_subject(part)
                         subject=result%nsubjects
+                        if (op/=0) then
+                            call emit(op)
+                            cycle
+                        end if
                         if (info%spec%category==derived) then
                             t=info%spec%type_name
+                            if (t<=0) then
+                                call gap(gap_implicit)
+                                if (alloc) call emit(effect_deallocate,.true.)
+                                cycle
+                            end if
                             definition=self%names%find(v%text,v%lo,v%hi,v%hash,t,def,.true.,derived=.true.)
                             f=type_fact(derived,info%rank)
                             f%definition=definition%statement
                             if (f%definition==def) then
-                                call emit(effect_finalize,.true.)
+                                if (phase/=phase_entry) call emit(effect_finalize,.true.)
                                 call gap(gap_implicit)
                             else
-                                call finalize(f,level+1)
+                                call derived_events(f,level+1)
                             end if
                         end if
                         if (alloc) call emit(effect_deallocate,.true.)

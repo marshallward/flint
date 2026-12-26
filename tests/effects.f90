@@ -328,6 +328,20 @@ program test_effects
     if (.not.r%events(j)%possible.or.r%events(j)%evidence/=evidence_implicit) error stop 'implicit invocation'
     call summarize(idx,units)
     if (.not.btest(units(1)%reachable,effect_io)) error stop 'finalization call edge'
+    call file%load_string('exit.f90','module m; type t; integer :: n=2; contains; final :: finish; end type; '// &
+        'contains; subroutine run; type(t) x; end subroutine; subroutine finish(a); type(t) a; print *,a%n; '// &
+        'end subroutine; end module',ok)
+    if (.not.ok) error stop 'exit summary input'
+    call idx%build(file)
+    call summarize(idx,units)
+    if (.not.btest(units(1)%direct,effect_define)) error stop 'entry component missing from summary'
+    if (.not.btest(units(1)%direct,effect_finalize)) error stop 'END cleanup missing from summary'
+    if (.not.btest(units(1)%reachable,effect_io)) error stop 'END finalization call edge'
+    call file%load_string('initial.f90','subroutine s; integer :: x=1; integer y; data y/3/; end',ok)
+    if (.not.ok) error stop 'initial state input'
+    call idx%build(file)
+    call summarize(idx,units)
+    if (btest(units(1)%direct,effect_define)) error stop 'initial state became an executable write'
     call file%load_string('dynamic.f90','module dyn; type base; integer y; contains; final :: finish; end type; '// &
         'type,extends(base)::resource; integer x; contains; final :: cleanup; '// &
         'end type; contains; subroutine release(a); class(*),allocatable::a; select type(a); '// &

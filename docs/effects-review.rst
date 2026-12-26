@@ -585,6 +585,29 @@ WAIT matches by literal unit and ID. Unknown offsets, general COMMON
 layouts, unrestricted dynamic dispatch, arbitrary branches and pending
 transfers across calls still require more evidence.
 
+Clause 8 Effects handoff
+------------------------
+
+The statement inquiry now distinguishes three times at which a
+declaration can matter:
+
+* Initial state (19.5.2.2 and 19.6.3): explicit values, initial pointer
+  status and simple DATA objects. Procedure summaries omit these events.
+* Entry (19.6.5 items 21, 23, 24 and 28): known empty automatic objects
+  and default component initialization for supported local types and
+  OUT dummies. A saved local retains its state across invocations.
+* Termination: procedure summaries include cleanup at END as well as
+  explicit RETURN. Known zero-sized arrays and zero-length strings
+  remain defined (19.6.2). A FINAL call can make I/O reachable even
+  when the procedure contains no explicit calls.
+
+Open cases include partial DATA initialization, saved component defaults,
+implicit objects, unresolved types, and cleanup along arbitrary transfers.
+Keep the gaps visible to consumers. None prevents constructing a
+structural control-flow graph from Parse. Start with one procedure,
+source-backed basic blocks, explicit transfers and unresolved targets.
+Keep Effects optional; later data flow can attach events to those blocks.
+
 Implementation order and acceptance tests
 -----------------------------------------
 

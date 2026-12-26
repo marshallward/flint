@@ -345,8 +345,10 @@ distinct from an executable assignment on each entry.
 separate SAVE list preserves the listed allocation. Initialization
 suppresses finalization of just the initialized declarator in the
 tested pair. ``decl-exit`` now sees possible deallocation of an unsaved
-local specified by separate ALLOCATABLE. ``statement_effects.f90:scope_exit``
-uses the resolved object attributes for that decision.
+local specified by separate ALLOCATABLE. ``local_lifetimes.f90`` combines
+the resolved attributes, declaration sites and interface evidence once
+per queried scope. ``statement_effects.f90:scope_events`` reuses those
+facts at entry and exit.
 
 COMMON can supply shape for binding and element access. Repeated lists
 for a block concatenate in source order. C8122 concerns repetition of
@@ -438,8 +440,12 @@ both directions of a scalar/element association and a runtime index.
 The numeric-unit cases use 19.5.3.2 paragraph 2(1) and 19.6.6
 paragraph 1(1). They retain the alias gap for unmodeled effects.
 
-Further work
-------------
+Deferred declaration questions
+------------------------------
+
+The declaration-derived Effects pass ends here. These questions are
+independent of building structural control flow. Revisit them when a
+concrete inquiry or transformation needs the additional evidence.
 
 1. Extend automatic object checks to more specification expressions,
    cover additional COMMON layouts and retain storage evidence for
@@ -456,6 +462,5 @@ Further work
    storage layout. Keep checks of lifetime and association distinct
    from the syntax of a declaration.
 
-After each change rerun the `five-stage review <completeness.rst>`_
-and compare assignment surveys on the same standalone and linked
-projects. The `probe table <completeness.csv>`_ records the current baseline.
+The `probe table <completeness.csv>`_ records the current baseline for
+the `five-stage review <completeness.rst>`_.
