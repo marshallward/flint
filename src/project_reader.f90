@@ -309,7 +309,11 @@ contains
         kind=unbound
         name=transfer(v%text(v%lo(t)+1:v%hi(t)),name)
         answer=self%lookup_name(v,scope,lower(name),site_operand,incomplete,via)
-        if (incomplete.or.via==0) return
+        if (incomplete) return
+        if (via==0) then
+            if (answer%owner<=1.or.answer%kind/=data_binding) return
+            if (.not.self%entries(answer%owner)%unit%module_interface) return
+        end if
         select case(answer%kind)
         case(data_binding)
             if (answer%owner>1) then
@@ -590,7 +594,12 @@ contains
         if (via==0) then
             if (incomplete.or.answer%kind/=data_binding.or.answer%owner<=1) return
             via=answer%owner
-            if (self%entries(via)%file==self%entries(current)%file) return
+            if (self%entries(via)%file==self%entries(current)%file) then
+                ! Even in one file an interface body is outside the
+                ! implementation's lexical host chain.
+                if (.not.self%entries(via)%unit%module_interface.or.via==current) return
+                via=current
+            end if
         end if
         if (self%entries(via)%file/=self%entries(current)%file) then
             via=current

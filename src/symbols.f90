@@ -1,5 +1,6 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
+    use flint_statements, only: stmt_implicit,stmt_include
     use array_characteristics, only: unknown_bound
     use flint_statements, only: stmt_submodule
     use flint_statements, only: stmt_volatile,stmt_asynchronous
@@ -54,6 +55,9 @@ module symbols
         ! the head at each scope and the previous USE at each statement.
         integer, allocatable :: wildcard(:)
         integer, allocatable :: local_use(:)
+        ! Scope heads and statement links share one table. Only typed
+        ! views need IMPLICIT rules and potential implicit data names.
+        integer, allocatable :: implicit_links(:)
         ! Scope to ASSIGNMENT(=) interface. Negative means incomplete visibility.
         integer, allocatable :: assignments(:)
         logical :: standard_use=.false., local_env=.false., local_c=.false., local_ieee=.false.
@@ -70,6 +74,7 @@ module symbols
         procedure :: declare
         procedure :: build
         procedure :: find
+        procedure :: implicit_source
         procedure :: allows_intrinsic
         procedure :: specification_value
         procedure :: module_parameter
@@ -265,6 +270,7 @@ contains
             else if (full .and. items(s)%kind == stmt_use) then
                 last=imports%stmt(s+1)
                 use_stmt = read_use(imports, items(s)%code, last)
+                if (use_stmt%wildcard()) call link_implicit(s)
                 if (direct.and.use_stmt%module_token/=0) then
                     if (.not.allocated(self%local_use)) allocate(self%local_use(0:ubound(items,1)),source=0)
                     self%standard_use=self%standard_use.or.use_stmt%standard
@@ -299,6 +305,8 @@ contains
                 last=imports%stmt(s+1)
                 if (a>last) cycle
                 select case(items(s)%kind)
+                case(stmt_implicit,stmt_include)
+                    call link_implicit(s)
                 case (stmt_module)
                     if (.not.direct.or.items(s)%name==0) cycle
                     select case(spelling(imports%text,imports%lo,imports%hi,items(s)%name))
@@ -312,6 +320,16 @@ contains
                 case (stmt_import)
                     call record_import(self, p, read_import(imports, a, last))
                 case (stmt_assignment)
+                    ! A classified assignment with a bare name on the
+                    ! left supplies data evidence. Never infer a declaration
+                    ! site from a use or from a statement function.
+                    if (hash(a)/=0.and.a+1<last) then
+                        if (spelling(imports%text,imports%lo,imports%hi,a+1)=='=') then
+                            declared=self%find(imports%text,imports%lo,imports%hi,hash,a,p,.true.,procedures=.true.)
+                            if (declared%name==0) call link_implicit(s)
+                            cycle
+                        end if
+                    end if
                     ! A statement function has the same surface form as
                     ! an array assignment. Either excludes an intrinsic.
                     if (items(s)%parent/=p) cycle
@@ -390,7 +408,24 @@ contains
             end do
             call move_alloc(interfaces,self%interfaces)
         end if
+    contains
+        subroutine link_implicit(j)
+            integer, intent(in) :: j
+            integer :: owner
+            owner=items(j)%scope
+            if (owner==0) return
+            if (.not.allocated(self%implicit_links)) allocate(self%implicit_links(0:ubound(items,1)),source=0)
+            self%implicit_links(j)=self%implicit_links(owner)
+            self%implicit_links(owner)=j
+        end subroutine
     end subroutine
+
+    integer function implicit_source(self,i) result(s)
+        class(local_names), intent(in) :: self
+        integer, intent(in) :: i
+        s=0
+        if (allocated(self%implicit_links)) s=self%implicit_links(i)
+    end function
 
     integer function specification_value(self,v,items,scope,t,values) result(x)
         class(local_names), target, intent(in) :: self

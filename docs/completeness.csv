@@ -82,6 +82,24 @@ decl-list,8.2,R801 R802 R803,,Parse,verified,observed,Does one typed statement r
 decl-length,8.2,R803,C804,Infer,partial,observed,Does an entity length override just that character declarator?
 decl-bind-name,8.5.5,R801 R808,C802,Infer,partial,observed,Does the BIND name require a default character constant expression?
 decl-duplicate-separate,8.5.1,R801 R802 R862,C815,Parse,partial,observed,Can both the inline and separate TARGET specifications be located?
+attr-inline,8.2,R801 R802,C801,Infer,partial,observed,Does repeated inline SAVE give both source tokens and violate C801?
+attr-separate,8.5.1,R801 R862,C815,Infer,partial,observed,Does a separate confirmation of explicit TARGET violate C815 alone?
+attr-override,8.2(2),R801 R803,C815,Infer,partial,observed,Does a declarator shape override the statement shape without duplication?
+attr-pointer,8.5.14,R856 R862,C854,Infer,partial,observed,Does separate TARGET conflict with POINTER?
+attr-target,8.5.18,R856 R862,C866,Infer,partial,observed,Does separate POINTER conflict with TARGET?
+attr-dummy,8.2,R803 R859,C808,Infer,partial,observed,Does the dummy list establish that initialization is prohibited?
+attr-save-dummy,8.5.16,R803 R859,C862,Infer,partial,observed,Does an explicit SAVE list include a dummy?
+attr-result,8.5.16,R859 R1533,C862,Infer,partial,observed,Does SAVE on a named function result violate C862?
+attr-param-init,8.2,R801 R803,C807,Infer,partial,observed,Is a missing PARAMETER initializer detected per declarator?
+attr-init-op,8.2,R803 R805 R856,C811,Infer,partial,observed,Does equals initialization conflict with separate POINTER?
+attr-confirm,8.4(3),R803 R805 R859,C815,Infer,partial,observed,Can explicit SAVE confirm implied SAVE without a duplicate?
+attr-module,8.5.16(4),R801,,Infer,partial,observed,Does a module variable have SAVE without an explicit site?
+attr-save-all,8.6.14,R859,C893,Infer,partial,observed,Does blanket SAVE conflict with a list elsewhere in the scope?
+attr-data,8.6.7(4),R840 R842,,Effects,partial,observed,Does DATA initialization of a component preserve the whole block local at exit?
+attr-local,8.5.16(2),R801,,Effects,partial,observed,Does an inner allocatable retain cleanup when a host namesake has SAVE?
+attr-inherit,15.6.2.5(3),R1541 R1542,C1577,Bind,partial,observed,Does a separate module body inherit the ancestor dummy instead of a host namesake?
+attr-inherit-result,15.6.2.5(3),R1533 R1541 R1542,,Effects,partial,observed,Does assignment define the result named by the ancestor function?
+attr-inherit-input,8.5.10,R828 R1541 R1542,C846,Infer,partial,observed,Does inherited INTENT(IN) prevent assignment in a separate body?
 decl-override,8.2(2),R801 R803 R814,,Infer,partial,observed,Does an entity array spec override shared DIMENSION for just that name?
 decl-co-override,8.2(2),R801 R803 R809,,Parse,partial,observed,Does an entity coarray spec override shared CODIMENSION for just that name?
 decl-rank-limit,8.5.6.1,R809 R814,C822,Parse,partial,observed,Can the two inquiries expose rank 14 and corank two in a prohibited combination?
@@ -114,9 +132,13 @@ decl-deferred,8.5.6.2,R809 R810 R822,C827,Parse,partial,observed,Are deferred ar
 decl-corank,8.5.6.3,R809 R811 R812 R813,C828,Parse,partial,observed,Are explicit corank two and the lower cobound and final star retained?
 decl-codimension,8.6.5,R837 R838 R809,,Parse,partial,observed,Does a separate CODIMENSION statement supply a coshape region?
 decl-none,8.7,R866 R869,C896,Parse,partial,observed,Does IMPLICIT NONE retain both TYPE and EXTERNAL?
-decl-default,8.7(3),R866 R1033,,Infer,unsupported,missing,Does an otherwise undeclared i acquire default scalar integer type?
+decl-default,8.7(3),R866 R1033,,Infer,partial,observed,Does an otherwise undeclared i acquire default scalar integer type?
 decl-letters,8.7,R866 R867 R868,C898,Parse,partial,observed,Does an implicit type specification retain its letter range?
-decl-map,8.7(3),R866 R867 R868,,Infer,unsupported,missing,Does IMPLICIT REAL(I-N) change the type of i?
+decl-map,8.7(3),R866 R867 R868,,Infer,partial,observed,Does IMPLICIT REAL(I-N) change the type of i?
+implicit-external,8.7(3),R866 R869,,Infer,partial,observed,Does NONE(EXTERNAL) preserve default typing without inventing a declaration token?
+implicit-host,8.7(3),R866 R867 R868,,Infer,partial,observed,Does a BLOCK in a contained procedure inherit a module letter mapping?
+implicit-overlap,8.7(2),R866 R867 R868,,Infer,partial,observed,Does an overlapping letter range withhold the conflicting type?
+implicit-reversed,8.7,R866 R867 R868,C898,Infer,partial,observed,Does a reversed letter range prevent fallback to a default?
 decl-shadow,8.7,R801 R1033,,Infer,partial,observed,Does the inner explicit declaration hide a same-named host variable?
 decl-import,8.8,R870,C8101,Infer,partial,observed,Does IMPORT ONLY preserve the host declaration identity of a listed name?
 decl-no-host,8.8,R870,C8104,Infer,partial,observed,Does IMPORT NONE prevent an unlisted name from acquiring the host declaration?
@@ -125,7 +147,10 @@ decl-exit,8.6.2,R832 R833,,Effects,partial,observed,Does an allocated local with
 decl-init-save,8.4(3),R803 R805,,Effects,partial,observed,Does explicit initialization suppress END BLOCK finalization for just that declarator?
 decl-common,8.10.2.1,R876 R877,C8121,Bind,partial,observed,Does a COMMON array specification establish an array reference before inference?
 decl-common-element,8.10.2.1,R876 R877 R1033,,Effects,partial,observed,Is the COMMON element a scalar integer with a recorded definition?
-decl-offset,8.10.1.2,R873 R874 R875,,Effects,unsupported,missing,Does defining just the overlaid second array element undefine the differently typed scalar?
+decl-offset,8.10.1.2,R873 R874 R875,,Effects,partial,observed,Does defining just the overlaid second array element undefine the differently typed scalar?
+offset-order,19.5.3.2(2),R873 R874 R875,,Effects,partial,observed,Do unequal array offsets stay distinct for a nonunit lower bound and two dimensions?
+offset-reverse,19.6.6(1),R873 R874 R875,,Effects,partial,observed,Does a scalar definition undefine just the associated differently typed element?
+offset-runtime,8.10.1.2,R873 R874 R875,,Effects,partial,observed,Does a runtime index preserve alias uncertainty without choosing an element?
 decl-protected,8.5.15,R802 R1033,C859,Infer,partial,observed,Does assignment reject a renamed use-associated protected variable while allowing a read?
 decl-linked-alloc,8.6.2,R832 R833 R1033,,Effects,partial,observed,Does imported separate ALLOCATABLE yield the same potential allocation as the inline form?
 decl-linked-shape,8.6.2,R832 R833,,Infer,partial,observed,Does a separate ALLOCATABLE array specification supply rank and type across files?

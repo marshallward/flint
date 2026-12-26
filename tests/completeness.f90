@@ -168,7 +168,48 @@ program test_completeness
     call scope_review()
     call storage_review()
     call linked_declarations()
+    call inherited_declarations()
 contains
+    subroutine inherited_declarations()
+        use declared_types, only: is_input
+        type(analysis_set), target :: project
+        type(analysis_file), target :: provider
+        type(type_fact) :: f
+        type(reference_binding) :: b
+        integer :: origin,t
+        logical :: ok
+        call project%reserve(2)
+        call provider%load_string('parent.f90','module parent; real x; interface; '// &
+            'module function pick(x) result(y); integer,intent(in)::x; integer y; integer hidden; '// &
+            'end function; end interface; end module',ok)
+        call project%capture(2,provider,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'ancestor declaration capture'
+        call file%load_string('child.f90','submodule(parent) child; contains; module procedure pick; '// &
+            'y=x; x=1; y=hidden; end procedure; end submodule',ok)
+        call project%capture(1,file,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'separate procedure capture'
+        call project%link(.true.,ok)
+        if (.not.ok) error stop 'ancestor link'
+        call project%select_file(1,file,ok)
+        if (.not.ok) error stop 'separate procedure selection'
+        call idx%build(file,lookup=project%imports)
+        call idx%statement_effects(4,r,w)
+        call idx%regions(4,regions,access=.true.)
+        call operand(2,f,b)
+        call idx%declaration(b,origin,t)
+        call report('attr-inherit',f%category==whole.and.iand(b%attributes,is_input)/=0.and.origin==2.and.t>0.and. &
+            .not.b%use_associated.and.b%declaration_token==0)
+        call operand(1,f,b)
+        call idx%declaration(b,origin,t)
+        call report('attr-inherit-result',f%category==whole.and.origin==2.and.t>0.and.has(effect_define,'y'))
+        verdict=idx%assignment(5)
+        call report('attr-inherit-input',verdict%status==assignment_invalid.and.verdict%reason==assignment_destination)
+        call idx%statement_effects(6,r,w)
+        call idx%regions(6,regions,access=.true.)
+        call operand(2,f,b)
+        if (b%object_slot/=0) error stop 'interface local leaked into separate body'
+    end subroutine
+
     logical function checked(status,reason)
         integer, intent(in) :: status,reason
         verdict=idx%assignment(r%statement)
@@ -533,12 +574,13 @@ contains
     ! Clause 8: compare source evidence with what a later use actually sees.
     subroutine declaration_review()
         use flint_statements, only: stmt_declaration, stmt_data, stmt_parameter
-        use flint_semantics, only: procedure_interface, intent_inout
+        use flint_semantics, only: procedure_interface, intent_inout, attribute_info, attr_save, attr_dimension
         use declarations, only: attr_pointer, attr_target
         use declared_types, only: is_constant, is_optional, is_assumed_shape
         use flint_roles, only: role_initializer, role_data_repeat, role_parameter, role_bind_name
         type(type_fact) :: f
         type(reference_binding) :: b
+        type(attribute_info) :: a
         type(procedure_interface), pointer :: sig
         integer :: j
 
@@ -561,12 +603,58 @@ contains
         call report('decl-bind-name',found)
         call inspect('program p; integer,save,save::x; end',2,stmt_declaration)
         call report('decl-duplicate',size(idx%items(2)%decl%attributes)==2)
+        a=idx%attributes(2,1)
+        call report('attr-inline',a%violates(801).and.a%violates(815).and.a%first(attr_save)>0.and. &
+            a%repeated(attr_save)>a%first(attr_save))
         call inspect('program p; integer,pointer,target::x; end',2,stmt_declaration)
         call report('decl-incompatible',idx%items(2)%decl%has(attr_pointer).and.idx%items(2)%decl%has(attr_target))
         call inspect('program p; integer,target::x; target x; x=1; end',4,stmt_assignment)
         call idx%form(3,form_detail)
         call report('decl-duplicate-separate',idx%items(2)%decl%has(attr_target).and.form_detail%complete.and. &
             form_detail%rule==862)
+        a=idx%attributes(2,1)
+        call report('attr-separate',a%violates(815).and..not.a%violates(801).and. &
+            a%repeated(attr_target)==idx%items(3)%code+1)
+        call inspect('subroutine s; target :: A; integer,target :: a,b; end',3,stmt_declaration)
+        a=idx%attributes(3,1)
+        if (.not.a%violates(815).or.a%first(attr_target)/=idx%items(2)%code+2) error stop 'earlier attribute'
+        a=idx%attributes(3,2)
+        if (a%violates(815).or.a%repeated(attr_target)/=0) error stop 'sibling attribute'
+        call inspect('program p; integer,dimension(3)::x(4),y; end',2,stmt_declaration)
+        a=idx%attributes(2,1)
+        call report('attr-override',a%first(attr_dimension)==a%name+1.and..not.a%violates(815))
+        call inspect('program p; integer x,y; pointer x; target x,y; end',2,stmt_declaration)
+        a=idx%attributes(2,1)
+        call report('attr-pointer',a%violates(854))
+        call report('attr-target',a%violates(866))
+        a=idx%attributes(2,2)
+        if (a%violates(854).or.a%violates(866)) error stop 'sibling pointer'
+        call inspect('subroutine s(x); integer :: x=1; save x; end',2,stmt_declaration)
+        a=idx%attributes(2,1)
+        call report('attr-dummy',a%dummy>0.and.a%violates(808))
+        call report('attr-save-dummy',a%dummy>0.and.a%violates(862))
+        call inspect('function f(x) result(y); integer x,y; save y; end',2,stmt_declaration)
+        a=idx%attributes(2,2)
+        call report('attr-result',a%result_name>0.and.a%dummy==0.and.a%violates(862))
+        call inspect('subroutine s; integer,parameter::n=1,m; end',2,stmt_declaration)
+        a=idx%attributes(2,1)
+        if (a%saved.or.a%violates(807)) error stop 'parameter initialization'
+        a=idx%attributes(2,2)
+        call report('attr-param-init',a%violates(807))
+        call inspect('subroutine s; integer :: x=1; pointer x; end',2,stmt_declaration)
+        a=idx%attributes(2,1)
+        call report('attr-init-op',a%violates(811))
+        call inspect('subroutine s; integer :: x=1,y; save x; end',2,stmt_declaration)
+        a=idx%attributes(2,1)
+        call report('attr-confirm',a%saved.and.a%initializer>0.and.a%first(attr_save)>0.and..not.a%violates(815))
+        a=idx%attributes(2,2)
+        if (a%saved.or.a%initializer/=0) error stop 'initializer spread to sibling'
+        call inspect('module m; integer x; end module',2,stmt_declaration)
+        a=idx%attributes(2,1)
+        call report('attr-module',a%saved.and.a%scope_save.and.a%first(attr_save)==0)
+        call inspect('subroutine s; save; integer x,y; save x; end',3,stmt_declaration)
+        a=idx%attributes(3,2)
+        call report('attr-save-all',a%save_all==idx%items(2)%code.and.a%violates(893))
         call inspect('program p; integer,pointer::x=>null(); end',2,stmt_declaration)
         call idx%form(2,form_detail)
         call report('decl-null',form_detail%complete.and.any(form_detail%parts(:form_detail%count)%rule==806))
@@ -882,6 +970,36 @@ contains
         call report('decl-letters',form_detail%complete.and.any(form_detail%parts(:form_detail%count)%rule==868))
         call operand(1,f,b)
         call report('decl-map',f%category==floating.and.f%rank==0,contrary=f%category/=unknown)
+        call inspect('program p; implicit none(external); R=2; i=r; end',4,stmt_assignment)
+        call operand(2,f,b)
+        call report('implicit-external',f%category==floating.and.f%rank==0.and.b%declaration_token==0)
+        call inspect('module m; implicit logical(a-c); contains; subroutine s; block; b=.true.; end block; '// &
+            'end subroutine; end module',6,stmt_assignment)
+        call operand(1,f,b)
+        call report('implicit-host',f%category==boolean.and.f%rank==0)
+        call inspect('program p; implicit none(type); i=1; end',3,stmt_assignment)
+        call operand(1,f,b)
+        if (f%category/=unknown) error stop 'NONE(TYPE) invented type'
+        call inspect('program p; implicit integer(a-c),real(c-f); c=1; end',3,stmt_assignment)
+        call operand(1,f,b)
+        call report('implicit-overlap',f%category==unknown)
+        call inspect('program p; implicit integer(z-a); x=1; end',3,stmt_assignment)
+        call operand(1,f,b)
+        call report('implicit-reversed',f%category==unknown)
+        call inspect('program p; use absent; x=1; end',3,stmt_assignment)
+        call operand(1,f,b)
+        if (f%category/=unknown) error stop 'unavailable wildcard hidden by default type'
+        call inspect('program p; use absent, only: i=>x; i=1; end',3,stmt_assignment)
+        call operand(1,f,b)
+        if (f%category/=unknown) error stop 'missing rename hidden by default type'
+        call inspect('program p; implicit none; contains; subroutine s; implicit logical(a-b); a=.true.; i=2; '// &
+            'end subroutine; end',6,stmt_assignment)
+        call operand(1,f,b)
+        if (f%category/=boolean) error stop 'local mapping override'
+        call idx%statement_effects(7,r,w)
+        call idx%regions(7,regions,access=.true.)
+        call operand(1,f,b)
+        if (f%category/=unknown) error stop 'host null mapping lost'
         call inspect('program p; implicit none; integer i; i=1; end',4,stmt_assignment)
         call operand(1,f,b)
         if (f%category/=whole) error stop 'explicit under implicit none'
@@ -900,6 +1018,8 @@ contains
     end subroutine
 
     subroutine storage_review()
+        use flint_semantics, only: attribute_info
+        type(attribute_info) :: a
         type(type_fact) :: f
         type(reference_binding) :: b
         call inspect('program p; block; integer,allocatable::x,y; save x; allocate(x,y); end block; end',6,stmt_end_construct)
@@ -910,6 +1030,14 @@ contains
             'subroutine run; block; type(t) :: x=t(1), y; end block; end subroutine; '// &
             'subroutine finish(a); type(t) a; end subroutine; end module',11,stmt_end_construct)
         call report('decl-init-save',has(effect_finalize,'y').and..not.has(effect_finalize,'x'))
+        call inspect('module m; type t; integer n; contains; final :: finish; end type; contains; '// &
+            'subroutine run; block; type(t) :: x,y; data x%n /1/; end block; end subroutine; '// &
+            'subroutine finish(a); type(t) a; end subroutine; end module',12,stmt_end_construct)
+        a=idx%attributes(10,1)
+        call report('attr-data',a%data_object>0.and.a%saved.and.has(effect_finalize,'y').and..not.has(effect_finalize,'x'))
+        call inspect('subroutine s; integer,save::x; block; integer,allocatable::x; end block; end',5,stmt_end_construct)
+        a=idx%attributes(4,1)
+        call report('attr-local',.not.a%saved.and.has(effect_deallocate,'x'))
         call inspect('program p; integer a; common /buf/a(2); a(1)=1; end',4,stmt_assignment)
         call report('decl-common',preliminary(1)==data_binding)
         call operand(1,f,b)
@@ -918,6 +1046,22 @@ contains
         if (has(effect_undefine,'x')) error stop 'wrong overlay offset'
         call idx%statement_effects(6,r,w)
         call report('decl-offset',has(effect_undefine,'x'))
+        call inspect('program p; integer a(0:1,3); real x,y; equivalence(a(1,2),x),(a(0,3),y); '// &
+            'a(1,2)=3; a(0,3)=1; x=2.; end',5,stmt_assignment)
+        call report('offset-order',has(effect_undefine,'x').and..not.has(effect_undefine,'y'))
+        call idx%statement_effects(6,r,w)
+        if (has(effect_undefine,'x').or..not.has(effect_undefine,'y')) error stop 'different array storage unit'
+        call idx%statement_effects(7,r,w)
+        call report('offset-reverse',has(effect_undefine,'a').and.r%nselections==2)
+        if (r%nselections==2) then
+            if (any(r%selections(:2)%bounds%lower/=[1,2])) error stop 'overlay selection'
+        end if
+        call inspect('program p; integer a(3),i; real x; equivalence(a(2),x); a(i)=1; end',5,stmt_assignment)
+        call report('offset-runtime',.not.has(effect_undefine,'x').and.iand(r%gaps,gap_alias)/=0)
+        call inspect('program p; integer a(3); real x; equivalence(a(2),x); a(1:2)=1; end',5,stmt_assignment)
+        if (has(effect_undefine,'x')) error stop 'unmodeled selection treated as element'
+        call inspect('program p; integer a(3); real x; equivalence(a(1),x); a(1)=1; end',5,stmt_assignment)
+        if (.not.has(effect_undefine,'x')) error stop 'first storage unit'
     end subroutine
 
     subroutine constant_review()

@@ -83,6 +83,12 @@ module flint_effects
         procedure :: add_control
         procedure :: append
     end type
+    ! A selected EQUIVALENCE member has its own position in groups,
+    ! distinct from the base declaration unless it is the first element.
+    type, public :: storage_element
+        integer :: declaration=0,offset=0,key=0
+        type(span) :: subscripts
+    end type
     type effect_workspace
         type(region_list) :: regions
         type(expression_tree) :: tree
@@ -94,6 +100,8 @@ module flint_effects
         integer, allocatable :: arm(:)
         type(snapshot_id) :: storage_snapshot=initial_snapshot
         integer, allocatable :: groups(:), group_members(:)
+        integer :: nelements=0
+        type(storage_element), allocatable :: elements(:)
     end type
 contains
     pure logical function empty(self)

@@ -17,16 +17,20 @@ vector bounds is in 8.5.8.2 paragraph 1.
 
 Run ``make review-completeness``. The 55 new ``decl-`` questions in
 the `probe table <completeness.csv>`_ yielded **42 observed, 9 missing
-and 4 contradicted**. Thirty distinct numbered constraints have a
+and 4 contradicted**. Thirty distinct numbered constraints had a
 related probe. Some probes check only the availability of evidence.
 The rest of the worksheet identifies checks for further work. The
 `native tests <../tests/completeness.f90>`_ use in-memory Fortran
 sources, including separate provider and consumer files.
 
 **After the first implementation pass:** 52 observed, three missing,
-zero contradicted. The remaining missing answers concern default and
-explicit implicit typing and an EQUIVALENCE offset. These figures
-describe the individual questions, not compliance with Clause 8.
+zero contradicted. The three gaps concerned default and explicit
+implicit typing and an EQUIVALENCE offset.
+
+**After the declaration and Effects pass:** all 55 original questions
+are observed. The expanded suite has related probes for 37 of the 125
+numbered constraints. These figures describe the individual questions;
+they do not establish compliance with Clause 8.
 
 Findings that change assignment answers
 ---------------------------------------
@@ -329,7 +333,7 @@ EQUIVALENCE shares storage without converting types. The existing
 ``overlay`` probe covers bare default integer and real scalars.
 ``decl-offset`` uses ``equivalence(a(2),x)``: a write of ``a(1)``
 must leave ``x`` alone, while a write of ``a(2)`` undefines the
-differently typed ``x``. The second event is missing. Unknown layouts
+differently typed ``x``. Both cases now pass. Unknown layouts
 require explicit alias uncertainty.
 
 **Implicit typing and visibility (8.7–8.9).** In a program unit or
@@ -337,9 +341,13 @@ interface body the default mapping is integer for I through N and
 real otherwise. BLOCK, internal subprograms and module subprograms
 inherit the host mapping unless changed. IMPLICIT NONE(TYPE) disables
 implicit typing. EXTERNAL imposes a separate interface or declaration
-requirement. Flint parses both specifiers and letter ranges but
-``decl-default`` and ``decl-map`` find no inferred type for ``i``
-under either the default or ``implicit real(i-n)``.
+requirement. ``decl-default`` and ``decl-map`` now establish integer
+under the default and real under ``implicit real(i-n)``. The initial
+implementation requires evidence from a bare assignment in the same
+scope. It withholds the fallback for unrestricted USE, unexpanded
+INCLUDE, unresolved explicit imports and conflicting mappings. No
+declaration token is synthesized. Read-only implicit entities, implicit
+dummy interfaces and derived type mappings remain open.
 
 Resolve local declarations, USE and host association before applying
 an implicit mapping. An unavailable import can still hide a name.
@@ -349,11 +357,37 @@ defaults or ordering restrictions. NAMELIST group members already
 reach local I/O effects; group eligibility, prior declarations and
 use-associated names need separate checks.
 
+Declaration identity and lifetime
+---------------------------------
+
+The `attribute inquiry <frontend.rst#attribute-evidence>`_ connects
+separate specifications to local declaration tokens. It checks selected
+requirements of C801, C807, C808, C811, C815, C854, C861, C862, C866
+and C893. Explicit initialization implies SAVE under 8.4 paragraph 3.
+DATA initialization of a component can save the whole named variable
+(8.6.7 paragraph 4). END BLOCK now uses this same evidence to decide
+which local objects need cleanup.
+
+Subclause 15.6.2.5 paragraph 3 supplies another source of identity.
+For R1541 the linker searches the containing unit and its ancestors
+for a module procedure interface body. A declared dummy or function
+result retains the provider's object slot and attributes, including
+INTENT(IN). Other interface-local declarations are private to that
+body. This resolves the inherited dummy example in the
+`architecture review <architecture.rst>`_. A missing ancestor still
+leaves the interface unknown.
+
+The expanded review has 37 Clause 8 constraints with related probes.
+The storage tests exercise array element order, nonunit lower bounds,
+both directions of a scalar/element association and a runtime index.
+The numeric-unit cases use 19.5.3.2 paragraph 2(1) and 19.6.6
+paragraph 1(1). They retain the alias gap for unmodeled effects.
+
 Further work
 ------------
 
-1. Retain the source locations contributing each attribute to a
-   declaration identity for duplicate and conflict checks.
+1. Extend attribute evidence to automatic objects, common blocks,
+   equivalence-set persistence and declarations without an explicit type.
 2. Extend PROTECTED checks to initial targets, pointer association
    and more complex designators. Preserve legal writes inside the
    module and its descendants. LFortran's ``protected_stmt_01.f90``

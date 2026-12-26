@@ -80,9 +80,9 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
                    formats.f90 region_model.f90 declaration_regions.f90 regions.f90 flint_processor.f90 type_facts.f90 expression_bindings.f90 \
                    expression_results.f90 argument_association.f90 argument_reasons.f90 intrinsic_arguments.f90 \
                    argument_checks.f90 procedure_checks.f90 procedure_resolution.f90 intrinsic_checks.f90 intrinsic_types.f90 \
-                   expression_types.f90 access.f90 flint_effects.f90 intrinsic_actions.f90 scope_syntax.f90 \
+                   expression_types.f90 access.f90 flint_effects.f90 storage_association.f90 intrinsic_actions.f90 scope_syntax.f90 \
                    header_syntax.f90 form_model.f90 \
-                   execution_forms.f90 statement_forms.f90 requirements.f90 \
+                   execution_forms.f90 statement_forms.f90 attribute_inquiries.f90 implicit_typing.f90 requirements.f90 \
                    project_names.f90 project_model.f90 project_summary.f90 project_resolution.f90 \
                    project_link.f90 project_reader.f90 project.f90 \
                    inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
@@ -154,8 +154,11 @@ $(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/r
 $(OUT)/flint_semantics.o: $(OUT)/array_specs.o $(OUT)/statement_forms.o $(OUT)/requirements.o
 $(OUT)/flint_effects.o: $(OUT)/type_facts.o $(OUT)/region_model.o
 $(OUT)/flint_semantics.o: $(OUT)/flint_effects.o
+$(OUT)/attribute_inquiries.o: $(OUT)/statement_forms.o $(OUT)/declared_types.o
+$(OUT)/flint_semantics.o: $(OUT)/attribute_inquiries.o
 $(OUT)/intrinsic_actions.o: $(OUT)/flint_effects.o $(OUT)/argument_association.o $(OUT)/intrinsic_catalog.o
-$(OUT)/statement_effects.o: $(OUT)/flint_semantics.o $(OUT)/intrinsic_actions.o
+$(OUT)/storage_association.o: $(OUT)/flint_effects.o $(OUT)/specification_syntax.o
+$(OUT)/statement_effects.o: $(OUT)/flint_semantics.o $(OUT)/intrinsic_actions.o $(OUT)/storage_association.o
 $(OUT)/assignments.o: $(OUT)/flint_semantics.o
 $(OUT)/flint_flow.o: $(OUT)/flint_semantics.o
 $(OUT)/requirements.o: $(OUT)/regions.o $(OUT)/type_facts.o
@@ -222,7 +225,8 @@ $(OUT)/procedure_checks.o: $(OUT)/procedure_interfaces.o $(OUT)/argument_associa
                            $(OUT)/argument_reasons.o $(OUT)/project_reader.o
 $(OUT)/intrinsic_checks.o: $(OUT)/intrinsic_arguments.o $(OUT)/argument_checks.o $(OUT)/argument_reasons.o
 $(OUT)/procedure_resolution.o: $(OUT)/procedure_checks.o $(OUT)/symbols.o
-$(OUT)/expression_types.o: $(OUT)/procedure_resolution.o $(OUT)/array_values.o
+$(OUT)/implicit_typing.o: $(OUT)/symbols.o $(OUT)/statement_forms.o
+$(OUT)/expression_types.o: $(OUT)/procedure_resolution.o $(OUT)/array_values.o $(OUT)/implicit_typing.o
 $(OUT)/expression_types.o: $(OUT)/intrinsic_types.o $(OUT)/intrinsic_checks.o $(OUT)/expression_bindings.o $(OUT)/bulk.o $(OUT)/symbols.o \
                            $(OUT)/declarations.o $(OUT)/project_reader.o
 $(OUT)/access.o: $(OUT)/flint_roles.o $(OUT)/expressions.o $(OUT)/type_facts.o

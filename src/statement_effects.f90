@@ -46,72 +46,13 @@ submodule (flint_semantics) statement_effect_analysis
     use declared_types, only: same_name, facts_for, declaration_facts, boolean
     use io_syntax, only: io_statement, io_control, read_io
     use flint_roles, only: role_format, role_output
-    use flint_statements, only: stmt_namelist, stmt_save
-    use declarations, only: attr_save
+    use flint_statements, only: stmt_namelist
     use declared_types, only: entity_ref
-    use specification_syntax, only: equivalence_object, next_equivalence, next_storage_object
-    use flint_statements, only: stmt_equivalence
+    use storage_association, only: storage_groups,selected_position,select_element,numeric_unit
     use flint_roles, only: role_wait_id
     use declarations, only: attribute_kind, attr_extends
     implicit none
 contains
-    ! A bare EQUIVALENCE object starts at the group's first storage
-    ! unit. Selected objects require offsets; retain the alias gap but
-    ! never join their bases on the strength of a shared group alone.
-    subroutine storage_groups(idx,work)
-        class(semantic_index), intent(in) :: idx
-        type(effect_workspace), intent(inout) :: work
-        type(equivalence_object) :: object
-        type(entity_ref) :: ref
-        type(span) :: group
-        integer :: s,cursor,k,t,first,a,b,scope
-        if (work%storage_snapshot%matches(idx%context%snapshot)) return
-        work%storage_snapshot=idx%context%snapshot
-        if (allocated(work%groups)) deallocate(work%groups)
-        if (allocated(work%group_members)) deallocate(work%group_members)
-        associate(v=>idx%context)
-            do s=1,ubound(idx%scopes,1)
-                if (idx%scopes(s)%kind/=stmt_equivalence) cycle
-                if (.not.allocated(work%groups)) allocate(work%groups(size(v%hash)),source=0)
-                scope=idx%scopes(s)%scope
-                cursor=idx%scopes(s)%code+1
-                do while(next_equivalence(v,cursor,v%stmt(s+1),group))
-                    first=0
-                    k=group%first+1
-                    do while(next_storage_object(v,k,group%last-1,object))
-                        t=object%tokens%first
-                        ref=idx%names%find(v%text,v%lo,v%hi,v%hash,t,scope,.false.)
-                        t=ref%name
-                        if (t==0) cycle
-                        if (work%groups(t)==0) work%groups(t)=t
-                        if (object%count/=0) cycle
-                        if (first==0) first=t
-                        a=representative(first)
-                        b=representative(t)
-                        work%groups(max(a,b))=min(a,b)
-                    end do
-                end do
-            end do
-            if (.not.allocated(work%groups)) return
-            allocate(work%group_members(count(work%groups/=0)))
-            k=0
-            do t=1,size(work%groups)
-                if (work%groups(t)==0) cycle
-                work%groups(t)=representative(t)
-                k=k+1
-                work%group_members(k)=t
-            end do
-        end associate
-    contains
-        integer function representative(token) result(p)
-            integer, intent(in) :: token
-            p=token
-            do while(work%groups(p)/=p)
-                p=work%groups(p)
-            end do
-        end function
-    end subroutine
-
     ! Branch headers share a parent with the statements they govern. Save
     ! each immediate parent's active arm, before installing a new arm. Thus
     ! an ELSE IF also links back to the condition that had to fail first.
@@ -438,7 +379,7 @@ contains
         result%transfer_id=0
         result%gaps=0
         call self%translate(s,current,shift)
-        call storage_groups(self,work)
+        call storage_groups(self%context,self%scopes,self%names,work)
         call self%regions(s,work%regions,access=.true.)
         if (.not.work%regions%complete()) call gap(gap_syntax)
         kind=self%items(s)%kind
@@ -717,40 +658,22 @@ contains
 
         subroutine block_exit(opening)
             integer, intent(in) :: opening
-            integer :: j,l,t,n,m
-            integer, allocatable :: saved(:)
-            type(statement_form) :: form
+            integer :: j,l,t
+            type(scope_evidence) :: evidence
+            type(attribute_info) :: attrs
             type(type_fact) :: f
-            n=0
-            do j=opening+1,current-1
-                if (self%scopes(j)%scope/=opening) cycle
-                if (self%scopes(j)%kind==stmt_save) then
-                    call read_form(self%context,self%scopes,j,form)
-                    if (.not.form%complete) call gap(gap_implicit)
-                    if (form%count==0) return
-                    if (.not.allocated(saved)) allocate(saved(form%count))
-                    do l=1,form%count
-                        if (form%parts(l)%tokens%first/=form%parts(l)%tokens%last) cycle
-                        if (n==size(saved)) saved=[saved,saved]
-                        n=n+1
-                        saved(n)=form%parts(l)%tokens%first
-                    end do
-                end if
-            end do
+            call evidence%collect(self%context,self%scopes,self%names,opening)
             source=evidence_implicit
             phase=phase_termination
             do j=opening+1,current-1
                 if (self%scopes(j)%scope/=opening.or..not.allocated(self%scopes(j)%decl)) cycle
                 associate(d=>self%scopes(j)%decl)
-                    if (d%has(attr_save).or.d%is_parameter.or.d%is_pointer.or.d%is_procedure) cycle
+                    if (d%is_parameter.or.d%is_pointer.or.d%is_procedure) cycle
                     entity: do l=1,size(d%entities)
-                        if (d%entities(l)%initialization%first/=0) cycle
-                        t=d%entities(l)%tokens%first
-                        associate(v=>self%context)
-                            do m=1,n
-                                if (same_name(v%text,v%lo,v%hi,v%hash,t,saved(m))) cycle entity
-                            end do
-                        end associate
+                        attrs=evidence%describe(self%context,self%scopes,j,l)
+                        if (attrs%incomplete.or.attrs%violates(893)) call gap(gap_implicit)
+                        if (attrs%saved) cycle
+                        t=attrs%name
                         if (.not.implicit_object(t,opening,f)) cycle
                         if (iand(obj%root%attributes,ior(is_pointer,is_constant))/=0) cycle
                         if (f%category/=derived.and.iand(obj%root%attributes,is_allocatable)==0) cycle
@@ -1194,8 +1117,7 @@ contains
                         end if
                         if (category==derived) call finalize(work%facts(path))
                         call emit(effect_define,complex_object)
-                        if (obj%storage_group/=0.and..not.obj%selected.and.obj%rank==0) &
-                            call overlay(obj%storage_group,obj%root%declaration_token,category)
+                        if (obj%storage_group/=0.and.obj%rank==0) call overlay(obj%root%declaration_token,category)
                     case(role_loop_variable)
                         call emit(effect_define)
                         if (kind==stmt_do.and.loop%variable/=0) then
@@ -1315,12 +1237,10 @@ contains
             end associate
         end subroutine
 
-        ! 19.6.6(1): default INTEGER, REAL and LOGICAL each occupy one
-        ! numeric storage unit. Do not infer total association from offsets
-        ! or equal processor byte sizes.
-        subroutine overlay(group,token,category)
-            integer, value :: group,token,category
-            integer :: t,saved,j
+        ! 19.6.6(1): total association of differently typed numeric units.
+        subroutine overlay(token,category)
+            integer, value :: token,category
+            integer :: t,saved,j,group,declaring
             type(type_fact) :: f
             type(entity_ref) :: ref
             type(declaration_facts) :: info
@@ -1329,21 +1249,40 @@ contains
             associate(v=>self%context)
                 ref=self%names%find(v%text,v%lo,v%hi,v%hash,token,self%scopes(current)%scope,.true.)
                 if (ref%name/=token.or.ref%statement==0) return
+                declaring=ref%scope
                 info=facts_for(v,self%scopes,ref,self%names)
-                if (info%rank/=0.or..not.info%spec%default_kind) return
+                if (.not.numeric_unit(info)) return
+                group=obj%storage_group
+                if (obj%selected) then
+                    group=selected_position(v,info,work,result,obj)
+                    if (group==0) return
+                else if (info%rank/=0) then
+                    return
+                end if
                 do j=1,size(work%group_members)
                     t=work%group_members(j)
                     if (work%groups(t)/=group.or.t==token) cycle
-                    ref=self%names%find(v%text,v%lo,v%hi,v%hash,t,self%scopes(current)%scope,.true.)
+                    ref=self%names%find(v%text,v%lo,v%hi,v%hash,t,declaring,.false.)
                     if (ref%name/=t.or.ref%statement==0) cycle
                     info=facts_for(v,self%scopes,ref,self%names)
-                    if (info%rank/=0.or..not.info%spec%default_kind.or.info%spec%category==category) cycle
-                    if (.not.any(info%spec%category==[whole,floating,boolean])) cycle
+                    if (info%rank/=0.or..not.numeric_unit(info).or.info%spec%category==category) cycle
                     if (.not.implicit_object(t,ref%scope,f)) cycle
                     call result%add_subject(obj)
                     subject=result%nsubjects
                     source=evidence_implicit
                     call emit(effect_undefine)
+                end do
+                do j=1,work%nelements
+                    associate(e=>work%elements(j))
+                        if (work%groups(e%key)/=group.or.e%declaration==token) cycle
+                        if (.not.implicit_object(e%declaration,declaring,f)) cycle
+                        if (f%category==category) cycle
+                        call select_element(v,e,result,obj)
+                        call result%add_subject(obj)
+                        subject=result%nsubjects
+                        source=evidence_implicit
+                        call emit(effect_undefine)
+                    end associate
                 end do
             end associate
             subject=saved

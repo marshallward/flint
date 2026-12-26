@@ -1,6 +1,7 @@
 ! Optional facts indexed by expression node. The syntax tree stays reusable
 ! even when a declaration or the meaning of an operator is unknown.
 module expression_types
+    use implicit_typing, only: implicit_scalar
     use array_characteristics, only: array_info,unknown_bound
     use intrinsic_catalog, only: reshape_result,numeric_reduction,ordered_reduction
     use array_values, only: constant_vector,resolved_facts,array_inquiry
@@ -405,6 +406,7 @@ contains
             type(type_fact) :: f
             type(entity_ref) :: ref
             type(linked_type) :: info
+            type(type_specification) :: spec
             integer :: k,opening,owner,slot
             ref=names%find(v%text,v%lo,v%hi,v%hash,t,scope,.true.)
             opening=0
@@ -436,6 +438,15 @@ contains
             end if
             if (opening==0) then
                 f=declared(ref,part)
+                if (ref%name==0.and.present(part)) then
+                    if (tree%nodes(part)%kind==name_node) then
+                        spec=implicit_scalar(v,st,names,scope,t,owner)
+                        if (spec%category/=unknown) then
+                            f=specification(v,names,spec,owner)
+                            f%rank=0
+                        end if
+                    end if
+                end if
                 if (present(part).and.track) then
                     call bind_local(part,ref)
                     if (f%rank>0) bindings(part)%kind=data_binding

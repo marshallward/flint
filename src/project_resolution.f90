@@ -98,12 +98,12 @@ contains
         end do
     end subroutine
 
-    integer function child(entries,parent,name,specific,include_types,types_only) result(idx)
+    integer function child(entries,parent,name,specific,include_types,types_only,module_interface) result(idx)
         type(project_unit), intent(in) :: entries(:)
         integer, intent(in) :: parent
         character(*), intent(in) :: name
         logical, intent(in) :: specific
-        logical, optional, intent(in) :: include_types,types_only
+        logical, optional, intent(in) :: include_types,types_only,module_interface
         integer :: h,next
         idx = 0
         next = entries(parent)%first_child
@@ -116,6 +116,15 @@ contains
             h = next
             next = entries(h)%next_sibling
             if (entries(h)%key /= name) cycle
+            if (present(module_interface)) then
+                if (module_interface) then
+                    if (.not.entries(h)%unit%module_interface) cycle
+                    if (idx/=0) then
+                        idx=-1
+                        return
+                    end if
+                end if
+            end if
             if (present(types_only)) then
                 if (types_only.and.entries(h)%unit%kind/=stmt_type) cycle
             end if
@@ -257,19 +266,29 @@ contains
         character(*), intent(in) :: name
         logical, intent(in) :: function_reference
         type(binding_result) :: answer
-        integer :: slot, candidate
+        integer :: slot, candidate, ancestor
 
         answer = binding_result()
+        ancestor=entries(scope)%interface_owner
+        if (ancestor>1) then
+            associate(body=>entries(ancestor)%unit)
+                slot=body%objects%locate(name)
+                if (body%args%has(name)) then
+                    answer=argument(ancestor,slot)
+                    return
+                end if
+                if (slot>0.and.allocated(body%types)) then
+                    if (body%types%result_slot==slot) then
+                        answer=binding_result(data_binding,ancestor,slot,body%facts(slot)%numeric,body%facts(slot)%declaration)
+                        return
+                    end if
+                end if
+            end associate
+        end if
         associate(d => entries(scope)%unit)
             slot = d%objects%locate(name)
             if (d%args%has(name)) then
-                answer = binding_result(indirect_binding, scope)
-                if (slot > 0) then
-                    associate(facts => d%facts(slot))
-                        answer = binding_result(data_binding, scope, slot, facts%numeric, facts%declaration)
-                        if (facts%indirect .or. d%externals%has(name)) answer%kind = indirect_binding
-                    end associate
-                end if
+                answer=argument(scope,slot)
                 return
             end if
             if (d%intrinsics%has(name)) then
@@ -309,6 +328,17 @@ contains
                 return
             end if
         end associate
+    contains
+        function argument(owner,id) result(binding)
+            integer, intent(in) :: owner,id
+            type(binding_result) :: binding
+            binding=binding_result(indirect_binding,owner)
+            if (id<=0) return
+            associate(facts=>entries(owner)%unit%facts(id))
+                binding=binding_result(data_binding,owner,id,facts%numeric,facts%declaration)
+                if (facts%indirect.or.entries(owner)%unit%externals%has(name)) binding%kind=indirect_binding
+            end associate
+        end function
     end function local_binding
 
     ! Search explicit imports first, then unrestricted USE statements.

@@ -97,6 +97,7 @@ module project_model
         integer :: kind
         integer :: parent = 0,opening = 0
         logical :: abstract = .false., default_public = .true., body = .false.
+        logical :: module_interface = .false.
         type(names) :: args, exports, hidden, specifics
         type(import_list) :: imports
         ! Absent permits all host names. An allocated empty set permits none.
@@ -134,6 +135,8 @@ module project_model
         ! Root is the containing module, submodule or external group.
         ! Parent follows host association, including across module roots.
         integer :: parent = 0,root = 0
+        ! R1541 inherits the dummies and result, not the interface's scope.
+        integer :: interface_owner = 0
         integer :: first_child = 0, next_sibling = 0
         type(name_index), allocatable :: children
     contains

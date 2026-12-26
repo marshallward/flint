@@ -1,6 +1,10 @@
 ! Statement numbers and regions refer to the primary file. Tree nodes
 ! refer to the composed context when project-owned includes participate.
 module flint_semantics
+    use attribute_inquiries, only: attribute_info,scope_evidence
+    use declarations, only: attr_pointer,attr_private,attr_public,attr_optional,attr_protected,attr_save, &
+        attr_external,attr_intrinsic,attr_asynchronous,attr_contiguous,attr_parameter,attr_target,attr_value, &
+        attr_volatile,attr_dimension,attr_intent,attr_bind,attr_rank,attr_codimension
     use expression_results, only: section_span
     use array_characteristics, only: array_info,unknown_bound
     use array_values, only: resolved_facts
@@ -79,6 +83,9 @@ module flint_semantics
     public :: concurrent_header, concurrent_control, locality_spec
     public :: cobound, coshape_spec
     public :: array_info,unknown_bound
+    public :: attribute_info,attr_pointer,attr_private,attr_public,attr_optional,attr_protected,attr_save, &
+        attr_external,attr_intrinsic,attr_allocatable,attr_asynchronous,attr_contiguous,attr_parameter,attr_target, &
+        attr_value,attr_volatile,attr_dimension,attr_intent,attr_bind,attr_rank,attr_codimension
     public :: format_spec, format_item, format_label, &
         fmt_group, fmt_unlimited, fmt_string, fmt_h, fmt_p, fmt_i, fmt_b, fmt_o, fmt_z, fmt_l, fmt_f, fmt_e, &
         fmt_g, fmt_d, fmt_a, fmt_slash, fmt_colon, fmt_x, fmt_t, fmt_s, fmt_en, fmt_es, fmt_ex, fmt_dt, fmt_at, &
@@ -161,6 +168,7 @@ module flint_semantics
         procedure :: parts
         procedure :: shape
         procedure :: array
+        procedure :: attributes
         procedure :: requirement
         procedure :: concurrent
         procedure :: may_subscript
@@ -497,6 +505,29 @@ contains
         type(scope_parts), intent(out) :: layout
         call read_parts(self%file%source%index%view,self%items,s,layout)
     end subroutine
+
+    function attributes(self,s,k) result(info)
+        use declared_types, only: entity_ref
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s,k
+        type(attribute_info) :: info
+        type(scope_evidence) :: evidence
+        type(entity_ref) :: ref
+        integer :: current,shift,t,scope
+        if (.not.self%typed.or..not.self%trees) return
+        if (s<1.or.s>self%count()) return
+        if (k<1.or.k>self%entity_count(s)) return
+        call self%translate(s,current,shift)
+        if (current==0) return
+        associate(v=>self%context)
+            scope=self%scopes(current)%scope
+            t=self%scopes(current)%decl%entities(k)%tokens%first
+            ref=self%names%find(v%text,v%lo,v%hi,v%hash,t,scope,.false.)
+            if (ref%statement/=current.or.ref%entity/=k) return
+            call evidence%collect(v,self%scopes,self%names,scope)
+            info=evidence%describe(v,self%scopes,current,k)
+        end associate
+    end function
 
     function array(self,s,k) result(info)
         use declared_types, only: entity_ref,declaration_facts

@@ -440,6 +440,37 @@ The binding's
 ``use_associated`` flag distinguishes a resolved USE path from host
 access when checking definitions of protected objects.
 
+Attribute evidence
+~~~~~~~~~~~~~~~~~~
+
+On a typed index, ``a = idx%attributes(s,k)`` returns ``attribute_info``
+for declarator ``k`` in primary statement ``s``. For example::
+
+    use flint_semantics, only: attribute_info, attr_save
+    type(attribute_info) :: a
+
+    a = idx%attributes(2,1)
+    if (a%violates(815)) print *, 'Repeated attribute'
+    if (a%saved) print *, 'SAVE evidence', a%first(attr_save)
+
+``name`` is the declaration token, zero if unavailable. Nonzero tokens
+refer to the composed semantic view. ``first`` and ``repeated`` give
+the first two explicit sites by attribute kind: an inline keyword, a
+name in a separate list, or an opening delimiter for an entity shape.
+A declarator shape overrides a shared shape. ``dummy``, ``result_name``,
+``initializer`` (the operator), ``data_object`` and ``common_object``
+record additional contributions. ``save_all`` is a blanket SAVE token;
+``scope_save`` records implicit SAVE from the enclosing unit.
+
+For ``integer :: x=1,y`` in a subroutine, only ``x`` has initialization
+evidence. A following ``save x`` confirms its implied SAVE. It takes a
+second explicit specification to trigger C815. ``saved`` records evidence
+for persistence; the inquiry cannot establish all eligibility requirements
+for automatic objects, common blocks or equivalence sets. ``incomplete``
+flags detected gaps while reading the scope. A false ``violates(c)``
+means no violation detected by the implemented checks. This on-demand
+inquiry scans the declaring scope; END BLOCK shares one scan for its locals.
+
 Array characteristics
 ~~~~~~~~~~~~~~~~~~~~~
 
@@ -804,9 +835,13 @@ are disjoint. Distinct declaration names alone leave overlap unknown.
 EQUIVALENCE objects, following transitive associations. Whole scalars
 in the same group overlap. A selected object such as ``a(2)`` does
 not establish that the base starts at the same position. The alias
-gap remains for storage-associated objects. Defining a bare default
-integer, real or logical scalar also undefines differently typed members
-of those categories that occupy the same numeric storage unit.
+gap remains for storage-associated objects. Defining a default integer,
+real or logical scalar or array element also undefines differently typed
+members of those categories at the same known position. For explicit
+element associations Flint checks literal indices against known literal
+bounds in array element order. The reverse event retains the selectors
+from the EQUIVALENCE statement. Relative offsets between arbitrary bases
+and general COMMON layouts remain unresolved.
 Vector subscripts, indirect targets and unresolved bounds can also
 leave the answer unknown. Work on unequal strides is bounded.
 

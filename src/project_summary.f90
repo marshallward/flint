@@ -423,7 +423,8 @@ contains
                 end if
                 if (file%units(parent)%kind == stmt_interface) then
                     d%body = .true.
-                    if (isolated_interface(view, st(statement_id), statement_id)) allocate(d%host_names)
+                    d%module_interface=.not.isolated_interface(view, st(statement_id), statement_id)
+                    if (.not.d%module_interface) allocate(d%host_names)
                     d%abstract = file%units(parent)%abstract
                     call file%units(parent)%specifics%add(lower(d%name))
                     d%parent = file%units(parent)%parent
@@ -619,6 +620,7 @@ contains
             if (spec%category /= unknown) then
                 call store_spec(d, spec, info)
                 info%rank = 0
+                if (main_file) info%name_token=t
                 call add_object(d, key, object_info(declaration=s), info)
                 slot = d%objects%locate(key)
             end if

@@ -2,6 +2,7 @@
 ! Entry 1 groups externals. The remaining entries are contiguous by file.
 ! Typed readers retain the export cache for queries after linking.
 module project_link
+    use flint_statements, only: stmt_procedure
     use flint_statements, only: stmt_block, stmt_external, stmt_interface, stmt_module, stmt_submodule, stmt_type
     use iso_fortran_env, only: error_unit
     use bulk_scanner, only: lower, bucket
@@ -132,6 +133,19 @@ contains
                 entries(i)%next_sibling = entries(j)%first_child
                 entries(j)%first_child = i
             end if
+        end do
+        ! 15.6.2.5 paragraph 3. Search only the containing module and
+        ! its ancestors, after all child tables and host links exist.
+        do i=2,n
+            if (entries(i)%unit%kind/=stmt_procedure) cycle
+            j=entries(i)%parent
+            do while(j>1)
+                if (entries(j)%unit%kind/=stmt_module.and.entries(j)%unit%kind/=stmt_submodule) exit
+                k=child(entries,j,entries(i)%key,.true.,module_interface=.true.)
+                if (k>0) entries(i)%interface_owner=k
+                if (k/=0) exit
+                j=entries(j)%parent
+            end do
         end do
         call cache%index_imports(entries)
         call link_calls(entries, edges, cache, typing)
