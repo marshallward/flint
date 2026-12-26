@@ -7,12 +7,14 @@ import subprocess
 import sys
 
 
-def dependencies(rows):
+def dependencies(rows, includes=None):
     providers = {}
     imports = defaultdict(set)
     for line in rows:
         row = json.loads(line)
         source = Path(row['driver'])
+        if includes is not None and row['path'] != row['driver']:
+            includes[source].add(Path(row['path']))
         names = imports[source]
         kind = row['kind']
         if kind not in ('module', 'submodule', 'use'):
@@ -43,11 +45,11 @@ def dependencies(rows):
     return graph
 
 
-def scan(cli):
+def scan(cli, *, include_dir=None, includes=None):
     command = [cli, 'tag', '--expanded', '--json', '--cpp', '--openmp',
-               '-I', cli.parent, 'src/']
+               '-I', include_dir or cli.parent, 'src/']
     with subprocess.Popen(command, stdout=subprocess.PIPE) as proc:
-        graph = dependencies(proc.stdout)
+        graph = dependencies(proc.stdout, includes)
     if proc.returncode:
         raise SystemExit(proc.returncode)
     missing = set(Path('src').rglob('*.f90')) - graph.keys()

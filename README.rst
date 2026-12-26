@@ -157,6 +157,9 @@ Run these targets from the repository root:
 * ``make check-python`` runs the optional package's own tests.
 * ``make check-all`` runs all three suites.
 * ``make source-graph`` uses Flint to write ``build/source-graph.dot``.
+* ``make update-dependencies`` refreshes ``mk/dependencies.mk`` after
+  changes to Fortran imports or includes. Commit the fragment with the
+  source changes. ``make check-dependencies`` checks it without rewriting it.
 * ``make source-views`` uses Graphviz to build a browsable report at
   ``build/source-views/index.html``.
 * ``make self-analysis`` also reports assignment and access coverage on Flint.

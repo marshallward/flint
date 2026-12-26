@@ -102,9 +102,44 @@ independently of analysis. The existing ``declared_types``, ``flint_standards``
 and ``formatting`` exports remain available to library clients.
 
 Keep Fortran basenames unique: the Makefile puts objects in one build
-directory. Add new files to ``FRONTEND_SOURCES`` or ``CLI_SOURCES`` and
-record their build prerequisites. Keep checked-in includes next to their
-consumers.
+directory. Add new files to ``FRONTEND_SOURCES`` or ``CLI_SOURCES``.
+Keep checked-in includes next to their consumers.
+
+Build prerequisites
+~~~~~~~~~~~~~~~~~~~
+
+GNU Make reads ``mk/dependencies.mk`` directly. A normal build needs
+neither Python nor a previous Flint executable. After changing module
+providers, ``USE`` statements, submodule parents or Fortran includes, run::
+
+    make update-dependencies
+    make -j4 check-all
+
+Commit the generated fragment with the source changes. The integration
+suite runs ``make check-dependencies`` to report stale rules without
+rewriting them. The Makefile still owns compiler settings, library and
+executable membership, generated headers and standalone scanner builds.
+
+Run the update as a separate invocation. It reuses ``build/flint`` if
+present, otherwise it builds Flint with the checked-in rules. If the
+current tree cannot build, supply a working binary by path::
+
+    make update-dependencies DEP_FLINT=/path/to/flint
+
+With an existing binary a standalone update skips reading the old fragment,
+so it can also restore a deleted file. Both maintenance targets prepare
+``version.inc`` and ``explanations.inc`` in the selected ``OUT`` directory.
+The generator follows expanded token origins and checks standalone literal
+``INCLUDE`` lines for empty or missing files. Keep include names simple
+and use one include per line as in the native sources.
+
+Each object depends on the objects providing its direct imports. The same
+compiler invocation produces the object and its module files. Keeping all
+direct edges makes a change to an import visible in the generated diff
+even if another dependency already enforces the same compilation order.
+
+Inspecting the graph
+~~~~~~~~~~~~~~~~~~~~
 
 Run ``make source-graph`` to regenerate the file graph from Flint's
 ``tag --expanded --json --cpp --openmp`` output. Each arrow points from
