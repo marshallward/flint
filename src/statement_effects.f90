@@ -17,7 +17,9 @@ submodule (flint_semantics) statement_effect_analysis
         stmt_select, stmt_guard, stmt_forall, stmt_forall_stmt, stmt_critical, stmt_change, stmt_end_construct, &
         stmt_allocate, stmt_deallocate, stmt_read, stmt_write, stmt_endfile, stmt_lock, stmt_notify_wait
     use binding_maps, only: intrinsic_binding
-    use declared_types, only: derived, unknown, whole, string_type, floating, cmplx_type, is_constant
+    use declared_types, only: derived, unknown, whole, string_type, floating, cmplx_type, is_constant,declared_entity
+    use flint_statements, only: stmt_declaration,stmt_exit,stmt_cycle
+    use scope_syntax, only: read_link
     use type_facts, only: selector
     use procedure_resolution, only: visible_intrinsic
     use intrinsic_catalog, only: intrinsic_id, procedures, size_check, shape_check, lbound_check, ubound_check, &
@@ -48,7 +50,7 @@ submodule (flint_semantics) statement_effect_analysis
     use flint_roles, only: role_format, role_output
     use flint_statements, only: stmt_namelist
     use declared_types, only: entity_ref
-    use storage_association, only: storage_groups,selected_position,select_element,numeric_unit
+    use storage_association, only: storage_groups,locate_storage,select_element
     use flint_roles, only: role_wait_id
     use declarations, only: attribute_kind, attr_extends
     implicit none
@@ -362,7 +364,7 @@ contains
         type(reference_binding) :: callee
         type(assignment_check) :: assignment_result
         type(assignment_operands) :: operands
-        integer :: opening,lhs,rhs,region
+        integer :: opening,lhs,rhs,region,component_budget
         logical :: dispatch
         type(effect_subject) :: obj
         type(loop_control) :: loop
@@ -414,12 +416,18 @@ contains
         async=.false.
         sync_possible=.true.
         dispatch=.false.
+        component_budget=512
         select case(kind)
         case(stmt_call,stmt_nullify,stmt_branch)
-        case(stmt_return,stmt_end)
+        case(stmt_return,stmt_end,stmt_exit,stmt_cycle)
             ! Other procedure termination effects are still open.
-            call gap(gap_statement)
-            if (allocated(work%storage_scope)) call storage_exit()
+            if (kind==stmt_exit.or.kind==stmt_cycle) then
+                call gap(gap_control)
+                call construct_exit()
+            else
+                call gap(gap_statement)
+                call procedure_exit()
+            end if
             ! A single-line IF condition and an alternate return code
             ! still have ordinary expression effects.
             subject=0
@@ -457,7 +465,7 @@ contains
         case(stmt_end_construct)
             select case(self%scopes(self%scopes(current)%parent)%kind)
             case(stmt_block)
-                call block_exit(self%scopes(current)%parent)
+                call scope_exit(self%scopes(current)%parent)
             case(stmt_if,stmt_where,stmt_select)
                 return
             case(stmt_do)
@@ -616,6 +624,19 @@ contains
         end if
         call iteration_names(self,result,merge(current,0,kind==stmt_do.and.loop%concurrent/=0))
     contains
+        subroutine construct_exit()
+            type(construct_link) :: link
+            integer :: p
+            call read_link(self%context,self%scopes,current,link)
+            if (.not.link%matches.or.link%target==0) return
+            p=self%scopes(current)%parent
+            do while(p>0)
+                if (self%scopes(p)%kind==stmt_block) call scope_exit(p)
+                if (p==link%target) exit
+                p=self%scopes(p)%parent
+            end do
+        end subroutine
+
         subroutine defined_assignment()
             integer :: t
             if (opening==0) then
@@ -659,76 +680,73 @@ contains
                 end if
                 obj=effect_subject(tokens=span(t,t),token=t,rank=f%rank,role=role)
                 obj%root=reference_binding(kind=data_binding,declaration_token=ref%name,attributes=info%attributes)
-                if (allocated(work%groups)) obj%storage_group=work%groups(ref%name)
+                call locate_storage(work,result,obj)
                 if (obj%storage_group/=0.or.iand(info%attributes,is_pointer)/=0) call gap(gap_alias)
                 ok=.true.
             end associate
         end function
 
-        ! 19.6.6 paragraph 1(3). Only an unsaved named common block
-        ! depends on prior writes and other active references. Preserve
-        ! that uncertainty even for an unconditional RETURN.
-        subroutine storage_exit()
-            type(scope_evidence) :: evidence
-            type(attribute_info) :: attrs
-            type(type_fact) :: f
-            integer :: p,j,d,k
+        subroutine procedure_exit()
+            integer :: p
             p=self%scopes(current)%scope
             do while(self%scopes(p)%kind==stmt_block)
+                call scope_exit(p)
                 p=self%scopes(p)%scope
             end do
-            if (.not.work%storage_scope(p)) return
             if (.not.any(self%scopes(p)%kind==[stmt_function,stmt_subroutine,stmt_procedure])) return
             if (self%scopes(self%scopes(p)%scope)%kind==stmt_interface) return
-            call evidence%collect(self%context,self%scopes,self%names,p)
-            call gap(gap_alias)
-            source=evidence_implicit
-            phase=phase_termination
-            do j=1,evidence%storage_count()
-                call evidence%storage_member(j,d,k)
-                attrs=evidence%describe(self%context,self%scopes,self%names,d,k)
-                if (attrs%incomplete.or.attrs%violates(862).or.attrs%violates(8122).or.attrs%violates(8123)) then
-                    call gap(gap_implicit)
-                    cycle
-                end if
-                if (attrs%saved.or.attrs%dummy/=0.or.attrs%result_name/=0) cycle
-                if (.not.implicit_object(attrs%name,p,f)) cycle
-                if (iand(obj%root%attributes,ior(is_pointer,is_constant))/=0) then
-                    call gap(gap_implicit)
-                    cycle
-                end if
-                if (attrs%blank_common) cycle
-                call result%add_subject(obj)
-                subject=result%nsubjects
-                call emit(effect_undefine,attrs%common_name/=0)
-            end do
+            call scope_exit(p)
         end subroutine
 
-        subroutine block_exit(opening)
+        ! 7.5.6.3, 9.7.3.2 and 19.6.6(3,23). Use the declaring
+        ! scope even when an inner BLOCK shadows the local on RETURN.
+        subroutine scope_exit(opening)
             integer, intent(in) :: opening
             integer :: j,l,t
+            logical :: possible,alloc
             type(scope_evidence) :: evidence
             type(attribute_info) :: attrs
             type(type_fact) :: f
             call evidence%collect(self%context,self%scopes,self%names,opening)
+            if (evidence%storage_count()>0) call gap(gap_alias)
             source=evidence_implicit
             phase=phase_termination
             do j=opening+1,current-1
                 if (self%scopes(j)%scope/=opening.or..not.allocated(self%scopes(j)%decl)) cycle
                 associate(d=>self%scopes(j)%decl)
-                    if (d%is_parameter.or.d%is_pointer.or.d%is_procedure) cycle
+                    if (d%is_parameter.or.(d%is_procedure.and..not.d%is_pointer)) cycle
                     entity: do l=1,size(d%entities)
                         attrs=evidence%describe(self%context,self%scopes,self%names,j,l)
-                        if (attrs%incomplete.or.attrs%violates(814).or.attrs%violates(893)) call gap(gap_implicit)
-                        if (attrs%saved) cycle
+                        if (any(attrs%first([attr_external,attr_intrinsic])/=0).and.attrs%first(attr_pointer)==0) cycle
+                        possible=attrs%incomplete.or.attrs%violates(814).or.attrs%violates(893).or. &
+                            attrs%violates(862).or.attrs%violates(8122).or.attrs%violates(8123)
+                        if (possible) call gap(gap_implicit)
+                        if (attrs%saved.or.attrs%blank_common.or.attrs%dummy/=0.or.attrs%result_name/=0) cycle
+                        possible=possible.or.attrs%common_name/=0
                         t=attrs%name
-                        if (.not.implicit_object(t,opening,f)) cycle
-                        if (iand(obj%root%attributes,ior(is_pointer,is_constant))/=0) cycle
-                        if (f%category/=derived.and.iand(obj%root%attributes,is_allocatable)==0) cycle
+                        if (d%is_procedure) then
+                            obj=effect_subject(tokens=span(t,t),token=t)
+                            obj%root=reference_binding(kind=procedure_binding,declaration_token=t,attributes=is_pointer)
+                        else
+                            if (.not.implicit_object(t,opening,f)) cycle
+                            if (iand(obj%root%attributes,is_constant)/=0) cycle
+                        end if
                         call result%add_subject(obj)
                         subject=result%nsubjects
-                        if (f%category==derived) call finalize(f)
-                        if (iand(obj%root%attributes,is_allocatable)/=0) call emit(effect_deallocate,.true.)
+                        if (iand(obj%root%attributes,is_pointer)/=0) then
+                            call emit(effect_invalidate,possible)
+                            cycle
+                        end if
+                        alloc=iand(obj%root%attributes,is_allocatable)/=0
+                        if (f%category==derived) call finalize(f,0)
+                        if (alloc) then
+                            call emit(effect_deallocate,.true.)
+                            if (attrs%first(attr_codimension)/=0) then
+                                call emit(effect_sync,.true.)
+                                call gap(gap_environment)
+                            end if
+                        end if
+                        call emit(effect_undefine,possible.or.alloc)
                     end do entity
                 end associate
             end do
@@ -940,8 +958,9 @@ contains
         ! Retain candidate FINAL procedures as implicit calls. Local type
         ! bodies provide concrete names and often ranks; dynamic types,
         ! component lifetimes and finalization order still require a gap.
-        subroutine finalize(f)
+        recursive subroutine finalize(f,level)
             type(type_fact), intent(in) :: f
+            integer, optional, intent(in) :: level
             type(statement_form) :: form
             type(reference_binding) :: binding
             type(procedure_interface), pointer :: sig
@@ -981,6 +1000,7 @@ contains
                         call gap(gap_body)
                     end do
                 end do
+                if (present(level)) call component_exit(def,saved,level)
                 ! The parent component also undergoes finalization.
                 ! An extensible parent must already have been defined;
                 ! decreasing openings bound even malformed ancestry.
@@ -1002,6 +1022,71 @@ contains
             end do
             subject=saved
             source=previous_source
+        end subroutine
+
+        ! At scope exit, describe component paths relative to the local
+        ! object, never as independent variables of the type definition.
+        ! One path represents the components of all array elements.
+        recursive subroutine component_exit(def,parent,level)
+            integer, intent(in) :: def,parent,level
+            type(effect_subject) :: part
+            type(entity_ref) :: ref,definition
+            type(declaration_facts) :: info
+            type(type_fact) :: f
+            integer :: j,l,t,h,saved
+            logical :: alloc
+            if (level>=16.or.component_budget<=0) then
+                call gap(gap_implicit)
+                return
+            end if
+            saved=subject
+            do j=def+1,self%scopes(def)%closing-1
+                if (self%scopes(j)%scope/=def.or.self%scopes(j)%kind/=stmt_declaration) cycle
+                if (.not.allocated(self%scopes(j)%decl)) cycle
+                associate(d=>self%scopes(j)%decl,v=>self%context)
+                    if (d%is_procedure.or.d%is_pointer.or.d%is_parameter) cycle
+                    do l=1,size(d%entities)
+                        ref=declared_entity(self%scopes,j,l)
+                        info=facts_for(v,self%scopes,ref,self%names)
+                        alloc=iand(info%attributes,is_allocatable)/=0
+                        if (.not.alloc.and.info%spec%category/=derived) cycle
+                        if (component_budget<=0) then
+                            call gap(gap_implicit)
+                            subject=saved
+                            return
+                        end if
+                        component_budget=component_budget-1
+                        part=result%subjects(parent)
+                        part%selected=.true.
+                        part%rank=info%rank
+                        part%storage_offset=-1
+                        part%storage_units=-1
+                        do h=part%first,part%last
+                            t=result%selections(h)%tokens%first
+                            call result%select_part(select_component,t,t)
+                        end do
+                        part%first=result%nselections-(part%last-part%first)
+                        call result%select_part(select_component,ref%name,ref%name)
+                        part%last=result%nselections
+                        call result%add_subject(part)
+                        subject=result%nsubjects
+                        if (info%spec%category==derived) then
+                            t=info%spec%type_name
+                            definition=self%names%find(v%text,v%lo,v%hi,v%hash,t,def,.true.,derived=.true.)
+                            f=type_fact(derived,info%rank)
+                            f%definition=definition%statement
+                            if (f%definition==def) then
+                                call emit(effect_finalize,.true.)
+                                call gap(gap_implicit)
+                            else
+                                call finalize(f,level+1)
+                            end if
+                        end if
+                        if (alloc) call emit(effect_deallocate,.true.)
+                    end do
+                end associate
+            end do
+            subject=saved
         end subroutine
 
         ! 10.2.3.2(9-11): evaluate a constructor or nonelemental call
@@ -1130,10 +1215,8 @@ contains
                 alloc=iand(b(part)%attributes,is_allocatable)/=0
                 if (mode/=call_site) call selections(path,root)
                 obj%last=result%nselections
-                if (allocated(work%groups).and.obj%root%declaration_token>0) then
-                    obj%storage_group=work%groups(obj%root%declaration_token)
-                    if (obj%storage_group/=0) call gap(gap_alias)
-                end if
+                call locate_storage(work,result,obj)
+                if (obj%storage_group/=0) call gap(gap_alias)
                 if ((role==role_id.or.role==role_wait_id).and.tree%count==1.and..not.obj%indirect.and. &
                     obj%storage_group==0.and.obj%root%declaration_token>0) result%transfer_id=obj%root%declaration_token
                 if (obj%indirect.or.obj%image/=0) call gap(gap_alias)
@@ -1285,51 +1368,51 @@ contains
             end associate
         end subroutine
 
-        ! 19.6.6(1): total association of differently typed numeric units.
+        ! 19.6.5(12-13), 19.6.6(1). Only project scalar definitions
+        ! onto known storage intervals. Do not expand whole arrays.
         subroutine overlay(token,category)
             integer, value :: token,category
-            integer :: t,saved,j,group,declaring
+            integer :: saved,j,group,declaring,first,last,offset,op,g
             type(type_fact) :: f
             type(entity_ref) :: ref
-            type(declaration_facts) :: info
-            if (category/=whole.and.category/=floating.and.category/=boolean) return
+            if (obj%storage_offset<0.or.obj%storage_units<=0) return
+            if (category==derived.or.category==unknown) return
             saved=subject
+            first=obj%storage_offset
+            last=first+obj%storage_units
+            group=obj%storage_sequence
+            g=work%groups(token)
             associate(v=>self%context)
                 ref=self%names%find(v%text,v%lo,v%hi,v%hash,token,self%scopes(current)%scope,.true.)
                 if (ref%name/=token.or.ref%statement==0) return
                 declaring=ref%scope
-                info=facts_for(v,self%scopes,ref,self%names)
-                if (.not.numeric_unit(info)) return
-                group=obj%storage_group
-                if (obj%selected) then
-                    group=selected_position(v,info,work,result,obj)
-                    if (group==0) return
-                else if (info%rank/=0) then
-                    return
-                end if
-                do j=1,size(work%group_members)
-                    t=work%group_members(j)
-                    if (work%groups(t)/=group.or.t==token) cycle
-                    ref=self%names%find(v%text,v%lo,v%hi,v%hash,t,declaring,.false.)
-                    if (ref%name/=t.or.ref%statement==0) cycle
-                    info=facts_for(v,self%scopes,ref,self%names)
-                    if (info%rank/=0.or..not.numeric_unit(info).or.info%spec%category==category) cycle
-                    if (.not.implicit_object(t,ref%scope,f)) cycle
-                    call result%add_subject(obj)
-                    subject=result%nsubjects
-                    source=evidence_implicit
-                    call emit(effect_undefine)
-                end do
-                do j=1,work%nelements
-                    associate(e=>work%elements(j))
-                        if (work%groups(e%key)/=group.or.e%declaration==token) cycle
-                        if (.not.implicit_object(e%declaration,declaring,f)) cycle
-                        if (f%category==category) cycle
-                        call select_element(v,e,result,obj)
-                        call result%add_subject(obj)
-                        subject=result%nsubjects
-                        source=evidence_implicit
-                        call emit(effect_undefine)
+                do j=1,size(work%layouts(g)%objects)
+                    associate(e=>work%layouts(g)%objects(j))
+                        if (e%group/=group.or.e%token==token.or.e%width<=0.or.e%info%offset<0) cycle
+                        if (e%category==derived) cycle
+                        if (first>=e%info%offset+e%info%units.or.last<=e%info%offset) cycle
+                        offset=max(0,first-e%info%offset)
+                        offset=offset-mod(offset,e%width)
+                        do while(offset<e%info%units.and.offset+e%info%offset<last)
+                            op=0
+                            if (first==e%info%offset+offset.and.last-first==e%width) then
+                                op=merge(effect_define,effect_undefine,category==e%category)
+                            else if (category==floating.and.last-first==2) then
+                                op=effect_undefine
+                            else if (category==cmplx_type.and.e%category==floating.and.e%width==1) then
+                                op=effect_define
+                            end if
+                            if (op/=0) then
+                                if (.not.implicit_object(e%token,declaring,f)) exit
+                                call select_element(v,e,offset,result,obj)
+                                call result%add_subject(obj)
+                                subject=result%nsubjects
+                                source=evidence_implicit
+                                call emit(op)
+                            end if
+                            offset=offset+e%width
+                            if (category==string_type) exit
+                        end do
                     end associate
                 end do
             end associate

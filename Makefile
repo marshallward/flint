@@ -83,7 +83,7 @@ FRONTEND_SOURCES = bulk.f90 conditions.f90 macro_records.f90 source_input.f90 di
                    expression_types.f90 access.f90 flint_effects.f90 storage_association.f90 intrinsic_actions.f90 scope_syntax.f90 \
                    header_syntax.f90 form_model.f90 \
                    execution_forms.f90 statement_forms.f90 attribute_inquiries.f90 implicit_typing.f90 requirements.f90 \
-                   project_names.f90 project_model.f90 project_summary.f90 project_resolution.f90 \
+                   project_names.f90 storage_layouts.f90 project_model.f90 project_summary.f90 project_resolution.f90 \
                    project_link.f90 project_reader.f90 project.f90 \
                    inclusion.f90 edits.f90 diff.f90 statistics.f90 flint_source.f90 \
                    format.f90 diagnostics.f90 line_checks.f90 documentation.f90 \
@@ -152,7 +152,7 @@ $(OUT)/flint_source.o: $(OUT)/frontend.o $(OUT)/statistics.o $(OUT)/semantic_vie
 $(OUT)/flint_analysis.o: $(OUT)/inclusion.o $(OUT)/diagnostics.o $(OUT)/line_checks.o $(OUT)/documentation.o
 $(OUT)/flint_semantics.o: $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/regions.o $(OUT)/access.o $(OUT)/expression_types.o $(OUT)/formats.o
 $(OUT)/flint_semantics.o: $(OUT)/array_specs.o $(OUT)/statement_forms.o $(OUT)/requirements.o
-$(OUT)/flint_effects.o: $(OUT)/type_facts.o $(OUT)/region_model.o
+$(OUT)/flint_effects.o: $(OUT)/type_facts.o $(OUT)/region_model.o $(OUT)/storage_layouts.o
 $(OUT)/flint_semantics.o: $(OUT)/flint_effects.o
 $(OUT)/attribute_inquiries.o: $(OUT)/statement_forms.o $(OUT)/declared_types.o $(OUT)/declaration_regions.o
 $(OUT)/attribute_inquiries.o: $(OUT)/intrinsic_arguments.o
@@ -241,7 +241,8 @@ $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/preprocess.o $(OUT)/semantic_views.
                         $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/frontend.o $(OUT)/project.o
 $(OUT)/doc_checks.o: $(OUT)/paths.o $(OUT)/documentation.o
 $(OUT)/project_names.o: $(OUT)/bulk.o $(OUT)/preprocess.o
-$(OUT)/project_model.o: $(OUT)/project_names.o $(OUT)/procedure_interfaces.o $(OUT)/bound_expressions.o
+$(OUT)/storage_layouts.o: $(OUT)/project_names.o $(OUT)/attribute_inquiries.o $(OUT)/array_values.o
+$(OUT)/project_model.o: $(OUT)/storage_layouts.o $(OUT)/procedure_interfaces.o $(OUT)/bound_expressions.o
 $(OUT)/project_summary.o: $(OUT)/project_model.o $(OUT)/frontend.o $(OUT)/symbols.o $(OUT)/statement_forms.o $(OUT)/array_values.o
 $(OUT)/project_resolution.o: $(OUT)/project_model.o $(OUT)/intrinsic_modules.o $(OUT)/intrinsic_catalog.o
 $(OUT)/project_link.o: $(OUT)/project_resolution.o

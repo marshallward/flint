@@ -123,6 +123,31 @@ equiv-target,8.10.1.1,R873 R874 R875,C8112,Infer,partial,observed,Is a target re
 common-protected,8.5.15,R876 R877,C858,Infer,partial,observed,Is a protected common member detected?
 common-return,19.6.6(3b),R876 R859,,Effects,partial,observed,Does RETURN preserve saved and blank common while allowing undefinition of unsaved named common?
 equiv-exit,19.6.6(3a),R873 R874,,Effects,partial,observed,Does procedure completion undefine unsaved equivalenced locals?
+exit-blocks,9.7.3.2(2),R1545,,Effects,partial,observed,Does RETURN release local allocations in the procedure and active BLOCK?
+exit-locals,19.6.6(3a),R859,,Effects,partial,observed,Does procedure completion undefine ordinary unsaved locals while excluding dummies and saved variables?
+exit-pointer,19.5.2.5(9),R856,,Effects,partial,observed,Does an unsaved local pointer lose association status without deallocating its target?
+exit-result,9.7.3.2(2),R1533,,Effects,partial,observed,Does an allocatable result survive the function END statement?
+exit-final,7.5.6.3(3),R753,,Effects,partial,observed,Does END retain a local FINAL invocation while excluding dummy and saved objects?
+exit-component,9.7.3.2(9),R753,,Effects,partial,observed,Does cleanup retain nested allocatable component paths only for unsaved locals?
+exit-cycle,9.7.3.2(3),R1135,,Effects,partial,observed,Does CYCLE close just the BLOCK inside its target loop?
+exit-named,11.1.12(3),R1158,,Effects,partial,observed,Does a named EXIT clean up the targeted BLOCK?
+exit-coarray,9.7.3.2(10),R1545,,Effects,partial,observed,Does automatic coarray deallocation retain possible synchronization?
+layout-numeric,19.5.3.2(2),R876 R877,,Infer,partial,observed,Do double precision and default complex occupy four numeric units across continued lists?
+layout-save,8.5.16(4),R859 R876,,Infer,partial,observed,Are inconsistent SAVE attributes reported across subprograms?
+layout-size,8.10.2.5(1),R876,,Infer,partial,observed,Do unequal named common sizes conflict across supplied files?
+layout-mixed,8.10.2.4(2),R876,,Infer,partial,observed,Is association of default character and numeric units rejected?
+layout-extension,8.10.2.2(1),R873 R876,,Infer,partial,observed,Does a trailing equivalence extension contribute to the compared common size?
+layout-blank,8.10.2.5(1),R876,,Infer,partial,observed,May blank common sizes differ?
+layout-offset,19.5.3.2(2),R873 R874,,Infer,partial,observed,Are transitive offsets measured in array element order?
+layout-before,8.10.3(3),R873 R876,,Infer,partial,observed,Is a common extension preceding the first storage unit detected?
+layout-unknown,19.5.3.2(2),R876,,Infer,partial,observed,Does unspecified storage withhold subsequent numeric offsets?
+layout-substring,8.10.1.3(2),R873 R875,,Infer,partial,observed,Does a substring determine the character storage offset?
+layout-shift,19.6.6(1),R873 R875,,Effects,partial,observed,Does a definition affect an associated element beyond the written EQUIVALENCE selector?
+layout-double,19.6.6(1),R873 R875,,Effects,partial,observed,Does a double precision definition undefine both partially associated integers?
+layout-complex,19.6.5(13),R873 R875,,Effects,partial,observed,Does a complex definition define the associated default real pair?
+layout-sequence,8.10.2.1(6),R876 R877,,Infer,partial,observed,Does an array of numeric sequence objects contribute its component storage in order?
+layout-label,18.9.1(3),R835 R836 R876,,Infer,partial,observed,Does a case difference from the implicit lowercase binding label cause a conflict?
+layout-target,8.10.2.4(8),R876 R862,,Infer,partial,observed,Do corresponding storage units agree on TARGET across supplied files?
 attr-inherit,15.6.2.5(3),R1541 R1542,C1577,Bind,partial,observed,Does a separate module body inherit the ancestor dummy instead of a host namesake?
 attr-inherit-result,15.6.2.5(3),R1533 R1541 R1542,,Effects,partial,observed,Does assignment define the result named by the ancestor function?
 attr-inherit-input,8.5.10,R828 R1541 R1542,C846,Infer,partial,observed,Does inherited INTENT(IN) prevent assignment in a separate body?

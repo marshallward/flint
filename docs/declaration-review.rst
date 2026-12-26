@@ -345,7 +345,7 @@ distinct from an executable assignment on each entry.
 separate SAVE list preserves the listed allocation. Initialization
 suppresses finalization of just the initialized declarator in the
 tested pair. ``decl-exit`` now sees possible deallocation of an unsaved
-local specified by separate ALLOCATABLE. ``statement_effects.f90:block_exit``
+local specified by separate ALLOCATABLE. ``statement_effects.f90:scope_exit``
 uses the resolved object attributes for that decision.
 
 COMMON can supply shape for binding and element access. Repeated lists
@@ -365,11 +365,25 @@ declaration and position by storage unit. A connection between two
 different common blocks (8.10.3 paragraph 1) leaves the membership
 incomplete and prevents propagation across that connection.
 
-The membership inquiry is local to a scoping unit. Consistent SAVE
-specification across units remains open. Named blocks must agree in
-size across scopes; blank common may differ. General storage identity
-needs ordered storage sequences and offsets, including restrictions
-on joining blocks or extending a block before its first unit.
+The `storage inquiry <frontend.rst#storage-sequences>`_ measures local
+positions and compares supplied typed units. Named blocks must agree in
+size across scopes; blank common may differ (8.10.2.5 paragraph 1).
+The SAVE comparison excludes implicit SAVE in main programs, modules
+and submodules (8.5.16 paragraph 4). Binding labels use lowercase
+defaults and case-sensitive literal NAME values with outer blanks
+discarded (18.9.1 paragraph 3 and 18.9.2 paragraph 2). Overlapping
+runs are checked for different unit classes and TARGET requirements
+under 8.10.2.4. Member names and array boundaries can differ.
+
+Under 19.5.3.2 paragraph 2, default complex and double precision real
+occupy two numeric units each. Arrays repeat their element sequences.
+Local numeric and character SEQUENCE types contribute their ultimate
+components. EQUIVALENCE imposes relative positions on declarations,
+including literal element and substring offsets. A contradictory
+position or a leading COMMON extension (8.10.3 paragraph 3) prevents
+use of the affected coordinates. Processor-specific layouts, pointers,
+mixed SEQUENCE types and unknown bounds can leave positions open.
+
 EQUIVALENCE shares storage without converting types. The existing
 ``overlay`` probe covers bare default integer and real scalars.
 ``decl-offset`` uses ``equivalence(a(2),x)``: a write of ``a(1)``
@@ -428,8 +442,8 @@ Further work
 ------------
 
 1. Extend automatic object checks to more specification expressions,
-   check common block consistency across units and retain storage
-   evidence for entities without an explicit type declaration.
+   cover additional COMMON layouts and retain storage evidence for
+   entities without an explicit type declaration and in BLOCK DATA.
 2. Extend PROTECTED checks to initial targets, pointer association
    and more complex designators. Preserve legal writes inside the
    module and its descendants. LFortran's ``protected_stmt_01.f90``

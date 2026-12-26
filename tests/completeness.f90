@@ -169,7 +169,80 @@ program test_completeness
     call storage_review()
     call linked_declarations()
     call inherited_declarations()
+    call linked_storage()
 contains
+    subroutine linked_storage()
+        use flint_semantics, only: storage_info,numeric_storage,character_storage
+        type(analysis_set), target :: project
+        type(analysis_file), target :: provider
+        type(storage_info) :: q
+        logical :: ok
+        call project%reserve(2)
+        call provider%load_string('second.f90','subroutine second; integer i(4),j,k(3),m(2); character(4) c; '// &
+            'common /buf/i /small/j /mixed/c /ext/k //m; integer t,v; common /data/t /other/v; '// &
+            'bind(c) /data/,/other/; end',ok)
+        call project%capture(2,provider,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'common provider'
+        call file%load_string('first.f90','subroutine first; double precision x; complex z; integer y(2),a(4),b,c(3),d; '// &
+            'common /BUF/x /small/y /mixed/a /ext/b //d; common /buf/z; equivalence(b,c(1)); save /buf/; '// &
+            "integer t,v; common /data/t /other/v; bind(c,name='Data') /data/; bind(c,name=' other ') /other/; target v; end",ok)
+        call project%capture(1,file,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'common consumer'
+        call project%link(.true.,ok)
+        if (.not.ok) error stop 'common link'
+        call project%select_file(1,file,ok)
+        if (.not.ok) error stop 'common selection'
+        call idx%build(file,lookup=project%imports)
+        q=idx%storage(3,1)
+        call report('layout-numeric',q%unit==numeric_storage.and.q%offset==2.and.q%units==2.and.q%total==4.and. &
+            q%peers==1.and..not.q%size_conflict.and..not.q%unit_conflict)
+        call report('layout-save',q%save_conflict.and.q%saved)
+        q=idx%storage(4,1)
+        call report('layout-size',q%size_conflict.and.q%total==2)
+        q=idx%storage(4,2)
+        call report('layout-mixed',q%unit_conflict.and..not.q%size_conflict)
+        q=idx%storage(4,4)
+        call report('layout-extension',q%offset==0.and.q%total==3.and.q%peers==1.and..not.q%size_conflict)
+        q=idx%storage(4,5)
+        call report('layout-blank',q%blank_common.and.q%peers==1.and..not.q%size_conflict)
+        q=idx%storage(9,1)
+        call report('layout-label',q%bind_conflict.and..not.q%save_conflict)
+        q=idx%storage(9,2)
+        call report('layout-target',q%target_conflict.and..not.q%bind_conflict)
+        call project%select_file(2,provider,ok)
+        if (.not.ok) error stop 'common reverse selection'
+        call idx%build(provider,lookup=project%imports)
+        q=idx%storage(2,1)
+        if (.not.q%save_conflict.or.q%saved) error stop 'linked SAVE changed local evidence'
+        q=idx%storage(3,1)
+        if (q%unit/=character_storage.or..not.q%unit_conflict) error stop 'character storage'
+        call inspect('subroutine s; integer a(0:1,3),b(3),c; equivalence(a(1,2),b(2)),(b(3),c); c=a(1,2); end',4,stmt_assignment)
+        q=idx%storage(2,3)
+        call report('layout-offset',q%offset==4.and.q%units==1.and.q%total==6)
+        call inspect('subroutine s; integer a(3),b; common /x/b; equivalence(a(2),b); b=1; end',5,stmt_assignment)
+        q=idx%storage(2,1)
+        call report('layout-before',q%layout_conflict.and.q%offset<0)
+        call inspect('subroutine s; integer(kind=8) a; integer b; common /x/a,b; b=1; end',5,stmt_assignment)
+        q=idx%storage(3,1)
+        call report('layout-unknown',q%incomplete.and.q%offset<0.and.q%total<0)
+        call inspect("subroutine s; character(6) a; character(2) b; equivalence(a(3:4),b); b='hi'; end",5,stmt_assignment)
+        q=idx%storage(3,1)
+        call report('layout-substring',q%unit==character_storage.and.q%offset==2.and.q%total==6)
+        call inspect('subroutine s; integer a(5); real b(3); equivalence(a(2),b(1)); a(4)=1; end',5,stmt_assignment)
+        call report('layout-shift',has(effect_undefine,'b').and.r%nselections==2)
+        if (r%nselections==2) then
+            if (r%selections(2)%bounds%lower/=3.or.r%selections(2)%tokens%first/=0) error stop 'derived selector provenance'
+        end if
+        call inspect('subroutine s; double precision x; integer y(2); equivalence(x,y); x=1d0; end',5,stmt_assignment)
+        call report('layout-double',has(effect_undefine,'y').and.r%nselections==2)
+        call inspect('subroutine s; complex x; real y(2); equivalence(x,y); x=(1.,0.); end',5,stmt_assignment)
+        call report('layout-complex',has(effect_define,'y').and.r%nselections==2.and..not.has(effect_undefine,'y'))
+        call inspect('subroutine s; type pair; sequence; integer n; real v(2); end type; '// &
+            'type(pair) p(2); integer i; common /buf/p,i; i=1; end',10,stmt_assignment)
+        q=idx%storage(8,1)
+        call report('layout-sequence',q%unit==numeric_storage.and.q%offset==6.and.q%total==7)
+    end subroutine
+
     subroutine inherited_declarations()
         use declared_types, only: is_input
         type(analysis_set), target :: project
@@ -1018,7 +1091,8 @@ contains
     end subroutine
 
     subroutine storage_review()
-        use flint_statements, only: stmt_declaration,stmt_return,stmt_end
+        use flint_effects, only: effect_invalidate,effect_sync
+        use flint_statements, only: stmt_declaration,stmt_return,stmt_end,stmt_cycle
         use flint_semantics, only: attribute_info,attr_save
         type(attribute_info) :: a
         type(type_fact) :: f
@@ -1191,6 +1265,46 @@ contains
         call inspect('subroutine s; integer a,b,c; common /buf/a; equivalence(a,b); save /buf/; end; '// &
             'subroutine t; integer a,b,c; common /buf/a; equivalence(a,b); end',11,stmt_end)
         if (.not.has(effect_undefine,'b')) error stop 'cross-scope SAVE leak'
+        call inspect('subroutine s(n,d); integer n,x,y; integer,allocatable::a(:),d(:); integer,pointer::p; '// &
+            'save y; block; integer,allocatable::b; if(n>0) return; end block; end',8,stmt_if_stmt)
+        call report('exit-blocks',has(effect_deallocate,'a',phase_termination).and.has(effect_deallocate,'b',phase_termination))
+        call report('exit-locals',has(effect_undefine,'x').and..not.has(effect_undefine,'y').and. &
+            .not.has(effect_undefine,'n').and..not.has(effect_deallocate,'d'))
+        call report('exit-pointer',has(effect_invalidate,'p').and..not.has(effect_deallocate,'p'))
+        call idx%statement_effects(10,r,w)
+        if (has(effect_deallocate,'b').or..not.has(effect_deallocate,'a')) error stop 'procedural END scopes'
+        call inspect('subroutine s; procedure(),pointer::p,q; save q; end',4,stmt_end)
+        if (.not.has(effect_invalidate,'p').or.has(effect_invalidate,'q')) error stop 'procedure pointer lifetime'
+        call inspect('subroutine s; real f,sin; external f; intrinsic sin; end',5,stmt_end)
+        if (has(effect_undefine,'f').or.has(effect_undefine,'sin')) error stop 'procedure treated as a local variable'
+        call inspect('subroutine s; outer: block; integer,allocatable::a; do; block; integer,allocatable::b; '// &
+            'cycle; end block; end do; exit outer; end block outer; end',7,stmt_cycle)
+        call report('exit-cycle',has(effect_deallocate,'b').and..not.has(effect_deallocate,'a'))
+        call idx%statement_effects(10,r,w)
+        call report('exit-named',has(effect_deallocate,'a').and..not.has(effect_deallocate,'b'))
+        call inspect('subroutine s; integer,allocatable::a[:]; return; end',3,stmt_return)
+        call report('exit-coarray',has(effect_sync,'a',phase_termination).and.has(effect_deallocate,'a'))
+        call inspect('function f(n) result(y); integer n; integer,allocatable::x(:),y(:); end',4,stmt_end)
+        call report('exit-result',has(effect_deallocate,'x').and..not.has(effect_deallocate,'y').and. &
+            .not.has(effect_undefine,'y'))
+        call inspect('module m; type t; integer n; contains; final :: finish; end type; contains; '// &
+            'subroutine run(x); type(t) :: x,y,z; save z; end subroutine; '// &
+            'subroutine finish(a); type(t) a; end subroutine; end module',11,stmt_end)
+        call report('exit-final',has(effect_finalize,'y',phase_termination).and.has(effect_invoke,'finish').and. &
+            .not.has(effect_finalize,'z').and..not.has(effect_finalize,'x'))
+        call inspect('subroutine s; type inner; real,allocatable::values(:); end type; '// &
+            'type outer; type(inner) data; real,pointer::p; end type; type(outer) a,b; save b; end',11,stmt_end)
+        call report('exit-component',has(effect_deallocate,'a',phase_termination).and..not.has(effect_deallocate,'b'))
+        do i=1,r%count
+            if (r%events(i)%operation/=effect_deallocate) cycle
+            associate(part=>r%subjects(r%events(i)%subject))
+                if (part%last-part%first/=1) error stop 'nested cleanup path'
+                if (idx%spelling(r%selections(part%first)%tokens%first)/='data'.or. &
+                    idx%spelling(r%selections(part%last)%tokens%first)/='values') error stop 'nested cleanup component'
+            end associate
+        end do
+        call inspect('program p; integer,allocatable::a; end program',3,stmt_end)
+        if (has(effect_deallocate,'a')) error stop 'program termination cleanup'
         call inspect('program p; integer a(2); real x; equivalence(a(2),x); a(1)=1; a(2)=1; end',5,stmt_assignment)
         if (has(effect_undefine,'x')) error stop 'wrong overlay offset'
         call idx%statement_effects(6,r,w)

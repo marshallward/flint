@@ -548,8 +548,25 @@ the event is possible: the variable must have been defined or redefined
 and another active scope can keep it defined. Nonpointer blank common
 survives return under 8.10.2.5 paragraph 1 even without SAVE. The
 ``common-return`` and ``equiv-exit`` probes check these distinctions.
-Coverage is limited to locally declared storage members. General
-procedure cleanup, pointer status and cross-unit layouts remain open.
+
+RETURN and procedure END now use the same local lifetime checks as
+END BLOCK. An early RETURN visits active BLOCK scopes from the inside
+out. EXIT and CYCLE use the construct link to identify intervening
+BLOCK scopes. Unsaved allocatable locals can be deallocated (9.7.3.2 paragraphs
+2–3); the function result and its subobjects survive. Pointer
+association can become undefined without deallocating the target
+(19.5.2.5 items 9 and 11). Local component paths retain possible
+deallocation and finalization events. One path can represent repeated
+components of an array. Automatic deallocation of a local coarray can
+imply synchronization. Dynamic dispatch, recursive structures,
+escaping targets, team state and nonlocal transfers
+still need additional evidence.
+
+The same storage positions support the linked COMMON inquiry and
+local overlap checks. The tests distinguish total association from
+partial association of double precision and default complex entities
+(19.6.5 items 12–13 and 19.6.6 item 1). A shared position is insufficient
+to propagate every possible state change, so the alias gap remains.
 
 Combining the 247 MOM6 file results under a single link yielded 2,625
 procedure summaries. Before propagation, 257 summaries held 563 module

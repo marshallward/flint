@@ -1,6 +1,8 @@
 ! Capture one semantic view before linking. Only callers requesting source
 ! correspondence retain statement tables and included header indices.
 module project_summary
+    use storage_layouts, only: measure_storage
+    use flint_statements, only: stmt_equivalence
     use array_characteristics, only: array_info
     use array_values, only: resolved_facts
     use declared_types, only: declaration_facts
@@ -255,6 +257,9 @@ contains
                     call record_import(d, read_import(view, a, last))
                 case (stmt_dimension, stmt_target, stmt_allocatable, stmt_pointer, stmt_common)
                     call record_shapes(d)
+                    if (typed.and.p>0.and.st(s)%kind==stmt_common.and..not.allocated(d%layout)) allocate(d%layout)
+                case (stmt_equivalence)
+                    if (typed.and.p>0.and..not.allocated(d%layout)) allocate(d%layout)
                 case (stmt_declaration)
                     call declare(d)
                     if (include_operands) then
@@ -289,6 +294,7 @@ contains
         if (typed) then
             do p=1,ubound(file%units, 1)
                 associate(d => file%units(p))
+                    if (allocated(d%layout)) call measure_storage(view,st,locals,d%opening,d%layout)
                     if (d%kind /= stmt_function.and.d%kind /= stmt_subroutine) cycle
                     s = d%opening
                     if (d%kind==stmt_function) call record_result(d)

@@ -1,6 +1,7 @@
 ! Map one selected semantic view into the linked project. Snapshot checks
 ! prevent a token from another view being interpreted as a local reference.
 module project_reader
+    use storage_layouts, only: storage_info
     use array_characteristics, only: array_info,unknown_bound
     use bound_expressions, only: bound_provider
     use integer_values, only: integer_stack,evaluation_depth
@@ -64,11 +65,13 @@ module project_reader
         type(project_unit), allocatable :: entries(:)
         type(lookup_cache), allocatable :: cache
         integer, allocatable :: base(:),owner(:),definitions(:)
+        integer, allocatable :: layout_units(:)
         type(snapshot_id) :: snapshot
         type(name_lookup), allocatable :: recent(:)
         logical, public :: has_bound_assignments=.false.
     contains
         procedure :: scope_owner
+        procedure :: storage
         procedure, private :: lookup_name
         procedure, private :: lookup_unit
         procedure :: link => link_types
@@ -111,12 +114,23 @@ contains
         call collect_project(files, external, self%entries, ok, bindings_only=.true., saved_cache=self%cache)
         if (.not. ok) return
         self%files=>files
+        n=0
         do i=2,size(self%entries)
             associate(d=>self%entries(i)%unit)
+                if (allocated(d%layout)) n=n+1
                 if (d%kind/=stmt_type.or..not.allocated(d%types)) cycle
                 if (allocated(d%types%assignments)) self%has_bound_assignments=.true.
             end associate
         end do
+        if (n>0) then
+            allocate(self%layout_units(n))
+            n=0
+            do i=2,size(self%entries)
+                if (.not.allocated(self%entries(i)%unit%layout)) cycle
+                n=n+1
+                self%layout_units(n)=i
+            end do
+        end if
         allocate(self%base(size(files)+1))
         n = 1
         do i=1,size(files)
@@ -199,6 +213,27 @@ contains
         if (scope < 0 .or. scope > ubound(self%owner, 1)) return
         owner = self%owner(scope)
     end function scope_owner
+
+    function storage(self,v,scope,t) result(info)
+        class(project_lookup), intent(in) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,t
+        type(storage_info) :: info
+        integer :: owner,slot,i,j
+        owner=self%scope_owner(v,scope)
+        if (owner<=1.or..not.allocated(self%layout_units)) return
+        if (.not.allocated(self%entries(owner)%unit%layout)) return
+        associate(layout=>self%entries(owner)%unit%layout)
+            slot=layout%locate(t)
+            info=layout%describe(slot)
+            if (.not.info%common) return
+            do i=1,size(self%layout_units)
+                j=self%layout_units(i)
+                if (j==owner) cycle
+                call layout%compare(slot,self%entries(j)%unit%layout,info)
+            end do
+        end associate
+    end function
 
     ! Typed inquiries need identity and visibility, not call graph labels.
     ! Treat a missing view as incomplete so it cannot authorize a fallback.

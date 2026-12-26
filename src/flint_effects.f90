@@ -1,6 +1,7 @@
 ! Storage descriptions are relative to the semantic view of the query.
 ! Multiple events (e.g. OUT entry and body) share one subject.
 module flint_effects
+    use storage_layouts, only: storage_layout
     use declarations, only: span
     use type_facts, only: reference_binding, type_fact
     use expressions, only: expression_tree
@@ -60,6 +61,7 @@ module flint_effects
         integer :: rank=-1
         integer :: locality=0, local_token=0, construct=0
         integer :: storage_group=0
+        integer :: storage_sequence=0,storage_offset=-1,storage_units=-1
     end type
     type effect_event
         integer :: operation=0, subject=0, phase=phase_evaluate, evidence=evidence_direct
@@ -83,12 +85,6 @@ module flint_effects
         procedure :: add_control
         procedure :: append
     end type
-    ! A selected EQUIVALENCE member has its own position in groups,
-    ! distinct from the base declaration unless it is the first element.
-    type, public :: storage_element
-        integer :: declaration=0,offset=0,key=0
-        type(span) :: subscripts
-    end type
     type effect_workspace
         type(region_list) :: regions
         type(expression_tree) :: tree
@@ -99,10 +95,8 @@ module flint_effects
         type(snapshot_id) :: snapshot=initial_snapshot
         integer, allocatable :: arm(:)
         type(snapshot_id) :: storage_snapshot=initial_snapshot
-        logical, allocatable :: storage_scope(:)
-        integer, allocatable :: groups(:), group_members(:)
-        integer :: nelements=0
-        type(storage_element), allocatable :: elements(:)
+        integer, allocatable :: groups(:)
+        type(storage_layout), allocatable :: layouts(:)
     end type
 contains
     pure logical function empty(self)

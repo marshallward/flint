@@ -1,6 +1,7 @@
 ! Statement numbers and regions refer to the primary file. Tree nodes
 ! refer to the composed context when project-owned includes participate.
 module flint_semantics
+    use storage_layouts, only: storage_info,storage_layout,measure_storage,numeric_storage,character_storage
     use attribute_inquiries, only: attribute_info,scope_evidence
     use declarations, only: attr_pointer,attr_private,attr_public,attr_optional,attr_protected,attr_save, &
         attr_external,attr_intrinsic,attr_asynchronous,attr_contiguous,attr_parameter,attr_target,attr_value, &
@@ -83,6 +84,7 @@ module flint_semantics
     public :: concurrent_header, concurrent_control, locality_spec
     public :: cobound, coshape_spec
     public :: array_info,unknown_bound
+    public :: storage_info,numeric_storage,character_storage
     public :: attribute_info,attr_pointer,attr_private,attr_public,attr_optional,attr_protected,attr_save, &
         attr_external,attr_intrinsic,attr_allocatable,attr_asynchronous,attr_contiguous,attr_parameter,attr_target, &
         attr_value,attr_volatile,attr_dimension,attr_intent,attr_bind,attr_rank,attr_codimension
@@ -169,6 +171,7 @@ module flint_semantics
         procedure :: shape
         procedure :: array
         procedure :: attributes
+        procedure :: storage
         procedure :: requirement
         procedure :: concurrent
         procedure :: may_subscript
@@ -505,6 +508,27 @@ contains
         type(scope_parts), intent(out) :: layout
         call read_parts(self%file%source%index%view,self%items,s,layout)
     end subroutine
+
+    function storage(self,s,k) result(info)
+        class(semantic_index), intent(in) :: self
+        integer, intent(in) :: s,k
+        type(storage_info) :: info
+        type(storage_layout) :: layout
+        integer :: current,shift,t,scope
+        if (.not.self%typed.or..not.self%trees) return
+        if (s<1.or.s>self%count()) return
+        if (k<1.or.k>self%entity_count(s)) return
+        call self%translate(s,current,shift)
+        if (current==0) return
+        scope=self%scopes(current)%scope
+        t=self%scopes(current)%decl%entities(k)%tokens%first
+        if (associated(self%lookup)) then
+            info=self%lookup%storage(self%context,scope,t)
+        else
+            call measure_storage(self%context,self%scopes,self%names,scope,layout)
+            info=layout%describe(layout%locate(t))
+        end if
+    end function
 
     function attributes(self,s,k) result(info)
         use declared_types, only: entity_ref

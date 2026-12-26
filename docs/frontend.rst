@@ -488,10 +488,37 @@ points to a *different declarator* contributing SAVE through an
 equivalence set. These sources leave ``first(attr_save)`` available
 for an explicit specification on the object itself.
 
-``incomplete``
-flags detected gaps while reading the scope. A false ``violates(c)``
+``incomplete`` flags detected gaps while reading the scope. A false ``violates(c)``
 means no violation detected by the implemented checks. This on-demand
 inquiry scans the declaring scope; END BLOCK shares one scan for its locals.
+
+Storage sequences
+~~~~~~~~~~~~~~~~~
+
+On a typed index, ``q = idx%storage(s,k)`` returns ``storage_info``
+for an explicitly declared member of COMMON or EQUIVALENCE. Import
+``storage_info``, ``numeric_storage`` and ``character_storage`` from
+``flint_semantics``. For example, with ``integer a(3),b`` in statement
+2 and ``equivalence(a(2),b)``, ``idx%storage(2,2)`` reports ``offset=1``,
+``units=1``, ``total=3`` and ``unit=numeric_storage``.
+
+``offset`` is zero-based from the first unit of the common block or
+the earliest unit of an independent equivalence group. ``units`` counts
+the member's storage units and ``total`` counts the sequence, including
+trailing extensions. A negative count or offset is unknown. Positions
+count units in sequence order, even in mixed blocks. They cannot be
+used as byte offsets. ``unit`` identifies the member's unit category;
+zero means unavailable. ``common``, ``blank_common`` and ``saved``
+describe local evidence.
+
+With a selected typed project, ``peers`` counts other supplied scopes
+compared for this common block. ``size_conflict``, ``unit_conflict``,
+``save_conflict``, ``target_conflict`` and ``bind_conflict`` identify
+disagreements with those peers. ``layout_conflict`` concerns local
+positions, for example an extension before the beginning of a block.
+``incomplete`` marks missing evidence, including unsupported storage
+classes. An unlinked inquiry measures the local sequence only.
+Zero peers or clear conflict flags cannot establish program validity.
 
 Array characteristics
 ~~~~~~~~~~~~~~~~~~~~~
@@ -836,12 +863,19 @@ at this phase, independently of whether the invocation occurs.
 For finalization,
 ``effect_finalize`` can be accompanied by possible implicit invocations
 whose tokens point into a local FINAL declaration. This includes
-local parent types and types identified by TYPE IS. END BLOCK uses
-``phase_termination`` for cleanup of unsaved locals. General dynamic
-dispatch, component cleanup and early exits remain incomplete.
-
-At RETURN and procedure END, ``phase_termination`` also covers
-undefinition of unsaved equivalenced locals. For unsaved named common
+local parent types and types identified by TYPE IS. END BLOCK, RETURN
+and procedure END use ``phase_termination`` for cleanup of unsaved
+locals. RETURN includes each enclosing BLOCK before the procedure.
+Look for ``effect_invalidate`` on local pointers, possible
+``effect_deallocate`` on allocatables and ``effect_undefine`` on
+ordinary locals. Dummy arguments and function results are excluded.
+Resolved EXIT and CYCLE targets limit cleanup to the BLOCK scopes
+that the transfer leaves. A local allocatable coarray can also
+produce a synchronization event.
+For locally resolved derived types, component selections identify
+possible deallocations within the enclosing object. Recursive
+components, dynamic types and other early transfers can leave gaps.
+For unsaved named common
 the event is possible, since prior writes and other active scopes
 matter. Saved members and nonpointer blank common are excluded.
 These local inquiries retain ``gap_alias`` for unresolved storage
@@ -860,17 +894,16 @@ subject indices from the same inquiry. The answer describes selections
 before masking: ``overlap_shared``, ``overlap_disjoint`` or
 ``overlap_unknown``. For example, ``a(1:9:2)`` and ``a(10:2:-2)``
 are disjoint. Distinct declaration names alone leave overlap unknown.
-``storage_group`` identifies a shared starting position for bare
-EQUIVALENCE objects, following transitive associations. Whole scalars
-in the same group overlap. A selected object such as ``a(2)`` does
-not establish that the base starts at the same position. The alias
-gap remains for storage-associated objects. Defining a default integer,
-real or logical scalar or array element also undefines differently typed
-members of those categories at the same known position. For explicit
-element associations Flint checks literal indices against known literal
-bounds in array element order. The reverse event retains the selectors
-from the EQUIVALENCE statement. Relative offsets between arbitrary bases
-and general COMMON layouts remain unresolved.
+``storage_group`` identifies a shared starting position for base objects.
+Subjects with the same nonzero ``storage_sequence`` can be compared
+by ``storage_offset`` and ``storage_units`` when both are nonnegative.
+These identities are view-local. The alias gap remains for associated
+storage. For example, given ``equivalence(a(2),b(1))`` with default
+integer ``a`` and default real ``b``, defining ``a(4)`` undefines
+``b(3)`` when the bounds establish those positions. An implicit
+element can retain written selectors from the EQUIVALENCE statement.
+For a calculated selector with no source site, the bounds describe
+the index and the selector token span is empty.
 Vector subscripts, indirect targets and unresolved bounds can also
 leave the answer unknown. Work on unequal strides is bounded.
 

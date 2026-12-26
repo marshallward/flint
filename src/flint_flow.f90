@@ -208,9 +208,11 @@ contains
         associate(a=>r%subjects(left),b=>r%subjects(right))
             if (a%construct/=b%construct.or.a%local_token/=b%local_token) return
             if (a%indirect.or.b%indirect.or.a%image/=0.or.b%image/=0) return
-            if (a%storage_group/=0.and.a%storage_group==b%storage_group) then
-                if (.not.a%selected.and..not.b%selected.and.a%rank==0.and.b%rank==0) then
-                    answer=overlap_shared
+            if (a%storage_sequence/=0.and.a%storage_sequence==b%storage_sequence) then
+                if (min(a%storage_offset,b%storage_offset)>=0) then
+                    answer=overlap_disjoint
+                    if (max(a%storage_offset,b%storage_offset)< &
+                        min(a%storage_offset+a%storage_units,b%storage_offset+b%storage_units)) answer=overlap_shared
                     return
                 end if
             end if

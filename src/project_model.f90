@@ -2,6 +2,7 @@
 ! its units and their spellings. A project_unit borrows a unit_model and
 ! stores the bindings specific to one link.
 module project_model
+    use storage_layouts, only: storage_layout
     use array_characteristics, only: array_info
     use bound_expressions, only: pending_bounds
     use kind_queries, only: kind_query
@@ -109,6 +110,7 @@ module project_model
         type(names) :: objects, externals, intrinsics
         type(object_info), allocatable :: facts(:)
         type(type_table), allocatable :: types
+        type(storage_layout), allocatable :: layout
     end type
 
     type project_file

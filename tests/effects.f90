@@ -344,9 +344,13 @@ program test_effects
     if (.not.ok) error stop 'storage groups'
     call idx%build(file)
     call query(4)
-    if (overlap(idx,r,1,2)/=overlap_shared.or.iand(r%gaps,gap_alias)==0) error stop 'transitive equivalence'
+    j=find(effect_read,'c')
+    if (overlap(idx,r,1,r%events(j)%subject)/=overlap_shared.or.iand(r%gaps,gap_alias)==0) error stop 'transitive equivalence'
     call query(5)
-    if (overlap(idx,r,1,2)/=overlap_unknown) error stop 'equivalence offset ignored'
+    j=find(effect_read,'x')
+    if (overlap(idx,r,1,r%events(j)%subject)/=overlap_disjoint) error stop 'equivalence offset ignored'
+    j=find(effect_define,'x')
+    if (overlap(idx,r,1,r%events(j)%subject)/=overlap_shared) error stop 'associated element definition'
     block
         type(transfer_cursor) :: io
         call file%load_string('pending.f90','program pending; integer,asynchronous::a,b; integer i,j; '// &
