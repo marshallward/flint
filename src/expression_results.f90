@@ -1,7 +1,7 @@
 ! Result characteristics computed from child facts. These rules never
 ! look up declarations or change the syntax tree or reference bindings.
 module expression_results
-    use array_values, only: unknown_bound
+    use array_values, only: unknown_bound,integer_operation
     use array_specs, only: literal_bound
     use declarations, only: span
     use flint_processor, only: processor_model
@@ -16,7 +16,72 @@ module expression_results
     private
     public :: sequence_result, conditional_result, elemental_rank, section_result, binary_result, complex_result
     public :: include_rank
+    public :: section_span,section_spans,same_span
+    ! If stride is known, the two origins and difference of offsets
+    ! determine the trip count even when the count itself is unknown.
+    type section_span
+        integer :: origin(2)=0,difference=0,stride=0
+    end type
 contains
+    pure logical function same_span(a,b)
+        type(section_span), intent(in) :: a,b
+        same_span=a%stride/=0.and.a%stride==b%stride.and.a%difference==b%difference.and.all(a%origin==b%origin)
+    end function
+
+    subroutine endpoints(tree,facts,base,node,axis,x,origin)
+        type(expression_tree), intent(in) :: tree
+        type(type_fact), intent(in) :: facts(:)
+        integer, intent(in) :: base,node,axis
+        integer, intent(out) :: x(3),origin(2)
+        integer :: lo,n,p,slot
+        lo=facts(base)%lower(axis)
+        n=facts(base)%extent(axis)
+        x=[lo,unknown_bound,1]
+        origin=0
+        if (lo/=unknown_bound.and.n>=0) x(2)=lo+n-1
+        p=tree%nodes(node)%child
+        do while(p/=0)
+            slot=tree%nodes(p)%slot
+            if (slot<1.or.slot>3) then
+                x=unknown_bound
+                return
+            end if
+            x(slot)=facts(p)%integer_value
+            if (slot<=2.and.facts(p)%relative_to/=0) then
+                origin(slot)=facts(p)%relative_to
+                x(slot)=facts(p)%displacement
+            end if
+            p=tree%nodes(p)%next
+        end do
+    end subroutine
+
+    subroutine section_spans(tree,facts,j,spans)
+        use expressions, only: reference_node
+        type(expression_tree), intent(in) :: tree
+        type(type_fact), intent(in) :: facts(:)
+        integer, intent(in) :: j
+        type(section_span), intent(out) :: spans(:)
+        integer :: base,p,axis,out,x(3),origin(2)
+        if (tree%nodes(j)%kind/=reference_node) return
+        base=tree%nodes(j)%child
+        if (facts(base)%rank<1.or.facts(base)%rank>15) return
+        p=tree%nodes(base)%next
+        axis=0
+        out=0
+        do while(p/=0)
+            axis=axis+1
+            if (axis>facts(base)%rank.or.out>=size(spans)) return
+            if (tree%nodes(p)%kind==triplet_node) then
+                out=out+1
+                call endpoints(tree,facts,base,p,axis,x,origin)
+                if (all(x/=unknown_bound).and.any(origin/=0)) spans(out)=section_span(origin,x(2)-x(1),x(3))
+            else if (facts(p)%rank==1) then
+                out=out+1
+            end if
+            p=tree%nodes(p)%next
+        end do
+    end subroutine
+
     function sequence_result(v,tree,facts,a) result(f)
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
@@ -69,6 +134,8 @@ contains
                     end if
                     if (.not.same_kind(f,facts(j))) call f%set_kind(kind_unknown)
                     if (f%rank/=facts(j)%rank) f%rank=-1
+                    if (f%integer_value/=facts(j)%integer_value) f%integer_value=unknown_bound
+                    where(f%extent/=facts(j)%extent) f%extent=-1
                     if (f%char_length/=facts(j)%char_length) f%char_length=-1
                 end if
             end if
@@ -185,22 +252,19 @@ contains
         ! and upper bounds even for a negative stride.
         subroutine triplet(node,axis,out)
             integer, intent(in) :: node,axis,out
-            integer :: x(3),p,step,lo,n,last
+            integer :: x(3),step,lo,n,last,origin(2)
             lo=facts(base)%lower(axis)
             n=facts(base)%extent(axis)
-            x=[lo,unknown_bound,1]
-            if (lo/=unknown_bound.and.n>=0) x(2)=lo+n-1
-            p=tree%nodes(node)%child
-            do while(p/=0)
-                if (tree%nodes(p)%slot<1.or.tree%nodes(p)%slot>3) return
-                x(tree%nodes(p)%slot)=facts(p)%integer_value
-                p=tree%nodes(p)%next
-            end do
+            call endpoints(tree,facts,base,node,axis,x,origin)
             step=x(3)
             if (step==0) then
                 f%invalid_section=.true.
                 return
             end if
+            ! A common unknown origin cancels in the trip count. It
+            ! supplies no evidence that the selected positions are legal.
+            if (origin(1)/=origin(2)) return
+            if (origin(1)/=0) lo=unknown_bound
             if (any(x==unknown_bound)) return
             if ((step>0.and.x(2)<x(1)).or.(step<0.and.x(2)>x(1))) then
                 f%extent(out)=0
@@ -286,6 +350,16 @@ contains
         end select
         if (a%rank<0.or.b%rank<0) return
         if (a%rank==0.or.b%rank==0.or.a%rank==b%rank) f%rank=max(a%rank,b%rank)
+        if (f%rank==0.and.f%category==whole) then
+            f%integer_value=integer_operation(op,a%integer_value,b%integer_value)
+            if ((op==add.or.op==subtract).and.a%relative_to/=0) then
+                f%displacement=integer_operation(op,a%displacement,b%integer_value)
+                if (f%displacement/=unknown_bound) f%relative_to=a%relative_to
+            else if (op==add.and.b%relative_to/=0) then
+                f%displacement=integer_operation(op,a%integer_value,b%displacement)
+                if (f%displacement/=unknown_bound) f%relative_to=b%relative_to
+            end if
+        end if
         if (a%rank==0) then
             f%extent=b%extent
         else if (b%rank==0) then

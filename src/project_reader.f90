@@ -1,7 +1,9 @@
 ! Map one selected semantic view into the linked project. Snapshot checks
 ! prevent a token from another view being interpreted as a local reference.
 module project_reader
-    use array_values, only: bound_provider,array_info
+    use array_values, only: bound_provider,array_info,unknown_bound,integer_operation,integer_intrinsic
+    use expressions, only: name_node,literal_node,negative,reference_node
+    use intrinsic_catalog, only: intrinsic_id
     use kind_queries, only: kind_query
     use intrinsic_catalog, only: procedures, kind_check
     use project_model, only: double_kind
@@ -437,7 +439,7 @@ contains
         integer, intent(in) :: scope,t
         type(array_info), intent(out) :: result
         type(binding_result) :: answer
-        integer :: via
+        integer :: via,budget
         logical :: incomplete
         character(v%hi(t)-v%lo(t)) :: name
         name=transfer(v%text(v%lo(t)+1:v%hi(t)),name)
@@ -446,8 +448,108 @@ contains
         associate(d=>self%entries(answer%owner)%unit)
             if (.not.allocated(d%types)) return
             associate(obj=>d%types%objects(answer%entity))
-                if (iand(obj%attributes,is_constant)/=0.and.allocated(obj%bounds)) result=obj%bounds
+                if (iand(obj%attributes,is_constant)==0.or..not.allocated(obj%bounds)) return
+                budget=256
+                call linked_bounds(self,answer%owner,answer%entity,result,budget,0)
             end associate
+        end associate
+    end subroutine
+
+    ! Resolve in the declaring unit, including its USE renames and host
+    ! associations. The owned summary stays reusable under a different link.
+    recursive subroutine linked_bounds(self,owner,slot,result,budget,depth)
+        class(project_lookup), intent(inout) :: self
+        integer, intent(in) :: owner,slot,depth
+        type(array_info), intent(out) :: result
+        integer, intent(inout) :: budget
+        type(array_info) :: remote
+        type(kind_lookup) :: item
+        type(binding_result) :: answer
+        integer :: i,j,k,axis,n,stack(128),upper(15),count,vector_size
+        logical :: incomplete
+        if (depth>24.or.budget<=0.or.owner<=1.or.slot<=0) return
+        associate(obj=>self%entries(owner)%unit%types%objects(slot))
+            if (.not.allocated(obj%bounds)) return
+            result=obj%bounds
+            if (.not.allocated(obj%pending)) return
+            upper=unknown_bound
+            count=0
+            vector_size=-1
+            expressions: do i=1,size(obj%pending%list)
+                axis=obj%pending%list(i)%axis
+                n=0
+                associate(terms=>obj%pending%list(i)%terms)
+                    do j=1,size(terms)
+                        budget=budget-1
+                        if (budget<0) return
+                        associate(term=>terms(j))
+                            select case(term%op)
+                            case(literal_node)
+                                n=n+1
+                                stack(n)=term%value
+                            case(name_node)
+                                item=parameter_at(self,owner,trim(term%name))
+                                if (item%owner<=1) cycle expressions
+                                call linked_bounds(self,item%owner,item%slot,remote,budget,depth+1)
+                                if (remote%rank==1.and.abs(axis)==1.and.size(terms)==1.and.obj%pending%single) then
+                                    k=remote%extent(1)
+                                    if (k<1.or.k>15) cycle expressions
+                                    if (vector_size>=0.and.vector_size/=k) then
+                                        result%rank=-1
+                                        result%constraint=832
+                                        return
+                                    end if
+                                    if (vector_size<0.and.result%rank==1) result%lower(:k)=result%lower(1)
+                                    vector_size=k
+                                    result%rank=k
+                                    if (remote%count==k) then
+                                        if (axis<0) then
+                                            result%lower(:k)=remote%value(:k)
+                                        else
+                                            upper(:k)=remote%value(:k)
+                                        end if
+                                    end if
+                                    cycle expressions
+                                end if
+                                if (remote%rank/=0.or.remote%count/=0) cycle expressions
+                                n=n+1
+                                stack(n)=remote%value(1)
+                            case(negative)
+                                stack(n)=-stack(n)
+                            case(reference_node)
+                                answer=self%lookup_unit(owner,trim(term%name),site_designator,incomplete)
+                                if (incomplete.or.(answer%kind/=unbound.and.answer%kind/=intrinsic_binding)) cycle expressions
+                                k=n-term%value+1
+                                if (k>n) cycle expressions
+                                stack(k)=integer_intrinsic(intrinsic_id(term%name),stack(k:n))
+                                n=k
+                            case default
+                                n=n-1
+                                stack(n)=integer_operation(term%op,stack(n),stack(n+1))
+                            end select
+                            if (stack(n)==unknown_bound) cycle expressions
+                        end associate
+                    end do
+                end associate
+                if (n/=1) cycle
+                if (axis==0) then
+                    result%value(1)=stack(1)
+                else if (axis<0) then
+                    result%lower(-axis)=stack(1)
+                    if (obj%pending%single) result%lower=stack(1)
+                else if (axis<=15) then
+                    upper(axis)=stack(1)
+                    if (obj%pending%single) upper=stack(1)
+                else
+                    result%value(axis-15)=stack(1)
+                    count=count+1
+                end if
+            end do expressions
+            if (count>0.and.count==result%extent(1)) result%count=count
+            do i=1,min(result%rank,15)
+                if (result%lower(i)==unknown_bound.or.upper(i)==unknown_bound) cycle
+                result%extent(i)=max(0,upper(i)-result%lower(i)+1)
+            end do
         end associate
     end subroutine
 
@@ -460,7 +562,7 @@ contains
         type(linked_type), intent(out) :: info
         type(binding_result) :: answer
         character(v%hi(t)-v%lo(t)) :: name
-        integer :: via,current
+        integer :: via,current,budget
         logical :: incomplete,by_use
         opening = 0
         owner = 0
@@ -495,6 +597,13 @@ contains
         owner = answer%owner
         slot = answer%entity
         info = self%entries(owner)%type_of(answer%entity)
+        if (allocated(self%entries(owner)%unit%types)) then
+            if (allocated(self%entries(owner)%unit%types%objects(slot)%pending)) then
+                budget=256
+                call linked_bounds(self,owner,slot,info%bounds,budget,0)
+                info%rank=info%bounds%rank
+            end if
+        end if
         info%use_associated=by_use
     end subroutine
 

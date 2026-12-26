@@ -7,7 +7,7 @@ module project_summary
     use procedure_interfaces, only: read_interface
     use flint_statements, only: stmt_subroutine
     use declared_types, only: attributes_known, whole
-    use flint_statements, only: stmt_function, stmt_program, stmt_submodule, stmt_type
+    use flint_statements, only: stmt_function, stmt_program, stmt_module,stmt_submodule, stmt_type
     use bulk_scanner, only: lower
     use preprocessing, only: macro_history
     use frontend, only: source_index, index_buffer
@@ -714,10 +714,15 @@ contains
                         ref=locals%find(text,lo,hi,hash,decl%entities(h)%tokens%first,st(s)%scope,.false.)
                         if (ref%statement/=s.or.ref%entity/=h) ref=declared_entity(st,s,h)
                         if (allocated(info%bounds)) deallocate(info%bounds)
-                        call resolved_facts(view,st,locals,ref,local,bounds)
+                        if (d%kind==stmt_module.or.d%kind==stmt_submodule) then
+                            call resolved_facts(view,st,locals,ref,local,bounds,pending=info%pending)
+                        else
+                            call resolved_facts(view,st,locals,ref,local,bounds)
+                        end if
                         info%rank=local%rank
                         info%attributes=local%attributes
-                        if (local%rank>0.or.bounds%corank/=0.or.(ref%constant_value%first/=0.and.info%category==whole)) then
+                        if (local%rank>0.or.bounds%corank/=0.or.allocated(info%pending).or. &
+                            (ref%constant_value%first/=0.and.info%category==whole)) then
                             allocate(info%bounds,source=bounds)
                         end if
                         if (info%category==string_type) info%char_length=declared_length(view, &

@@ -478,6 +478,21 @@ to ``assignment_shape``. A repeated destination vector index instead
 contributes to ``assignment_destination``. These fields do not check
 all bounds or establish that all runtime subscripts are valid.
 
+For scalar integers, ``type_fact%integer_value`` supplies a known
+value or ``unknown_bound``. This includes selected arithmetic and
+intrinsic results, such as ``size(a(i:i+6:2))`` when ``i`` is a
+stable local integer. The section has four elements wherever the
+reference is valid. Its absolute position can remain unknown.
+A known value alone does not establish that the expression satisfies
+the constant expression requirements of 10.1.12.
+
+The evaluator limits integer magnitudes, work and recursion. It
+leaves unsupported expressions, cyclic definitions and out-of-range
+results unknown. The original expression tree and source remain
+available. Source summaries can retain unresolved integer operations
+and names for a later link; those names resolve in the declaring
+module. The same summary can participate in different links.
+
 ``call idx%provider(binding,file,dependency_path)`` looks up the file
 owning a linked object or selected procedure after inference. ``file``
 is a one-based summary index, or zero without a linked identity. The

@@ -784,6 +784,8 @@ contains
         integer :: t
         call vector_review()
         call dimensions_review()
+        call constant_review()
+        call provider_review()
         call inspect('program p; integer,dimension(4)::x,y(2,2); x=1; y=1; end',3,stmt_assignment)
         call operand(1,f,b)
         if (f%rank/=1) error stop 'shared dimension'
@@ -914,6 +916,107 @@ contains
         if (has(effect_undefine,'x')) error stop 'wrong overlay offset'
         call idx%statement_effects(6,r,w)
         call report('decl-offset',has(effect_undefine,'x'))
+    end subroutine
+
+    subroutine constant_review()
+        use flint_semantics, only: array_info,unknown_bound
+        use flint_statements, only: stmt_declaration
+        type(array_info) :: a
+        type(type_fact) :: f
+        type(reference_binding) :: b
+        call inspect('program p; integer,parameter::k=3,n=2**k; real a(n+1),b(9); a=b; end',4,stmt_assignment)
+        call report('constant-power',checked(assignment_valid,0))
+        call inspect('program p; integer,parameter::k=-7,n=abs(k/2)+modulo(k,3); integer a(max(1,n)),b(5); a=b; end', &
+            4,stmt_assignment)
+        call report('constant-intrinsics',checked(assignment_valid,0))
+        call inspect('program p; integer i; i=min(2**4,abs(-9))+mod(-7,3); end',3,stmt_assignment)
+        call operand(2,f,b)
+        call report('constant-expression',f%integer_value==8)
+        call inspect('program p; integer,parameter::n=2; real a(0:n,4),b(size(a,dim=1),ubound(a,2)),c(3,4); '// &
+            'b=c; end',4,stmt_assignment)
+        call report('constant-dimension',checked(assignment_valid,0))
+        call inspect('program p; integer a(2,3),b(size(a)),c(6); b=c; end',3,stmt_assignment)
+        call report('constant-size',checked(assignment_valid,0))
+        call inspect('program p; integer a(5:2),b; b=lbound(a,1)+ubound(a,1); end',3,stmt_assignment)
+        call operand(2,f,b)
+        call report('constant-empty',f%integer_value==1)
+        call inspect('program p; integer a(size(a)); end',2,stmt_declaration)
+        a=idx%array(2,1)
+        if (a%extent(1)>=0) error stop 'cyclic specification'
+        call inspect('subroutine s; integer,external::abs; integer a(abs(-3)),b(3); a=b; end',4,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_shape)) error stop 'shadowed intrinsic'
+        call inspect('program p; integer,parameter::n=2**1000; end',2,stmt_declaration)
+        a=idx%array(2,1)
+        if (a%value(1)/=unknown_bound) error stop 'large power'
+        call inspect('program p; integer,parameter::n=mod(2,0); end',2,stmt_declaration)
+        a=idx%array(2,1)
+        if (a%value(1)/=unknown_bound) error stop 'undefined remainder'
+        call inspect('subroutine s(i); integer i,a(20),b(4); b=a(i-1:i+5:2); end',3,stmt_assignment)
+        call report('section-relative',checked(assignment_valid,0))
+        call inspect('subroutine s(i); integer i,a(20),b; b=size(a(i:i+6:2)); end',3,stmt_assignment)
+        call operand(2,f,b)
+        call report('section-relative-size',f%integer_value==4)
+        call inspect('subroutine s(i); integer i,a(20),b(2); b=a(4+i:i:-2); end',3,stmt_assignment)
+        call report('section-relative-reverse',checked(assignment_invalid,assignment_shape))
+        call inspect('subroutine s(i); integer i,a(20),b(0); b=a(i+1:i); end',3,stmt_assignment)
+        call report('section-relative-empty',checked(assignment_valid,0))
+        call inspect('subroutine s(i,j); integer i,j,a(20),b(20); a(i:j:2)=b(i+1:j+1:2); end',3,stmt_assignment)
+        call operand(2,f,b)
+        call report('section-relative-pair',f%extent(1)<0.and.checked(assignment_valid,0))
+        call inspect('subroutine s(i,j); integer i,j,a(20),b(20); a(i:j)=b(i:j+1); end',3,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_shape)) error stop 'possibly empty sections'
+        call inspect('subroutine s(i,j); integer i,j,a(20),b(20); a(i:j)=b(j:i); end',3,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_shape)) error stop 'swapped section bounds'
+        call inspect('subroutine s(i,j); integer i,j,a(20),b(20); a(i:j:2)=b(i:j:3); end',3,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_shape)) error stop 'unrelated section strides'
+        call inspect('subroutine s(i,j); integer i,j,a(20),b(4); b=a(i:j+3); end',3,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_shape)) error stop 'unrelated endpoints'
+        call inspect('subroutine s(i); integer i,a(20),b(4); volatile i; b=a(i:i+3); end',4,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_shape)) error stop 'volatile endpoints'
+        call inspect('subroutine s(i); integer i,a(20),b(4); b=a(i:i+3:i); end',3,stmt_assignment)
+        if (.not.checked(assignment_unknown,assignment_shape)) error stop 'variable stride'
+    end subroutine
+
+    subroutine provider_review()
+        type(analysis_set), target :: project
+        type(analysis_file), target :: source
+        logical :: ok
+        call project%reserve(4)
+        call source%load_string('mesh.f90','module mesh; use rows,only:r=>n; use cols,only:c=>n; '// &
+            'use absent,only:other; integer,parameter::width=max(r,c)+1,sz(2)=[r,c],gap=r+other; '// &
+            'integer grid(0:r-1,c),vec(width),matrix(sz); end module',ok)
+        call project%capture(2,source,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'mesh capture'
+        call source%load_string('rows.f90','module rows; integer,parameter::n=2; end module',ok)
+        call project%capture(3,source,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'row capture'
+        call source%load_string('cols.f90','module cols; integer,parameter::n=3; end module',ok)
+        call project%capture(4,source,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'column capture'
+        call file%load_string('consumer.f90','program p; use mesh,only:w=>width,sz,grid,vec,gap,matrix; '// &
+            'integer,parameter::r=8,c=9,other=2; integer a(w),b(2,3),x(sz),y(4),bad(3,2),z(gap); '// &
+            'a=y; b=grid; x=b; y=vec; bad=grid; z=y; b=matrix; end',ok)
+        call project%capture(1,file,ok,types=.true.,operands=.false.)
+        if (.not.ok) error stop 'mesh consumer capture'
+        call project%link(.true.,ok)
+        if (.not.ok) error stop 'mesh link'
+        call project%select_file(1,file,ok)
+        if (.not.ok) error stop 'mesh selection'
+        call idx%build(file,lookup=project%imports)
+        verdict=idx%assignment(5)
+        call report('provider-constant',verdict%status==assignment_valid)
+        verdict=idx%assignment(6)
+        call report('provider-grid',verdict%status==assignment_valid)
+        verdict=idx%assignment(7)
+        call report('provider-vector',verdict%status==assignment_valid)
+        verdict=idx%assignment(8)
+        call report('provider-chain',verdict%status==assignment_valid)
+        verdict=idx%assignment(9)
+        call report('provider-mismatch',verdict%status==assignment_invalid.and.verdict%reason==assignment_shape)
+        verdict=idx%assignment(10)
+        call report('provider-unavailable',verdict%status==assignment_unknown.and.verdict%reason==assignment_shape)
+        verdict=idx%assignment(11)
+        if (verdict%status/=assignment_valid) error stop 'provider vector shape'
     end subroutine
 
     subroutine linked_declarations()

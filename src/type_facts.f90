@@ -53,6 +53,8 @@ module type_facts
         integer :: char_length=-1
         integer :: extent(15)=-1,lower(15)=unknown_bound
         integer :: integer_value=unknown_bound,corank=-1
+        ! A local scalar declaration token plus a known displacement.
+        integer :: relative_to=0,displacement=0
         logical :: shape_conflict=.false.,invalid_section=.false.
     contains
         procedure :: set_kind

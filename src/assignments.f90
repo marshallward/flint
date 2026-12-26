@@ -5,6 +5,7 @@ submodule (flint_semantics) assignment_analysis
     use flint_statements, only: stmt_where, stmt_where_stmt
     use declared_types, only: unknown, whole, cmplx_type, derived, string_type, boolean, is_polymorphic
     use argument_checks, only: shape_operand, expression_extents
+    use expression_results, only: same_span
     use procedure_checks, only: compare_type, check_destination
     use type_facts, only: same_kind
     implicit none
@@ -51,7 +52,7 @@ contains
         if (x%fact%invalid_section.or.x%fact%shape_conflict) call pair%destination%reject(assignment_shape)
         n=x%fact%rank
         if (n>=1.and.n<=size(x%extent)) &
-            call expression_extents(v,tree,facts,refs,shape_operand(tree,facts,root),x%extent(:n))
+            call expression_extents(v,tree,facts,refs,shape_operand(tree,facts,root),x%extent(:n),x%spans(:n))
         select case(role)
         case(role_lhs)
             pair%lhs=x
@@ -133,6 +134,7 @@ contains
             else if (.not.reallocate) then
                 do j=1,n
                     if (lhs%extent(j)<0.or.other%extent(j)<0) then
+                        if (same_span(lhs%spans(j),other%spans(j))) cycle
                         call check%uncertain(assignment_shape)
                     else if (lhs%extent(j)/=other%extent(j)) then
                         call check%reject(assignment_shape)

@@ -1,15 +1,17 @@
 ! Selected-view array characteristics. No provider token survives a link.
 module array_values
     use iso_fortran_env, only: int64
+    use intrinsic_catalog, only: intrinsic_id,procedures
+    use bulk_scanner, only: fold_span
     use declarations, only: span, attr_rank,attr_value,spelling
     use semantic_views, only: semantic_source
     use syntax, only: statement
     use declared_types, only: entity_ref, declaration_lookup, declaration_facts, facts_for, &
         is_pointer,is_allocatable,is_dummy,is_assumed_rank,is_assumed_shape,whole,mark_optional_dummy,declared_shape
-    use array_specs, only: dimension_spec,literal_bound,literal_extents
+    use array_specs, only: dimension_spec,literal_bound,literal_extents,sequence_size
     use coarray_syntax, only: coshape_spec,read_coshape
     use expressions, only: expression_tree,read_expression,parse_complete,name_node,literal_node, &
-        group_node,positive,negative,add,subtract,multiply,divide,array_node,type_spec_node
+        group_node,positive,negative,add,subtract,multiply,divide,power,array_node,type_spec_node,reference_node,keyword_node
     implicit none
     private
     integer, parameter, public :: unknown_bound=-huge(0)
@@ -20,11 +22,35 @@ module array_values
         ! -1 unknown; scalar constants use value(1), vectors use :count.
         integer :: count=-1,value(15)=unknown_bound
     end type
+    ! Only unresolved module expressions need owned storage. In postfix
+    ! order operands precede their operator; no selected-view tokens remain.
+    type, public :: bound_term
+        integer :: op=0,value=0
+        character(63) :: name=''
+    end type
+    ! Axis zero is the scalar initializer, -i and i are lower and
+    ! upper bounds, and 15+i is element i of a vector initializer.
+    type pending_bound
+        integer :: axis=0
+        type(bound_term), allocatable :: terms(:)
+    end type
+    type, public :: pending_bounds
+        logical :: single=.false.
+        type(pending_bound), allocatable :: list(:)
+    end type
     type, abstract, public :: bound_provider
     contains
         procedure(get_parameter), deferred :: bound_parameter
+        procedure(visible_function), deferred :: allows_intrinsic
     end type
     abstract interface
+        logical function visible_function(self,v,scope,name)
+            import bound_provider,semantic_source
+            class(bound_provider), intent(inout) :: self
+            type(semantic_source), intent(in) :: v
+            integer, intent(in) :: scope
+            character(*), intent(in) :: name
+        end function
         subroutine get_parameter(self,v,scope,t,result)
             import bound_provider,semantic_source,array_info
             class(bound_provider), intent(inout) :: self
@@ -33,19 +59,120 @@ module array_values
             type(array_info), intent(out) :: result
         end subroutine
     end interface
-    public :: resolved_facts, integer_expression
+    public :: resolved_facts, integer_operation,integer_intrinsic,array_inquiry
 contains
+    ! DIM=0 here denotes an omitted argument. Empty axes have inquiry
+    ! bounds 1:0 irrespective of their written bounds (16.9.119, 16.9.215).
+    integer function array_inquiry(name,rank,lower,extent,axis) result(x)
+        character(*), intent(in) :: name
+        integer, intent(in) :: rank,lower(:),extent(:),axis
+        x=unknown_bound
+        if (rank<1.or.rank>size(extent).or.axis<0.or.axis>rank) return
+        if (axis==0) then
+            if (name/='size') return
+            x=sequence_size(rank,extent,lower)
+            if (x<0.or.x>limit) x=unknown_bound
+            return
+        end if
+        if (extent(axis)<0) return
+        select case(name)
+        case('size')
+            x=extent(axis)
+        case('lbound')
+            x=merge(1,lower(axis),extent(axis)==0)
+        case('ubound')
+            if (extent(axis)==0) then
+                x=0
+            else if (lower(axis)/=unknown_bound) then
+                x=lower(axis)+extent(axis)-1
+            end if
+        end select
+        if (abs(x)>limit) x=unknown_bound
+    end function
+
+    ! The same checked arithmetic applies to local bounds, linked summaries
+    ! and postorder expression facts. Never evaluate a host-sized power first.
+    pure integer function integer_operation(op,l,r) result(x)
+        integer, intent(in) :: op,l,r
+        integer(int64) :: wide,factor
+        integer :: exponent
+        x=unknown_bound
+        if (l==unknown_bound.or.r==unknown_bound) return
+        wide=l
+        select case(op)
+        case(add)
+            wide=wide+r
+        case(subtract)
+            wide=wide-r
+        case(multiply)
+            wide=wide*r
+        case(divide)
+            if (r==0) return
+            wide=wide/r
+        case(power)
+            if (l==0.and.r<=0) return
+            if (r<0.and.abs(l)>1) then
+                x=0
+                return
+            end if
+            exponent=abs(r)
+            factor=l
+            wide=1
+            do while(exponent>0)
+                if (btest(exponent,0)) wide=wide*factor
+                if (abs(wide)>limit) return
+                exponent=exponent/2
+                if (exponent==0) exit
+                factor=factor*factor
+                if (abs(factor)>limit) return
+            end do
+        case default
+            return
+        end select
+        if (abs(wide)<=limit) x=int(wide)
+    end function
+
+    pure integer function integer_intrinsic(id,values) result(x)
+        integer, intent(in) :: id,values(:)
+        integer :: n
+        x=unknown_bound
+        n=size(values)
+        if (id<=0.or.n<1.or.any(values==unknown_bound)) return
+        select case(procedures(id)%name)
+        case('abs')
+            if (n==1) x=abs(values(1))
+        case('max')
+            if (n>=2) x=maxval(values)
+        case('min')
+            if (n>=2) x=minval(values)
+        case('mod','modulo','sign','dim')
+            if (n/=2) return
+            associate(a=>values(1),b=>values(2))
+                select case(procedures(id)%name)
+                case('mod')
+                    if (b/=0) x=mod(a,b)
+                case('modulo')
+                    if (b/=0) x=modulo(a,b)
+                case('sign')
+                    x=sign(a,b)
+                case('dim')
+                    x=dim(a,b)
+                    if (x>limit) x=unknown_bound
+                end select
+            end associate
+        end select
+    end function
+
     ! Only small integer operations required for bounds. Keep intermediate
     ! products wide and bound both recursion and total expansion of aliases.
-    integer function integer_expression(v,items,names,scope,tokens,imports) result(value)
+    recursive integer function integer_expression(v,items,names,scope,tokens,imports,budget) result(value)
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: items(0:)
         class(declaration_lookup), intent(in) :: names
         integer, intent(in) :: scope
         type(span), intent(in) :: tokens
         class(bound_provider), optional, intent(inout) :: imports
-        integer :: budget
-        budget=128
+        integer, intent(inout) :: budget
         value=scalar(tokens,scope,0)
     contains
         recursive integer function scalar(s,owner,depth) result(x)
@@ -84,11 +211,53 @@ contains
             x=scalar(ref%constant_value,ref%scope,depth)
         end function
 
+        recursive integer function inquiry(tree,j,id,owner,depth) result(x)
+            type(expression_tree), intent(in) :: tree
+            integer, intent(in) :: j,id,owner,depth
+            type(entity_ref) :: ref
+            type(declaration_facts) :: decl
+            type(dimension_spec) :: axes(15)
+            type(array_info) :: a
+            integer :: t,k,axis
+            x=unknown_bound
+            if (j==0.or.depth>24.or.budget<=0) return
+            if (tree%nodes(j)%kind/=name_node) return
+            t=tree%nodes(j)%token
+            axis=0
+            k=tree%nodes(j)%next
+            if (k/=0) then
+                if (tree%nodes(k)%next/=0) return
+                if (tree%nodes(k)%kind==keyword_node) then
+                    if (spelling(v%text,v%lo,v%hi,tree%nodes(k)%token)/='dim') return
+                    k=tree%nodes(k)%child
+                end if
+                axis=evaluate(tree,k,owner,depth+1)
+                if (axis<1.or.axis>15) return
+            end if
+            ref=names%find(v%text,v%lo,v%hi,v%hash,t,owner,.true.)
+            if (present(imports).and.(ref%statement==0.or.ref%scope/=owner)) then
+                call imports%bound_parameter(v,owner,t,a)
+                if (a%rank>=0) then
+                    x=array_inquiry(procedures(id)%name,a%rank,a%lower,a%extent,axis)
+                    return
+                end if
+            end if
+            if (ref%entity<=0) return
+            decl=facts_for(v,items,ref,names,axes)
+            if (decl%rank<=0.or.decl%rank>15.or.decl%shape%first==0) return
+            a%rank=decl%rank
+            ! Re-enter the same bound rules, charging for the declaration
+            ! as well as its expression nodes to bound cyclic inquiries.
+            budget=budget-8
+            if (budget<=0) return
+            call resolve_array(v,items,names,ref,decl,axes,a,budget,imports)
+            x=array_inquiry(procedures(id)%name,a%rank,a%lower,a%extent,axis)
+        end function
+
         recursive integer function evaluate(tree,j,owner,depth) result(x)
             type(expression_tree), intent(in) :: tree
             integer, intent(in) :: j,owner,depth
-            integer :: a,b,l,r
-            integer(int64) :: wide
+            integer :: a,b,l,r,t,id,n,values(16)
             x=unknown_bound
             budget=budget-1
             if (depth>24.or.budget<0.or.j==0) return
@@ -102,25 +271,36 @@ contains
                 case(group_node,positive,negative)
                     x=evaluate(tree,a,owner,depth+1)
                     if (node%kind==negative.and.x/=unknown_bound) x=-x
-                case(add,subtract,multiply,divide)
+                case(reference_node)
+                    if (tree%nodes(a)%kind/=name_node) return
+                    t=tree%nodes(a)%token
+                    id=intrinsic_id(spelling(v%text,v%lo,v%hi,t))
+                    if (id==0) return
+                    if (.not.names%allows_intrinsic(v,items,t,owner,present(imports))) return
+                    if (present(imports)) then
+                        if (.not.imports%allows_intrinsic(v,owner,trim(procedures(id)%name))) return
+                    end if
+                    n=0
+                    b=tree%nodes(a)%next
+                    select case(procedures(id)%name)
+                    case('size','lbound','ubound')
+                        x=inquiry(tree,b,id,owner,depth+1)
+                        return
+                    end select
+                    do while(b/=0)
+                        if (n==size(values)) return
+                        n=n+1
+                        values(n)=evaluate(tree,b,owner,depth+1)
+                        if (values(n)==unknown_bound) return
+                        b=tree%nodes(b)%next
+                    end do
+                    x=integer_intrinsic(id,values(:n))
+                case(add,subtract,multiply,divide,power)
                     b=tree%nodes(a)%next
                     l=evaluate(tree,a,owner,depth+1)
                     if (l==unknown_bound) return
                     r=evaluate(tree,b,owner,depth+1)
-                    if (r==unknown_bound) return
-                    wide=l
-                    select case(node%kind)
-                    case(add)
-                        wide=wide+r
-                    case(subtract)
-                        wide=wide-r
-                    case(multiply)
-                        wide=wide*r
-                    case(divide)
-                        if (r==0) return
-                        wide=wide/r
-                    end select
-                    if (abs(wide)<=limit) x=int(wide)
+                    x=integer_operation(node%kind,l,r)
                 end select
             end associate
         end function
@@ -128,7 +308,8 @@ contains
 
     ! Keep the axis spans on the stack. Every typed consumer gets the
     ! same refinement of the structural declaration, including RANK(0).
-    subroutine resolved_facts(v,items,names,ref,info,result,imports)
+    subroutine resolved_facts(v,items,names,ref,info,result,imports,pending)
+        type(pending_bounds), allocatable, optional, intent(out) :: pending
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: items(0:)
         class(declaration_lookup), intent(in) :: names
@@ -137,6 +318,7 @@ contains
         type(array_info), intent(out) :: result
         class(bound_provider), optional, intent(inout) :: imports
         type(dimension_spec) :: axes(15)
+        integer :: budget
         info=facts_for(v,items,ref,names,axes)
         result%rank=info%rank
         if (ref%entity<=0) return
@@ -149,14 +331,135 @@ contains
                 end if
             end associate
         end if
-        call resolve_array(v,items,names,ref,info,axes,result,imports)
+        budget=512
+        call resolve_array(v,items,names,ref,info,axes,result,budget,imports)
+        if (present(pending)) call capture_bounds(v,ref,info,axes,result,pending)
         info%rank=result%rank
         if (result%rank==0) info%attributes=iand(info%attributes,not(is_assumed_shape))
         if (info%shape%first==0.and.result%rank>0.and.iand(info%attributes,ior(is_pointer,is_allocatable))==0) &
             info%attributes=ior(info%attributes,is_assumed_shape)
     end subroutine
 
-    subroutine resolve_array(v,items,names,ref,info,axes,result,imports)
+    subroutine capture_bounds(v,ref,info,axes,result,pending)
+        type(semantic_source), intent(in) :: v
+        type(entity_ref), intent(in) :: ref
+        type(declaration_facts), intent(in) :: info
+        type(dimension_spec), intent(in) :: axes(15)
+        type(array_info), intent(in) :: result
+        type(pending_bounds), allocatable, intent(out) :: pending
+        type(pending_bound) :: work(46)
+        type(expression_tree) :: tree
+        type(bound_term) :: stack(128)
+        integer :: i,j,n,used
+        logical :: ok
+        n=0
+        if (ref%constant_value%first/=0.and.info%spec%category==whole) then
+            if (info%rank==0.and.result%value(1)==unknown_bound) then
+                call save(ref%constant_value,0)
+            else if (info%rank==1.and.result%count<0) then
+                call read_expression(v,ref%constant_value,tree)
+                if (tree%status==parse_complete.and.tree%root/=0) then
+                    if (tree%nodes(tree%root)%kind==array_node) then
+                        j=tree%nodes(tree%root)%child
+                        do while(j/=0)
+                            if (tree%nodes(j)%kind/=type_spec_node) then
+                                if (n==15) exit
+                                call store(j,16+n)
+                                if (.not.ok) then
+                                    n=0
+                                    exit
+                                end if
+                            end if
+                            j=tree%nodes(j)%next
+                        end do
+                    end if
+                end if
+            end if
+        end if
+        if (info%shape%first/=0.and.result%constraint==0) then
+            do i=1,15
+                if (axes(i)%rule==0) exit
+                if (result%extent(i)>=0.or.axes(i)%upper%first==0) cycle
+                if (result%lower(i)==unknown_bound) call save(axes(i)%lower,-i)
+                call save(axes(i)%upper,i)
+            end do
+        end if
+        if (n==0) return
+        allocate(pending)
+        pending%single=axes(1)%rule==815.and.axes(2)%rule==0
+        allocate(pending%list(n))
+        do i=1,n
+            pending%list(i)%axis=work(i)%axis
+            call move_alloc(work(i)%terms,pending%list(i)%terms)
+        end do
+    contains
+        subroutine save(tokens,axis)
+            type(span), intent(in) :: tokens
+            integer, intent(in) :: axis
+            if (tokens%first==0) return
+            call read_expression(v,tokens,tree)
+            if (tree%status==parse_complete.and.tree%root/=0) call store(tree%root,axis)
+        end subroutine
+        subroutine store(root,axis)
+            integer, intent(in) :: root,axis
+            used=0
+            ok=.true.
+            call emit(root,0)
+            if (.not.ok) return
+            n=n+1
+            work(n)%axis=axis
+            work(n)%terms=stack(:used)
+        end subroutine
+        recursive subroutine emit(k,depth)
+            integer, intent(in) :: k,depth
+            integer :: child,t
+            type(bound_term) :: term
+            if (depth>24.or.used>=size(stack)) then
+                ok=.false.
+                return
+            end if
+            associate(node=>tree%nodes(k))
+                term%op=node%kind
+                child=node%child
+                select case(node%kind)
+                case(name_node)
+                    t=node%token
+                    if (v%hi(t)-v%lo(t)>len(term%name)) ok=.false.
+                    if (ok) call fold_span(v%text,v%lo(t),v%hi(t),term%name)
+                case(literal_node)
+                    ok=literal_bound(v,span(node%first,node%last),term%value)
+                case(group_node,positive)
+                    call emit(child,depth+1)
+                    return
+                case(negative,add,subtract,multiply,divide,power,reference_node)
+                    if (node%kind==reference_node) then
+                        if (tree%nodes(child)%kind/=name_node) then
+                            ok=.false.
+                            return
+                        end if
+                        t=tree%nodes(child)%token
+                        term%name=spelling(v%text,v%lo,v%hi,t)
+                        if (intrinsic_id(term%name)==0) ok=.false.
+                        child=tree%nodes(child)%next
+                    end if
+                    do while(child/=0.and.ok)
+                        call emit(child,depth+1)
+                        term%value=term%value+1
+                        child=tree%nodes(child)%next
+                    end do
+                case default
+                    ok=.false.
+                end select
+            end associate
+            if (used>=size(stack)) ok=.false.
+            if (.not.ok) return
+            used=used+1
+            stack(used)=term
+        end subroutine
+    end subroutine
+
+    recursive subroutine resolve_array(v,items,names,ref,info,axes,result,budget,imports)
+        integer, intent(inout) :: budget
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: items(0:)
         class(declaration_lookup), intent(in) :: names
@@ -194,7 +497,7 @@ contains
                 associate(a=>d%attributes(i))
                     if (a%kind/=attr_rank) cycle
                     if (a%last<a%first+3) return
-                    x=integer_expression(v,items,names,ref%scope,span(a%first+2,a%last-1),imports)
+                    x=integer_expression(v,items,names,ref%scope,span(a%first+2,a%last-1),imports,budget)
                     if (x/=unknown_bound) then
                         if (x<0.or.x>15) then
                             result%constraint=863
@@ -214,7 +517,7 @@ contains
         if (ref%constant_value%first/=0.and.info%spec%category==whole) then
             if (info%rank==0) then
                 result%count=0
-                result%value(1)=integer_expression(v,items,names,ref%scope,ref%constant_value,imports)
+                result%value(1)=integer_expression(v,items,names,ref%scope,ref%constant_value,imports,budget)
             else if (info%rank==1.and.is_constructor(ref%constant_value)) then
                 call constructor(ref%constant_value,ref%scope,result%value,result%count)
             end if
@@ -240,11 +543,11 @@ contains
             else if (n>0.and.n<=15) then
                 do i=1,n
                     x=1
-                    if (axes(i)%lower%first/=0) x=integer_expression(v,items,names,ref%scope,axes(i)%lower,imports)
+                    if (axes(i)%lower%first/=0) x=integer_expression(v,items,names,ref%scope,axes(i)%lower,imports,budget)
                     if (axes(i)%upper%first==0.and.iand(info%attributes,ior(is_allocatable,is_pointer))/=0) cycle
                     result%lower(i)=x
                     if (x==unknown_bound.or.axes(i)%upper%first==0) cycle
-                    x=integer_expression(v,items,names,ref%scope,axes(i)%upper,imports)
+                    x=integer_expression(v,items,names,ref%scope,axes(i)%upper,imports,budget)
                     if (x/=unknown_bound) result%extent(i)=max(0,x-result%lower(i)+1)
                 end do
                 if (n==1.and.axes(1)%star/=0.and.result%count>=0) result%extent(1)=result%count
@@ -262,7 +565,7 @@ contains
             end select
         end function
 
-        subroutine constructor(tokens,owner,values,count)
+        recursive subroutine constructor(tokens,owner,values,count)
             type(span), intent(in) :: tokens
             integer, intent(in) :: owner
             integer, intent(out) :: values(15),count
@@ -280,7 +583,7 @@ contains
                     if (node%kind/=type_spec_node) then
                         if (k==15) return
                         k=k+1
-                        values(k)=integer_expression(v,items,names,owner,span(node%first,node%last),imports)
+                        values(k)=integer_expression(v,items,names,owner,span(node%first,node%last),imports,budget)
                         if (values(k)==unknown_bound) return
                     end if
                     j=node%next
@@ -289,7 +592,7 @@ contains
             count=k
         end subroutine
 
-        subroutine bound(tokens,values,count)
+        recursive subroutine bound(tokens,values,count)
             type(span), intent(in) :: tokens
             integer, intent(out) :: values(15),count
             type(entity_ref) :: src
@@ -328,7 +631,7 @@ contains
                 call constructor(tokens,ref%scope,values,count)
                 if (count>=0) return
             end if
-            k=integer_expression(v,items,names,ref%scope,tokens,imports)
+            k=integer_expression(v,items,names,ref%scope,tokens,imports,budget)
             values=k
         end subroutine
     end subroutine

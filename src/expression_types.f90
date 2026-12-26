@@ -1,9 +1,9 @@
 ! Optional facts indexed by expression node. The syntax tree stays reusable
 ! even when a declaration or the meaning of an operator is unknown.
 module expression_types
-    use array_values, only: array_info,resolved_facts,unknown_bound,integer_expression
+    use array_values, only: array_info,resolved_facts,unknown_bound,integer_intrinsic,array_inquiry
     use array_specs, only: literal_bound
-    use expressions, only: triplet_node
+    use intrinsic_catalog, only: extremum,absolute_value,arithmetic_pair,array_size,bound_result
     use intrinsic_catalog, only: elemental_function
     use argument_checks, only: constructor_size
     use flint_lexical, only: literal_length
@@ -363,6 +363,8 @@ contains
                 f%lower=bounds%lower
             else if (info%rank==0.and.bounds%count==0) then
                 f%integer_value=bounds%value(1)
+            else if (info%rank==0.and.f%category==whole.and..not.ref%unstable.and..not.ref%callable) then
+                f%relative_to=ref%name
             end if
             if (f%category==derived) then
                 ! Resolve the type in the declaring scope, even when a
@@ -719,6 +721,7 @@ contains
 
         function intrinsic_call(id,base,call_node) result(f)
             integer, intent(in) :: id,base,call_node
+            integer :: values(16),n,j
             type(type_fact) :: f
             type(argument_map) :: args
             type(argument_check) :: checked
@@ -741,6 +744,35 @@ contains
                 f=intrinsic_result(proc%rule,args,v,tree,scope,names,facts,base,bindings)
                 if (args%status/=matched) return
                 if (elemental_function(proc)) call elemental_shape(f,base)
+                if (f%rank==0.and.f%category==whole) then
+                    select case(proc%rule)
+                    case(array_size,bound_result)
+                        j=0
+                        if (args%value(2)/=0) then
+                            j=facts(args%value(2))%integer_value
+                            if (j<1) return
+                        end if
+                        associate(arg=>facts(args%value(1)))
+                            f%integer_value=array_inquiry(proc%name,arg%rank,arg%lower,arg%extent,j)
+                        end associate
+                    case(absolute_value,arithmetic_pair,extremum)
+                        if (proc%rule==extremum) then
+                            j=tree%nodes(base)%next
+                            n=0
+                            do while(j/=0)
+                                if (n==size(values)) return
+                                n=n+1
+                                values(n)=facts(j)%integer_value
+                                j=tree%nodes(j)%next
+                            end do
+                        else
+                            n=merge(1,2,proc%rule==absolute_value)
+                            if (any(args%value(:n)==0)) return
+                            values(:n)=facts(args%value(:n))%integer_value
+                        end if
+                        f%integer_value=integer_intrinsic(id,values(:n))
+                    end select
+                end if
                 select case(proc%check)
                 case(kind_check)
                     f%inquiry_value=facts(args%value(1))%kind_value
@@ -769,6 +801,7 @@ contains
                     if (facts(a)%category<=cmplx_type) f=facts(a)
                     if (node%kind==negative.and.f%integer_value/=unknown_bound) f%integer_value=-f%integer_value
                     if (node%kind==negative) f%inquiry_value=0
+                    if (node%kind==negative) f%relative_to=0
                 case (logical_not)
                     if (facts(a)%category==boolean) f=facts(a)
                 case (reference_node)
@@ -796,11 +829,12 @@ contains
                     b=tree%nodes(a)%next
                     f=binary_result(node%kind,facts(a),facts(b),names%processor)
                 end select
-                if (node%kind/=name_node.and.node%parent/=0.and.f%category==whole.and.f%rank==0) then
-                    if (tree%nodes(node%parent)%kind==triplet_node.and.f%integer_value==unknown_bound) &
-                        f%integer_value=integer_expression(v,st,names,scope,span(node%first,node%last),lookup)
-                end if
                 if (node%kind/=name_node.and.f%rank>0) f%lower=1
+                select case(node%kind)
+                case(name_node,add,subtract,group_node,positive,keyword_node)
+                case default
+                    f%relative_to=0
+                end select
                 do while(a/=0)
                     f%invalid_section=f%invalid_section.or.facts(a)%invalid_section
                     f%shape_conflict=f%shape_conflict.or.facts(a)%shape_conflict

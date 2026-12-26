@@ -192,7 +192,7 @@ $(OUT)/syntax.o: $(OUT)/intrinsic_catalog.o $(OUT)/program_units.o $(OUT)/statem
 $(OUT)/binding_maps.o: $(OUT)/semantic_views.o
 $(OUT)/declared_types.o: $(OUT)/procedure_headers.o $(OUT)/type_selectors.o $(OUT)/array_specs.o
 $(OUT)/kind_queries.o: $(OUT)/intrinsic_arguments.o $(OUT)/array_specs.o
-$(OUT)/array_values.o: $(OUT)/declared_types.o $(OUT)/coarrays.o
+$(OUT)/array_values.o: $(OUT)/declared_types.o $(OUT)/coarrays.o $(OUT)/intrinsic_catalog.o
 $(OUT)/procedure_interfaces.o: $(OUT)/kind_queries.o $(OUT)/attribute_objects.o $(OUT)/array_values.o
 $(OUT)/symbols.o: $(OUT)/procedure_interfaces.o $(OUT)/header_syntax.o $(OUT)/specification_syntax.o
 $(OUT)/statistics.o: $(OUT)/bulk.o $(OUT)/syntax.o $(OUT)/declarations.o $(OUT)/symbols.o
@@ -211,7 +211,7 @@ $(OUT)/argument_association.o: $(OUT)/expressions.o $(OUT)/project_names.o $(OUT
 $(OUT)/intrinsic_arguments.o: $(OUT)/intrinsic_catalog.o $(OUT)/argument_association.o
 $(OUT)/expression_results.o: $(OUT)/type_facts.o $(OUT)/expressions.o
 $(OUT)/intrinsic_types.o: $(OUT)/expression_results.o $(OUT)/intrinsic_arguments.o $(OUT)/symbols.o $(OUT)/argument_checks.o
-$(OUT)/argument_checks.o: $(OUT)/requirements.o $(OUT)/expressions.o
+$(OUT)/argument_checks.o: $(OUT)/requirements.o $(OUT)/expression_results.o
 $(OUT)/procedure_checks.o: $(OUT)/procedure_interfaces.o $(OUT)/argument_association.o $(OUT)/argument_checks.o \
                            $(OUT)/argument_reasons.o $(OUT)/project_reader.o
 $(OUT)/intrinsic_checks.o: $(OUT)/intrinsic_arguments.o $(OUT)/argument_checks.o $(OUT)/argument_reasons.o

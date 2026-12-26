@@ -107,9 +107,8 @@ Zero in the constraint field leaves other requirements open.
 The shared declaration inquiry follows integer parameters, grouping,
 signs and bounded addition, subtraction, multiplication and division.
 Source summaries carry resolved values and extents through USE,
-including renames. A provider expression that needs another module
-during summary capture can still lack a value. The inquiry does not
-attempt general evaluation of specification expressions.
+including renames. Some expressions need a project link before their
+operands are available.
 
 For ``integer a(0:9,4)``, the section ``a(::2,4:1:-2)`` has shape
 ``[5,2]``. Subclause 9.5.3.4.2 defines the omitted endpoints, prohibits
@@ -123,6 +122,44 @@ The probes check a mismatch inside a sum, the shape of ABS applied
 to an array expression, SUM with a known DIM and RESHAPE with a
 literal shape vector. A mismatch on one axis remains detectable when
 another axis has runtime extent.
+
+Integer values and runtime sections
+------------------------------------
+
+The follow-up to ``388ff53`` adds 17 questions. The integer evaluator
+supports powers, integer division toward zero, ABS, MIN, MAX, DIM,
+SIGN, MOD and MODULO. For example, ``mod(-7,3)`` is −1 whereas
+``modulo(-7,3)`` is 2. SIZE can return a single extent or a total
+element count. LBOUND and UBOUND with DIM return 1 and 0 respectively
+for an empty dimension, regardless of the written lower bound.
+These are selected value rules. Proving that an entire expression is
+a constant expression (10.1.12) or a valid specification expression
+(10.1.11) requires additional checks.
+
+The linked tests supply four sources. Two export different values
+under the same name. A third module uses both::
+
+    use rows, only: r => n
+    use cols, only: c => n
+    integer, parameter :: width=max(r,c)+1, sz(2)=[r,c]
+    integer grid(0:r-1,c), vec(width), matrix(sz)
+
+With ``r=2`` and ``c=3``, both matrices have shape ``[2,3]`` and
+``vec`` has four elements. The consumer declares its own ``r`` and
+``c``. Under 14.2.2 the provider's USE associations determine the
+values used in its declarations. An unavailable import in the provider
+leaves a dependent extent unknown even if the consumer declares a
+matching name. The summary stores selected unresolved operations and
+their operand spellings; the link supplies the declarations.
+
+Subclause 9.5.3.4.2 also permits reasoning about sections without
+knowing their absolute position. For stable local integers ``i`` and
+``j``, ``a(i-1:i+5:2)`` has four elements. The sections ``a(i:j:2)``
+and ``b(i+1:j+1:2)`` have equal lengths, including when both are
+empty. By contrast, ``a(i:j)`` and ``b(i:j+1)`` could both be empty
+or could differ in length. Flint leaves that comparison unknown.
+These conclusions concern shape; the runtime indices still need to
+be in bounds whenever elements are selected.
 
 Definition restrictions
 -----------------------
@@ -185,7 +222,7 @@ Binding-only capture retains its separate structural path.
      - Eligibility, conflicts and order independence need systematic checks.
    * - Linked array
      - Rank, provider, ALLOCATABLE and potential allocation survive separate declarations.
-     - Only extents resolved during source capture survive linking.
+     - Some expressions depend on runtime data or unsupported operations.
    * - Linked scalar
      - Inline and separate TARGET and PARAMETER survive.
      - Only selected integer initializers supply bound values.
@@ -297,8 +334,9 @@ Further work
    and more complex designators. Preserve legal writes inside the
    module and its descendants. LFortran's ``protected_stmt_01.f90``
    and ``submodule_62.f90`` provide useful controls.
-3. Resolve more vector expressions and bounds that depend on
-   multiple providers. Extend checks of runtime-dependent sections.
+3. Extend evaluation to more array constructors, element references
+   and intrinsic inquiries across providers. Check further cases of
+   section conformance with variable strides.
 4. Add declaration validity checks using the collected evidence,
    then extend implicit maps, specification expression analysis and
    storage layout. Keep checks of lifetime and association distinct

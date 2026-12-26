@@ -1,6 +1,7 @@
 ! Statement numbers and regions refer to the primary file. Tree nodes
 ! refer to the composed context when project-owned includes participate.
 module flint_semantics
+    use expression_results, only: section_span
     use array_values, only: array_info,resolved_facts,unknown_bound
     use flint_effects, only: effect_workspace, statement_effects
     use flint_processor, only: processor_model, gfortran_model
@@ -115,6 +116,7 @@ module flint_semantics
         type(reference_binding), allocatable :: refs(:)
     end type
     type operand_info
+        type(section_span) :: spans(15)
         type(type_fact) :: fact
         type(reference_binding) :: ref
         integer :: node=0, extent(15)=-1

@@ -42,14 +42,24 @@ module declared_types
         ! RHS of the named constant definition, excluding the equals sign.
         type(span) :: constant_value
         type(span) :: separate_coshape
+        logical :: unstable=.false.
     end type
     ! A declaration can refer to other entities in its declaring scope.
     ! Keep lookup independent of the procedure and project summaries.
     type, abstract, public :: declaration_lookup
     contains
         procedure(find_entity), deferred :: find
+        procedure(visible_function), deferred :: allows_intrinsic
     end type
     abstract interface
+        logical function visible_function(self,v,items,t,scope,linked)
+            import declaration_lookup,semantic_source,statement
+            class(declaration_lookup), intent(in) :: self
+            type(semantic_source), intent(in) :: v
+            type(statement), intent(in) :: items(0:)
+            integer, intent(in) :: t,scope
+            logical, intent(in) :: linked
+        end function
         function find_entity(self,text,lo,hi,hash,t,owner,host,derived,procedures) result(ref)
             import declaration_lookup, entity_ref
             class(declaration_lookup), intent(in) :: self

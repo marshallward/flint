@@ -1,6 +1,7 @@
 ! Requirements on a single associated actual. No procedure catalogue,
 ! source-name lookup or particular argument ordering is needed here.
 module argument_checks
+    use expression_results, only: section_span,section_spans,same_span
     use iso_fortran_env, only: int8, int16
     use type_facts, only: type_fact, reference_binding, arguments_valid, arguments_invalid, arguments_unknown, &
                           kind_explicit, kind_unknown, same_kind
@@ -174,6 +175,7 @@ contains
         type(reference_binding), intent(in) :: bindings(:)
         integer, intent(in) :: left,right,conflict,missing
         integer :: n,a,b,i,x(15),y(15)
+        type(section_span) :: first(15),second(15)
         n=facts(left)%rank
         if (n==0.or.facts(right)%rank==0) return
         if (n<0.or.facts(right)%rank<0) then
@@ -193,10 +195,11 @@ contains
                 if (same_name(v%text,v%lo,v%hi,v%hash,tree%nodes(a)%token,tree%nodes(b)%token)) return
             end if
         end if
-        call expression_extents(v,tree,facts,bindings,a,x(:n))
-        call expression_extents(v,tree,facts,bindings,b,y(:n))
+        call expression_extents(v,tree,facts,bindings,a,x(:n),first(:n))
+        call expression_extents(v,tree,facts,bindings,b,y(:n),second(:n))
         do i=1,n
             if (x(i)<0.or.y(i)<0) then
+                if (same_span(first(i),second(i))) cycle
                 call self%uncertain(missing)
             else if (x(i)/=y(i)) then
                 call self%reject(conflict)
@@ -232,7 +235,8 @@ contains
         end do
     end function
 
-    subroutine expression_extents(v,tree,facts,bindings,j,values)
+    subroutine expression_extents(v,tree,facts,bindings,j,values,spans)
+        type(section_span), optional, intent(out) :: spans(:)
         type(semantic_source), intent(in) :: v
         type(expression_tree), intent(in) :: tree
         type(type_fact), intent(in) :: facts(:)
@@ -241,6 +245,9 @@ contains
         integer, intent(out) :: values(:)
         values=-1
         if (size(values)>15) return
+        if (present(spans)) then
+            if (any(facts(j)%extent(:size(values))<0)) call section_spans(tree,facts,j,spans)
+        end if
         if (any(facts(j)%extent(:size(values))>=0)) then
             values=facts(j)%extent(:size(values))
             return

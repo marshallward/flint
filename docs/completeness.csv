@@ -171,3 +171,20 @@ shape-reshape,16.9.175,R1520 R1033,,Infer,partial,observed,Does RESHAPE with a l
 extent-import-vector,8.5.8.2(1),R818 R1409,,Infer,partial,observed,Does a renamed imported vector establish the local rank and extents?
 extent-import-scalar,8.5.8.2(2),R815 R1409,,Infer,partial,observed,Can separate and inline imported constants participate in multidimensional bounds?
 extent-import-array,10.2.1.2,R1409 R1033,,Infer,partial,observed,Does an imported matrix retain enough shape information to reject a transposed destination?
+constant-power,10.1.5.2.1,R1005 R1008 R1029,,Infer,partial,observed,Can an integer power of a named constant supply an array extent?
+constant-intrinsics,10.1.12,R1006 R1032 R1520,,Infer,partial,observed,Do integer division toward zero and MODULO with a negative dividend supply a bound through ABS and MAX?
+constant-expression,10.1.5.2.2,R1007 R1520,,Infer,partial,observed,Does a scalar expression combining MIN and a negative MOD expose its integer value?
+constant-dimension,16.9.194,R815 R1520,,Infer,partial,observed,Can SIZE with keyword DIM and UBOUND supply separate extents?
+constant-size,16.9.194,R815 R1520,,Infer,partial,observed,Does SIZE without DIM count all elements of a declared matrix?
+constant-empty,16.9.119 and 16.9.215,R1520 R1007,,Infer,verified,observed,Do inquiry bounds for an empty dimension give one and zero?
+section-relative,9.5.3.4.2(3),R922 R924,,Infer,partial,observed,Can two endpoints relative to one dummy establish a positive-stride section length?
+section-relative-size,16.9.194,R922 R1520,,Infer,partial,observed,Does SIZE see the extent of a section with a runtime origin?
+section-relative-reverse,9.5.3.4.2(4),R922 R924 R1033,,Infer,partial,observed,Does a reverse section with a common origin expose a shape mismatch?
+section-relative-empty,9.5.3.4.2(3),R922 R1033,,Infer,verified,observed,Does a section from i+1 through i with default stride have zero extent?
+section-relative-pair,9.5.3.4.2(3),R922 R1033,,Infer,partial,observed,Can two sections shifted by the same amount conform with unknown individual lengths?
+provider-constant,14.2.2,R1409 R1032 R1520,,Infer,partial,observed,Can a renamed constant depend on two independently renamed imports?
+provider-grid,8.5.8.2,R815 R1409,,Infer,partial,observed,Do two providers supply different dimensions of one imported matrix?
+provider-vector,8.5.8.2(1),R818 R1409,,Infer,partial,observed,Can a vector initializer draw one element from each of two providers?
+provider-chain,14.2.2,R815 R1409,,Infer,partial,observed,Does an imported array recover its extent through a provider-local named constant?
+provider-mismatch,10.2.1.2,R1033 R1409,,Infer,partial,observed,Does the linked shape reject swapped extents despite equal element counts?
+provider-unavailable,14.2.2,R1409 R815,,Infer,partial,observed,Does a missing provider leave the extent unknown despite a matching consumer spelling?

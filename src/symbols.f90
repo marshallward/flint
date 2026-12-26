@@ -1,5 +1,7 @@
 ! Scope-local name indexing, association visibility and lookup.
 module symbols
+    use flint_statements, only: stmt_volatile,stmt_asynchronous
+    use declarations, only: attr_volatile,attr_asynchronous
     use declared_types, only: declaration_lookup, is_protected
     use flint_statements, only: stmt_protected, stmt_codimension
     use kind_queries, only: kind_query, read_query
@@ -256,6 +258,7 @@ contains
             if (allocated(items(s)%decl)) then
                 do j=1,size(items(s)%decl%entities)
                     declared=declared_entity(items,s,j)
+                    declared%unstable=items(s)%decl%has(attr_volatile).or.items(s)%decl%has(attr_asynchronous)
                     if (full.and.iand(declared%attributes,is_optional)/=0) call mark_optional_dummy(imports,items,declared)
                     call self%add(hash,declared)
                 end do
@@ -264,6 +267,7 @@ contains
             else if (items(s)%kind == stmt_dimension .or. items(s)%kind == stmt_target .or. items(s)%kind==stmt_codimension.or. &
                      items(s)%kind == stmt_allocatable .or. items(s)%kind == stmt_pointer .or. &
                      items(s)%kind == stmt_common .or. items(s)%kind == stmt_parameter .or. &
+                     items(s)%kind==stmt_volatile.or.items(s)%kind==stmt_asynchronous.or. &
                      items(s)%kind == stmt_optional .or. items(s)%kind == stmt_intent.or.items(s)%kind==stmt_protected) then
                 if (first_attribute == 0) first_attribute = s
             else if (full .and. items(s)%kind == stmt_use) then
@@ -449,7 +453,7 @@ contains
                     ref%constant_value=value
                     call self%add(v%hash,ref)
                 end do
-            case (stmt_optional,stmt_intent,stmt_protected)
+            case (stmt_optional,stmt_intent,stmt_protected,stmt_volatile,stmt_asynchronous)
                 i=items(s)%code+1
                 if (items(s)%kind==stmt_intent) then
                     if (i+3>v%stmt(s+1)) cycle
@@ -460,7 +464,9 @@ contains
                     if (v%hash(t)==0) cycle
                     ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.false.)
                     if (ref%entity<=0) cycle
-                    if (items(s)%kind==stmt_protected) then
+                    if (items(s)%kind==stmt_volatile.or.items(s)%kind==stmt_asynchronous) then
+                        ref%unstable=.true.
+                    else if (items(s)%kind==stmt_protected) then
                         ref%attributes=ior(ref%attributes,is_protected)
                     else if (items(s)%kind==stmt_optional) then
                         ref%attributes=ior(ref%attributes,is_optional)
