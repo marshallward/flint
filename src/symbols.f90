@@ -446,6 +446,7 @@ contains
                     ref=self%find(v%text,v%lo,v%hi,v%hash,t,scope,host=.false.)
                     if (ref%entity<=0) cycle
                     ref%attributes=ior(ref%attributes,is_constant)
+                    ref%constant_value=value
                     call self%add(v%hash,ref)
                 end do
             case (stmt_optional,stmt_intent,stmt_protected)

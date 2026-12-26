@@ -8,7 +8,7 @@ module argument_checks
                            reference_node, array_node, complex_node
     use expressions, only: type_spec_node, logical_not, power, multiply, divide, add, subtract, concat, &
                            eq, ne, lt, le, gt, ge, logical_and, logical_or, equivalent, inequivalent
-    use array_specs, only: literal_extents, element_count, vector_extents
+    use array_specs, only: literal_extents, element_count
     use declared_types, only: same_name, unknown
     use binding_maps, only: data_binding, intrinsic_binding
     use flint_lexical, only: lexical_form, describe_atom, integer_rule, real_rule
@@ -242,11 +242,10 @@ contains
         values=-1
         select case(tree%nodes(j)%kind)
         case(name_node)
-            if (bindings(j)%upper_vector%first/=0) then
-                call vector_extents(v,bindings(j)%upper_vector,values)
-            else if (bindings(j)%declared_shape%first/=0) then
-                call literal_extents(v,bindings(j)%declared_shape,values)
-            end if
+            associate(b=>bindings(j))
+                if (b%declared_shape%first/=0) call literal_extents(v,b%declared_shape,values, &
+                    upper_vector=b%upper_vector,lower_vector=b%lower_vector)
+            end associate
         case(array_node)
             if (size(values)==1) values(1)=constructor_size(tree,facts,j)
         end select
@@ -265,7 +264,8 @@ contains
         case(array_node)
             total=constructor_size(tree,facts,j)
         case(name_node)
-            if (present(bindings)) total=element_count(v,bindings(j)%declared_shape,facts(j)%rank)
+            if (present(bindings)) total=element_count(v,bindings(j)%declared_shape,facts(j)%rank, &
+                upper_vector=bindings(j)%upper_vector,lower_vector=bindings(j)%lower_vector)
         end select
     end function
 

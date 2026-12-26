@@ -28,7 +28,7 @@ module type_facts
         ! Borrowed from a local declaration. Read extents only when a
         ! relation between actual arguments needs more than their ranks.
         type(span) :: declared_shape
-        type(span) :: upper_vector
+        type(span) :: upper_vector,lower_vector
         logical :: use_associated=.false.
     contains
         procedure :: module_parameter

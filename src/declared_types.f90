@@ -2,6 +2,7 @@
 module declared_types
     use iso_fortran_env, only: int16
     use array_specs, only: array_spec_rank, literal_bound, literal_extents, dimension_spec, ordinary_bound, bounds_rank
+    use array_specs, only: constructor_extent
     use declarations, only: attr_rank, attr_protected
     use type_selectors, only: type_selector, read_selector
     use procedure_headers, only: header_spec, read_procedure_header, dummy_arguments
@@ -38,6 +39,8 @@ module declared_types
         logical :: callable=.false.
         type(span) :: separate_shape
         integer(int16) :: attributes=0
+        ! RHS of the named constant definition, excluding the equals sign.
+        type(span) :: constant_value
     end type
     ! A declaration can refer to other entities in its declaring scope.
     ! Keep lookup independent of the procedure and project summaries.
@@ -70,7 +73,7 @@ module declared_types
     type declaration_facts
         type(type_specification) :: spec
         type(span) :: shape
-        type(span) :: upper_vector
+        type(span) :: upper_vector,lower_vector
         integer :: rank=-1
         integer(int16) :: attributes=0
     end type
@@ -239,12 +242,12 @@ contains
                     items(ref%statement)%decl%entities(ref%entity)%length_spec(),f%spec%char_length)
             end associate
         end if
-        f%rank=declared_rank(v,items,ref,f%shape,f%attributes,names,f%upper_vector)
+        f%rank=declared_rank(v,items,ref,f%shape,f%attributes,names,f%upper_vector,f%lower_vector)
         f%attributes=ior(f%attributes,f%spec%attributes)
     end function
 
-    integer function declared_rank(v,items,ref,bounds,attributes,names,upper_vector) result(rank)
-        type(span), optional, intent(out) :: upper_vector
+    integer function declared_rank(v,items,ref,bounds,attributes,names,upper_vector,lower_vector) result(rank)
+        type(span), optional, intent(out) :: upper_vector,lower_vector
         class(declaration_lookup), optional, intent(in) :: names
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: items(0:)
@@ -253,7 +256,7 @@ contains
         integer(int16), optional, intent(out) :: attributes
         integer :: rule,i,value,sizes(2)
         type(dimension_spec) :: candidate
-        type(span) :: shape
+        type(span) :: shape,lo,hi,expr
         logical :: rank_unknown
         rank=-1
         if (present(attributes)) attributes=ref%attributes
@@ -282,7 +285,12 @@ contains
             associate(attrs=>items(ref%statement)%decl%attributes)
                 do i=1,size(attrs)
                     if (attrs(i)%kind/=attr_rank.or.attrs(i)%last<attrs(i)%first+3) cycle
-                    if (.not.literal_bound(v,span(attrs(i)%first+2,attrs(i)%last-1),value)) return
+                    expr=span(attrs(i)%first+2,attrs(i)%last-1)
+                    hi=expr
+                    if (present(names)) then
+                        if (named_size(expr,hi)/=ordinary_bound) return
+                    end if
+                    if (.not.literal_bound(v,hi,value)) return
                     if (value<0.or.value>15) return
                     rank=value
                     if (rank>0.and.present(attributes)) call record_shape(820,attributes)
@@ -296,29 +304,41 @@ contains
         else
             rank = array_spec_rank(v, shape, rule,candidate)
             if (present(names).and.candidate%rule/=0) then
-                sizes(1)=named_size(candidate%lower)
-                sizes(2)=named_size(candidate%upper,upper_vector)
+                sizes(1)=named_size(candidate%lower,lo)
+                sizes(2)=named_size(candidate%upper,hi)
                 if (any(sizes/=ordinary_bound)) rank=bounds_rank(v,candidate,sizes)
-                if (present(upper_vector).and.candidate%lower%first==0.and.candidate%upper%first>0) then
-                    select case(spelling(v%text,v%lo,v%hi,candidate%upper%first))
-                    case('[','(/')
-                        upper_vector=candidate%upper
-                    end select
+                if (candidate%upper%first>0.and.rank>0) then
+                    if (lo%first/=candidate%lower%first.or.hi%first/=candidate%upper%first.or. &
+                        constructor(lo).or.constructor(hi)) then
+                        if (present(upper_vector)) upper_vector=hi
+                        if (present(lower_vector)) lower_vector=lo
+                    end if
                 end if
             end if
-            if (present(attributes)) call record_shape(rule,attributes)
+            if (present(attributes).and.rank/=0) call record_shape(rule,attributes)
         end if
     contains
+        logical function constructor(tokens)
+            type(span), intent(in) :: tokens
+            constructor=.false.
+            if (tokens%first==0.or.tokens%last<=tokens%first+1) return
+            select case(spelling(v%text,v%lo,v%hi,tokens%first))
+            case('[','(/')
+                constructor=.true.
+            end select
+        end function
+
         ! R818/R821: the vector's extent determines rank. Its values
         ! are not needed. Never recurse into another symbolic bound.
         integer function named_size(bound,initializer) result(n)
-            type(span), optional, intent(out) :: initializer
+            type(span), intent(out) :: initializer
             type(span), intent(in) :: bound
-            type(entity_ref) :: source
+            type(entity_ref) :: source,limit
             type(span) :: dims
-            integer :: t,extent(1)
+            integer :: t,extent(1),form,k
             logical :: unresolved
             n=ordinary_bound
+            initializer=bound
             t=bound%first
             if (t==0.or.t/=bound%last) return
             if (v%hash(t)==0) return
@@ -326,15 +346,29 @@ contains
             if (source%statement==0) return
             dims=declared_shape(items,source,unresolved)
             if (unresolved) n=-1
+            if (source%constant_value%first/=0) initializer=source%constant_value
             if (dims%first==0) return
             call literal_extents(v,dims,extent)
             n=extent(1)
+            ! One more lookup for n(k). Resolve k in n's declaring
+            ! scope, even if the consumer has a local k of its own.
+            if (n<0.and.dims%last==dims%first+2) then
+                t=dims%first+1
+                if (v%hash(t)/=0) then
+                    limit=names%find(v%text,v%lo,v%hi,v%hash,t,source%scope,.true.)
+                    if (limit%constant_value%first/=0) then
+                        if (literal_bound(v,limit%constant_value,k)) n=max(0,k)
+                    end if
+                end if
+            end if
+            ! 8.5.8.6(3): a starred named constant takes its extent
+            ! from the initializer. A dummy's final star has no extent.
+            if (n<0.and.constructor(initializer)) then
+                if (array_spec_rank(v,dims,form)==1) then
+                    if (form==825) n=constructor_extent(v,initializer)
+                end if
+            end if
             if (n>15) n=-1
-            if (.not.present(initializer).or.n<=0.or.candidate%lower%first/=0) return
-            if (source%entity<=0.or.iand(source%attributes,is_constant)==0) return
-            associate(init=>items(source%statement)%decl%entities(source%entity)%initialization)
-                if (init%first>0) initializer=span(init%first+1,init%last)
-            end associate
         end function
     end function
 
@@ -372,7 +406,12 @@ contains
             ref=entity_ref(items(s)%scope,s,j,decl%entities(j)%tokens%first,decl%is_procedure)
             ref%attributes=attributes_known
             if (ref%callable) ref%attributes=ior(ref%attributes,is_procedure)
-            if (decl%is_parameter) ref%attributes=ior(ref%attributes,is_constant)
+            if (decl%is_parameter) then
+                ref%attributes=ior(ref%attributes,is_constant)
+                associate(init=>decl%entities(j)%initialization)
+                    if (init%first>0) ref%constant_value=span(init%first+1,init%last)
+                end associate
+            end if
             if (decl%is_pointer) ref%attributes=ior(ref%attributes,is_pointer)
             if (decl%has(attr_allocatable)) ref%attributes=ior(ref%attributes,is_allocatable)
             if (decl%has(attr_optional)) ref%attributes=ior(ref%attributes,is_optional)

@@ -133,3 +133,17 @@ decl-linked-flag,8.6.2,R832 R833,,Infer,partial,observed,Does the imported bindi
 decl-linked-constant,8.6.11,R854 R855,,Infer,partial,observed,Does the imported binding retain separate PARAMETER?
 decl-linked-target,8.6.15,R862 R863,,Infer,partial,observed,Does the imported binding retain separate TARGET?
 decl-linked-write,8.5.13,R854 R855 R1033,C852,Infer,partial,observed,Does assignment reject an imported separately declared named constant?
+array-pair,8.5.8.2(3),R818 R819 R1033,C832,Infer,verified,observed,Do paired named vectors yield the expected two extents?
+array-order,8.5.8.2(3),R818 R819 R1033,,Infer,verified,observed,Does exchanging unequal extents fail shape conformance despite equal element counts?
+array-shared-upper,8.5.8.2(3),R818 R817,,Infer,verified,observed,Does one scalar upper bound apply along both dimensions?
+array-shared-lower,8.5.8.2(3),R818 R816,,Infer,verified,observed,Does one scalar lower bound apply along both dimensions?
+array-empty-axis,8.5.8.2(4),R818 R1033,,Infer,verified,observed,Does a reversed range yield zero extent for exactly one dimension?
+array-implied-bound,8.5.8.6(3),R825 R818,C838,Infer,partial,observed,Does an implied-shape integer constructor supply the size and values of a bound vector?
+array-host-size,8.5.8.2(1),R818 R855,C833,Infer,partial,observed,Does the size of a host bound vector use the host parameter despite a local homonym?
+array-runtime-lower,8.5.8.2(5),R818 R1033,,Infer,verified,observed,Is shape conformance unknown when a scalar lower bound depends on a dummy?
+array-unequal,8.5.8.2,R818 R819,C832,Infer,partial,observed,Does inference withhold rank when the two named bound vectors differ in size?
+array-named-rank,8.5.17(2),R829,C863,Infer,partial,observed,Does a named integer constant give an ordinary dummy rank two and assumed shape?
+array-empty-lower,8.5.8.3(2),R821,,Infer,verified,observed,Does an empty vector of lower bounds declare a scalar without assumed shape?
+array-tail,15.5.2.12(3),R818 R917 R1521,,Infer,verified,observed,Does the fourth element of a six-element array supply a three-element sequence?
+array-short,15.5.2.12(6),R818 R917 R1521,,Infer,verified,observed,Does the fifth element of that array fail with a short sequence?
+array-dummy-size,15.5.2.12(6),R818 R1521 R1524,,Infer,verified,observed,Do vector bounds on the dummy require six elements when only five are supplied?

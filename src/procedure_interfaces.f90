@@ -83,7 +83,7 @@ contains
                                 arg%parameterized=decl%spec%last>f%type_name+1
                             end if
                             if (f%rank<0) f%rank=info%rank
-                            if (info%shape%first/=0) call count_elements(d,info%shape)
+                            if (info%shape%first/=0) call count_elements(d,info%shape,info%upper_vector,info%lower_vector)
                             if (info%spec%default_kind) call f%set_kind(kind_default)
                             if (info%spec%double_precision) call f%set_kind(kind_double)
                             t=info%spec%selector%first
@@ -155,7 +155,8 @@ contains
             call record_shape(rule,sig%dummy(index)%attributes)
             call count_elements(index,bounds)
         end subroutine
-        subroutine count_elements(index,bounds)
+        subroutine count_elements(index,bounds,upper,lower)
+            type(span), optional, intent(in) :: upper,lower
             integer, intent(in) :: index
             type(span), intent(in) :: bounds
             associate(arg=>sig%dummy(index))
@@ -165,10 +166,10 @@ contains
                 if (arg%declared%rank==1.and.bounds%last==bounds%first+2) then
                     if (v%hash(bounds%first+1)/=0) then
                         arg%extent_dummy=slot(bounds%first+1)
-                        return
+                        if (arg%extent_dummy/=0) return
                     end if
                 end if
-                arg%elements=element_count(v,bounds,arg%declared%rank)
+                arg%elements=element_count(v,bounds,arg%declared%rank,upper_vector=upper,lower_vector=lower)
             end associate
         end subroutine
         subroutine intent_spec(index,token)

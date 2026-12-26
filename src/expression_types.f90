@@ -338,6 +338,7 @@ contains
                 bindings(part)%attributes=info%attributes
                 bindings(part)%declared_shape=info%shape
                 bindings(part)%upper_vector=info%upper_vector
+                bindings(part)%lower_vector=info%lower_vector
             end if
             f=specification(v,names,info%spec,ref%scope)
             if (info%spec%selector%last>info%spec%selector%first) then

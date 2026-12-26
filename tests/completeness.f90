@@ -626,6 +626,53 @@ contains
         if (sig%dummy(1)%declared%rank/=2) error stop 'host vector dummy rank'
     end subroutine
 
+    subroutine vector_review()
+        use flint_semantics, only: arguments_invalid
+        use argument_reasons, only: sequence_short
+        use declared_types, only: is_assumed_shape
+        type(type_fact) :: f
+        type(reference_binding) :: b
+        character(*), parameter :: pair='program p; integer,parameter::lo(2)=[0,-1],hi(2)=[1,1]; '
+        character(*), parameter :: callee='contains; subroutine s(x); integer x(3); end subroutine; end'
+        call inspect(pair//'integer a(lo:hi),b(2,3); a=b; end',4,stmt_assignment)
+        call report('array-pair',checked(assignment_valid,0),.true.)
+        call inspect(pair//'integer a(lo:hi),b(3,2); a=b; end',4,stmt_assignment)
+        call report('array-order',checked(assignment_invalid,assignment_shape),.true.)
+        call inspect(pair//'integer a(lo:1),b(2,3); a=b; end',4,stmt_assignment)
+        call report('array-shared-upper',checked(assignment_valid,0),.true.)
+        call inspect(pair//'integer a(0:hi),b(2,2); a=b; end',4,stmt_assignment)
+        call report('array-shared-lower',checked(assignment_valid,0),.true.)
+        call inspect('program p; integer a([1,4]:[3,2]),b(3,0); a=b; end',3,stmt_assignment)
+        call report('array-empty-axis',checked(assignment_valid,0),.true.)
+        call inspect('program p; integer,parameter::n(*)=[2,3]; integer a(n),b(2,3); a=b; end',4,stmt_assignment)
+        call report('array-implied-bound',checked(assignment_valid,0),.true.)
+        call inspect('program p; integer k; parameter(k=2); integer n(k); parameter(n=[2,3]); '// &
+            'block; integer,parameter::k=3; integer a(n),b(2,3); a=b; end block; end',9,stmt_assignment)
+        call report('array-host-size',checked(assignment_valid,0),.true.)
+        call inspect('subroutine s(m); integer m; integer,parameter::hi(2)=[2,3]; integer a(m:hi),b(2,3); '// &
+            'a=b; end',5,stmt_assignment)
+        call report('array-runtime-lower',checked(assignment_unknown,assignment_shape),.true.)
+        call inspect('program p; integer,parameter::lo(2)=[1,1],hi(3)=[2,3,4]; integer a(lo:hi); a=1; end',4,stmt_assignment)
+        call operand(1,f,b)
+        call report('array-unequal',f%rank<0,.true.)
+        call inspect('subroutine s(x); integer,parameter::n=2; real,rank(n)::x; x=1; end',4,stmt_assignment)
+        call operand(1,f,b)
+        call report('array-named-rank',f%rank==2.and.iand(b%attributes,is_assumed_shape)/=0,.true.)
+        call inspect('subroutine s(x); integer,parameter::lo(0)=[integer::]; real x(lo:); x=1; end',4,stmt_assignment)
+        call operand(1,f,b)
+        call report('array-empty-lower',f%rank==0.and.iand(b%attributes,is_assumed_shape)==0,.true.)
+        call inspect(pair//'integer a(lo:hi); call s(a(1,0)); '//callee,4,stmt_call)
+        b=idx%call_binding(4)
+        call report('array-tail',b%argument_status==arguments_valid,.true.)
+        call inspect(pair//'integer a(lo:hi); call s(a(0,1)); '//callee,4,stmt_call)
+        b=idx%call_binding(4)
+        call report('array-short',b%argument_status==arguments_invalid.and.b%argument_reason==sequence_short,.true.)
+        call inspect(pair//'integer a(5); call s(a); contains; subroutine s(x); integer x(lo:hi); '// &
+            'end subroutine; end',4,stmt_call)
+        b=idx%call_binding(4)
+        call report('array-dummy-size',b%argument_status==arguments_invalid.and.b%argument_reason==sequence_short,.true.)
+    end subroutine
+
     subroutine shape_review()
         use flint_statements, only: stmt_declaration, stmt_codimension
         use flint_semantics, only: array_spec, coshape_spec
@@ -637,6 +684,7 @@ contains
         type(coshape_spec) :: co
         type(span) :: bounds
         integer :: t
+        call vector_review()
         call inspect('program p; integer,dimension(4)::x,y(2,2); x=1; y=1; end',3,stmt_assignment)
         call operand(1,f,b)
         if (f%rank/=1) error stop 'shared dimension'

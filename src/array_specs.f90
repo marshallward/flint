@@ -4,13 +4,13 @@ module array_specs
     use semantic_views, only: semantic_source
     use declarations, only: span, spelling, group_end
     use expressions, only: expression_tree, read_expression, array_node, group_node, type_spec_node, &
-                           literal_node, positive, negative
+                           literal_node, positive, negative, parse_complete
     use flint_lexical, only: lexical_form, describe_atom, integer_rule
     implicit none
     private
     public :: array_spec, dimension_spec, read_array_spec, array_spec_rank, literal_extents
     public :: element_count, literal_bound
-    public :: bounds_rank, vector_extents
+    public :: bounds_rank, constructor_extent
     integer, parameter, public :: ordinary_bound=-2
     type dimension_spec
         type(span) :: lower, upper
@@ -42,56 +42,85 @@ contains
         if (present(rule)) rule=merge(spec%rule,0,spec%complete)
     end function array_spec_rank
 
-    ! Only a simple integer constructor with default lower bounds.
-    ! Read the values lazily; knowing the vector size alone suffices for rank.
-    subroutine vector_extents(v,tokens,extents)
+    ! 8.5.8.2(3): a scalar bound applies along every axis. A vector
+    ! supplies one bound per axis. Read values only on an extent inquiry.
+    logical function bound_values(v,tokens,values) result(known)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: tokens
-        integer, intent(out) :: extents(:)
+        integer, intent(out) :: values(:)
         type(expression_tree) :: tree
-        integer :: i,item,x,values(size(extents))
-        extents=-1
-        if (tokens%first<=0.or.tokens%last<=tokens%first+1) return
+        integer :: i,item,x
+        known=.false.
+        if (tokens%first<=0) return
+        if (literal_bound(v,tokens,x)) then
+            values=x
+            known=.true.
+            return
+        end if
+        if (tokens%last<=tokens%first+1) return
         call read_expression(v,tokens,tree)
-        if (tree%root==0) return
+        if (tree%status/=parse_complete.or.tree%root==0) return
         if (tree%nodes(tree%root)%kind/=array_node) return
         item=tree%nodes(tree%root)%child
         i=0
         do while(item/=0)
+            if (tree%nodes(item)%kind==type_spec_node) then
+                if (spelling(v%text,v%lo,v%hi,tree%nodes(item)%first)/='integer') return
+                item=tree%nodes(item)%next
+                cycle
+            end if
             if (i==size(values)) return
             if (.not.literal_bound(v,span(tree%nodes(item)%first,tree%nodes(item)%last),x)) return
             i=i+1
-            values(i)=max(0,x)
+            values(i)=x
             item=tree%nodes(item)%next
         end do
-        if (i==size(values)) extents=values
-    end subroutine
+        known=i==size(values)
+    end function
 
     ! Use the rank-only scan to avoid allocating a dimension list for
     ! conformance checks. A negative extent means insufficient evidence.
-    subroutine literal_extents(v,tokens,extents,lower)
+    subroutine literal_extents(v,tokens,extents,lower,upper_vector,lower_vector)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: tokens
         integer, intent(out) :: extents(:)
         integer, optional, intent(out) :: lower(size(extents))
+        type(span), optional, intent(in) :: upper_vector,lower_vector
         type(array_spec) :: spec
-        integer :: rank
+        integer :: rank,low(15),high(15),n
         extents=-1
+        if (present(upper_vector)) then
+            if (upper_vector%first/=0) then
+                n=size(extents)
+                if (n>size(low)) return
+                low(:n)=1
+                if (present(lower_vector)) then
+                    if (lower_vector%first/=0) then
+                        if (.not.bound_values(v,lower_vector,low(:n))) return
+                    end if
+                end if
+                if (.not.bound_values(v,upper_vector,high(:n))) return
+                extents=max(0,high(:n)-low(:n)+1)
+                if (present(lower)) lower=low(:n)
+                return
+            end if
+        end if
         call scan(v,tokens,spec,rank=rank,extents=extents,lower=lower)
         if (rank/=size(extents)) extents=-1
     end subroutine
 
     ! Total size, or the remaining sequence starting at a particular
     ! element. The first subscript varies fastest (15.5.2.12).
-    integer function element_count(v,tokens,rank,indices) result(n)
+    integer function element_count(v,tokens,rank,indices,upper_vector,lower_vector) result(n)
         type(semantic_source), intent(in) :: v
         type(span), intent(in) :: tokens
         integer, intent(in) :: rank
         integer, optional, intent(in) :: indices(:)
+        type(span), optional, intent(in) :: upper_vector,lower_vector
         integer :: extents(15),lower(15),i,offset,stride
         n=-1
         if (rank<1.or.rank>size(extents).or.tokens%first==0) return
-        call literal_extents(v,tokens,extents(:rank),lower(:rank))
+        call literal_extents(v,tokens,extents(:rank),lower(:rank),upper_vector,lower_vector)
         if (present(indices)) then
             if (size(indices)/=rank) return
         else if (any(extents(:rank)==0)) then
@@ -342,8 +371,7 @@ contains
     contains
         integer function vector_size(bound) result(n)
             type(span), intent(in) :: bound
-            type(expression_tree) :: tree
-            integer :: t, root
+            integer :: t
 
             n = ordinary
             if (bound%first == 0) return
@@ -359,17 +387,25 @@ contains
                 end select
             end do
             if (t > bound%last) return
-            n = -1
-            call read_expression(v, bound, tree)
-            root = tree%root
-            if (root == 0) return
-            do while (wrapper(tree%nodes(root)%kind))
-                root = tree%nodes(root)%child
-            end do
-            if (tree%nodes(root)%kind /= array_node) return
-            n = constructor_size(v, tree, root)
+            n=constructor_extent(v,bound)
         end function vector_size
     end function bounds_rank
+
+    integer function constructor_extent(v,bound) result(n)
+        type(semantic_source), intent(in) :: v
+        type(span), intent(in) :: bound
+        type(expression_tree) :: tree
+        integer :: root
+        n=-1
+        call read_expression(v,bound,tree)
+        root=tree%root
+        if (root==0.or.tree%status/=parse_complete) return
+        do while(wrapper(tree%nodes(root)%kind))
+            root=tree%nodes(root)%child
+        end do
+        if (tree%nodes(root)%kind/=array_node) return
+        n=constructor_size(v,tree,root)
+    end function
 
     logical function wrapper(kind)
         integer, intent(in) :: kind

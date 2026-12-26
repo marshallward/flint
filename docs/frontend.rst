@@ -432,8 +432,11 @@ bytes spell the token verbatim; it does not establish edit safety.
 Use the inferred ``type_fact%rank`` for the number of dimensions.
 For example, ``integer, parameter :: n(2)=[2,3]`` followed by
 ``integer a(n)`` gives one written bound and rank two. An unknown
-extent can coexist with a known rank. The binding's ``upper_vector``
-is a local token span for lazy extent checks when available. Its
+extent can coexist with a known rank. ``lower_vector`` and
+``upper_vector`` are local token spans used for lazy extent checks.
+They can refer to the initializer of a named constant or a bound
+shared by all dimensions. For the original syntax use ``declared_shape``.
+The binding's
 ``use_associated`` flag distinguishes a resolved USE path from host
 access when checking definitions of protected objects.
 

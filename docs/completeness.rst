@@ -12,11 +12,12 @@ and covers clause 8. Its `worksheet <declaration-constraints.csv>`_
 lists all 125 constraints. The checker verifies their order and, with
 ``--draft``, the section containing each one.
 
-**Current result:** 134 questions across Recognize, Parse, Bind, Infer
-and Effects. The probes observed 130 requested answers, found four
+**Current result:** 148 questions across Recognize, Parse, Bind, Infer
+and Effects. The probes observed 144 requested answers, found four
 missing and contradicted none. Of the 55 declaration questions,
-52 are observed. The three missing concern implicit typing and
-storage offsets. The earlier
+52 are observed. All 14 additional questions about array bounds and
+sequence association are observed. The three missing declaration
+answers concern implicit typing and storage offsets. The earlier
 ``whole-lhs`` gap remains specific to the type-only inquiry.
 
 The most important finding is that **the evidence needed to answer a

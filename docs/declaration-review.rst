@@ -49,6 +49,55 @@ fails. With ``n(2)=[1+1,3]``, the rank is still two and the shape
 comparison remains unknown. General array expressions, symbolic
 vector sizes and bounds imported from other files need further work.
 
+Array bounds and sequence association
+-------------------------------------
+
+The follow-up to ``1dc9aca`` adds 14 questions. All are observed.
+The additional C832 cases bring the number of Clause 8 constraints
+with related probes to 31. Consider these declarations::
+
+    integer, parameter :: lo(2) = [0,-1], hi(2) = [1,1]
+    integer :: a(lo:hi), b(2,3), c(3,2)
+
+* **Rank** (8.5.8.2 paragraph 1): two elements in each vector give
+  rank two. C832 requires both vectors to have the same size. If
+  known sizes disagree Flint withholds rank; a declaration diagnostic
+  remains open.
+* **Shape** (paragraphs 2–4): the ranges are ``0:1`` and ``-1:1``.
+  Their extents are two and three. ``a=b`` conforms and ``a=c``
+  fails despite the equal element counts. A scalar bound applies in
+  every dimension. A reversed range contributes a zero extent.
+* **Sequence association** (15.5.2.12 paragraphs 3 and 6): for a
+  dummy ``integer x(3)``, ``a(1,0)`` supplies exactly three elements:
+  itself, ``a(0,1)`` and ``a(1,1)``. Starting at ``a(0,1)`` supplies
+  only two. The first subscript varies fastest. The same extent
+  inquiry counts the elements required by a vector-bounded dummy.
+
+The local name index retains the right side of both inline and
+separate PARAMETER definitions. A bound vector declared ``n(k)``
+can use a literal named constant ``k`` in its declaring scope.
+``n(*)=[2,3]`` takes its extent from the constructor (8.5.8.6
+paragraph 3). For assumed shape, an empty lower-bound vector
+declares a scalar (8.5.8.3 paragraph 2). An ordinary dummy with
+``rank(k)`` and ``k=2`` has assumed shape (8.5.17 paragraph 2).
+
+These checks follow simple names and integer literals. They do not
+evaluate general constant expressions. A runtime lower bound can
+leave shape conformance unknown even when rank is established.
+
+Across 329,225 standalone external assignment candidates, 196
+answers changed from unknown shape to valid: 31 in MOM6, 105 in
+LFortran and 60 in generated stdlib. LAPACK was unchanged. In the
+separate linked survey, 31 MOM6, 651 stdlib test and 13 stdlib
+example assignments changed the same way. The surveys overlap.
+For example, ``MOM_hor_bnd_diffusion.F90`` declares ``nk=2`` as a
+parameter, uses ``dimension(nk)`` and assigns a two-element
+constructor to ``h_L``. These observations measure the implemented
+checks, not independent proof of correctness.
+
+Definition restrictions
+-----------------------
+
 **Two prohibited assignments were accepted.** The linked probes use
 the equivalent of these two files::
 
@@ -154,7 +203,8 @@ and assumed rank in the tested contexts.
 on ``rank(2)``. ``decl-rank`` now observes rank two. Rank zero means
 scalar. For positive literal ranks, inference distinguishes deferred
 shape on pointers and allocatables from assumed shape on other
-eligible dummies. Symbolic rank clauses remain unresolved.
+eligible dummies. A named constant with a literal value also works;
+general rank expressions remain unresolved.
 
 **Automatic objects, constants and initialization (8.3–8.4, 8.5.13,
 8.6.7, 8.6.11).** A nondummy object with a type parameter or array
@@ -217,8 +267,8 @@ Further work
    and more complex designators. Preserve legal writes inside the
    module and its descendants. LFortran's ``protected_stmt_01.f90``
    and ``submodule_62.f90`` provide useful controls.
-3. Extend rank inference to symbolic sizes and imported bounds.
-   Test unequal vector sizes and combined rank limits.
+3. Extend rank inference to more symbolic sizes and imported bounds.
+   Check combined rank limits and diagnose mismatched vector sizes.
 4. Add declaration validity checks using the collected evidence,
    then extend implicit maps, specification expression analysis and
    storage layout. Keep checks of lifetime and association distinct

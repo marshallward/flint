@@ -275,7 +275,8 @@ contains
                 base=operand(tree,node)
                 select case(tree%nodes(base)%kind)
                 case(name_node)
-                    available=element_count(v,bindings(base)%declared_shape,facts(base)%rank)
+                    available=element_count(v,bindings(base)%declared_shape,facts(base)%rank, &
+                        upper_vector=bindings(base)%upper_vector,lower_vector=bindings(base)%lower_vector)
                 case(array_node)
                     available=constructor_size(tree,facts,base)
                 end select
@@ -308,7 +309,8 @@ contains
                         index=sub%next
                     end associate
                 end do
-                if (axis>n.and.index==0) available=element_count(v,bindings(node)%declared_shape,n,indices(:n))
+                if (axis>n.and.index==0) available=element_count(v,bindings(node)%declared_shape,n,indices(:n), &
+                    bindings(node)%upper_vector,bindings(node)%lower_vector)
             end if
             if (available<0.or.required<0) then
                 call answer%uncertain(sequence_association)
