@@ -765,6 +765,30 @@ contains
             phase=phase_evaluate
         end subroutine
 
+        ! Explicit list items and implicit namelist members follow the
+        ! same input phases. SIZE= shares asynchronous completion but
+        ! also supplies a count at end of record.
+        subroutine input_events()
+            if (async) then
+                call emit(effect_undefine,.true.)
+                phase=phase_completion
+                call emit(effect_define,.true.)
+            end if
+            if (sync_possible) then
+                phase=phase_success
+                call emit(effect_define,role/=role_size)
+                if (role==role_size) then
+                    phase=phase_eor
+                    call emit(effect_define)
+                end if
+            end if
+            if (role==role_size) return
+            phase=phase_error
+            call emit(effect_undefine)
+            phase=phase_eof
+            call emit(effect_undefine)
+        end subroutine
+
         subroutine namelist_transfer()
             type(io_statement) :: io
             type(io_control) :: control
@@ -816,19 +840,7 @@ contains
                             if (kind==stmt_write) then
                                 call emit(effect_read,.true.)
                             else
-                                if (async) then
-                                    call emit(effect_undefine,.true.)
-                                    phase=phase_completion
-                                    call emit(effect_define,.true.)
-                                end if
-                                if (sync_possible) then
-                                    phase=phase_success
-                                    call emit(effect_define,.true.)
-                                end if
-                                phase=phase_error
-                                call emit(effect_undefine)
-                                phase=phase_eof
-                                call emit(effect_undefine)
+                                call input_events()
                             end if
                         end do
                     end do
@@ -1192,32 +1204,8 @@ contains
                             call emit(effect_read)
                             call emit(effect_define)
                         end if
-                    case(role_input)
-                        if (async) then
-                            call emit(effect_undefine,.true.)
-                            phase=phase_completion
-                            call emit(effect_define,.true.)
-                        end if
-                        if (sync_possible) then
-                            phase=phase_success
-                            call emit(effect_define,.true.)
-                        end if
-                        phase=phase_error
-                        call emit(effect_undefine)
-                        phase=phase_eof
-                        call emit(effect_undefine)
-                    case(role_size)
-                        if (async) then
-                            call emit(effect_undefine,.true.)
-                            phase=phase_completion
-                            call emit(effect_define,.true.)
-                        end if
-                        if (sync_possible) then
-                            phase=phase_success
-                            call emit(effect_define)
-                            phase=phase_eor
-                            call emit(effect_define)
-                        end if
+                    case(role_input,role_size)
+                        call input_events()
                     case(role_iolength)
                         call emit(effect_define)
                     case(role_inquiry_result)

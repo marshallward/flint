@@ -6,7 +6,7 @@ program test_effects
     use flint_effects, only: select_index, select_range, select_component, effect_ieee, gap_environment
     use flint_effects, only: locality_init, locality_local, locality_reduce, locality_shared, locality_index, &
         phase_termination, phase_iteration_end, effect_type, effect_length, effect_finalize, effect_pending, &
-        effect_wait, phase_eof, phase_eor, phase_error, phase_completion, gap_intrinsic, evidence_implicit
+        effect_wait, phase_eof, phase_eor, phase_error, phase_completion, phase_success, gap_intrinsic, evidence_implicit
     use flint_effects, only: effect_random, effect_clock, effect_transfer, evidence_intrinsic
     use intrinsic_actions, only: action_contract, intrinsic_contract
     use intrinsic_catalog, only: procedures, generic_subroutine
@@ -369,7 +369,7 @@ program test_effects
     call file%load_string('io.f90','program io; integer,asynchronous::a(4); integer ios,id,n; character(64) msg; '// &
         "read(10,asynchronous='yes',id=id,iostat=ios,iomsg=msg) a; wait(10,id=id); "// &
         'inquire(unit=10,number=n,iostat=ios); n=kind(a); n=len(msg); n=sum(a); n=abs(ios); '// &
-        "read(10,asynchronous='NO') a; end",ok)
+        "read(10,asynchronous='NO') a; read(10,'(i4)',advance='no',size=n) a(1); end",ok)
     if (.not.ok) error stop 'io input'
     call idx%build(file)
     call query(5)
@@ -396,6 +396,13 @@ program test_effects
     if (iand(r%gaps,gap_intrinsic)/=0) error stop 'integer ABS'
     call query(12)
     if (any(r%events(:r%count)%operation==effect_pending)) error stop 'synchronous transfer pending'
+    call query(13)
+    j=find(effect_define,'n')
+    if (r%events(j)%phase/=phase_success.or.r%events(j)%possible) error stop 'SIZE success'
+    if (.not.any(r%events(:r%count)%subject==r%events(j)%subject.and.r%events(:r%count)%phase==phase_eor.and. &
+        r%events(:r%count)%operation==effect_define)) error stop 'SIZE end of record'
+    j=find(effect_define,'a')
+    if (.not.r%events(j)%possible.or.r%events(j)%phase/=phase_success) error stop 'input success'
     block
         type(action_contract) :: c
         do t=1,size(procedures)
