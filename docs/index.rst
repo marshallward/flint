@@ -68,6 +68,8 @@ analysis results for a new codebase.
 Maintenance
 ===========
 
+* `Architecture review <architecture.rst>`_: stage boundaries, ownership,
+  shared semantic decisions and remaining sources of coupling.
 * `Five-stage completeness review <completeness.rst>`_: Fortran 2023
   requirements, executable evidence, missing answers and corpus baselines.
 * `Tracing a decision through Flint <grammar.rst#tracing-a-decision-through-flint>`_:

@@ -1,0 +1,186 @@
+Architecture review
+===================
+
+This review starts at ``91dfa45``, before the next pass through Clause 8.
+The central question was where to make a decision once so that all inquiries
+can use the answer. For example, the lower bound of a declared array can
+affect a section, a dummy argument and an imported constant. Each consumer
+needs the same arithmetic. Only the declaring scope knows what a name in
+the bound means.
+
+Following a declaration
+-----------------------
+
+Consider a provider with ``integer, parameter :: n = m + 1`` and
+``real :: x(0:n)``. A client imports ``x`` and has a local ``m``.
+
+* **Recognize** identifies statements, scopes and declaration boundaries.
+  Structural indexing can stop here. Physical records retain comments,
+  continuations and inactive branches. Logical and expanded views carry
+  provenance back to the source.
+* **Parse** identifies the entity and the expression spans in its declaration.
+  The declaration reader and expression parser own their respective syntax.
+  Expression trees preserve grouping and operand order. Subsequent stages
+  use parallel arrays indexed by node.
+* **Bind** establishes which declaration a name denotes. A token number
+  belongs to one view. A project summary owns the spellings it will need
+  after the provider's view is gone. Linked units borrow those summaries.
+  An unavailable explicit import can still supply an origin and a rename.
+  Supply Fortran source or interface stubs for additional evidence. Flint
+  never reads compiled module files.
+* **Infer** refines the bound in the provider's scope. The client's ``m``
+  cannot fill a gap there. Even when ``n`` remains unknown, rank one and
+  the written lower bound zero can be known. ``array_characteristics``
+  stores these independent answers. ``array_values`` reads declarations;
+  ``bound_expressions`` holds deferred operations and the lookup contract.
+* **Effects** uses the resolved object and any selection to describe
+  operations. For example, input to an element can define it on success
+  and leave it undefined on error. The same phase handling now covers
+  explicit input and implicit namelist members. ``SIZE=`` has a separate
+  end-of-record definition. Event order does not prescribe evaluation order.
+
+The `native API <frontend.rst>`_ describes lifetimes and workspace reuse.
+Keep owners with the ``target`` attribute alive and unchanged while using
+borrowed handles. Indexing, binding and individual semantic inquiries
+remain independently useful; a client need not request all five stages.
+
+Which decisions to share
+------------------------
+
+``type_fact%set_specification`` copies the written type and selector from
+a local declaration. ``linked_characteristics`` works from owned project
+data. Both leave processor assumptions to the selected analysis. Resolving
+an explicit kind requires the declaration's environment, even when two
+selectors have identical spelling. ``set_bounds`` takes rank separately
+because a summary can omit the detailed bounds.
+
+``integer_values`` centralizes checked operations. Local evaluation walks
+the original tree. Deferred bounds retain a compact sequence of operations
+with owned names. Supported pure functions retain dummy positions instead
+of names. The latter two use one stack. The implementation limits include
+128 terms, 16 scalar arguments and depth 24. Local and linked work budgets
+are 512 and 256 respectively. Exhaustion yields unknown evidence. Computing
+an integer does not establish that an expression meets the requirements
+of subclause 10.1.11 or 10.1.12.
+
+``procedure_interfaces`` owns the record definitions. Its submodule
+``interface_reader`` captures characteristics in the declaring view.
+Local construction publishes the complete table with ``move_alloc``;
+a recursive inquiry cannot see a partially populated table. Binding-only
+indexes avoid this work. ``procedure_resolution`` shares candidate
+precedence between calls and defined assignment. The two retain distinct
+argument association rules. An uncertain competing candidate can prevent
+selection. Selection, validity, result characteristics and body effects
+remain separate answers.
+
+Dependency review
+-----------------
+
+These counts are the distinct other native source files reachable by
+following local USE statements and submodule parent links in ``src/*.f90``.
+They describe compilation dependencies, not runtime calls or timings.
+
+========================  ======  =====
+Consumer                  Before  After
+========================  ======  =====
+``statistics``                41     16
+``flint_source``              47     26
+``flint_macros``              58      8
+``procedure_interfaces``      34     30
+``project_model``             35     32
+``project_reader``            38     35
+``symbols``                   40     38
+``expression_types``          69     63
+``expression_bindings``       51     53
+``flint_semantics``           83     86
+========================  ======  =====
+
+The largest reductions came from importing records from their defining
+modules. Routing a declaration label through the symbol index previously
+made small consumers depend on interface reading. Some aggregate modules
+reach more files as shared decisions move into dedicated modules.
+
+Project navigation and documentation share ordered edges in ``call_graph``.
+Only the documentation exporter adds page identifiers and rendering
+options. Parsing comma-separated formatter rule names and exiting on bad
+CLI input belong to ``format_config``. The frontend archive no longer
+includes the graph exporter or the CLI termination helper.
+
+The unused-code review checked compiler warnings, included source,
+examples, tests and foreign callers. Internal forwarding exports and
+the separate interface readiness flag could go. Apparent orphans such
+as ``scan_files`` and ``index_files`` have consumers outside the main
+Fortran call graph. Retain those entry points and callback arguments
+required by their interfaces.
+
+What the checks establish
+-------------------------
+
+The ``91dfa45`` and ``7a82f8b`` executables produced byte-identical
+assignment detail files on the same inputs: 337,221 standalone rows
+including Flint, MOM6, LAPACK, LFortran and generated stdlib, and
+175,532 rows in the linked MOM6 and stdlib survey. These populations
+overlap. Comparing both binaries against the revised Flint source
+separates changed analysis from changed input. Reproduce with
+``tools/corpus.py --assignments --cli PATH --stdlib DIR --details FILE``
+and repeat with ``--linked --corpus mom6 --corpus stdlib``.
+Matching reports can preserve existing mistakes. The independent
+`completeness review <completeness.rst>`_ still has 203 observed answers,
+four missing and zero contradicted.
+
+Using the standalone MOM6 selection in the `Effects review
+<effects-review.rst>`_ with six OpenMP threads, alternate binary order
+and discard one warmup per binary and command. Median elapsed time and
+median peak resident memory on the review machine were:
+
+=======================  ===========  ===========  ===========  ===========
+Command                  Old (ms)     New (ms)     Old (KiB)    New (KiB)
+=======================  ===========  ===========  ===========  ===========
+``index`` (12 runs)             27.1         27.0       23,308       23,660
+``tag --assignments``          605.8        603.3       73,390       74,210
+=======================  ===========  ===========  ===========  ===========
+
+The assignment measurement used eight runs per binary. Both commands
+sent output to the null device. Differences were within run-to-run
+variation; the measurements support retaining the current indexing path.
+
+Run ``make self-analysis`` alongside the external corpora. At ``7a82f8b``
+Flint reports 6,394 valid, 1,489 unknown and zero invalid ordinary
+assignments, plus 113 pointer assignments counted separately. The valid
+share fell from 81.3% to 81.1% as the source changed. Dispatch (674),
+operands (427) and destinations (318) account for most unknowns.
+
+One reason to keep this target is visible in the new reader::
+
+    build/flint tag --dependencies --json --cpp --openmp src/ |
+        grep 'interface_reader.f90' | grep 'missing_binding' | head -1
+
+In ``sig%opening=s``, ``sig`` and ``s`` are dummy arguments of the
+ancestor module's interface body for ``read_interface``. The separate
+module procedure inherits them. Flint misses those bindings and the
+component access. The file contributes 233 accesses with missing bindings;
+these are individual reports, not 233 independent defects.
+
+Next pass through Clause 8
+--------------------------
+
+Start with declaration identity. A declaration, a separate attribute
+statement and a dummy argument list can all contribute evidence for
+one entity. Record the source of each contribution before merging it:
+a combined positive attribute mask cannot explain a repeated or
+conflicting attribute. Preserve explicit absence, missing information
+and an implicit default as distinct cases. Include an ancestor interface
+and its separate implementation in the tests for identity across scopes.
+
+Use the `declaration review <declaration-review.rst>`_ to select paired
+conforming and violating examples. Of 125 numbered constraints, 32 have
+related executable probes. Check the applicable normative paragraphs
+separately, especially for implicit typing, initialization, lifetime and
+storage association. A related probe need not exercise every condition.
+
+Keep declaration validation independent of the Effects inquiry. For
+example, a persistent object can have an initializer without being
+defined again on each entry. The large statement Effects implementation
+still shares mutable context across internal procedures. Further splits
+should first pin down phase, evidence and certainty for each event.
+An empty coverage gap mask cannot establish transformation safety.
