@@ -1018,8 +1018,8 @@ contains
     end subroutine
 
     subroutine storage_review()
-        use flint_statements, only: stmt_declaration
-        use flint_semantics, only: attribute_info
+        use flint_statements, only: stmt_declaration,stmt_return,stmt_end
+        use flint_semantics, only: attribute_info,attr_save
         type(attribute_info) :: a
         type(type_fact) :: f
         type(reference_binding) :: b
@@ -1071,6 +1071,14 @@ contains
         call report('auto-fixed',a%automatic_known.and..not.a%automatic.and.a%saved)
         a=idx%attributes(4,3)
         if (.not.a%automatic.or.a%saved) error stop 'fixed extent with runtime bounds'
+        call inspect('subroutine s(n,a,text); integer n,a(:,:); character(*) text; save; '// &
+            'real x(max(1,size(a,dim=2)-abs(n))),y(min(2,kind(n))),z(len(text)); end',5,stmt_declaration)
+        a=idx%attributes(5,1)
+        call report('auto-nested',a%automatic.and..not.a%saved)
+        a=idx%attributes(5,2)
+        if (.not.a%saved.or.a%automatic) error stop 'nested constant property'
+        a=idx%attributes(5,3)
+        call report('auto-len',a%automatic.and..not.a%saved)
         call inspect('subroutine s(n); integer n; type box(length); integer,len::length; character(length)::v; '// &
             'end type; save; type(box(length=n)) :: x; end',8,stmt_declaration)
         a=idx%attributes(8,1)
@@ -1095,6 +1103,94 @@ contains
         call report('decl-common',preliminary(1)==data_binding)
         call operand(1,f,b)
         call report('decl-common-element',f%category==whole.and.f%rank==0.and.has(effect_define,'a'))
+        call inspect('subroutine s; integer a,b,c,d,buf; save /BUF/; common /buf/a,b /other/c; common /buf/d; end', &
+            2,stmt_declaration)
+        a=idx%attributes(2,2)
+        call report('common-save',a%common_object/=0.and.a%common_name/=0.and.a%common_save/=0.and.a%saved.and. &
+            a%first(attr_save)==0.and..not.a%violates(862))
+        a=idx%attributes(2,3)
+        if (a%saved.or.a%common_save/=0) error stop 'SAVE spread to another common block'
+        a=idx%attributes(2,4)
+        call report('common-continued',a%saved.and.a%common_save/=0)
+        a=idx%attributes(2,5)
+        if (a%saved.or.a%common_object/=0) error stop 'block name became object'
+        call inspect('subroutine s; integer x,y; common /buf/x; bind(c) :: /buf/; common //y; end',2,stmt_declaration)
+        a=idx%attributes(2,1)
+        call report('common-bind',a%saved.and.a%common_bind/=0.and.a%common_save==0)
+        a=idx%attributes(2,2)
+        call report('common-blank',a%blank_common.and..not.a%saved.and.a%common_name==0)
+        call inspect('subroutine s; integer a,b; common a /buf/b; save; end',2,stmt_declaration)
+        a=idx%attributes(2,2)
+        if (.not.a%saved.or.a%violates(862)) error stop 'blanket SAVE of named common'
+        call inspect('module m; integer a; common /buf/a; end module',2,stmt_declaration)
+        a=idx%attributes(2,1)
+        if (.not.a%scope_save.or..not.a%saved) error stop 'module common'
+        call inspect('subroutine s; integer a,b; common /buf/a; common /buf/a,b; end',2,stmt_declaration)
+        a=idx%attributes(2,1)
+        call report('common-repeat',a%violates(8122))
+        a=idx%attributes(2,2)
+        if (a%violates(8122)) error stop 'repeated block name'
+        call inspect('subroutine s; integer a(3),b,c,d; equivalence(a(1),b),(c,a(3)); save c; end',2,stmt_declaration)
+        a=idx%attributes(2,2)
+        call report('equiv-save',a%saved.and.a%equivalence_save/=0.and.a%first(attr_save)==0)
+        a=idx%attributes(2,4)
+        if (a%saved) error stop 'SAVE spread to unrelated object'
+        call inspect('subroutine s; integer a,b,c; equivalence(a,b),(b,c); data a/1/; save c; end',2,stmt_declaration)
+        a=idx%attributes(2,3)
+        call report('equiv-confirm',a%saved.and.a%equivalence_save/=0.and.a%first(attr_save)/=0.and..not.a%violates(815))
+        call inspect('subroutine s; integer a,b; equivalence(a,b); common /buf/a; save b; end',2,stmt_declaration)
+        a=idx%attributes(2,2)
+        call report('common-indirect',a%common_name/=0.and.a%common_object==0.and.a%violates(862).and..not.a%saved)
+        call inspect('subroutine s; integer a,b; common /buf/a; equivalence(a,b); save /buf/; end',2,stmt_declaration)
+        a=idx%attributes(2,2)
+        if (.not.a%saved.or.a%common_save==0) error stop 'common extension'
+        call inspect('subroutine s; integer a,b; common /buf/a /other/b; equivalence(a,b); save /buf/; end',2,stmt_declaration)
+        a=idx%attributes(2,2)
+        call report('common-conflict',a%incomplete.and..not.a%saved)
+        call inspect('subroutine s(n); integer n,a(n); common /buf/a; end',2,stmt_declaration)
+        a=idx%attributes(2,2)
+        call report('common-auto',a%violates(8123))
+        call inspect('subroutine s; integer,pointer,save::p; integer x; equivalence(p,x); end',2,stmt_declaration)
+        a=idx%attributes(2,1)
+        call report('equiv-pointer',a%violates(8110))
+        a=idx%attributes(3,1)
+        if (a%saved.or..not.a%incomplete) error stop 'invalid equivalence propagated SAVE'
+        call inspect('subroutine s; integer,target::a; integer b; equivalence(a,b); end',2,stmt_declaration)
+        a=idx%attributes(2,1)
+        call report('equiv-target',a%violates(8112))
+        call inspect('module m; integer,protected::a; common /buf/a; end module',2,stmt_declaration)
+        a=idx%attributes(2,1)
+        call report('common-protected',a%violates(858))
+        call inspect('subroutine s; integer a,b,c,d,e; common /buf/a /other/b //c; save /buf/; equivalence(d,e); '// &
+            'b=1; return; end',7,stmt_return)
+        call report('common-return',has(effect_undefine,'b',phase_termination).and..not.has(effect_undefine,'a').and. &
+            .not.has(effect_undefine,'c').and.iand(r%gaps,gap_alias)/=0)
+        do i=1,r%count
+            associate(event=>r%events(i))
+                if (event%operation/=effect_undefine) cycle
+                if (event%possible.neqv.(idx%spelling(r%subjects(event%subject)%token)=='b')) &
+                    error stop 'common versus local exit certainty'
+            end associate
+        end do
+        call idx%statement_effects(8,r,w)
+        call report('equiv-exit',has(effect_undefine,'d',phase_termination).and.has(effect_undefine,'e',phase_termination))
+        call inspect('subroutine s; integer a,b; equivalence(a,b); data b/1/; end',5,stmt_end)
+        a=idx%attributes(2,1)
+        if (.not.a%saved.or.has(effect_undefine,'a').or.has(effect_undefine,'b')) error stop 'DATA saved set'
+        call inspect('subroutine s; integer a,b,c; common a; equivalence(a,b); common /buf/c; '// &
+            'if (c>0) return; end',6,stmt_if_stmt)
+        if (has(effect_undefine,'a').or.has(effect_undefine,'b')) error stop 'blank common extension'
+        if (.not.has(effect_undefine,'c',phase_termination,evidence_implicit)) error stop 'conditional return'
+        if (.not.has(effect_read,'c')) error stop 'missing RETURN condition'
+        do i=1,r%count
+            associate(event=>r%events(i))
+                if (event%operation==effect_undefine.and.event%guard/=6) error stop 'unguarded return'
+                if (event%operation==effect_read.and.event%guard/=0) error stop 'guarded condition'
+            end associate
+        end do
+        call inspect('subroutine s; integer a,b,c; common /buf/a; equivalence(a,b); save /buf/; end; '// &
+            'subroutine t; integer a,b,c; common /buf/a; equivalence(a,b); end',11,stmt_end)
+        if (.not.has(effect_undefine,'b')) error stop 'cross-scope SAVE leak'
         call inspect('program p; integer a(2); real x; equivalence(a(2),x); a(1)=1; a(2)=1; end',5,stmt_assignment)
         if (has(effect_undefine,'x')) error stop 'wrong overlay offset'
         call idx%statement_effects(6,r,w)

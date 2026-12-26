@@ -6,7 +6,7 @@ module storage_association
     use declarations, only: span
     use declared_types, only: declaration_lookup,entity_ref,declaration_facts,whole,floating,boolean, &
         is_pointer,is_allocatable,facts_for
-    use flint_statements, only: stmt_equivalence
+    use flint_statements, only: stmt_equivalence,stmt_common
     use specification_syntax, only: equivalence_object,next_equivalence,next_storage_object
     use token_syntax, only: next_field
     use array_specs, only: literal_bound,element_count
@@ -61,11 +61,15 @@ contains
         if (work%storage_snapshot%matches(v%snapshot)) return
         work%storage_snapshot=v%snapshot
         work%nelements=0
+        if (allocated(work%storage_scope)) deallocate(work%storage_scope)
         if (allocated(work%groups)) deallocate(work%groups,work%group_members)
         do s=1,size(v%stmt)-1
-            if (items(s)%kind/=stmt_equivalence) cycle
-            if (.not.allocated(work%groups)) allocate(work%groups(size(v%hash)),source=0)
+            if (items(s)%kind/=stmt_equivalence.and.items(s)%kind/=stmt_common) cycle
             scope=items(s)%scope
+            if (.not.allocated(work%storage_scope)) allocate(work%storage_scope(0:ubound(items,1)),source=.false.)
+            work%storage_scope(scope)=.true.
+            if (items(s)%kind==stmt_common) cycle
+            if (.not.allocated(work%groups)) allocate(work%groups(size(v%hash)),source=0)
             cursor=items(s)%code+1
             do while(next_equivalence(v,cursor,v%stmt(s+1),group))
                 first=0

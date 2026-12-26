@@ -99,6 +99,7 @@ module flint_effects
         type(snapshot_id) :: snapshot=initial_snapshot
         integer, allocatable :: arm(:)
         type(snapshot_id) :: storage_snapshot=initial_snapshot
+        logical, allocatable :: storage_scope(:)
         integer, allocatable :: groups(:), group_members(:)
         integer :: nelements=0
         type(storage_element), allocatable :: elements(:)

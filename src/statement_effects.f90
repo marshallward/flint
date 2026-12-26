@@ -27,7 +27,7 @@ submodule (flint_semantics) statement_effect_analysis
         select_indirect, select_unknown
     use flint_effects, only: effect_control, condition_true, condition_false, mask_true, mask_false, &
         loop_iteration, selected_arm
-    use flint_statements, only: stmt_associate, stmt_block, stmt_if_stmt
+    use flint_statements, only: stmt_associate, stmt_block, stmt_if_stmt, stmt_return, stmt_end, stmt_procedure, stmt_interface
     use control_syntax, only: control_header, read_control, loop_control, read_loop
     use array_specs, only: literal_bound
     use flint_effects, only: subscript_range
@@ -416,6 +416,15 @@ contains
         dispatch=.false.
         select case(kind)
         case(stmt_call,stmt_nullify,stmt_branch)
+        case(stmt_return,stmt_end)
+            ! Other procedure termination effects are still open.
+            call gap(gap_statement)
+            if (allocated(work%storage_scope)) call storage_exit()
+            ! A single-line IF condition and an alternate return code
+            ! still have ordinary expression effects.
+            subject=0
+            source=evidence_direct
+            phase=phase_evaluate
         case(stmt_assignment)
             opening=self%assignment_interface(self%scopes(current)%scope)
             dispatch=opening/=0
@@ -655,6 +664,45 @@ contains
                 ok=.true.
             end associate
         end function
+
+        ! 19.6.6 paragraph 1(3). Only an unsaved named common block
+        ! depends on prior writes and other active references. Preserve
+        ! that uncertainty even for an unconditional RETURN.
+        subroutine storage_exit()
+            type(scope_evidence) :: evidence
+            type(attribute_info) :: attrs
+            type(type_fact) :: f
+            integer :: p,j,d,k
+            p=self%scopes(current)%scope
+            do while(self%scopes(p)%kind==stmt_block)
+                p=self%scopes(p)%scope
+            end do
+            if (.not.work%storage_scope(p)) return
+            if (.not.any(self%scopes(p)%kind==[stmt_function,stmt_subroutine,stmt_procedure])) return
+            if (self%scopes(self%scopes(p)%scope)%kind==stmt_interface) return
+            call evidence%collect(self%context,self%scopes,self%names,p)
+            call gap(gap_alias)
+            source=evidence_implicit
+            phase=phase_termination
+            do j=1,evidence%storage_count()
+                call evidence%storage_member(j,d,k)
+                attrs=evidence%describe(self%context,self%scopes,self%names,d,k)
+                if (attrs%incomplete.or.attrs%violates(862).or.attrs%violates(8122).or.attrs%violates(8123)) then
+                    call gap(gap_implicit)
+                    cycle
+                end if
+                if (attrs%saved.or.attrs%dummy/=0.or.attrs%result_name/=0) cycle
+                if (.not.implicit_object(attrs%name,p,f)) cycle
+                if (iand(obj%root%attributes,ior(is_pointer,is_constant))/=0) then
+                    call gap(gap_implicit)
+                    cycle
+                end if
+                if (attrs%blank_common) cycle
+                call result%add_subject(obj)
+                subject=result%nsubjects
+                call emit(effect_undefine,attrs%common_name/=0)
+            end do
+        end subroutine
 
         subroutine block_exit(opening)
             integer, intent(in) :: opening

@@ -28,7 +28,7 @@ zero contradicted. The three gaps concerned default and explicit
 implicit typing and an EQUIVALENCE offset.
 
 **After the declaration and Effects pass:** all 55 original questions
-are observed. The expanded suite has related probes for 38 of the 125
+are observed. The expanded suite has related probes for 43 of the 125
 numbered constraints. These figures describe the individual questions;
 they do not establish compliance with Clause 8.
 
@@ -316,7 +316,12 @@ named constants and a host variable used in a BLOCK. Deferred shape
 and deferred length alone do not make an allocatable automatic.
 Under 10.1.12 paragraph 1(6), ``kind(n)`` can be constant even for
 a dummy variable. ``size(a)`` depends on runtime information for an
-assumed-shape dummy. These checks cover a single bare argument.
+assumed-shape dummy, including a selected literal dimension. ``len``
+of an assumed-length character dummy also depends on entry information.
+The checks follow value operands through nested ABS, MIN, MAX, MOD and
+MODULO references after checking intrinsic visibility and argument
+association. For example, ``min(2,kind(n))`` can be constant while
+``max(1,size(a,dim=2)-abs(n))`` depends on runtime values.
 Unresolved names, general procedure calls and more complex inquiries
 can leave automatic status unknown. Establishing the value of an
 expression alone does not establish that it is a constant expression.
@@ -344,7 +349,24 @@ local specified by separate ALLOCATABLE. ``statement_effects.f90:block_exit``
 uses the resolved object attributes for that decision.
 
 COMMON can supply shape for binding and element access. Repeated lists
-for a block concatenate in source order. Named blocks must agree in
+for a block concatenate in source order. C8122 concerns repetition of
+a member, so repeating the block name alone is allowed. ``SAVE /buf/``
+confers SAVE on every member (8.5.16 paragraph 3). BIND for the block
+implies SAVE (8.5.5 paragraph 3). A main program, module or submodule
+also confers SAVE by scope (8.5.16 paragraph 4). A SAVE list naming a
+member directly violates C862. This includes members brought into the
+block by equivalence association (8.10.2.2 paragraph 1).
+
+Subclause 8.10.1.2 paragraph 2 propagates SAVE through equivalence
+sets. For ``equivalence(a(1),b),(a(3),c)``, ``save c`` preserves
+the array and ``b``. A write to ``a(1)`` still concerns a different
+storage unit from ``a(3)``. Flint therefore tracks persistence by
+declaration and position by storage unit. A connection between two
+different common blocks (8.10.3 paragraph 1) leaves the membership
+incomplete and prevents propagation across that connection.
+
+The membership inquiry is local to a scoping unit. Consistent SAVE
+specification across units remains open. Named blocks must agree in
 size across scopes; blank common may differ. General storage identity
 needs ordered storage sequences and offsets, including restrictions
 on joining blocks or extending a block before its first unit.
@@ -381,8 +403,9 @@ Declaration identity and lifetime
 
 The `attribute inquiry <frontend.rst#attribute-evidence>`_ connects
 separate specifications to local declaration tokens. It checks selected
-requirements of C801, C807, C808, C811, C814, C815, C854, C861, C862, C866
-and C893. Explicit initialization implies SAVE under 8.4 paragraph 3.
+requirements of C801, C807, C808, C811, C814, C815, C854, C858, C861,
+C862, C866, C893, C8110, C8112, C8122 and C8123. Explicit initialization
+outside common implies SAVE under 8.4 paragraph 3.
 DATA initialization of a component can save the whole named variable
 (8.6.7 paragraph 4). END BLOCK now uses this same evidence to decide
 which local objects need cleanup.
@@ -405,8 +428,8 @@ Further work
 ------------
 
 1. Extend automatic object checks to more specification expressions,
-   and attribute evidence to common blocks, equivalence-set persistence
-   and declarations without an explicit type.
+   check common block consistency across units and retain storage
+   evidence for entities without an explicit type declaration.
 2. Extend PROTECTED checks to initial targets, pointer association
    and more complex designators. Preserve legal writes inside the
    module and its descendants. LFortran's ``protected_stmt_01.f90``

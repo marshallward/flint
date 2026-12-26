@@ -541,6 +541,16 @@ finalization and matching a WAIT to pending transfers remain open.
 Named storage and control-flow joins
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+Subclause 19.6.6 paragraph 1(3) distinguishes unsaved local variables
+from unsaved named common. At RETURN and procedure END, Flint records
+undefinition of unsaved local EQUIVALENCE members. For named common
+the event is possible: the variable must have been defined or redefined
+and another active scope can keep it defined. Nonpointer blank common
+survives return under 8.10.2.5 paragraph 1 even without SAVE. The
+``common-return`` and ``equiv-exit`` probes check these distinctions.
+Coverage is limited to locally declared storage members. General
+procedure cleanup, pointer status and cross-unit layouts remain open.
+
 Combining the 247 MOM6 file results under a single link yielded 2,625
 procedure summaries. Before propagation, 257 summaries held 563 module
 storage entries. After propagation, 1,398 summaries held 9,937 entries.

@@ -104,8 +104,25 @@ auto-blanket,8.6.14(1),R859 R815,,Infer,partial,observed,Does blanket SAVE omit 
 auto-length,8.3(2),R721 R803,,Infer,partial,observed,Does a dummy-dependent character length establish an automatic object?
 auto-inquiry,10.1.12(1),R815 R817,,Infer,partial,observed,Does SIZE of an assumed-shape dummy make the local array automatic?
 auto-fixed,10.1.12(1),R815 R817,,Infer,partial,observed,Do fixed properties queried by KIND and SIZE preserve blanket SAVE eligibility?
+auto-nested,10.1.12(1),R815 R817,,Infer,partial,observed,Does a nested elemental expression retain runtime dependence on a selected dimension?
+auto-len,10.1.12(1),R815 R817,,Infer,partial,observed,Does LEN of an assumed-length dummy make a local array automatic?
 auto-unknown,8.3(1),R815 R859,,Infer,partial,observed,Does a missing bound provider leave blanket SAVE eligibility open?
 auto-cleanup,8.5.16(2),R859 R815,,Effects,partial,observed,Does END BLOCK retain finalization for just the automatic array under blanket SAVE?
+common-save,8.5.16(3),R859 R860 R876,,Infer,partial,observed,Does SAVE of a block confer SAVE on its members without explicit member sites?
+common-continued,8.10.2.1(4),R876 R877,,Infer,partial,observed,Does a later list continue the saved named block?
+common-bind,8.5.5(3),R835 R836 R876,,Infer,partial,observed,Does BIND on a common block imply SAVE?
+common-blank,8.10.2.5(1),R876,,Infer,partial,observed,Is blank common identified separately from SAVE?
+common-repeat,8.10.2.1,R876 R877,C8122,Infer,partial,observed,Is a repeated common block object distinguished from a continued block?
+equiv-save,8.10.1.2(2),R873 R874 R875,,Infer,partial,observed,Does SAVE propagate through distinct element associations of the same array?
+equiv-confirm,8.10.1.2(2),R873 R859,,Infer,partial,observed,Can explicit SAVE confirm SAVE inherited through EQUIVALENCE?
+common-indirect,8.10.2.2(1),R873 R876 R859,C862,Infer,partial,observed,Is explicit object SAVE prohibited for an equivalenced common member?
+common-conflict,8.10.3(1),R873 R876,,Infer,partial,observed,Does a conflicting association of two common blocks prevent SAVE propagation?
+common-auto,8.10.2.1,R876 R877,C8123,Infer,partial,observed,Is an automatic array prohibited as a common block object?
+equiv-pointer,8.10.1.1,R873 R874 R875,C8110,Infer,partial,observed,Is a pointer rejected as an equivalence object?
+equiv-target,8.10.1.1,R873 R874 R875,C8112,Infer,partial,observed,Is a target rejected as an equivalence object?
+common-protected,8.5.15,R876 R877,C858,Infer,partial,observed,Is a protected common member detected?
+common-return,19.6.6(3b),R876 R859,,Effects,partial,observed,Does RETURN preserve saved and blank common while allowing undefinition of unsaved named common?
+equiv-exit,19.6.6(3a),R873 R874,,Effects,partial,observed,Does procedure completion undefine unsaved equivalenced locals?
 attr-inherit,15.6.2.5(3),R1541 R1542,C1577,Bind,partial,observed,Does a separate module body inherit the ancestor dummy instead of a host namesake?
 attr-inherit-result,15.6.2.5(3),R1533 R1541 R1542,,Effects,partial,observed,Does assignment define the result named by the ancestor function?
 attr-inherit-input,8.5.10,R828 R1541 R1542,C846,Infer,partial,observed,Does inherited INTENT(IN) prevent assignment in a separate body?

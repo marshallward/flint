@@ -477,8 +477,18 @@ alone can trigger C814 through implied SAVE.
 ``saved`` records positive evidence for persistence. When automatic
 status is unresolved, the inquiry retains the written SAVE sites,
 withholds ``saved`` and marks the result incomplete. END BLOCK then
-retains possible cleanup and reports ``gap_implicit``. Common blocks
-and equivalence sets still require additional eligibility checks. ``incomplete``
+retains possible cleanup and reports ``gap_implicit``.
+
+``common_object`` identifies an occurrence in a COMMON list.
+``common_name`` gives a named block's name token and ``blank_common``
+identifies blank common. These last two include indirect membership
+through EQUIVALENCE. ``common_save`` and ``common_bind`` point to
+the block name in a SAVE or BIND statement. ``equivalence_save``
+points to a *different declarator* contributing SAVE through an
+equivalence set. These sources leave ``first(attr_save)`` available
+for an explicit specification on the object itself.
+
+``incomplete``
 flags detected gaps while reading the scope. A false ``violates(c)``
 means no violation detected by the implemented checks. This on-demand
 inquiry scans the declaring scope; END BLOCK shares one scan for its locals.
@@ -829,6 +839,13 @@ whose tokens point into a local FINAL declaration. This includes
 local parent types and types identified by TYPE IS. END BLOCK uses
 ``phase_termination`` for cleanup of unsaved locals. General dynamic
 dispatch, component cleanup and early exits remain incomplete.
+
+At RETURN and procedure END, ``phase_termination`` also covers
+undefinition of unsaved equivalenced locals. For unsaved named common
+the event is possible, since prior writes and other active scopes
+matter. Saved members and nonpointer blank common are excluded.
+These local inquiries retain ``gap_alias`` for unresolved storage
+relationships and ``gap_statement`` for other termination effects.
 
 Intrinsic inquiries distinguish ``effect_type`` and ``effect_length``
 from shape and value reads. Standard generic subroutine calls use
