@@ -91,7 +91,7 @@ Reading the inventory
   dedicated implementation for that responsibility. For example, a
   syntactically derived object can have a type spelling even when the
   module type's identity is open.
-* ``evidence`` points to a focused test in ``tests/integration/test_fast.py``
+* ``evidence`` points to a focused test under ``tests/integration/``
   or the parameter probe. Empty cells have no positive regression evidence
   assigned here. A successful syntax probe alone does not fill this column.
 

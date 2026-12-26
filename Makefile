@@ -361,7 +361,7 @@ check-integration: $(CLI) $(LIB) $(OUT)/index_case source-graph
 	cmp data/explanations.txt python/flint/formatting/explanations.txt
 	@for f in LICENSE NOTICE AUTHORS; do cmp $$f python/$$f || exit 1; done
 	PYTHONPATH="$(CURDIR)/tools:$(CURDIR)/python" FLINT_NATIVE=$(abspath $(CLI)) \
-	    FLINT_SCAN_LIBRARY=$(abspath $(LIB)) $(PYTHON) tests/integration/test_fast.py
+	    FLINT_SCAN_LIBRARY=$(abspath $(LIB)) $(PYTHON) -m unittest discover -s tests/integration $(TEST_FLAGS)
 	$(PYTHON) tools/bulk.py tests/fixtures --check
 	$(PYTHON) tools/project.py tests/fixtures --verify --verify-cli $(CLI)
 	$(PYTHON) tools/semantic_review.py --cli $(CLI)
@@ -369,7 +369,7 @@ check-integration: $(CLI) $(LIB) $(OUT)/index_case source-graph
 mom6-docs: $(CLI)
 	$(PYTHON) tools/verify_docs.py $(CLI) $(MOM6)
 
-benchmark: mom6
+benchmark: benchmark-corpus
 .PHONY: benchmark-corpus
 benchmark-corpus: $(CLI)
 	$(PYTHON) tools/corpus.py --cli $(CLI) $(CORPUS_FLAGS)

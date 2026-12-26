@@ -94,7 +94,7 @@ decision the client still needs.
 Assignment survey
 -----------------
 
-``python tools/corpus.py --assignments --details sites.jsonl`` runs
+``python tools/corpus.py --assignments --review --details sites.jsonl`` runs
 the statement inquiry on each recognized assignment candidate. The
 following comparison uses the same report driver on ``192ff73`` and
 after consolidation, with the corpus inputs in `completeness.rst

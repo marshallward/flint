@@ -152,13 +152,17 @@ Run these targets from the repository root:
 
 * ``make check`` runs the standalone tests in ``tests/`` without Python.
 * ``make check-integration`` exercises the CLI and compares results with
-  the Python implementation.
+  the Python implementation. Select a topic with
+  ``make check-integration TEST_FLAGS="-p test_coarrays.py"``.
 * ``make check-python`` runs the optional package's own tests.
 * ``make check-all`` runs all three suites.
 * ``make source-graph`` uses Flint to write ``build/source-graph.dot``.
 * ``make source-views`` uses Graphviz to build a browsable report at
   ``build/source-views/index.html``.
 * ``make self-analysis`` also reports assignment and access coverage on Flint.
+* ``make benchmark`` measures the checked-in `station project <tests/corpus/stations>`_
+  and Flint's own sources. The tests and default benchmarks need no
+  external sample checkouts.
 
 See the `Python guide <python/docs/guide.rst#installation>`_ for test
 dependencies. The scripts in ``tools/`` regenerate scanner tables,

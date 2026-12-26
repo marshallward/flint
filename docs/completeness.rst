@@ -214,6 +214,6 @@ Inputs: MOM6 ``a90e165cf``, FMS ``370bbf66``, LAPACK 3.12.0,
 LFortran ``b97b238a63`` and generated rank-4 stdlib ``7aee5222``.
 Set ``STDLIB`` to the generated tree and run::
 
-    OMP_NUM_THREADS=6 python tools/corpus.py --stdlib "$STDLIB" --runs 3
-    python tools/corpus.py --semantic --stdlib "$STDLIB"
+    OMP_NUM_THREADS=6 python tools/corpus.py --review --stdlib "$STDLIB" --runs 3
+    python tools/corpus.py --semantic --review --stdlib "$STDLIB"
     python tools/corpus.py --semantic --linked --corpus mom6 --corpus stdlib --stdlib "$STDLIB"

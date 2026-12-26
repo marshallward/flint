@@ -746,7 +746,7 @@ Reproduce the review
 From the repository root, with the sample trees installed::
 
     make -j6 cli
-    python tools/corpus.py --semantic > coverage.jsonl
+    python tools/corpus.py --semantic --review > coverage.jsonl
 
 Use ``--corpus mom6`` for one project, or ``--stdlib /path/to/generated/stdlib``
 to reuse a generated tree. The survey streams ``tag --kind-values``.
@@ -915,7 +915,7 @@ Intrinsic module parameters
 Compared with ``8ee9867``, the same external projects gave the following
 counts after resolving intrinsic module parameters and applying procedure
 scope to header expressions. Statement extraction and parse totals were
-unchanged. Run ``python tools/corpus.py --semantic`` as above.
+unchanged. Run ``python tools/corpus.py --semantic --review`` as above.
 
 .. csv-table::
    :header: Project, Unknown before, Unknown after, Known category after

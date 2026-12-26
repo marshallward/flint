@@ -1,4 +1,4 @@
-"""Compare native expression coverage and compact-tree cost across sample trees."""
+"""Measure native expression coverage and compact-tree cost on local or external projects."""
 import argparse
 from collections import Counter, defaultdict
 import json
@@ -226,7 +226,12 @@ def main():
     parser.add_argument('--cli', default='build/flint')
     parser.add_argument('--runs', type=int, default=3, help='timed runs after coverage (0 for coverage only)')
     parser.add_argument('--stdlib', type=Path, help='existing generated stdlib tree with src, test, example and include')
-    parser.add_argument('--corpus', action='append', choices=['mom6','lapack','lfortran','stdlib','flint'])
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--corpus', action='append',
+                           choices=['stations', 'flint', 'mom6', 'lapack', 'lfortran', 'stdlib'],
+                           help='repeat to select projects (default: stations and flint)')
+    selection.add_argument('--review', action='store_true',
+                           help='use the historical external benchmark set, plus Flint for analysis')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--semantic', action='store_true',
                         help='stream tag --kind-values and emit one coverage summary per corpus instead of timings')
@@ -265,10 +270,17 @@ def main():
         else:
             survey(args.cli, name, flags, args.runs)
 
-    defaults = [*cases, 'lfortran', 'stdlib']
+    defaults = ['stations', 'flint']
+    if args.review:
+        defaults = [*cases, 'lfortran', 'stdlib']
+        if analysis:
+            defaults.append('flint')
+    elif args.linked:
+        defaults = ['mom6', 'stdlib']
+    elif args.stdlib:
+        defaults = ['stdlib']
     cases['flint'] = ['src']
-    if analysis:
-        defaults.append('flint')
+    cases['stations'] = ['tests/corpus/stations']
     for name in args.corpus or defaults:
         if name == 'lfortran':
             for group, flags in lfortran_cases(Path('samples/integration_tests')):

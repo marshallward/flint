@@ -205,7 +205,7 @@ including Flint, MOM6, LAPACK, LFortran and generated stdlib, and
 175,532 rows in the linked MOM6 and stdlib survey. These populations
 overlap. Comparing both binaries against the revised Flint source
 separates changed analysis from changed input. Reproduce with
-``tools/corpus.py --assignments --cli PATH --stdlib DIR --details FILE``
+``tools/corpus.py --assignments --review --cli PATH --stdlib DIR --details FILE``
 and repeat with ``--linked --corpus mom6 --corpus stdlib``.
 Matching reports can preserve existing mistakes. The independent
 `completeness review <completeness.rst>`_ still has 203 observed answers,

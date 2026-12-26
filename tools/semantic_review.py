@@ -101,7 +101,7 @@ def inventory():
     if len(catalog) != len(entries) or len(entries) != native.count('intrinsic_entry('):
         raise ValueError('duplicate or malformed native catalog entry')
     generic_names = {r['name'] for r in rows if r['reference'].startswith('16.9.')}
-    tests = (ROOT / 'tests/integration/test_fast.py').read_text()
+    tests = '\n'.join(path.read_text() for path in (ROOT / 'tests/integration').glob('test_*.py'))
     for row in rows:
         name = row['name']
         if (name in catalog) != (row['callable_list'] == 'listed'):

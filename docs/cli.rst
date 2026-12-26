@@ -375,8 +375,7 @@ commands it defaults to all branches; select a configuration when comparing
 against ``flint-py tag``::
 
     flint tag --cpp tests/fixtures/geometry.F90
-    flint tag --json -I samples/mom6/src/framework \
-        -I samples/mom6/config_src/memory/dynamic_symmetric samples/mom6/src/core/MOM.F90
+    flint tag --json tests/corpus/stations/report.f90
 
 Common tags include ``M`` (module), ``P`` (program or interface procedure),
 ``S`` (subroutine), ``F`` (function), ``T`` (derived type), ``I`` (implicit
@@ -708,8 +707,13 @@ codimensions. Statement-level ``coshapes`` retain deferred colons,
 explicit limits and the final star. ``lower_cobound`` and
 ``upper_cobound`` are separate expression roles. For example::
 
-    flint tag --access --json -L 32:33 samples/integration_tests/coarrays_102.f90
-    flint tag --dependencies --json samples/integration_tests/coarrays_34.f90
+    flint tag --access --json tests/corpus/stations/network.f90
+    flint tag --dependencies --json tests/corpus/stations/network.f90
+
+In this example each station publishes a daily mean. In
+``difference = published[neighbor] - local``, ``neighbor`` selects the
+remote image. The dependency report labels it ``selector`` and labels
+``published`` and ``local`` as ``value``.
 
 ``image_token`` on a name points to the opening bracket of its image
 selector. ``image_control_token`` identifies a recognized control site,
@@ -1492,31 +1496,31 @@ checks the corpus size, configured statement and unit counts, and Python
 parity. It also checks the median configured index time against 100 ms
 after warmup. Override ``MAX_MS`` or ``OMP_NUM_THREADS`` (default 6) for
 other machines. For different MOM6 revisions use ``project.py --verify``
-as shown below, without the fixed counts or timing budget.
+with the appropriate include paths, without the fixed counts or timing budget.
 
-Run from the checkout on Linux with Python and an OpenMP Fortran compiler::
+Try the bundled station project from the checkout on Linux with Python
+and an OpenMP Fortran compiler::
 
     export OMP_NUM_THREADS=6
-    python tools/bulk.py samples/mom6/src --check
-    python tools/project.py samples/mom6/src \
-        -I samples/mom6/config_src/memory/dynamic_symmetric --verify
+    python tools/bulk.py tests/corpus/stations --check
+    python tools/project.py tests/corpus/stations --verify
     make check-integration
     PYTHONPATH=tools python
 
 In the shell::
 
     from fast import Project
-    p = Project("samples/mom6/src", ["samples/mom6/config_src/memory/dynamic_symmetric"])
-    unit = next(u for u in p.units if u.name.lower() == "initialize_mom")
-    hits = list(p.names("MOM_debugging_init", role="call", within=unit))
+    p = Project("tests/corpus/stations")
+    unit = next(u for u in p.units if u.name.lower() == "report")
+    hits = list(p.names("compare_neighbor", role="call", within=unit))
     print(hits[0].scope)
     print("".join(p.diff(hits, "new_name")))
-    decl = next(p.names("param_file", role="declaration", within=unit))
+    decl = next(p.names("average", role="declaration", within=unit))
     print(decl.entity.type_tokens)
     print(decl.source.statement(decl.statement).kind)
     refs = list(p.references(decl))
     print([(r.line, r.scope) for r in refs[:3]])
-    print("".join(p.rename_diff(decl, "input_params")))
+    print("".join(p.rename_diff(decl, "daily_average")))
     print([(lx.kind, lx.spelling) for lx in decl.tail])
     assert ''.join(map(str, decl.source.lexemes)).encode() == decl.source.data
 
@@ -1537,9 +1541,18 @@ alone uses preloaded buffers.
 Native corpus comparison
 ------------------------
 
-Run ``make benchmark-corpus`` with local checkouts at ``samples/mom6``,
+``make benchmark`` and ``make benchmark-corpus`` default to the station
+project in ``tests/corpus/stations`` and Flint's ``src/``. The station
+project combines a derived type, an array reduction, a renamed import
+and a coarray exchange. Analyze it without a coarray runtime::
+
+    make benchmark CORPUS_FLAGS="--corpus stations --runs 0"
+    build/flint calls report tests/corpus/stations
+
+The optional ``--review`` set uses checkouts at ``samples/mom6``,
 ``samples/lapack``, ``samples/integration_tests`` (LFortran) and
-``samples/stdlib``. To select corpora or reuse generated sources::
+``samples/stdlib``. In semantic and assignment modes it also includes Flint.
+Select projects or reuse generated sources with::
 
     make benchmark-corpus CORPUS_FLAGS="--corpus mom6 --corpus lapack --runs 5"
     make benchmark-corpus CORPUS_FLAGS="--corpus stdlib --stdlib /path/to/generated/stdlib"
@@ -1553,7 +1566,7 @@ the fixtures require different definitions and preprocessor capabilities.
 Experimental ``template_*`` and ``infer_walrus_*`` tests are excluded;
 ordinary Fortran ``*_oracle`` counterparts of the latter remain.
 
-By default the script copies stdlib inputs to a temporary directory
+When stdlib is selected, the script copies its inputs to a temporary directory
 and runs its rank-4 generator with the selected Python interpreter.
 This requires the generator's Python dependencies including Fypp and
 joblib. ``--stdlib`` expects an existing tree with generated ``temp``
@@ -1591,8 +1604,8 @@ For semantic coverage, run the same inputs through ``tag --kind-values``::
     python tools/corpus.py --semantic --stdlib /path/to/generated/stdlib > coverage.jsonl
     python tools/corpus.py --semantic --linked --corpus mom6 --corpus stdlib
 
-This mode skips timing and emits one JSON object per corpus. By default
-it includes Flint's ``src`` and surveys stdlib source, tests and examples
+This mode skips timing and emits one JSON object per corpus. When selected,
+it surveys stdlib source, tests and examples
 as three separate projects. ``files`` counts paths with emitted statements.
 ``statements`` counts region extraction outcomes, ``regions`` counts parse
 outcomes and ``categories`` counts parsed expression roots. ``references``
