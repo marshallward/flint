@@ -35,7 +35,7 @@ OUT = build
 CLI = $(OUT)/flint
 LIB = $(OUT)/libflint_scan.so
 FRONTEND = $(OUT)/libflint_frontend.a
-ARCHIVE_TESTS = frontend declarations expressions project lifecycle edits consumers recognition fixed inquiry effects completeness
+ARCHIVE_TESTS = frontend declarations expressions project lifecycle edits consumers recognition fixed inquiry effects completeness cfg
 ARCHIVE_BINS = $(addprefix $(OUT)/test_,$(ARCHIVE_TESTS))
 MOM6 = samples/mom6
 MAX_MS ?= 100
@@ -188,6 +188,7 @@ check-native: cli $(OUT)/test_liminals $(ARCHIVE_BINS) $(OUT)/test_analysis $(OU
 	$(OUT)/test_fixed
 	$(OUT)/test_inquiry
 	$(OUT)/test_effects
+	$(OUT)/test_cfg
 	$(OUT)/test_completeness
 	$(OUT)/test_analysis
 	$(OUT)/dependencies tests/fixtures/geometry.F90

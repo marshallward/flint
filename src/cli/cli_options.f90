@@ -40,6 +40,7 @@ module command_line
         type(names) :: dependencies, explicit_files, external_modules
         character(4) :: graph_mode=''
         logical :: coupling=.false.
+        logical :: unreachable=.false.
         logical :: strict_includes=.false.
         character(10) :: report=''
         logical :: unused=.false.
@@ -136,6 +137,9 @@ contains
             case ('--unused-arguments')
                 if (cli%unused.or.cli%report/='procedures') call usage(command)
                 cli%report='arguments'
+            case ('--unreachable')
+                if (cli%action/=cmd_cfg.or.cli%unreachable) call usage(command)
+                cli%unreachable=.true.
             case ('complexity')
                 command=arg
                 cli%modern=.true.
@@ -215,7 +219,12 @@ contains
                 first=first+1
                 cli%query=lower(argument(first))
                 if (cli%query=='--help'.or.cli%query=='-h') call usage(command,output_unit)
-                if (len(cli%query)==0.or.index(cli%query,'-')==1) call usage(command)
+                if (arg=='cfg'.and.cli%query=='--unreachable') then
+                    cli%query=''
+                    cli%unreachable=.true.
+                else if (len(cli%query)==0.or.index(cli%query,'-')==1) then
+                    call usage(command)
+                end if
             case ('macros')
                 command=arg
                 cli%action=cmd_macros
@@ -294,6 +303,7 @@ contains
             first = first+1
         end do
         if (cli%json .and. cli%context > 0) call usage(command)
+        if (cli%unreachable.and.cli%graph_mode=='dot') call usage(command)
         if (len(cli%build_dir)>0.and.cli%graph_mode/='make') call usage(command)
         if (double8.and..not.real8) call usage(command)
         associate(model=>cli%tags%processor)

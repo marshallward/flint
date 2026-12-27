@@ -330,7 +330,8 @@ Unreachable blocks remain visible.
 
 ``--json`` produces one object with ``name``, ``path``, ``line``,
 ``blocks`` and ``edges``. Each block has an integer ``id``, a ``kind``
-(``entry``, ``block``, ``exit`` or ``unresolved``) and ``statements``.
+(``entry``, ``block``, ``exit`` or ``unresolved``), ``reachable`` and
+``statements``.
 Each action records its one-based ``statement`` number in the composed
 source, ``kind``, physical ``path`` and ``line``, and space-separated
 token ``text``. Edges have ``from`` and ``to`` block IDs and a ``kind``.
@@ -340,6 +341,47 @@ calls into other procedures, or model expression-level decisions,
 implicit termination or parallel scheduling. ``WHERE`` masks and
 ``FORALL`` operate within the scalar path. Use ``flint effects`` for
 information about masked accesses. A path in the graph may be infeasible.
+
+Finding unreachable code
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Scan every procedure in the selected files or restrict the report to a
+single definition::
+
+    build/flint cfg --unreachable --openmp -I build src/
+    flint cfg --unreachable --json src/
+    flint cfg update --unreachable src/
+
+Flint checks the graph's entry and exit, block boundaries, edge targets
+and successor types before following edges from entry. Alternate ``ENTRY``
+points also start paths. Consider this example::
+
+    subroutine update(x)
+      integer x
+      if (x < 0) then
+        stop
+        call record_error(x)
+      end if
+      x = x + 1
+    end
+
+The negative branch stops and the other branch skips the call. Neither
+path reaches ``record_error``. The increment is reachable because there
+is a path to it when ``x`` is nonnegative.
+
+In graph JSON, ``reachable`` is ``true`` for a block visited from entry,
+``false`` for a block with no path from entry, or ``null`` if an unresolved
+transfer on a reachable path leaves the answer unknown. DOT highlights
+unreachable blocks in pink and unknown blocks in yellow.
+
+``--unreachable`` reports the first substantive action of each unreachable
+block. It skips structural markers such as ``END IF`` and no-op
+``CONTINUE`` statements. If a reachable jump has an unknown destination,
+Flint warns on stderr and withholds uncertain findings for that procedure.
+Findings are advisory and return status 0. With ``--json`` the result is
+an array of records with ``name``, ``path``, ``line``, ``block``,
+``statement`` and ``text``. Use ``--dot`` on the named procedure without
+``--unreachable`` to inspect the surrounding graph.
 
 Procedure complexity
 --------------------

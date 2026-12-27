@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* ``flint cfg`` validates graphs and marks unreachable blocks. Run
+  ``flint cfg --unreachable src/`` to review findings across procedures.
 * ``flint cfg NAME`` shows a procedure's control-flow graph, with
   source-backed basic blocks, labelled transfers, DOT and JSON output.
 * ``flint complexity`` ranks procedures and main programs by cyclomatic

@@ -186,3 +186,67 @@ i=99
         self.assertIn(('5:goto', 'goto', 'exit'), self.edges)
         self.assertFalse(any(b == '6:assignment' for _, _, b in self.edges))
         self.assertIn(('6:assignment', 'next', 'exit'), self.edges)
+
+    def test_disconnected_loop_and_alternate_entry(self):
+        g = self.graph('''subroutine run(i)
+integer i
+return
+do while (i>0)
+  i=i-1
+end do
+entry reset(i)
+i=0
+end
+''')
+        reached = {s['line']: b['reachable'] for b in g['blocks'] for s in b['statements']}
+        self.assertEqual(reached, {3: True, 4: False, 5: False, 6: False, 7: True, 8: True})
+        self.assertIn('[unreachable]', self.cfg('run'))
+        self.assertIn('mistyrose', self.cfg('run', '--dot'))
+        self.assertEqual([f['line'] for f in json.loads(self.cfg('run', '--unreachable', '--json'))], [4, 5])
+
+    def test_unknown_targets_only_matter_when_reached(self):
+        g = self.graph('subroutine run\n  go to 900\n  print *,42\nend\n')
+        self.assertIsNone(g['blocks'][2]['reachable'])
+        self.assertTrue(g['blocks'][-1]['reachable'])
+        result = subprocess.run([os.environ['FLINT_NATIVE'], 'cfg', '--unreachable', '--json', '.'],
+                                cwd=self.root, capture_output=True, text=True, check=True)
+        self.assertIn('reachability incomplete', result.stderr)
+        self.assertEqual(json.loads(result.stdout), [])
+        g = self.graph('subroutine run\n  return\n  go to 900\n  print *,42\nend\n')
+        self.assertFalse(g['blocks'][-1]['reachable'])
+        self.assertEqual([f['line'] for f in json.loads(self.cfg('--unreachable', '--json'))], [3, 4])
+
+    def test_unreachable_scan_skips_joins_and_reports_included_code(self):
+        (self.root / 'tail.inc').write_text('! unreachable\ncall lost()\ncall also_lost()\n')
+        self.graph('''subroutine run(i)
+if (i>0) then
+  return
+else
+  error stop
+end if
+include 'tail.inc'
+end
+subroutine loop()
+do
+  cycle
+end do
+end
+''')
+        (self.root / 'more.f90').write_text('program other\nstop\ncall failed()\nend\n')
+        first, second = json.loads(self.cfg('--unreachable', '--json'))
+        self.assertEqual((first['name'], Path(first['path']).name, first['line']), ('run', 'tail.inc', 2))
+        self.assertEqual((second['name'], second['line']), ('other', 3))
+        self.assertIn('unreachable code in run', self.cfg('run', '--unreachable'))
+        self.assertEqual(self.cfg('loop', '--unreachable'), '')
+        self.cfg('--unreachable', '--dot', status=2)
+
+    def test_possible_branch_and_jump_to_label(self):
+        self.graph('''subroutine run()
+if (.false.) return
+go to 20
+call skipped()
+20 call reached()
+end
+''')
+        row, = json.loads(self.cfg('--unreachable', '--json'))
+        self.assertEqual((row['line'], row['text']), (4, 'call skipped ( )'))

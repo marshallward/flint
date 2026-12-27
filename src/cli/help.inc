@@ -55,11 +55,14 @@ subroutine usage(command,unit)
             '  --unused-arguments  Show dummy arguments with no apparent references in the procedure.'
     case ('cfg')
         write(out,'(a)') 'Usage: flint cfg NAME [OPTIONS] [PATH...]', '', &
+            '       flint cfg --unreachable [OPTIONS] [PATH...]', '', &
             'Show basic blocks and transfers for one procedure or main program.', &
             'Qualify ambiguous names with module::procedure. Use <main> for an unnamed main.', '', &
             'Examples:', '  flint cfg report tests/corpus/stations', &
             '  flint cfg syntax::classify --dot -I build src/ | dot -Tsvg -o classify.svg', '', &
-            '  --dot        Emit Graphviz DOT', '  --json       Emit blocks, source statements and edges'
+            '  flint cfg --unreachable --openmp -I build src/', '', &
+            '  --unreachable  Report unreachable code in NAME or all procedures (no --dot)', &
+            '  --dot          Emit Graphviz DOT', '  --json         Emit a graph or an array of findings'
     case ('complexity')
         write(out,'(a)') 'Usage: flint complexity [OPTIONS] [PATH...]', '', &
             'Rank procedures and main programs by cyclomatic complexity.', &

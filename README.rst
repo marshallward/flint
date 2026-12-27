@@ -98,6 +98,7 @@ Replace ``src/`` with a source file or directory. For example::
    flint coupling tests/corpus/stations
    flint complexity tests/corpus/stations
    flint cfg report tests/corpus/stations
+   flint cfg --unreachable tests/corpus/stations
    flint macros src/
    flint find 'grid%area' -C 2 src/
    flint tag --expressions tests/fixtures/demo.f90
@@ -120,6 +121,8 @@ Use `complexity <docs/cli.rst#procedure-complexity>`_ to rank procedures
 by cyclomatic complexity and compare nesting depth and statement counts.
 Use `cfg <docs/cli.rst#control-flow-graphs>`_ to follow branches and loops
 within a procedure or export its graph as DOT or JSON.
+Use ``flint cfg --unreachable src/`` to find code with no path from a
+procedure entry point.
 The `semantic reports <docs/cli.rst#semantic-reports>`_ show declarations,
 renames, procedure signatures and possible effects at each statement.
 

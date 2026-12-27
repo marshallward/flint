@@ -49,7 +49,13 @@ contains
         select case(cmd)
         case ('find','calls','callers','uses','extends','cfg')
             if (n==4) then
-                if (index(cur,'-')==1) call suggest(cur,prefix,'-h --help')
+                if (index(cur,'-')==1) then
+                    if (cmd=='cfg') then
+                        call suggest(cur,prefix,'-h --help --unreachable')
+                    else
+                        call suggest(cur,prefix,'-h --help')
+                    end if
+                end if
                 return
             end if
         end select
@@ -131,7 +137,8 @@ contains
             case ('dependencies')
                 options=options//' --make --dot --json --build-dir --external'
             case ('cfg')
-                options=options//' --json --dot'
+                options=options//' --json'
+                if (argument(4)/='--unreachable') options=options//' --dot --unreachable'
             case ('complexity')
                 options=options//' --json'
             case ('coupling')

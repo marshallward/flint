@@ -14,6 +14,7 @@ module control_flow
     implicit none
     private
     public :: flow_graph, build_flow
+    integer, parameter, public :: unknown_reach=0, reachable=1, unreachable=2
 
     type flow_action
         integer :: statement=0, kind=0, first=0, last=0
@@ -21,6 +22,7 @@ module control_flow
     type basic_block
         character(10) :: kind='block'
         integer :: first=0,last=0
+        integer :: reach=unknown_reach
     end type
     type flow_edge
         integer :: source,target
@@ -30,6 +32,9 @@ module control_flow
         type(flow_action), allocatable :: actions(:)
         type(basic_block), allocatable :: blocks(:)
         type(flow_edge), allocatable :: edges(:)
+        character(:), allocatable :: problem
+    contains
+        procedure :: analyze
     end type
 contains
     subroutine build_flow(v,st,first,last,closing,g)
@@ -170,7 +175,11 @@ contains
                 end if
             end select
         end do
+        ! Action 1 is reserved for entry. Discard unused capacity so the
+        ! block partition can be checked against the actual action count.
+        g%actions=g%actions(:n)
         call coalesce(g,edges(:m),finish,unknown)
+        if (.not.allocated(g%problem)) call g%analyze()
     contains
         integer function after_construct(opening) result(target)
             integer, intent(in) :: opening
@@ -286,6 +295,10 @@ contains
         do i=1,size(edges)
             j=edges(i)%source
             k=edges(i)%target
+            if (j<1.or.j>=finish.or.k<2.or.k>unknown) then
+                g%problem='invalid action edge before block construction'
+                return
+            end if
             incoming(k)=incoming(k)+1
             outgoing(j)=outgoing(j)+1
             if (edges(i)%kind=='next'.and.k==j+1.and.k<finish) join(k)=.true.
@@ -311,5 +324,159 @@ contains
             j=j+1
             g%edges(j)=flow_edge(block(edges(i)%source),block(edges(i)%target),edges(i)%kind)
         end do
+    end subroutine
+
+    ! Validate even disconnected blocks. Alternate ENTRY points have edges
+    ! from the same synthetic entry, and loops need not reach the exit.
+    subroutine analyze(self)
+        class(flow_graph), intent(inout) :: self
+        integer, allocatable :: head(:),link(:),queue(:)
+        integer :: n,finish,i,j,k,first,last,cursor,tail
+        if (allocated(self%problem)) deallocate(self%problem)
+        if (allocated(self%blocks)) self%blocks%reach=unknown_reach
+        if (.not.allocated(self%blocks).or..not.allocated(self%actions).or..not.allocated(self%edges)) then
+            self%problem='missing graph storage'
+            return
+        end if
+        n=size(self%blocks)
+        if (n<2) then
+            self%problem='missing entry or exit'
+            return
+        end if
+        finish=n
+        if (self%blocks(n)%kind=='unresolved') finish=n-1
+        if (self%blocks(1)%kind/='entry'.or.self%blocks(finish)%kind/='exit') then
+            self%problem='invalid entry or exit'
+            return
+        end if
+        first=2
+        do i=1,n
+            associate(b=>self%blocks(i))
+                if (i==1.or.i>=finish) then
+                    if (b%first/=0.or.b%last/=0) then
+                        self%problem='synthetic block contains actions'
+                        return
+                    end if
+                    cycle
+                end if
+                if (b%kind/='block'.or.b%first/=first.or.b%last<first.or.b%last>size(self%actions)) then
+                    self%problem='invalid basic block partition'
+                    return
+                end if
+                do j=first,b%last
+                    associate(a=>self%actions(j))
+                        if (a%statement<1.or.a%first<1.or.a%last<a%first.or.a%first<=self%actions(j-1)%last) then
+                            self%problem='invalid or overlapping action range'
+                            return
+                        end if
+                    end associate
+                end do
+                first=b%last+1
+            end associate
+        end do
+        if (first/=size(self%actions)+1) then
+            self%problem='actions outside basic blocks'
+            return
+        end if
+        allocate(head(n),link(size(self%edges)),queue(n),source=0)
+        do i=1,size(self%edges)
+            j=self%edges(i)%source
+            k=self%edges(i)%target
+            if (j<1.or.j>=finish.or.k<2.or.k>n) then
+                self%problem='invalid edge endpoint'
+                return
+            end if
+            link(i)=head(j)
+            head(j)=i
+        end do
+        do i=1,finish-1
+            if (.not.valid_successors(i)) then
+                self%problem='inconsistent successors for block '//block_id(i)
+                return
+            end if
+        end do
+
+        cursor=1
+        tail=1
+        queue(1)=1
+        self%blocks(1)%reach=reachable
+        do while(cursor<=tail)
+            j=head(queue(cursor))
+            cursor=cursor+1
+            do while(j/=0)
+                k=self%edges(j)%target
+                if (self%blocks(k)%reach/=reachable) then
+                    self%blocks(k)%reach=reachable
+                    tail=tail+1
+                    queue(tail)=k
+                end if
+                j=link(j)
+            end do
+        end do
+        ! Only a reachable unresolved transfer can hide a path to the
+        ! unvisited blocks. Leave those unknown in that case.
+        if (finish<n.and.self%blocks(n)%reach==reachable) return
+        where(self%blocks%reach==unknown_reach) self%blocks%reach=unreachable
+    contains
+        function block_id(id) result(text)
+            integer, intent(in) :: id
+            character(:), allocatable :: text
+            character(24) :: buffer
+            write(buffer,'(i0)') id
+            text=trim(buffer)
+        end function
+
+        logical function valid_successors(id) result(valid)
+            integer, intent(in) :: id
+            integer :: e,kind,total
+            valid=.false.
+            total=0
+            e=head(id)
+            do while(e/=0)
+                total=total+1
+                e=link(e)
+            end do
+            if (total==0) return
+            if (id==1) then
+                valid=degree(id,'entry')==1.and.degree(id,'alternate-entry')==total-1
+                return
+            end if
+            kind=self%actions(self%blocks(id)%last)%kind
+            select case(kind)
+            case(stmt_if,stmt_if_stmt,stmt_branch)
+                valid=total==2.and.degree(id,'true')==1.and.degree(id,'false')==1
+                if (kind==stmt_branch.and.total==1) valid=degree(id,'next')==1
+            case(stmt_do)
+                valid=total<=2.and.degree(id,'body')==1.and.degree(id,'done')==total-1
+            case(stmt_select)
+                valid=degree(id,'default')+degree(id,'no-match')==1.and.degree(id,'case')==total-1
+            case(stmt_goto)
+                valid=total==1.and.degree(id,'goto')==1
+                if (total>1) valid=degree(id,'out-of-range')==1.and.degree(id,'computed')==total-1
+            case(stmt_arithmetic_if)
+                valid=total==3.and.degree(id,'negative')==1.and.degree(id,'positive')==1.and.degree(id,'zero')==1
+            case(stmt_return,stmt_stop,stmt_error_stop,stmt_fail_image)
+                valid=total==1.and.self%edges(head(id))%target==finish.and. &
+                    degree(id,merge('return','stop  ',kind==stmt_return))==1
+            case(stmt_exit,stmt_cycle)
+                valid=total==1.and.degree(id,merge('exit ','cycle',kind==stmt_exit))==1
+            case default
+                if (kind==stmt_call) total=total-degree(id,'alternate')
+                if (kind>=stmt_read.and.kind<=stmt_endfile) total=total-degree(id,'err')-degree(id,'end')-degree(id,'eor')
+                valid=total==1.and.degree(id,'next')+degree(id,'back')==1
+            end select
+        end function
+
+        integer function degree(id,label) result(number)
+            integer, intent(in) :: id
+            character(*), intent(in) :: label
+            integer :: e
+            number=0
+            e=head(id)
+            do while(e/=0)
+                if (self%edges(e)%kind==label) number=number+1
+                e=link(e)
+            end do
+        end function
     end subroutine
 end module control_flow
