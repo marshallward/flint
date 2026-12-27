@@ -76,6 +76,8 @@ $(OUT)/doc_checks.o: $(OUT)/documentation.o $(OUT)/paths.o
 $(OUT)/documentation.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/declared_types.o \
     $(OUT)/flint_statements.o $(OUT)/preprocess.o $(OUT)/project.o $(OUT)/semantic_views.o \
     $(OUT)/syntax.o
+$(OUT)/effect_controls.o: $(OUT)/control_syntax.o $(OUT)/flint_effects.o $(OUT)/flint_roles.o \
+    $(OUT)/flint_statements.o $(OUT)/semantic_views.o $(OUT)/syntax.o
 $(OUT)/effect_output.o: $(OUT)/flint_effects.o $(OUT)/flint_semantics.o $(OUT)/json_output.o
 $(OUT)/execution_forms.o: $(OUT)/action_syntax.o $(OUT)/array_specs.o $(OUT)/coarrays.o \
     $(OUT)/concurrent.o $(OUT)/control_syntax.o $(OUT)/declarations.o $(OUT)/flint_roles.o \
@@ -260,7 +262,7 @@ $(OUT)/source_output.o: $(OUT)/flint_source.o $(OUT)/json_output.o
 $(OUT)/source_selection.o: $(OUT)/bulk.o
 $(OUT)/specification_syntax.o: $(OUT)/declarations.o $(OUT)/semantic_views.o $(OUT)/token_syntax.o
 $(OUT)/statement_effects.o: $(OUT)/access.o $(OUT)/array_specs.o $(OUT)/binding_maps.o \
-    $(OUT)/control_syntax.o $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/expressions.o \
+    $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/effect_controls.o $(OUT)/expressions.o \
     $(OUT)/flint_effects.o $(OUT)/flint_roles.o $(OUT)/flint_semantics.o $(OUT)/flint_statements.o \
     $(OUT)/intrinsic_actions.o $(OUT)/intrinsic_arguments.o $(OUT)/intrinsic_catalog.o \
     $(OUT)/io_syntax.o $(OUT)/procedure_resolution.o $(OUT)/scope_syntax.o \

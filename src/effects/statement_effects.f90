@@ -10,10 +10,10 @@ submodule (flint_semantics) statement_effect_analysis
         deallocate_object, pointer_access=>pointer, target_access=>target, update
     use expressions, only: keyword_node, conditional_node, defined_unary, defined_binary, implied_do_node, &
         power, multiply, divide, array_node, logical_and, logical_or, group_node
-    use flint_roles, only: role_condition, role_mask, role_lhs, role_rhs, role_nullify, role_input, role_unit, role_iomsg, &
+    use flint_roles, only: role_mask, role_lhs, role_rhs, role_nullify, role_input, role_unit, role_iomsg, &
         role_errmsg, role_newunit, role_id, role_iostat, role_stat, role_source, role_loop_variable, role_target, &
         role_association
-    use flint_statements, only: stmt_where_stmt, stmt_where, stmt_if, stmt_nullify, stmt_do, stmt_branch, &
+    use flint_statements, only: stmt_where, stmt_if, stmt_nullify, stmt_do, stmt_branch, &
         stmt_select, stmt_guard, stmt_forall, stmt_forall_stmt, stmt_critical, stmt_change, stmt_end_construct, &
         stmt_allocate, stmt_deallocate, stmt_read, stmt_write, stmt_endfile, stmt_lock, stmt_notify_wait
     use binding_maps, only: intrinsic_binding
@@ -29,10 +29,8 @@ submodule (flint_semantics) statement_effect_analysis
     use intrinsic_arguments, only: argument_map, match_arguments, matched
     use flint_effects, only: select_component, select_index, select_range, select_vector, select_image, &
         select_indirect, select_unknown
-    use flint_effects, only: effect_control, condition_true, condition_false, mask_true, mask_false, &
-        loop_iteration, selected_arm
-    use flint_statements, only: stmt_associate, stmt_block, stmt_if_stmt, stmt_return, stmt_end, stmt_procedure, stmt_interface
-    use control_syntax, only: control_header, read_control, loop_control, read_loop
+    use flint_statements, only: stmt_associate, stmt_block, stmt_return, stmt_end, stmt_procedure, stmt_interface
+    use effect_controls, only: control_context, describe_control
     use array_specs, only: literal_bound
     use flint_effects, only: subscript_range
     use flint_effects, only: effect_type, effect_length, effect_pending, effect_wait, phase_completion, phase_eof, phase_eor
@@ -57,125 +55,6 @@ submodule (flint_semantics) statement_effect_analysis
     use declarations, only: attribute_kind, attr_extends, same_name
     implicit none
 contains
-    ! Branch headers share a parent with the statements they govern. Save
-    ! each immediate parent's active arm, before installing a new arm. Thus
-    ! an ELSE IF also links back to the condition that had to fail first.
-    subroutine index_arms(idx,work)
-        class(semantic_index), intent(in) :: idx
-        type(effect_workspace), intent(inout) :: work
-        integer, allocatable :: active(:)
-        integer :: n,i,p
-        n=ubound(idx%scopes,1)
-        if (allocated(work%arm)) then
-            if (size(work%arm)==n.and.work%snapshot%matches(idx%context%snapshot)) return
-            deallocate(work%arm)
-        end if
-        allocate(active(0:n),work%arm(n),source=0)
-        do i=1,n
-            p=idx%scopes(i)%parent
-            work%arm(i)=active(p)
-            select case(idx%scopes(i)%kind)
-            case(stmt_branch,stmt_guard)
-                if (p>0) active(p)=i
-            end select
-        end do
-        work%snapshot=idx%context%snapshot
-    end subroutine
-
-    subroutine enclosing(idx,current,result,work,outer,masked)
-        class(semantic_index), intent(in) :: idx
-        integer, intent(in) :: current
-        type(statement_effects), intent(inout) :: result
-        type(effect_workspace), intent(inout) :: work
-        integer, intent(out) :: outer
-        logical, intent(out) :: masked
-        type(effect_control) :: temp
-        type(control_header) :: header
-        type(loop_control) :: loop
-        integer :: child,p,arm,i,j,kind,scope
-        logical :: mask,testing
-        outer=0
-        masked=.false.
-        result%ncontrols=0
-        child=current
-        scope=idx%scopes(current)%scope
-        do
-            p=idx%scopes(child)%parent
-            if (p==0) exit
-            kind=idx%scopes(p)%kind
-            if (p==scope.and.kind/=stmt_block) exit
-            if (p>=child.or.idx%scopes(p)%closing<child) then
-                result%gaps=ior(result%gaps,gap_control)
-                exit
-            end if
-            if (p==scope) scope=idx%scopes(p)%scope
-            if (child==current.and.idx%scopes(child)%kind==stmt_end_construct) then
-                child=p
-                cycle
-            end if
-            select case(kind)
-            case(stmt_if,stmt_where)
-                call index_arms(idx,work)
-                mask=kind==stmt_where
-                masked=masked.or.mask
-                testing=idx%scopes(child)%kind==stmt_branch
-                arm=work%arm(child)
-                if (outer==0) outer=merge(arm,p,arm/=0)
-                do while(arm/=0)
-                    header=read_control(idx%context,stmt_branch,idx%scopes(arm)%code,idx%context%stmt(arm+1))
-                    if (.not.header%complete.or.(testing.and.header%contents%first==0)) &
-                        result%gaps=ior(result%gaps,gap_control)
-                    if (header%contents%first/=0) then
-                        if (testing) then
-                            call result%add_control(p,arm,merge(mask_false,condition_false,mask))
-                        else
-                            call result%add_control(p,arm,merge(mask_true,condition_true,mask))
-                        end if
-                    end if
-                    testing=.true.
-                    arm=work%arm(arm)
-                end do
-                header=read_control(idx%context,kind,idx%scopes(p)%code,idx%context%stmt(p+1))
-                if (.not.header%complete) result%gaps=ior(result%gaps,gap_control)
-                if (testing) then
-                    call result%add_control(p,p,merge(mask_false,condition_false,mask))
-                else
-                    call result%add_control(p,p,merge(mask_true,condition_true,mask))
-                end if
-            case(stmt_do)
-                if (outer==0) outer=p
-                loop=read_loop(idx%context,idx%scopes(p)%code,idx%context%stmt(p+1))
-                call result%add_control(p,p,merge(concurrent_iteration,loop_iteration,loop%concurrent/=0))
-                if (.not.loop%complete.or.loop%concurrent/=0.or.loop%label/=0) result%gaps=ior(result%gaps,gap_control)
-            case(stmt_select)
-                if (idx%scopes(child)%kind/=stmt_guard) then
-                    call index_arms(idx,work)
-                    arm=work%arm(child)
-                    if (arm==0) then
-                        result%gaps=ior(result%gaps,gap_control)
-                    else
-                        if (outer==0) outer=arm
-                        call result%add_control(p,arm,selected_arm)
-                        header=read_control(idx%context,stmt_guard,idx%scopes(arm)%code,idx%context%stmt(arm+1))
-                        if (.not.header%complete) result%gaps=ior(result%gaps,gap_control)
-                    end if
-                end if
-            case(stmt_associate,stmt_block)
-                ! A new name or local scope is not a predicate.
-            case default
-                result%gaps=ior(result%gaps,gap_control)
-            end select
-            child=p
-        end do
-        ! Events share a prefix, including the evaluation of an embedded IF.
-        do i=1,result%ncontrols/2
-            j=result%ncontrols-i+1
-            temp=result%controls(i)
-            result%controls(i)=result%controls(j)
-            result%controls(j)=temp
-        end do
-    end subroutine
-
     integer function locality(v,spec) result(mode)
         type(semantic_source), intent(in) :: v
         type(locality_spec), intent(in) :: spec
@@ -361,7 +240,7 @@ contains
     end subroutine
 
     module procedure collect_effects
-        integer :: current,shift,kind,k,i,role,guard,outer,depth,position,slot,subject,source,phase,association
+        integer :: current,shift,kind,k,i,role,position,slot,subject,source,phase,association
         integer, allocatable :: mapping(:)
         type(reference_binding) :: callee
         type(assignment_check) :: assignment_result
@@ -369,10 +248,9 @@ contains
         integer :: opening,lhs,rhs,region,component_budget
         logical :: dispatch
         type(effect_subject) :: obj
-        type(loop_control) :: loop
-        type(control_header) :: header
+        type(control_context) :: controls
         type(action_contract) :: action
-        logical :: masked,outer_mask,conditional,has_source,optional_actual,async,sync_possible
+        logical :: masked,conditional,has_source,optional_actual,async,sync_possible
         logical :: escape_mask,masked_ieee,unmasked_ieee
         if (.not.self%typed.or..not.self%trees) error stop 'statement_effects requires trees and types'
         result%statement=s
@@ -388,22 +266,9 @@ contains
         if (.not.work%regions%complete()) call gap(gap_syntax)
         kind=self%items(s)%kind
         if (self%items(s)%action/=0) kind=self%items(s)%action_kind
-        call enclosing(self,current,result,work,outer,outer_mask)
-        depth=result%ncontrols
-        guard=outer
-        masked=outer_mask
-        if (self%items(s)%action/=0) then
-            guard=current
-            masked=masked.or.self%items(s)%kind==stmt_where_stmt
-            select case(self%items(s)%kind)
-            case(stmt_if_stmt)
-                call result%add_control(current,current,condition_true)
-            case(stmt_where_stmt)
-                call result%add_control(current,current,mask_true)
-            case default
-                call gap(gap_control)
-            end select
-        end if
+        call describe_control(self%context,self%scopes,current,self%items(s),work,result,controls)
+        if (controls%skip) return
+        masked=controls%masked()
         role=0
         escape_mask=.false.
         position=0
@@ -421,11 +286,6 @@ contains
         component_budget=512
         select case(kind)
         case(stmt_declaration,stmt_data)
-            ! Static initialization is independent of enclosing runtime
-            ! guards, including those surrounding a BLOCK declaration.
-            result%ncontrols=0
-            guard=0
-            masked=.false.
             phase=phase_initial
             call initial_objects()
             call gap(gap_statement)
@@ -436,7 +296,8 @@ contains
             ! Specification expressions and implicit locals are still open.
             call gap(gap_statement)
             return
-        case(stmt_call,stmt_nullify,stmt_branch)
+        case(stmt_call,stmt_nullify,stmt_branch,stmt_if,stmt_where,stmt_associate,stmt_select,stmt_guard, &
+             stmt_forall,stmt_forall_stmt)
         case(stmt_return,stmt_end,stmt_exit,stmt_cycle)
             ! Other procedure termination effects are still open.
             if (kind==stmt_exit.or.kind==stmt_cycle) then
@@ -466,37 +327,11 @@ contains
                 if (dispatch.and.opening<0) call gap(gap_implicit)
                 dispatch=dispatch.and.opening>=0
             end if
-        case(stmt_if,stmt_where,stmt_associate)
-            if (self%scopes(current)%closing==0) call gap(gap_control)
         case(stmt_do)
-            loop=read_loop(self%context,self%scopes(current)%code,self%context%stmt(current+1))
-            if (loop%concurrent/=0) call concurrent_events()
-            if (.not.loop%complete.or.loop%label/=0.or.loop%concurrent/=0.or.self%scopes(current)%closing==0) &
-                call gap(gap_control)
-        case(stmt_select,stmt_guard)
-            header=read_control(self%context,kind,self%scopes(current)%code,self%context%stmt(current+1))
-            if (.not.header%complete.or.(header%rule/=1143.and.header%rule/=1144)) call gap(gap_control)
-            ! CASE values are constant expressions, not runtime reads.
-            if (kind==stmt_guard.and.header%rule==1144) return
-        case(stmt_forall,stmt_forall_stmt)
-            call gap(gap_control)
-        case(stmt_end_construct)
-            select case(self%scopes(self%scopes(current)%parent)%kind)
-            case(stmt_block)
+            if (controls%concurrent) call concurrent_events()
+        case(stmt_end_construct,stmt_critical,stmt_change)
+            if (kind==stmt_end_construct.and.self%scopes(self%scopes(current)%parent)%kind==stmt_block) &
                 call scope_events(self%scopes(current)%parent,phase_termination)
-            case(stmt_if,stmt_where,stmt_select)
-                return
-            case(stmt_do)
-                ! Ordinary loop control effects are owned by the header,
-                ! including increments reached via CYCLE.
-                associate(p=>self%scopes(current)%parent)
-                    loop=read_loop(self%context,self%scopes(p)%code,self%context%stmt(p+1))
-                    if (loop%complete.and.loop%label==0.and.loop%concurrent==0) return
-                end associate
-            end select
-            if (work%regions%image_control/=0) call emit(effect_sync)
-            call gap(gap_control)
-        case(stmt_critical,stmt_change)
             if (work%regions%image_control/=0) call emit(effect_sync)
             call gap(gap_control)
         case(stmt_allocate,stmt_deallocate)
@@ -640,7 +475,7 @@ contains
                 call emit(effect_invalidate,.true.)
             end if
         end if
-        call iteration_names(self,result,merge(current,0,kind==stmt_do.and.loop%concurrent/=0))
+        call iteration_names(self,result,merge(current,0,controls%concurrent))
     contains
         ! R805: an initial data/procedure target and a null initializer
         ! change association status, never the definition of the target.
@@ -1280,27 +1115,9 @@ contains
             integer, intent(in) :: op
             logical, optional, intent(in) :: possible
             type(effect_event) :: event
-            event=effect_event(op,subject,phase,source,slot,guard,conditional.or.optional_actual,masked)
+            event=effect_event(op,subject,phase,source,slot,possible=conditional.or.optional_actual)
             if (present(possible)) event%possible=event%possible.or.possible
-            event%depth=result%ncontrols
-            if (role==role_condition.or.role==role_mask) then
-                event%guard=outer
-                event%masked=outer_mask
-                event%depth=depth
-            end if
-            if (escape_mask.and.event%masked) then
-                do while(event%depth>0)
-                    select case(result%controls(event%depth)%kind)
-                    case(mask_true,mask_false)
-                        event%depth=event%depth-1
-                    case default
-                        exit
-                    end select
-                end do
-                event%masked=.false.
-                event%guard=0
-                if (event%depth>0) event%guard=result%controls(event%depth)%statement
-            end if
+            call controls%apply(event,result,role,escape_mask)
             call result%append(event)
         end subroutine
 
@@ -1381,7 +1198,7 @@ contains
                         if (obj%storage_group/=0.and.obj%rank==0) call overlay(obj%root%declaration_token,category)
                     case(role_loop_variable)
                         call emit(effect_define)
-                        if (kind==stmt_do.and.loop%variable/=0) then
+                        if (controls%counted) then
                             phase=phase_iteration
                             source=evidence_implicit
                             call emit(effect_read)

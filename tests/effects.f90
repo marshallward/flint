@@ -173,6 +173,24 @@ program test_effects
     if (r%ncontrols/=2.or.r%controls(2)%kind/=condition_true) error stop 'control reuse'
     call query(3)
     if (.not.r%complete().or.count(r%events(:r%count)%phase==phase_iteration)/=2) error stop 'DO increment'
+    ! A WHERE test belongs to the selected arm. Its assignment adds a
+    ! mask, while the reduction retains only the arm and loop predicates.
+    call file%load_string('arm_masks.f90','program p; integer i,a(3),b(3); logical m(3); '// &
+        'do i=1,3; select case(i); case(2); where(m) a=sum(b); end select; end do; end',ok)
+    if (.not.ok) error stop 'arm mask input'
+    call idx%build(file)
+    call query(7)
+    if (r%ncontrols/=3) error stop 'arm mask depth'
+    if (any(r%controls(:3)%kind/=[loop_iteration,selected_arm,mask_true])) error stop 'arm mask predicates'
+    call check_mask(effect_read,'m',2,6,.false.)
+    call check_mask(effect_define,'a',3,7,.true.)
+    call check_mask(effect_read,'b',2,6,.false.)
+    call query(8)
+    if (r%count/=0.or.r%ncontrols/=1.or..not.r%complete()) error stop 'end select retains loop only'
+    call query(9)
+    if (r%count/=0.or.r%ncontrols/=0.or..not.r%complete()) error stop 'end do repeats header'
+    call query(6)
+    if (r%count/=0.or.r%ncontrols/=1.or..not.r%complete()) error stop 'case constant evaluation'
     call file%load_string('masked.f90','program p; integer a(2),b(2),c(2),i; logical m(2); '// &
         'do i=1,2; if(i>0) then; where(m); where(b>sum(c)); a=abs(b)+sum(c); end where; '// &
         'elsewhere; a=[c(2),c(1)]+b; end where; end if; end do; '// &

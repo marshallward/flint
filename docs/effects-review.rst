@@ -608,6 +608,15 @@ structural control-flow graph from Parse. Start with one procedure,
 source-backed basic blocks, explicit transfers and unresolved targets.
 Keep Effects optional; later data flow can attach events to those blocks.
 
+``effect_controls`` derives a statement's enclosing predicates from the
+composed statement view. It records separate prefixes for evaluation and
+action. In ``where (m) a = sum(b)``, the read of ``m`` precedes the mask,
+the definition of ``a`` is masked, and the reduction reads ``b`` outside
+the mask. All three retain any surrounding loop and selected arm.
+``collect_effects`` identifies the events and applies these prefixes.
+The prefixes describe lexical context; determining which statement can
+execute next requires control-flow edges.
+
 Implementation order and acceptance tests
 -----------------------------------------
 
