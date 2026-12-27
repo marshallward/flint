@@ -427,6 +427,53 @@ dominance analysis, so both ``loops`` and ``irreducible`` are ``null``.
 An empty array means the analysis ran and found no natural loops.
 Combine ``--loops`` with ``--dominators`` to inspect both results.
 
+Reaching definitions
+~~~~~~~~~~~~~~~~~~~~
+
+``flint cfg NAME --reaching`` asks which assignments could supply each
+direct scalar read. For example, save this as ``sum.f90``::
+
+    subroutine run(n, y)
+      integer n, y, i, x
+      x = 0
+      if (n > 5) x = 1
+      do i = 1, n
+        x = x + i
+      end do
+      y = x
+    end
+
+Run ``flint cfg run --reaching sum.f90``. The row ``6  x <- 3, 4, 6``
+means that the first iteration can read either initial assignment.
+Later iterations can read the value written by line 6 itself. Line 8
+also has three possible sources because the graph allows zero iterations.
+The analysis follows structural paths without solving the conditions.
+
+``entry`` means a path reaches procedure entry without a tracked
+assignment. Arguments, saved values and declaration initializers can
+already supply a value there. This is **not** an uninitialized-variable
+diagnostic. ``[unknown]`` means the list may be incomplete. For example,
+an unresolved call may change a variable. A subsequent definite scalar
+assignment replaces the old value, so uncertainty about earlier writes
+need not affect later reads.
+
+This first analysis uses standalone statement effects in the expanded
+source file. It tracks direct scalar reads by declaration, ordinary
+assignments and counted loop variables. It omits array elements,
+components, pointers, targets and allocatables. Calls, unsupported writes
+and gaps in statement effects can make answers uncertain even for
+unrelated variables. Shared storage, volatile or asynchronous declarations
+can affect the entire file. A listed assignment identifies a source site;
+it says nothing about the validity of the value computed there.
+
+Use ``--reaching --json`` for a separate report with ``name``, ``reads``
+and ``barriers`` (actions with incomplete effects for this analysis).
+Each read has a ``variable``, ``declaration_token`` in the expanded view,
+``read`` location, ``definitions`` locations, and ``entry`` and ``unknown``
+flags. Locations include ``path``, ``line`` and ``statement``. A reachable
+unresolved transfer makes both arrays ``null``. Use this report separately
+from ``--dot``, ``--loops``, ``--dominators`` and ``--unreachable``.
+
 Finding unreachable code
 ~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -37,9 +37,10 @@ $(OUT)/build_dependencies.o: $(OUT)/association_syntax.o $(OUT)/bulk.o $(OUT)/fl
     $(OUT)/frontend.o $(OUT)/inclusion.o $(OUT)/intrinsic_modules.o $(OUT)/preprocess.o \
     $(OUT)/project_names.o $(OUT)/semantic_views.o $(OUT)/syntax.o
 $(OUT)/bulk.o: src/lexical/states.inc
-$(OUT)/cfg_output.o: $(OUT)/bulk.o $(OUT)/control_flow.o $(OUT)/flint_statements.o \
-    $(OUT)/flow_dominance.o $(OUT)/flow_loops.o $(OUT)/json_output.o $(OUT)/preprocess.o \
-    $(OUT)/procedure_sources.o $(OUT)/semantic_views.o
+$(OUT)/cfg_output.o: $(OUT)/bulk.o $(OUT)/control_flow.o $(OUT)/flint_semantics.o \
+    $(OUT)/flint_statements.o $(OUT)/flow_dominance.o $(OUT)/flow_loops.o $(OUT)/json_output.o \
+    $(OUT)/preprocess.o $(OUT)/procedure_sources.o $(OUT)/reaching_definitions.o \
+    $(OUT)/semantic_views.o
 $(OUT)/cli.o: $(OUT)/build_dependencies.o $(OUT)/bulk.o $(OUT)/cfg_output.o $(OUT)/cli_options.o \
     $(OUT)/complexity_output.o $(OUT)/config.o $(OUT)/dependency_output.o $(OUT)/doc_checks.o \
     $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/format_output.o $(OUT)/format_rules.o \
@@ -249,6 +250,8 @@ $(OUT)/project_summary.o: $(OUT)/action_syntax.o $(OUT)/array_characteristics.o 
     $(OUT)/frontend.o $(OUT)/kind_queries.o $(OUT)/preprocess.o $(OUT)/procedure_interfaces.o \
     $(OUT)/project_model.o $(OUT)/project_names.o $(OUT)/statement_forms.o $(OUT)/storage_layouts.o \
     $(OUT)/symbols.o $(OUT)/syntax.o
+$(OUT)/reaching_definitions.o: $(OUT)/control_flow.o $(OUT)/declarations.o $(OUT)/declared_types.o \
+    $(OUT)/flint_effects.o $(OUT)/flint_semantics.o $(OUT)/flint_statements.o
 $(OUT)/region_model.o: $(OUT)/array_specs.o $(OUT)/coarrays.o $(OUT)/control_syntax.o \
     $(OUT)/declarations.o $(OUT)/flint_roles.o $(OUT)/semantic_views.o
 $(OUT)/regions.o: $(OUT)/action_syntax.o $(OUT)/attribute_objects.o $(OUT)/concurrent.o \

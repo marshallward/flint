@@ -95,7 +95,8 @@ contains
             end if
             if (cli%action==cmd_cfg) then
                 cli%config%cache=>cache
-                call report_cfg(files(:nfiles),cli%config,cli%query,cli%graph_mode,cli%unreachable,cli%dominators,cli%loops,status)
+                call report_cfg(files(:nfiles),cli%config,cli%query,cli%graph_mode,cli%unreachable, &
+                    cli%dominators,cli%loops,cli%reaching,status)
                 call exit_status(status)
             else if (cli%action==cmd_complexity) then
                 cli%config%cache=>cache

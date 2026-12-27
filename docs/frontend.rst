@@ -979,6 +979,18 @@ tracked candidates on that unit. Unsupported statements, branches
 and gaps can discard history. Zero matches cannot prove that no
 transfer is pending. Call ``io%reset()`` before switching views.
 
+For a graph query, import ``reaching_info`` and ``analyze_reaching`` from
+``reaching_definitions``. Call ``analyze_reaching(idx,g,info)`` with a
+validated graph and a semantic index built on the same primary view
+(including expanded statements). ``info%reads`` records action IDs,
+read and declaration tokens, possible defining action IDs and the
+``entry`` and ``unknown`` flags. ``info%barriers`` contains action IDs
+with incomplete effects. Unallocated arrays mean analysis was unavailable.
+See `reaching definitions <cli.rst#reaching-definitions>`_ for scope and
+examples. The search starts immediately before each read, follows
+predecessors once per action per query and stops each path at a definite
+definition of the requested scalar.
+
 For a ``type(flow_cursor) :: cursor``, call ``cursor%advance(idx,result)``
 after each inquiry in source order. ``cursor%previous(i)`` gives a
 primary statement number for a tracked read event or zero when unknown.

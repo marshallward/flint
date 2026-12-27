@@ -7,6 +7,8 @@ module cfg_output
     use control_flow, only: flow_graph, build_flow, reachable, unreachable, unknown_reach
     use flow_dominance, only: dominance_info, analyze_dominance
     use flow_loops, only: loop_info, analyze_loops
+    use flint_semantics, only: semantic_index, analysis_file
+    use reaching_definitions, only: reaching_info, analyze_reaching
     use flint_statements, only: stmt_label, stmt_end_construct, stmt_guard, stmt_branch, stmt_continue, stmt_entry
     use json_output, only: quoted
     implicit none
@@ -17,11 +19,11 @@ module cfg_output
         integer :: line,block,statement
     end type
 contains
-    subroutine report_cfg(files,config,query,mode,diagnose,dominators,loops,status)
+    subroutine report_cfg(files,config,query,mode,diagnose,dominators,loops,reaching,status)
         type(string), intent(in) :: files(:)
         type(options), intent(in) :: config
         character(*), intent(in) :: query,mode
-        logical, intent(in) :: diagnose,dominators,loops
+        logical, intent(in) :: diagnose,dominators,loops,reaching
         integer, intent(out) :: status
         type(procedure_file), allocatable, target :: file,selected
         type(flow_graph) :: graph
@@ -85,6 +87,10 @@ contains
             call build_flow(v,input%items,body%first,body%last,body%closing,graph)
             if (allocated(graph%problem)) then
                 write(error_unit,'(a)') body%path//':'//num(body%line)//': invalid CFG for '//body%name//': '//graph%problem
+                return
+            end if
+            if (reaching) then
+                call reaching_report(input,body,graph,mode=='json')
                 return
             end if
             if (.not.diagnose) then
@@ -170,6 +176,85 @@ contains
         write(digits,'(i0)') n
         text=trim(digits)
     end function
+
+    subroutine reaching_report(file,body,g,json)
+        type(procedure_file), target, intent(in) :: file
+        type(procedure_body), intent(in) :: body
+        type(flow_graph), intent(in) :: g
+        logical, intent(in) :: json
+        type(analysis_file), target :: expanded
+        type(semantic_index), target :: idx
+        type(semantic_source), pointer :: v
+        type(reaching_info) :: info
+        character(:), allocatable :: row,name
+        integer :: i,j
+
+        ! Use the expanded view as primary so included statements are
+        ! queryable in exactly the same coordinate system as CFG actions.
+        v=>file%view()
+        expanded%source%index%view=v
+        call idx%build(expanded)
+        call analyze_reaching(idx,g,info)
+        if (json) then
+            print '(a)', '{"name":'//quoted(body%name)//','
+        else
+            print '(a)', body%name//'  '//body%path//':'//num(body%line)
+        end if
+        if (.not.allocated(info%reads)) then
+            write(error_unit,'(a)') 'flint cfg: reachable unresolved transfer; reaching definitions unavailable'
+            if (json) print '(a)', '"reads":null,"barriers":null}'
+            return
+        end if
+        if (json) print '(a)', '"reads":['
+        do i=1,size(info%reads)
+            associate(r=>info%reads(i))
+                name=tokens(v,r%token,r%token)
+                row=site(r%action,r%token)
+                if (json) then
+                    row='{"read":'//row//',"variable":'//quoted(name)//',"declaration_token":'//num(r%declaration)// &
+                        ',"entry":'//trim(merge('true ','false',r%entry))//',"unknown":'// &
+                        trim(merge('true ','false',r%unknown))//',"definitions":['
+                else
+                    row=row//'  '//name//' <-'
+                end if
+                do j=1,size(r%definitions)
+                    if (j>1) row=row//','
+                    row=row//' '//site(r%definitions(j))
+                end do
+                if (json) then
+                    row=row//']}'//trim(merge(',',' ',i<size(info%reads)))
+                else
+                    if (r%entry) row=row//' entry'
+                    if (r%unknown) row=row//' [unknown]'
+                end if
+                print '(a)', row
+            end associate
+        end do
+        if (json) print '(a)', '],"barriers":['
+        do i=1,size(info%barriers)
+            row=site(info%barriers(i))
+            if (json.and.i<size(info%barriers)) row=row//','
+            if (.not.json) row='Incomplete effects: '//row
+            print '(a)', row
+        end do
+        if (json) print '(a)', ']}'
+    contains
+        function site(a,token) result(text)
+            integer, intent(in) :: a
+            integer, optional, intent(in) :: token
+            character(:), allocatable :: text,path
+            integer :: line,t
+            t=g%actions(a)%first
+            if (present(token)) t=token
+            call file%locations%locate(v%source_lo(t),path,line)
+            if (json) then
+                text='{"path":'//quoted(path)//',"line":'//num(line)//',"statement":'//num(g%actions(a)%statement)//'}'
+            else
+                text=num(line)
+                if (path/=body%path) text=path//':'//text
+            end if
+        end function
+    end subroutine
 
     function parent_label(id,json) result(label)
         integer, intent(in) :: id

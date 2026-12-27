@@ -251,6 +251,73 @@ end
         row, = json.loads(self.cfg('--unreachable', '--json'))
         self.assertEqual((row['line'], row['text']), (4, 'call skipped ( )'))
 
+    def reaching(self, source):
+        (self.root / 'app.F90').write_text(source)
+        return json.loads(self.cfg('run', '--reaching', '--json'))
+
+    def test_reaching_joins_and_overwrites(self):
+        result = self.reaching('''subroutine run(n,y)
+integer n,x,y
+if (n>0) x=1
+y=x
+if (n<0) then
+  x=2
+else
+  x=3
+end if
+y=x
+x=4
+y=x
+return
+y=x
+end
+''')
+        reads = [r for r in result['reads'] if r['variable'] == 'x']
+        self.assertEqual([(r['read']['line'], r['entry'], [d['line'] for d in r['definitions']])
+                          for r in reads], [(4, True, [3]), (10, False, [6, 8]), (12, False, [11])])
+        self.assertFalse(any(r['unknown'] for r in reads))
+        self.assertIn('10  x <- 6, 8', self.cfg('run', '--reaching'))
+        for option in ('--dot', '--loops', '--dominators', '--unreachable'):
+            self.cfg('run', '--reaching', option, status=2)
+
+    def test_reaching_previous_iteration_and_zero_trips(self):
+        result = self.reaching('''subroutine run(n,y)
+integer n,x,y,i
+x=0
+do i=1,n
+  x=x+i
+  n=n-1
+end do
+y=x
+do while (y>0)
+  y=y-1
+end do
+end
+''')
+        self.assertEqual(result['barriers'], [])
+        reads = {(r['read']['line'], r['variable']): [d['line'] for d in r['definitions']] for r in result['reads']}
+        self.assertEqual(reads, {(4, 'n'): [], (5, 'x'): [3, 5], (5, 'i'): [4], (6, 'n'): [6],
+                                 (8, 'x'): [3, 5], (9, 'y'): [8, 10], (10, 'y'): [8, 10]})
+
+    def test_reaching_gaps_and_includes(self):
+        (self.root / 'init.inc').write_text('x=1\n')
+        result = self.reaching('''subroutine run(y)
+integer x,y
+include 'init.inc'
+call update(x)
+y=x
+x=2
+y=x
+end
+''')
+        first, second = [r for r in result['reads'] if r['variable'] == 'x']
+        self.assertTrue(first['unknown'])
+        self.assertEqual(Path(first['definitions'][0]['path']).name, 'init.inc')
+        self.assertFalse(second['unknown'])
+        self.assertEqual([d['line'] for d in second['definitions']], [6])
+        self.assertEqual([b['line'] for b in result['barriers']], [4])
+        self.assertIsNone(self.reaching('subroutine run\ngo to 99\nend\n')['reads'])
+
     def test_multiple_latches(self):
         g = self.graph('''subroutine run(n,a)
 real a(n)

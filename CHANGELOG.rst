@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* ``flint cfg NAME --reaching`` traces direct scalar reads to possible
+  assignments and reports uncertainty in text or JSON.
 * ``flint cfg NAME --loops`` finds natural loops and reports their
   nesting, member blocks, back edges and exits in text, JSON and DOT.
 * ``flint cfg NAME --dominators`` reports immediate dominators and

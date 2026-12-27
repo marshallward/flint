@@ -43,6 +43,7 @@ module command_line
         logical :: unreachable=.false.
         logical :: dominators=.false.
         logical :: loops=.false.
+        logical :: reaching=.false.
         logical :: strict_includes=.false.
         character(10) :: report=''
         logical :: unused=.false.
@@ -139,6 +140,9 @@ contains
             case ('--unused-arguments')
                 if (cli%unused.or.cli%report/='procedures') call usage(command)
                 cli%report='arguments'
+            case ('--reaching')
+                if (cli%action/=cmd_cfg.or.cli%reaching) call usage(command)
+                cli%reaching=.true.
             case ('--loops')
                 if (cli%action/=cmd_cfg.or.cli%loops) call usage(command)
                 cli%loops=.true.
@@ -312,6 +316,7 @@ contains
         end do
         if (cli%json .and. cli%context > 0) call usage(command)
         if (cli%unreachable.and.(cli%graph_mode=='dot'.or.cli%dominators.or.cli%loops)) call usage(command)
+        if (cli%reaching.and.(cli%graph_mode=='dot'.or.cli%dominators.or.cli%loops.or.cli%unreachable)) call usage(command)
         if (len(cli%build_dir)>0.and.cli%graph_mode/='make') call usage(command)
         if (double8.and..not.real8) call usage(command)
         associate(model=>cli%tags%processor)

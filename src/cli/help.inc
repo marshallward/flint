@@ -65,6 +65,7 @@ subroutine usage(command,unit)
             '  flint cfg --unreachable --openmp -I build src/', '', &
             '  --dominators   Show immediate dominators and post-dominators of each block', &
             '  --loops        Show natural loop headers, nesting, back edges and exits', &
+            '  --reaching     Show possible sources of scalar reads (text or JSON)', &
             '  --unreachable  Report unreachable code in NAME or all procedures (only with text or JSON)', &
             '  --dot          Emit Graphviz DOT', '  --json         Emit a graph or an array of findings'
     case ('complexity')
