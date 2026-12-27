@@ -134,6 +134,75 @@ end program
             self.assertEqual((row['scope'], row['name']), ('b', 'compute'))
             self.assertEqual(self.records('procedures', '--unused', self.stations), [])
 
+    def test_unused_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'tasks.f90'
+            path.write_text('''module tasks
+abstract interface
+  subroutine callback(dummy)
+    integer :: dummy
+  end subroutine
+end interface
+type record
+  integer :: tag
+end type
+contains
+subroutine run(n, values, cb, obj, host, tag, &
+                   ignored, shadow, result_value)
+integer, intent(in) :: n, tag, ignored, shadow, host
+integer, intent(out) :: result_value
+integer :: values(n)
+procedure(callback) :: cb
+type(record) :: obj
+optional :: ignored
+call cb(values(1))
+call send(ignored=obj%tag) ! ignored
+print *, 'result_value'
+contains
+  subroutine inner(shadow)
+    integer :: shadow
+    print *, HOST, shadow
+  end subroutine
+end subroutine
+end module
+''')
+            rows = self.records('procedures', '--unused-arguments', path)
+            self.assertEqual([(r['name'], r['position'], r['intent']) for r in rows],
+                             [('tag', 6, 'in'), ('ignored', 7, 'in'), ('shadow', 8, 'in'), ('result_value', 9, 'out')])
+            self.assertEqual((rows[1]['scope'], rows[1]['line'], rows[1]['column']), ('tasks::run', 12, 20))
+            self.assertIn('tasks::run::ignored (position 7) intent(in)',
+                          self.report('procedures', '--unused-arguments', path))
+            self.assertEqual(rows, self.records('procedures', '--unused-arguments', tmp))
+
+    def test_argument_bounds_includes_and_configuration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'body.inc').write_text('print *, included\n')
+            (root / 'work.F90').write_text('''character(n) function text(n, items, included, log, spare, i)
+integer :: n, items, included, log, spare, i
+dimension items(n)
+intent(in) :: spare
+include 'body.inc'
+print *, (1, i=1,3)
+#ifdef TRACE
+print *, log
+#endif
+text = ' '
+end function
+''')
+            rows = self.records('procedures', '--unused-arguments', '--cpp', root)
+            self.assertEqual([r['name'] for r in rows], ['items', 'log', 'spare'])
+            self.assertEqual(rows[-1]['intent'], 'in')
+            rows = self.records('procedures', '--unused-arguments', '-DTRACE', root)
+            self.assertEqual([r['name'] for r in rows], ['items', 'spare'])
+            self.assertEqual(self.records('procedures', '--unused-arguments', self.stations), [])
+
+    def test_argument_filter_options(self):
+        for args in [('imports', '--unused-arguments'), ('procedures', '--unused', '--unused-arguments'),
+                     ('procedures', '--unused-arguments', '--unused')]:
+            result = subprocess.run([os.environ['FLINT_NATIVE'], *args, self.stations], capture_output=True)
+            self.assertEqual(result.returncode, 2)
+
     def test_unused_names_and_scopes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'work.f90'

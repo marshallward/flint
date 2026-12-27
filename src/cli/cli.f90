@@ -135,7 +135,7 @@ contains
         if (typed) then
             policy_includes%roots=cli%roots
             policy_includes%omit=cli%omit
-            if (cli%unused) then
+            if (cli%unused.or.cli%report=='arguments') then
                 do i=1,cli%config%ndirs
                     call policy_includes%roots%add(cli%config%dirs(i)%value)
                 end do

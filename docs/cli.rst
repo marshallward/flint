@@ -243,6 +243,28 @@ Matching names can conceal unused procedures. External clients,
 unresolved references and other build configurations may also account
 for a finding. Review the public API before changing visibility.
 
+To check individual dummy arguments, run::
+
+    flint procedures --unused-arguments src/
+    flint procedures --unused-arguments --json src/
+
+Each finding identifies a dummy in a function or subroutine definition.
+The location points to the argument in the header. JSON includes the
+qualified procedure ``scope``, argument ``name``, one-based ``position``
+and ``intent`` when known. Use this option separately from ``--unused``.
+
+The check counts reads, writes, specification expressions and references
+from contained procedures. Listing a dummy in a declaration or attribute
+statement does not by itself count. Interface bodies, alternate return
+slots and inherited argument lists are skipped. The check uses names
+and scope information; matching keywords can hide an unused argument,
+and missing includes or inactive branches can hide a reference.
+
+Review each finding before changing a signature. An overriding procedure
+can require a dummy to match its interface. ``INTENT(OUT)`` can have an
+effect on entry even with an empty body: Flint's ``clear_analysis`` uses
+it to release allocated components and restore defaults.
+
 ``effects`` reports operations by statement. For example, the call to
 ``compare_neighbor`` undefines ``delta`` on entry through an ``INTENT(OUT)``
 dummy. ``define? delta [body]`` marks a possible definition inferred from

@@ -188,8 +188,15 @@ module flint_semantics
         procedure :: expression
         procedure :: dependencies
         procedure :: statement_effects => collect_effects
+        procedure :: unused_arguments
     end type
     interface
+        module subroutine unused_arguments(self,s,tokens,intents)
+            class(semantic_index), target, intent(in) :: self
+            integer, intent(in) :: s
+            integer, allocatable, intent(out) :: tokens(:)
+            integer, allocatable, optional, intent(out) :: intents(:)
+        end subroutine
         module function assignment(self,s,work) result(answer)
             class(semantic_index), target, intent(in) :: self
             integer, intent(in) :: s

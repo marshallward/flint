@@ -48,7 +48,8 @@ subroutine usage(command,unit)
         if (command=='imports') write(out,'(a)') &
             '  --unused     Show unreferenced ONLY names for review; skip public re-exports.'
         if (command=='procedures') write(out,'(a)') &
-            '  --unused     Review public module procedures with no known consumers in these sources.'
+            '  --unused     Review public module procedures with no known consumers in these sources.', &
+            '  --unused-arguments  Show dummy arguments with no apparent references in the procedure.'
     case ('dependencies')
         write(out,'(a)') 'Usage: flint dependencies [OPTIONS] [PATH...]', '', &
             'List direct source dependencies and included headers for each file.', &

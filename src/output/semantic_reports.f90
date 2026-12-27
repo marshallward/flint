@@ -58,6 +58,8 @@ contains
                 case(stmt_procedure)
                     if (idx%items(s)%closing>0) call procedure_header()
                 end select
+            case('arguments')
+                if (kind==stmt_function.or.kind==stmt_subroutine) call argument_report()
             case('effects')
                 call idx%statement_effects(s,effects,work)
                 if (effects%count==0) then
@@ -168,6 +170,28 @@ contains
                 if (json) call out%put(']')
                 call finish_record()
             end associate
+        end subroutine
+
+        subroutine argument_report()
+            character(5), parameter :: modes(0:3)=[character(5)::'','in','out','inout']
+            integer, allocatable :: unused_tokens(:),intents(:)
+            integer :: j,t
+            call idx%unused_arguments(s,unused_tokens,intents)
+            scope=current
+            do j=1,size(unused_tokens)
+                t=unused_tokens(j)
+                if (t==0) cycle
+                call begin_record(t,'unused argument',idx%spelling(t))
+                if (json) then
+                    call out%put(',"position":',j)
+                    if (intents(j)>0) call out%string(',"intent":',trim(modes(intents(j))))
+                else
+                    call out%put(' (position ',j)
+                    call out%put(')')
+                    if (intents(j)>0) call out%put(' intent('//trim(modes(intents(j)))//')')
+                end if
+                call finish_record()
+            end do
         end subroutine
 
         subroutine procedure_header()

@@ -11,6 +11,8 @@ Unreleased
   Use ``flint imports --unused`` to review unreferenced ``ONLY`` names.
   ``flint procedures --unused`` finds public module procedures with no
   known consumers in the selected project.
+  ``flint procedures --unused-arguments`` reports dummy arguments with
+  no apparent references, including their positions and known intents.
 * ``flint dependencies`` lists compilation prerequisites for Fortran
   sources, including module imports, submodule parents and nested headers.
   Use ``--make`` for GNU Make rules, ``--dot`` for Graphviz or ``--json``

@@ -121,6 +121,7 @@ contains
             case ('uses','symbols','imports','effects','procedures')
                 options=options//' --json --dependency'
                 if (cmd=='imports'.or.cmd=='procedures') options=options//' --unused'
+                if (cmd=='procedures') options=options//' --unused-arguments'
             case ('macros')
                 options='-h --help --version --exclude --json'
             case ('outline')

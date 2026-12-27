@@ -10,6 +10,8 @@ $(OUT)/argument_association.o: $(OUT)/expressions.o $(OUT)/project_names.o $(OUT
 $(OUT)/argument_checks.o: $(OUT)/array_characteristics.o $(OUT)/array_specs.o $(OUT)/binding_maps.o \
     $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/expression_results.o $(OUT)/expressions.o \
     $(OUT)/flint_lexical.o $(OUT)/requirements.o $(OUT)/semantic_views.o $(OUT)/type_facts.o
+$(OUT)/argument_usage.o: $(OUT)/attribute_objects.o $(OUT)/declarations.o $(OUT)/declared_types.o \
+    $(OUT)/flint_semantics.o $(OUT)/flint_statements.o
 $(OUT)/array_specs.o: $(OUT)/declarations.o $(OUT)/expressions.o $(OUT)/flint_lexical.o \
     $(OUT)/semantic_views.o
 $(OUT)/array_values.o: $(OUT)/array_characteristics.o $(OUT)/array_specs.o \

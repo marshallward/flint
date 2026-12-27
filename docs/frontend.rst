@@ -605,6 +605,15 @@ which can itself contain included declarations.
 Procedure interfaces and argument checks
 ----------------------------------------
 
+For a function or subroutine definition, pass the primary opening
+statement number to ``call idx%unused_arguments(s,tokens,intents)``.
+Both outputs are allocatable integer arrays; ``intents`` is optional.
+Each positive ``tokens(k)`` identifies an apparently unreferenced dummy
+in the composed view. Zero marks a referenced or unassessed slot.
+``intents(k)`` gives the interface intent or ``intent_unspecified``.
+An unsupported header or interface body returns empty arrays. See the
+`semantic reports <cli.rst#semantic-reports>`_ for limitations.
+
 For a function reference use ``bindings(i)`` after inference. For a
 subroutine use ``callee = idx%call_binding(s)`` with the primary statement
 number, including for a CALL inside a single-line IF. This inquiry leaves

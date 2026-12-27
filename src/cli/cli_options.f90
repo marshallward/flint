@@ -130,6 +130,9 @@ contains
             case ('--unused')
                 if (cli%unused.or.(cli%report/='imports'.and.cli%report/='procedures')) call usage(command)
                 cli%unused=.true.
+            case ('--unused-arguments')
+                if (cli%unused.or.cli%report/='procedures') call usage(command)
+                cli%report='arguments'
             case ('dependencies')
                 command=arg
                 cli%modern=.true.
