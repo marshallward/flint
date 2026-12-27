@@ -20,6 +20,7 @@ Native command-line tool (flint)
 * `Compilation dependencies and Makefile generation <cli.rst#compilation-dependencies>`_.
 * `Module coupling <cli.rst#module-coupling>`_.
 * `Procedure complexity <cli.rst#procedure-complexity>`_.
+* `Control-flow graphs <cli.rst#control-flow-graphs>`_.
 * `Symbols, imports, procedures and effects <cli.rst#semantic-reports>`_.
 * `Selecting files and preprocessor branches <cli.rst#source-selection>`_.
 * `Statement tags <cli.rst#statement-tags-and-declaration-spans>`_ and

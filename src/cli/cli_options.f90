@@ -24,7 +24,7 @@ module command_line
     public :: cli_options, parse_cli
     integer, parameter, public :: cmd_scan=0, cmd_index=1, cmd_outline=2, cmd_lexemes=3, cmd_format=4, cmd_tag=5, &
         cmd_find=6, cmd_navigate=7, cmd_macros=8, cmd_check=9, cmd_generate=10, cmd_dependencies=11, cmd_report=12, &
-        cmd_complexity=13
+        cmd_complexity=13, cmd_cfg=14
     character(7), parameter :: source_commands(*) = [character(7) :: 'index','outline','lexemes','format','tag']
 
     type cli_options
@@ -38,7 +38,7 @@ module command_line
         type(doc_options) :: output
         type(exclusions) :: omit, deferred, roots
         type(names) :: dependencies, explicit_files, external_modules
-        character(4) :: dependency_mode=''
+        character(4) :: graph_mode=''
         logical :: coupling=.false.
         logical :: strict_includes=.false.
         character(10) :: report=''
@@ -148,8 +148,13 @@ contains
                 cli%action=cmd_dependencies
                 cli%config%enabled=.true.
             case ('--make','--dot')
-                if (cli%action/=cmd_dependencies.or.cli%coupling.or.cli%dependency_mode/='') call usage(command)
-                cli%dependency_mode=arg(3:)
+                if (cli%action==cmd_cfg) then
+                    if (arg/='--dot') call usage(command)
+                else if (cli%action/=cmd_dependencies.or.cli%coupling) then
+                    call usage(command)
+                end if
+                if (cli%graph_mode/='') call usage(command)
+                cli%graph_mode=arg(3:)
             case ('--external')
                 if (cli%action/=cmd_dependencies.or.identifier(value)/=len(value)) call usage(command)
                 call cli%external_modules%add(lower(value))
@@ -200,9 +205,10 @@ contains
                 else
                     cli%action=findloc(source_commands,arg(3:),dim=1)
                 end if
-            case (query_label(query_calls),query_label(query_callers),query_label(query_extends),query_label(query_uses))
+            case (query_label(query_calls),query_label(query_callers),query_label(query_extends),query_label(query_uses),'cfg')
                 command=arg
-                cli%action=cmd_navigate
+                cli%action=merge(cmd_cfg,cmd_navigate,arg=='cfg')
+                if (arg=='cfg') cli%config%enabled=.true.
                 cli%navigation=findloc(query_label,arg,dim=1)
                 cli%modern=.true.
                 if (first==n) call usage(command)
@@ -257,9 +263,9 @@ contains
                 if (cli%action /= cmd_index) call usage(command)
                 cli%extended = .true.
             case ('--json')
-                if (cli%action==cmd_dependencies) then
-                    if (cli%dependency_mode/='') call usage(command)
-                    cli%dependency_mode='json'
+                if (cli%action==cmd_dependencies.or.cli%action==cmd_cfg) then
+                    if (cli%graph_mode/='') call usage(command)
+                    cli%graph_mode='json'
                 else
                     if (.not.cli%modern.or..not.any(cli%action==[cmd_index,cmd_tag,cmd_find,cmd_navigate,cmd_macros, &
                         cmd_report,cmd_complexity])) call usage(command)
@@ -288,7 +294,7 @@ contains
             first = first+1
         end do
         if (cli%json .and. cli%context > 0) call usage(command)
-        if (len(cli%build_dir)>0.and.cli%dependency_mode/='make') call usage(command)
+        if (len(cli%build_dir)>0.and.cli%graph_mode/='make') call usage(command)
         if (double8.and..not.real8) call usage(command)
         associate(model=>cli%tags%processor)
             if (integer8) then

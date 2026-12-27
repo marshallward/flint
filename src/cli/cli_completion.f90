@@ -21,7 +21,7 @@ contains
                 call suggest(cur,prefix,'-h --help --version')
             else
                 ! A bare path is also valid input for the default index command.
-                call suggest(cur,prefix,'find calls callers uses extends macros dependencies coupling complexity '// &
+                call suggest(cur,prefix,'find calls callers uses extends macros dependencies coupling complexity cfg '// &
                              'outline index symbols imports effects procedures format docs tag lexemes', &
                              fallback=':files')
             end if
@@ -47,7 +47,7 @@ contains
             end select
         end if
         select case(cmd)
-        case ('find','calls','callers','uses','extends')
+        case ('find','calls','callers','uses','extends','cfg')
             if (n==4) then
                 if (index(cur,'-')==1) call suggest(cur,prefix,'-h --help')
                 return
@@ -130,6 +130,8 @@ contains
                 options=options//' --extended --json'
             case ('dependencies')
                 options=options//' --make --dot --json --build-dir --external'
+            case ('cfg')
+                options=options//' --json --dot'
             case ('complexity')
                 options=options//' --json'
             case ('coupling')

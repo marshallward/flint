@@ -603,10 +603,11 @@ declaration can matter:
 
 Open cases include partial DATA initialization, saved component defaults,
 implicit objects, unresolved types, and cleanup along arbitrary transfers.
-Keep the gaps visible to consumers. None prevents constructing a
-structural control-flow graph from Parse. Start with one procedure,
-source-backed basic blocks, explicit transfers and unresolved targets.
-Keep Effects optional; later data flow can attach events to those blocks.
+Keep the gaps visible to consumers. The `structural control-flow graph
+<cli.rst#control-flow-graphs>`_ uses parsed statements without requiring
+Effects. It retains statement numbers so later data flow can attach events
+to basic blocks. A single-line IF has separate test and action nodes;
+the statement number alone does not distinguish them.
 
 ``effect_controls`` derives a statement's enclosing predicates from the
 composed statement view. It records separate prefixes for evaluation and

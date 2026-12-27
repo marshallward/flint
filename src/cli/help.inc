@@ -17,6 +17,7 @@ subroutine usage(command,unit)
             '  dependencies Show Fortran compilation prerequisites', &
             '  coupling     Rank modules by direct consumers and show dependency counts', &
             '  complexity   Rank procedures by cyclomatic complexity', &
+            '  cfg NAME     Show the control-flow graph of one procedure', &
             '  symbols      List declared names, types and scopes', &
             '  imports      Inspect USE associations and host imports', &
             '  procedures   List procedure signatures and interfaces', &
@@ -52,6 +53,13 @@ subroutine usage(command,unit)
         if (command=='procedures') write(out,'(a)') &
             '  --unused     Review public module procedures with no known consumers in these sources.', &
             '  --unused-arguments  Show dummy arguments with no apparent references in the procedure.'
+    case ('cfg')
+        write(out,'(a)') 'Usage: flint cfg NAME [OPTIONS] [PATH...]', '', &
+            'Show basic blocks and transfers for one procedure or main program.', &
+            'Qualify ambiguous names with module::procedure. Use <main> for an unnamed main.', '', &
+            'Examples:', '  flint cfg report tests/corpus/stations', &
+            '  flint cfg syntax::classify --dot -I build src/ | dot -Tsvg -o classify.svg', '', &
+            '  --dot        Emit Graphviz DOT', '  --json       Emit blocks, source statements and edges'
     case ('complexity')
         write(out,'(a)') 'Usage: flint complexity [OPTIONS] [PATH...]', '', &
             'Rank procedures and main programs by cyclomatic complexity.', &
@@ -267,8 +275,8 @@ subroutine usage(command,unit)
             write(out,'(a)') '  --dependency PATH  Link additional sources without reporting them (repeatable)'
         end select
         if (command/='format') write(out,'(a)') '  PATH defaults to the current directory.'
-        if (command=='complexity') then
-            write(out,'(a)') '  Complexity uses active preprocessor branches.'
+        if (command=='complexity'.or.command=='cfg') then
+            write(out,'(a)') '  Analysis uses active preprocessor branches.'
         else if (command=='dependencies'.or.command=='coupling') then
             write(out,'(a)') '  Dependency analysis uses active preprocessor branches.'
         else if (command=='docs generate'.or.command=='docs check') then

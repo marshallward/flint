@@ -1,13 +1,12 @@
 ! Syntactic decision counts over the same expanded statements used by tag.
 module procedure_complexity
     use preprocessing, only: options
-    use frontend, only: source_file, analysis_request, analyze_file
-    use inclusion, only: all_headers, compose_includes, source_locations
+    use procedure_sources, only: procedure_file
     use semantic_views, only: semantic_source
-    use syntax, only: statement, classify
+    use syntax, only: statement
     use control_syntax, only: read_control, control_header, read_loop, loop_control, read_goto, goto_spec
-    use flint_statements, only: stmt_program, stmt_function, stmt_subroutine, stmt_procedure, stmt_interface, &
-        stmt_contains, stmt_empty, stmt_if, stmt_if_stmt, stmt_arithmetic_if, stmt_branch, stmt_guard, stmt_select, &
+    use flint_statements, only: stmt_interface, stmt_empty, stmt_if, stmt_if_stmt, stmt_arithmetic_if, &
+        stmt_branch, stmt_guard, stmt_select, &
         stmt_where, stmt_where_stmt, stmt_do, stmt_forall, stmt_forall_stmt, stmt_goto
     implicit none
     private
@@ -23,51 +22,23 @@ contains
         type(options), intent(in) :: config
         type(procedure_score), allocatable, intent(out) :: rows(:)
         logical, intent(out) :: ok
-        type(source_file), target :: source
-        type(semantic_source), target :: joined
+        type(procedure_file), target :: file
         type(semantic_source), pointer :: v
-        type(source_locations) :: locations
-        type(statement), allocatable :: items(:)
-        integer, allocatable :: depth(:),selected(:)
-        integer :: i,u,n,s,t,p
+        integer, allocatable :: depth(:)
+        integer :: i,s
 
-        call analyze_file(path,config,analysis_request(semantic=.true.,capture_headers=.true.),source,ok)
+        call file%load(path,config,ok)
         if (.not.ok) return
-        call compose_includes(path,source,config,all_headers(),joined,ok,locations)
-        if (.not.ok) return
-        v=>source%index%view
-        if (allocated(joined%stmt)) v=>joined
-        call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,items)
-        allocate(selected(size(v%units)))
-        n=0
-        do u=1,size(v%units)
-            associate(unit=>v%units(u))
-                if (unit%closing==0) cycle
-                if (.not.any(unit%kind==[stmt_program,stmt_function,stmt_subroutine,stmt_procedure])) cycle
-                if (items(items(unit%first)%scope)%kind==stmt_interface) cycle
-                n=n+1
-                selected(n)=u
-            end associate
-        end do
-        allocate(rows(n))
-        allocate(depth(0:ubound(items,1)),source=0)
-        do i=1,n
-            u=selected(i)
-            associate(unit=>v%units(u),row=>rows(i))
-                row%name=unit_name(u)
-                p=unit%parent
-                do while(p>0)
-                    row%name=unit_name(p)//'::'//row%name
-                    p=v%units(p)%parent
-                end do
-                t=v%stmt(unit%first)+1
-                call locations%locate(v%source_lo(t),row%path,row%line)
-                s=unit%first
-                if (unit%keyword/=0) s=s+1
-                do while(s<unit%closing)
-                    if (items(s)%kind==stmt_contains) then
-                        if (items(s)%scope==unit%first.or.unit%keyword==0.and.items(s)%scope>=size(v%stmt)) exit
-                    end if
+        v=>file%view()
+        allocate(rows(size(file%bodies)))
+        allocate(depth(0:ubound(file%items,1)),source=0)
+        do i=1,size(rows)
+            associate(body=>file%bodies(i),row=>rows(i),items=>file%items)
+                row%name=body%name
+                row%path=body%path
+                row%line=body%line
+                s=body%first
+                do while(s<=body%last)
                     if (items(s)%kind==stmt_interface) then
                         s=max(s,items(s)%closing)+1
                         cycle
@@ -78,15 +49,6 @@ contains
                 end do
             end associate
         end do
-    contains
-        function unit_name(k) result(name)
-            integer, intent(in) :: k
-            character(:), allocatable :: name
-            integer :: a
-            a=v%units(k)%name
-            name='<main>'
-            if (a>0) name=transfer(v%text(v%lo(a)+1:v%hi(a)),repeat(' ',v%hi(a)-v%lo(a)))
-        end function
     end subroutine
 
     subroutine score_statement(v,item,last,depth,parent_depth,row)

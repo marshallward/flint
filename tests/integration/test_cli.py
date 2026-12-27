@@ -34,7 +34,7 @@ class CLITests(unittest.TestCase):
             self.assertNotIn(detail, overview)
         for command in ('index', 'outline', 'tag', 'lexemes', 'format', 'docs', 'docs generate', 'docs check',
                         'calls', 'callers', 'uses', 'extends', 'macros', 'dependencies', 'coupling',
-                        'symbols', 'imports', 'effects', 'procedures', 'complexity'):
+                        'symbols', 'imports', 'effects', 'procedures', 'complexity', 'cfg'):
             cmd = [cli, *command.split()]
             page = subprocess.check_output([*cmd, '--help'], text=True)
             self.assertTrue(page.startswith(f'Usage: flint {command} '))
@@ -78,6 +78,8 @@ class CLITests(unittest.TestCase):
         self.assertEqual(candidates('cou'), ['coupling'])
         self.assertEqual(candidates('com'), ['complexity'])
         self.assertEqual(candidates('complexity', '--j'), ['--json'])
+        self.assertEqual(candidates('cf'), ['cfg'])
+        self.assertEqual(candidates('cfg', 'work', '--do'), ['--dot'])
         self.assertEqual(candidates('coupling', '--j'), ['--json'])
         self.assertCountEqual(candidates('coupling', '--strict'), ['--strict-includes', '--strict'])
         self.assertEqual(candidates('imports', '--un'), ['--unused'])

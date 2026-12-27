@@ -12,6 +12,7 @@ Run ``flint COMMAND --help`` for the options and exit statuses of a command.
 * `Compilation dependencies <#compilation-dependencies>`_.
 * `Module coupling <#module-coupling>`_.
 * `Procedure complexity <#procedure-complexity>`_.
+* `Control-flow graphs <#control-flow-graphs>`_.
 * `Symbols, imports, procedures and effects <#semantic-reports>`_.
 * `Source files and preprocessor branches <#source-selection>`_.
 * `Formatting <#native-formatter>`_ and `documentation <#native-documentation>`_.
@@ -290,6 +291,55 @@ By default the reports inspect all branches. To analyze Flint itself
 with OpenMP lines and generated headers after building, for example::
 
     build/flint imports --json --openmp -I build src/
+
+Control-flow graphs
+-------------------
+
+``flint cfg NAME`` shows which statements can execute next within one
+procedure or main program. To inspect Flint itself after building::
+
+    build/flint cfg syntax::classify --openmp -I build src/
+    build/flint cfg syntax::classify --json --openmp -I build src/
+    build/flint cfg syntax::classify --dot --openmp -I build src/ | dot -Tsvg -o classify.svg
+
+Names are case-insensitive. Use the qualified name printed by
+``flint complexity`` (for example ``module::host::inner``) to select an
+internal procedure, or quote ``'<main>'`` for a headerless main program.
+An unqualified name must be unique. No matching definition returns
+status 1; ambiguous names and input errors return status 2. Flint selects
+active CPP branches and expands includes. It needs no external module
+definitions to build the graph.
+
+A basic block groups consecutive actions with a single path through them.
+For ``if (x < 0) return``, the test has a ``true`` edge to the return
+action and a ``false`` edge to the next statement. The return action
+leads to the procedure exit. These two actions share a source statement.
+Unreachable blocks remain visible.
+
+* ``IF`` arms join at ``END IF``. ``SELECT CASE``, ``SELECT TYPE`` and
+  ``SELECT RANK`` dispatch to guards, with a no-match path if needed.
+* Controlled loops have body and done paths. A bare ``DO`` has no
+  implicit done path. Loop-back and ``CYCLE`` edges return to the loop
+  header; ``EXIT`` leaves its target construct. A loop header represents
+  iteration control as a whole, including any increment and test.
+* ``RETURN`` and termination statements lead to the synthetic exit with
+  distinct edge labels. Flint follows numeric and computed jumps,
+  arithmetic ``IF``, alternate returns and explicit I/O label transfers.
+  An assigned ``GO TO`` or missing target leads to an ``unresolved``
+  block. This block marks uncertainty, not normal completion.
+
+``--json`` produces one object with ``name``, ``path``, ``line``,
+``blocks`` and ``edges``. Each block has an integer ``id``, a ``kind``
+(``entry``, ``block``, ``exit`` or ``unresolved``) and ``statements``.
+Each action records its one-based ``statement`` number in the composed
+source, ``kind``, physical ``path`` and ``line``, and space-separated
+token ``text``. Edges have ``from`` and ``to`` block IDs and a ``kind``.
+
+This is a structural graph. It does not evaluate conditions, follow
+calls into other procedures, or model expression-level decisions,
+implicit termination or parallel scheduling. ``WHERE`` masks and
+``FORALL`` operate within the scalar path. Use ``flint effects`` for
+information about masked accesses. A path in the graph may be infeasible.
 
 Procedure complexity
 --------------------

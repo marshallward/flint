@@ -37,7 +37,9 @@ $(OUT)/build_dependencies.o: $(OUT)/association_syntax.o $(OUT)/bulk.o $(OUT)/fl
     $(OUT)/frontend.o $(OUT)/inclusion.o $(OUT)/intrinsic_modules.o $(OUT)/preprocess.o \
     $(OUT)/project_names.o $(OUT)/semantic_views.o $(OUT)/syntax.o
 $(OUT)/bulk.o: src/lexical/states.inc
-$(OUT)/cli.o: $(OUT)/build_dependencies.o $(OUT)/bulk.o $(OUT)/cli_options.o \
+$(OUT)/cfg_output.o: $(OUT)/bulk.o $(OUT)/control_flow.o $(OUT)/flint_statements.o \
+    $(OUT)/json_output.o $(OUT)/preprocess.o $(OUT)/procedure_sources.o $(OUT)/semantic_views.o
+$(OUT)/cli.o: $(OUT)/build_dependencies.o $(OUT)/bulk.o $(OUT)/cfg_output.o $(OUT)/cli_options.o \
     $(OUT)/complexity_output.o $(OUT)/config.o $(OUT)/dependency_output.o $(OUT)/doc_checks.o \
     $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/format_output.o $(OUT)/format_rules.o \
     $(OUT)/index_output.o $(OUT)/macros.o $(OUT)/navigation.o $(OUT)/paths.o $(OUT)/preprocess.o \
@@ -57,6 +59,9 @@ $(OUT)/conditions.o: $(OUT)/bulk.o
 $(OUT)/config.o: $(OUT)/explanations.inc src/cli/toml.inc $(OUT)/cli_arguments.o $(OUT)/cli_help.o \
     $(OUT)/conditions.o $(OUT)/format.o $(OUT)/paths.o $(OUT)/preprocess.o $(OUT)/termination.o
 $(OUT)/continuations.o: $(OUT)/bulk.o
+$(OUT)/control_flow.o: $(OUT)/action_syntax.o $(OUT)/control_syntax.o $(OUT)/flint_statements.o \
+    $(OUT)/io_syntax.o $(OUT)/scope_syntax.o $(OUT)/semantic_views.o $(OUT)/syntax.o \
+    $(OUT)/token_syntax.o
 $(OUT)/control_syntax.o: $(OUT)/declarations.o $(OUT)/flint_statements.o $(OUT)/semantic_views.o \
     $(OUT)/token_syntax.o
 $(OUT)/declaration_regions.o: $(OUT)/declarations.o $(OUT)/flint_roles.o $(OUT)/procedure_headers.o \
@@ -203,8 +208,8 @@ $(OUT)/procedure_checks.o: $(OUT)/argument_association.o $(OUT)/argument_checks.
     $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/expressions.o $(OUT)/flint_processor.o \
     $(OUT)/integer_values.o $(OUT)/procedure_interfaces.o $(OUT)/project_reader.o \
     $(OUT)/requirements.o $(OUT)/semantic_views.o $(OUT)/type_facts.o
-$(OUT)/procedure_complexity.o: $(OUT)/control_syntax.o $(OUT)/flint_statements.o $(OUT)/frontend.o \
-    $(OUT)/inclusion.o $(OUT)/preprocess.o $(OUT)/semantic_views.o $(OUT)/syntax.o
+$(OUT)/procedure_complexity.o: $(OUT)/control_syntax.o $(OUT)/flint_statements.o $(OUT)/preprocess.o \
+    $(OUT)/procedure_sources.o $(OUT)/semantic_views.o $(OUT)/syntax.o
 $(OUT)/procedure_headers.o: $(OUT)/declarations.o $(OUT)/flint_statements.o $(OUT)/semantic_views.o \
     $(OUT)/syntax.o
 $(OUT)/procedure_interfaces.o: $(OUT)/array_characteristics.o $(OUT)/declared_types.o \
@@ -214,6 +219,8 @@ $(OUT)/procedure_resolution.o: $(OUT)/argument_checks.o $(OUT)/expressions.o \
     $(OUT)/intrinsic_catalog.o $(OUT)/procedure_checks.o $(OUT)/procedure_interfaces.o \
     $(OUT)/project_reader.o $(OUT)/semantic_views.o $(OUT)/symbols.o $(OUT)/syntax.o \
     $(OUT)/type_facts.o
+$(OUT)/procedure_sources.o: $(OUT)/flint_statements.o $(OUT)/frontend.o $(OUT)/inclusion.o \
+    $(OUT)/preprocess.o $(OUT)/semantic_views.o $(OUT)/syntax.o
 $(OUT)/program_units.o: $(OUT)/declarations.o $(OUT)/flint_statements.o $(OUT)/statement_heads.o
 $(OUT)/project.o: $(OUT)/project_link.o $(OUT)/project_model.o $(OUT)/project_names.o \
     $(OUT)/project_reader.o $(OUT)/project_summary.o

@@ -1,0 +1,188 @@
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+@unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
+class CFGTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def cfg(self, name, *args, status=0):
+        result = subprocess.run([os.environ['FLINT_NATIVE'], 'cfg', name, *args, '.'],
+                                cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, status, result.stderr)
+        if status:
+            self.assertEqual(result.stdout, '')
+            return result.stderr
+        return result.stdout
+
+    def graph(self, source, name='run', *options):
+        (self.root / 'app.F90').write_text(source)
+        g = json.loads(self.cfg(name, '--json', *options))
+        blocks = {b['id']: b for b in g['blocks']}
+        self.assertEqual(len(blocks), len(g['blocks']))
+        self.edges = []
+        for e in g['edges']:
+            start, end = blocks[e['from']], blocks[e['to']]
+            # Use the last action in the source and the first in the target.
+            def action(block, index):
+                if block['kind'] != 'block':
+                    return block['kind']
+                item = block['statements'][index]
+                return f"{item['line']}:{item['kind']}"
+            self.edges.append((action(start, -1), e['kind'], action(end, 0)))
+        return g
+
+    def test_if_else_and_early_return(self):
+        self.graph('''subroutine run(x)
+integer x
+if (x<0) then
+  x=-x
+else if (x==0) then
+  return
+else
+  x=x+1
+end if
+if (x>10) return
+x=x*2
+end
+''')
+        self.assertCountEqual(self.edges, [
+            ('entry', 'entry', '3:if'), ('3:if', 'true', '4:assignment'),
+            ('3:if', 'false', '5:branch'), ('4:assignment', 'next', '9:end-construct'),
+            ('5:branch', 'true', '6:return'), ('5:branch', 'false', '7:branch'),
+            ('6:return', 'return', 'exit'), ('8:assignment', 'next', '9:end-construct'),
+            ('10:if-stmt', 'true', '10:return'), ('10:if-stmt', 'false', '11:assignment'),
+            ('10:return', 'return', 'exit'), ('11:assignment', 'next', 'exit')])
+
+    def test_named_transfers_and_loop_back_edges(self):
+        self.graph('''subroutine run(n)
+outer: do i=1,n
+  do
+    if (i==1) cycle outer
+    if (i==2) exit outer
+    exit
+  end do
+end do outer
+return
+end
+''')
+        for edge in [('2:do', 'body', '3:do'), ('2:do', 'done', '9:return'),
+                     ('4:cycle', 'cycle', '2:do'), ('5:exit', 'exit', '9:return'),
+                     ('6:exit', 'exit', '8:end-construct'), ('7:end-construct', 'back', '3:do'),
+                     ('8:end-construct', 'back', '2:do')]:
+            self.assertIn(edge, self.edges)
+        self.assertFalse(any(a == '3:do' and k == 'done' for a, k, _ in self.edges))
+
+    def test_selection_and_empty_arms(self):
+        self.graph('''subroutine run(i)
+select case(i)
+case default
+  stop
+case(1,2)
+case(3)
+  i=0
+end select
+select case(i)
+case(4)
+  return
+end select
+end
+''')
+        for edge in [('2:select', 'default', '3:guard'), ('2:select', 'case', '5:guard'),
+                     ('2:select', 'case', '6:guard'), ('4:stop', 'stop', 'exit'),
+                     ('5:guard', 'next', '8:end-construct'), ('7:assignment', 'next', '8:end-construct'),
+                     ('9:select', 'no-match', '12:end-construct')]:
+            self.assertIn(edge, self.edges)
+        self.assertEqual(sum(k == 'no-match' for _, k, _ in self.edges), 1)
+
+    def test_labels_and_unresolved(self):
+        self.graph('''subroutine run(i)
+if (i) 10,20,30
+10 go to (20,30),i
+20 go to 999
+30 read(*,*,end=040,err=20) i
+call check(*20)
+40 return
+end
+''')
+        for edge in [('2:arithmetic-if', 'negative', '3:goto'), ('2:arithmetic-if', 'zero', '4:goto'),
+                     ('2:arithmetic-if', 'positive', '5:read'), ('3:goto', 'computed', '5:read'),
+                     ('3:goto', 'out-of-range', '4:goto'), ('4:goto', 'goto', 'unresolved'),
+                     ('5:read', 'end', '7:return'), ('5:read', 'err', '4:goto'),
+                     ('6:call', 'alternate', '4:goto')]:
+            self.assertIn(edge, self.edges)
+
+    def test_selection_includes_and_rendering(self):
+        (self.root / 'body.inc').write_text('print *, \'say "hi"\'\n')
+        source = '''module m
+interface
+  subroutine run()
+  end subroutine
+end interface
+contains
+subroutine outer()
+contains
+subroutine run()
+#ifdef ENABLE
+include 'body.inc'
+#endif
+end
+end
+end module
+'''
+        self.graph(source, 'm::outer')
+        self.assertEqual(self.edges, [('entry', 'entry', 'exit')])
+        g = self.graph(source, 'RUN', '-DENABLE')
+        self.assertEqual(g['name'], 'm::outer::run')
+        item, = g['blocks'][1]['statements']
+        self.assertEqual((Path(item['path']).name, item['line']), ('body.inc', 1))
+        self.assertIn('say "hi"', self.cfg('run', '-DENABLE'))
+        dot = self.cfg('run', '-DENABLE', '--dot')
+        self.assertIn('B1 -> B2', dot)
+        if shutil.which('dot'):
+            subprocess.run(['dot', '-Tsvg'], input=dot, text=True, check=True, stdout=subprocess.DEVNULL)
+        (self.root / 'other.f90').write_text('subroutine run()\nend\n')
+        self.assertIn('ambiguous procedure', self.cfg('run', status=2))
+        self.assertIn('m::outer::run', self.cfg('M::OUTER::RUN'))
+        self.assertIn('no matching definition', self.cfg('missing', status=1))
+        for flags in [('--dot', '--json'), ('--json', '--dot'), ('--make',)]:
+            self.cfg('run', *flags, status=2)
+
+    def test_headerless_main_and_masks(self):
+        g = self.graph('integer a(2)\nwhere(a>0)\na=1\nelsewhere\na=2\nend where\nend\n', '<main>')
+        self.assertEqual(len(g['blocks']), 3)
+        self.assertEqual(len(g['blocks'][1]['statements']), 5)
+
+    def test_shared_loop_terminal(self):
+        self.graph('''subroutine run(n)
+do 100 i=1,n
+do 100 j=1,n
+100 continue
+end
+''')
+        self.assertCountEqual(self.edges, [
+            ('entry', 'entry', '2:do'), ('2:do', 'body', '3:do'), ('2:do', 'done', 'exit'),
+            ('3:do', 'body', '4:continue'), ('3:do', 'done', '2:do'), ('4:continue', 'back', '3:do')])
+
+    def test_label_target_splits_a_straight_run(self):
+        self.graph('''subroutine run(i)
+if (i<0) go to 20
+i=i+1
+20 i=i*2
+go to 30
+i=99
+30 end
+''')
+        self.assertIn(('2:goto', 'goto', '4:assignment'), self.edges)
+        self.assertIn(('3:assignment', 'next', '4:assignment'), self.edges)
+        self.assertIn(('5:goto', 'goto', 'exit'), self.edges)
+        self.assertFalse(any(b == '6:assignment' for _, _, b in self.edges))
+        self.assertIn(('6:assignment', 'next', 'exit'), self.edges)

@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* ``flint cfg NAME`` shows a procedure's control-flow graph, with
+  source-backed basic blocks, labelled transfers, DOT and JSON output.
 * ``flint complexity`` ranks procedures and main programs by cyclomatic
   complexity, with nesting depth, statement counts and optional JSON output.
 * The native CLI now discovers unique headers recursively in selected
