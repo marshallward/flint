@@ -380,6 +380,53 @@ block with no exit path has no post-dominator. If a reachable transfer
 has an unknown target, Flint withholds both trees, warns on stderr and
 sets ``dominance_complete`` to ``false``.
 
+Natural loops
+~~~~~~~~~~~~~
+
+Use ``--loops`` to see which blocks can repeat in a procedure::
+
+    build/flint cfg syntax::classify --loops --openmp -I build src/
+    build/flint cfg syntax::classify --loops --json --openmp -I build src/
+
+A natural loop has one entry block, its **header**. A **back edge**
+returns to the header from a block that the header dominates. The block
+at the start of that edge is a **latch**. For example::
+
+    do i = 1, n
+      if (a(i) < 0) cycle
+      a(i) = sqrt(a(i))
+    end do
+
+Both ``cycle`` and the normal end of the iteration return to the same
+header. Flint groups them into one loop with two latches. A branch to a
+block that can only leave the loop counts as an exit at the branch.
+For example, with ``if (bad) return``, the true edge leaves the loop
+before the return itself executes.
+
+Flint uses reachable paths in the graph. This also finds loops built
+with ``GO TO``. A ``DO`` whose body always returns before the next
+iteration has no reachable back edge. The analysis does not calculate
+trip counts or prove iterations independent.
+
+``--loops --dot`` highlights headers in light blue, back edges in blue
+and exits in orange. ``--loops --json`` adds a ``loops`` array and an
+``irreducible`` flag to the graph. Each loop records:
+
+* ``header``, ``path`` and ``line``: the entry block ID and its first action.
+* ``depth`` and ``parent``: outermost loops have depth one and a null
+  parent. A nested loop names its enclosing loop's header block ID.
+* ``blocks`` and ``latches``: member block IDs (including nested loops)
+  and the distinct blocks with edges back to the header.
+* ``exits``: edges from members to nonmembers, using the graph's
+  ``from``, ``to`` and ``kind`` fields.
+
+If cycles remain after removing the back edges, the graph contains
+multiple-entry flow. Flint reports the natural loops it found and sets
+``irreducible`` to ``true``. A reachable unresolved transfer prevents
+dominance analysis, so both ``loops`` and ``irreducible`` are ``null``.
+An empty array means the analysis ran and found no natural loops.
+Combine ``--loops`` with ``--dominators`` to inspect both results.
+
 Finding unreachable code
 ~~~~~~~~~~~~~~~~~~~~~~~~
 

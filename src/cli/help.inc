@@ -60,10 +60,12 @@ subroutine usage(command,unit)
             'Qualify ambiguous names with module::procedure. Use <main> for an unnamed main.', '', &
             'Examples:', '  flint cfg report tests/corpus/stations', &
             '  flint cfg syntax::classify --dominators -I build src/', &
+            '  flint cfg syntax::classify --loops -I build src/', &
             '  flint cfg syntax::classify --dot -I build src/ | dot -Tsvg -o classify.svg', '', &
             '  flint cfg --unreachable --openmp -I build src/', '', &
             '  --dominators   Show immediate dominators and post-dominators of each block', &
-            '  --unreachable  Report unreachable code in NAME or all procedures (no --dot or --dominators)', &
+            '  --loops        Show natural loop headers, nesting, back edges and exits', &
+            '  --unreachable  Report unreachable code in NAME or all procedures (only with text or JSON)', &
             '  --dot          Emit Graphviz DOT', '  --json         Emit a graph or an array of findings'
     case ('complexity')
         write(out,'(a)') 'Usage: flint complexity [OPTIONS] [PATH...]', '', &

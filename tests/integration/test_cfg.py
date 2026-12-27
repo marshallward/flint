@@ -251,6 +251,85 @@ end
         row, = json.loads(self.cfg('--unreachable', '--json'))
         self.assertEqual((row['line'], row['text']), (4, 'call skipped ( )'))
 
+    def test_multiple_latches(self):
+        g = self.graph('''subroutine run(n,a)
+real a(n)
+do i=1,n
+  if (a(i)<0) cycle
+  a(i)=sqrt(a(i))
+end do
+end
+''', 'run', '--loops')
+        loop, = g['loops']
+        self.assertFalse(g['irreducible'])
+        self.assertEqual((loop['header'], loop['depth'], loop['parent'], loop['line']), (2, 1, None, 3))
+        self.assertEqual(loop['blocks'], [2, 3, 4, 5])
+        self.assertEqual(loop['latches'], [4, 5])
+        self.assertEqual(loop['exits'], [{'from': 2, 'to': 6, 'kind': 'done'}])
+        self.assertIn('Back to B2 from: B4, B5', self.cfg('run', '--loops'))
+        dot = self.cfg('run', '--loops', '--dominators', '--dot')
+        self.assertIn('[loop depth 1]', dot)
+        self.assertIn('idom: B1', dot)
+        self.assertEqual(dot.count('color="blue3"'), 2)
+        self.assertIn('color="darkorange3"', dot)
+        self.assertEqual(json.loads(self.cfg('run', '--json'))['edges'], g['edges'])
+        self.cfg('run', '--loops', '--unreachable', status=2)
+        self.cfg('--unreachable', '--loops', status=2)
+
+    def test_nested_loop_exits(self):
+        g = self.graph('''subroutine run(n)
+outer: do i=1,n
+  do j=1,n
+    if (j==i) cycle outer
+    if (j>i) exit
+    print *, j
+  end do
+end do outer
+end
+''', 'run', '--loops', '--dominators')
+        outer, inner = g['loops']
+        self.assertEqual((outer['depth'], inner['depth'], inner['parent']), (1, 2, outer['header']))
+        self.assertLess(set(inner['blocks']), set(outer['blocks']))
+        self.assertEqual(len(outer['latches']), 2)
+        self.assertEqual([e['kind'] for e in outer['exits']], ['done'])
+        # Both jumps leave the natural loop at the test, before the action.
+        self.assertCountEqual([e['kind'] for e in inner['exits']], ['done', 'true', 'true'])
+        for loop in g['loops']:
+            members = set(loop['blocks'])
+            self.assertEqual(loop['exits'], [e for e in g['edges'] if e['from'] in members and e['to'] not in members])
+
+    def test_legacy_and_dead_loops(self):
+        g = self.graph('''subroutine run(i)
+10 i=i-1
+if (i>0) go to 10
+return
+20 go to 20
+end
+''', 'run', '--loops')
+        loop, = g['loops']
+        self.assertEqual(loop['line'], 2)
+        self.assertEqual(loop['exits'][0]['kind'], 'false')
+        g = self.graph('subroutine run\n10 goto 10\nend\n', 'run', '--loops')
+        loop, = g['loops']
+        self.assertEqual((loop['blocks'], loop['latches'], loop['exits']), ([2], [2], []))
+        g = self.graph('subroutine run\ndo\nexit\nend do\nend\n', 'run', '--loops')
+        self.assertEqual(g['loops'], [])
+        self.assertFalse(g['irreducible'])
+
+    def test_irreducible_and_unknown_loops(self):
+        g = self.graph('''subroutine run(i)
+if (i>0) go to 20
+10 i=i+1
+20 i=i-2
+if (i>0) go to 10
+end
+''', 'run', '--loops')
+        self.assertTrue(g['irreducible'])
+        self.assertEqual(g['loops'], [])
+        g = self.graph('subroutine run\ngo to 99\nend\n', 'run', '--loops')
+        self.assertIsNone(g['loops'])
+        self.assertIsNone(g['irreducible'])
+
     def test_diamond_dominators(self):
         g = self.graph('''subroutine run(i)
 if (i>0) then

@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* ``flint cfg NAME --loops`` finds natural loops and reports their
+  nesting, member blocks, back edges and exits in text, JSON and DOT.
 * ``flint cfg NAME --dominators`` reports immediate dominators and
   post-dominators in text, JSON and annotated DOT graphs.
 * ``flint cfg`` validates graphs and marks unreachable blocks. Run

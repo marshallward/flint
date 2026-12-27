@@ -123,6 +123,8 @@ Use `cfg <docs/cli.rst#control-flow-graphs>`_ to follow branches and loops
 within a procedure or export its graph as DOT or JSON.
 Add `--dominators <docs/cli.rst#dominators-and-post-dominators>`_ to
 see which blocks every path to or from a given block must pass through.
+Use `--loops <docs/cli.rst#natural-loops>`_ to inspect loop headers,
+nesting and exits, including loops formed with ``GO TO``.
 Use ``flint cfg --unreachable src/`` to find code with no path from a
 procedure entry point.
 The `semantic reports <docs/cli.rst#semantic-reports>`_ show declarations,

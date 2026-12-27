@@ -10,6 +10,8 @@ module flow_dominance
         ! Zero means no parent. Entry and exit are roots in opposite trees.
         integer, allocatable :: idom(:),ipdom(:)
         logical :: complete=.false.
+    contains
+        procedure :: back_edges
     end type
     type adjacency
         integer, allocatable :: head(:),link(:),target(:)
@@ -51,6 +53,41 @@ contains
         call immediate(1,forward,reverse,info%idom)
         if (g%blocks(finish)%reach==reachable) call immediate(finish,reverse,forward,info%ipdom)
         info%complete=.true.
+    end subroutine
+
+    ! A back edge targets a dominator of its source (including itself).
+    ! Number the dominator tree once: each subtree is a contiguous interval
+    ! ending at its root in postorder. Unreachable blocks have rank zero.
+    subroutine back_edges(self,g,back)
+        class(dominance_info), intent(in) :: self
+        type(flow_graph), intent(in) :: g
+        logical, allocatable, intent(out) :: back(:)
+        type(adjacency) :: tree
+        integer, allocatable :: order(:),rank(:),width(:)
+        integer :: i,n,p,b
+        if (.not.self%complete) return
+        n=size(self%idom)
+        allocate(tree%head(n),tree%link(n),tree%target(n),rank(n),order(n),source=0)
+        allocate(width(n),source=1)
+        do i=2,n
+            p=self%idom(i)
+            if (p==0) cycle
+            tree%target(i)=i
+            tree%link(i)=tree%head(p)
+            tree%head(p)=i
+        end do
+        call postorder(1,tree,order,rank,n)
+        do i=1,n-1
+            b=order(i)
+            p=self%idom(b)
+            width(p)=width(p)+width(b)
+        end do
+        allocate(back(size(g%edges)))
+        do i=1,size(back)
+            b=g%edges(i)%source
+            p=g%edges(i)%target
+            back(i)=rank(b)>0.and.rank(b)<=rank(p).and.rank(b)>rank(p)-width(p)
+        end do
     end subroutine
 
     ! Cooper, Harvey and Kennedy, "A Simple, Fast Dominance Algorithm".

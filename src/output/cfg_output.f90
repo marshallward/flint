@@ -6,6 +6,7 @@ module cfg_output
     use semantic_views, only: semantic_source
     use control_flow, only: flow_graph, build_flow, reachable, unreachable, unknown_reach
     use flow_dominance, only: dominance_info, analyze_dominance
+    use flow_loops, only: loop_info, analyze_loops
     use flint_statements, only: stmt_label, stmt_end_construct, stmt_guard, stmt_branch, stmt_continue, stmt_entry
     use json_output, only: quoted
     implicit none
@@ -16,11 +17,11 @@ module cfg_output
         integer :: line,block,statement
     end type
 contains
-    subroutine report_cfg(files,config,query,mode,diagnose,dominators,status)
+    subroutine report_cfg(files,config,query,mode,diagnose,dominators,loops,status)
         type(string), intent(in) :: files(:)
         type(options), intent(in) :: config
         character(*), intent(in) :: query,mode
-        logical, intent(in) :: diagnose,dominators
+        logical, intent(in) :: diagnose,dominators,loops
         integer, intent(out) :: status
         type(procedure_file), allocatable, target :: file,selected
         type(flow_graph) :: graph
@@ -87,7 +88,7 @@ contains
                 return
             end if
             if (.not.diagnose) then
-                call render(input,body,graph,mode,dominators)
+                call render(input,body,graph,mode,dominators,loops)
                 return
             end if
             do b=1,size(graph%blocks)
@@ -211,23 +212,97 @@ contains
         end do
     end subroutine
 
-    subroutine render(file,body,g,mode,dominators)
+    function block_list(ids,json) result(text)
+        integer, intent(in) :: ids(:)
+        logical, intent(in) :: json
+        character(:), allocatable :: text
+        integer :: i
+        text=''
+        do i=1,size(ids)
+            if (i>1) text=text//', '
+            text=text//parent_label(ids(i),json)
+        end do
+        if (json) text='['//text//']'
+    end function
+
+    subroutine loop_report(file,body,g,loops,json)
+        type(procedure_file), target, intent(in) :: file
+        type(procedure_body), intent(in) :: body
+        type(flow_graph), intent(in) :: g
+        type(loop_info), intent(in) :: loops
+        logical, intent(in) :: json
+        type(semantic_source), pointer :: v
+        character(:), allocatable :: path,description
+        integer :: i,j,line
+        v=>file%view()
+        if (.not.allocated(loops%loops)) then
+            if (json) print '(a)', '"loops":null,"irreducible":null,'
+            if (.not.json) print '(a)', body%name//': natural loops unknown'
+            return
+        end if
+        if (json) then
+            print '(a)', '"irreducible":'//trim(merge('true ','false',loops%irreducible))//',"loops":['
+        else
+            print '(a)', body%name//'  '//body%path//':'//num(body%line)
+            if (size(loops%loops)==0) print '(a)', 'No natural loops.'
+        end if
+        do i=1,size(loops%loops)
+            associate(loop=>loops%loops(i))
+                associate(a=>g%actions(g%blocks(loop%header)%first))
+                    call file%locations%locate(v%source_lo(a%first),path,line)
+                    description=tokens(v,a%first,a%last)
+                end associate
+                if (json) then
+                    print '(a)', '  {"header":'//num(loop%header)//',"depth":'//num(loop%depth)// &
+                        ',"parent":'//parent_label(loop%parent,.true.)//',"path":'//quoted(path)//',"line":'//num(line)// &
+                        ',"blocks":'//block_list(loop%blocks,.true.)//',"latches":'//block_list(loop%latches,.true.)//',"exits":['
+                else
+                    print '(a)', 'B'//num(loop%header)//'  depth '//num(loop%depth)//'  parent '// &
+                        parent_label(loop%parent,.false.)//'  '//path//':'//num(line)//'  '//description
+                    print '(a)', '  Blocks: '//block_list(loop%blocks,.false.)
+                    print '(a)', '  Back to B'//num(loop%header)//' from: '//block_list(loop%latches,.false.)
+                    if (size(loop%exits)==0) print '(a)', '  No exits.'
+                end if
+                do j=1,size(loop%exits)
+                    associate(edge=>g%edges(loop%exits(j)))
+                        if (json) then
+                            print '(a)', '    {"from":'//num(edge%source)//',"to":'//num(edge%target)// &
+                                ',"kind":'//quoted(trim(edge%kind))//'}'//trim(merge(',',' ',j<size(loop%exits)))
+                        else
+                            print '(a)', '  Exit: B'//num(edge%source)//' -> B'//num(edge%target)//'  '//trim(edge%kind)
+                        end if
+                    end associate
+                end do
+                if (json) print '(a)', '  ]}'//trim(merge(',',' ',i<size(loops%loops)))
+            end associate
+        end do
+        if (json) print '(a)', '],'
+    end subroutine
+
+    subroutine render(file,body,g,mode,dominators,loops)
         type(procedure_file), target, intent(in) :: file
         type(procedure_body), intent(in) :: body
         type(flow_graph), intent(in) :: g
         character(*), intent(in) :: mode
-        logical, intent(in) :: dominators
+        logical, intent(in) :: dominators,loops
         type(dominance_info) :: info
+        type(loop_info) :: natural
         type(semantic_source), pointer :: v
         integer :: i,j,line
         character(:), allocatable :: label,path,text,kind,id,comma,part,state,style
         v=>file%view()
-        if (dominators) then
+        if (dominators.or.loops) then
             call analyze_dominance(g,info)
             if (.not.info%complete) write(error_unit,'(a)') 'flint cfg: reachable unresolved transfer in '// &
                 body%name//'; dominance unavailable'
+            if (loops) then
+                call analyze_loops(g,info,natural)
+                if (natural%irreducible) write(error_unit,'(a)') 'flint cfg: irreducible flow in '// &
+                    body%name//'; some cycles have no single entry'
+            end if
             if (mode=='') then
-                call dominance_table(file,body,g,info)
+                if (dominators) call dominance_table(file,body,g,info)
+                if (loops) call loop_report(file,body,g,natural,.false.)
                 return
             end if
         end if
@@ -236,7 +311,9 @@ contains
             part=''
             if (dominators) part=',"dominance_complete":'//trim(merge('true ','false',info%complete))
             print '(a)', '{"name":'//quoted(body%name)//',"path":'//quoted(body%path)//',"line":'//num(body%line)// &
-                part//',"blocks":['
+                part//','
+            if (loops) call loop_report(file,body,g,natural,.true.)
+            print '(a)', '"blocks":['
         case('dot')
             print '(a)', 'digraph cfg {','  label='//quoted(body%name)//';','  node [shape=box];'
         case default
@@ -248,6 +325,13 @@ contains
                 label='B'//id//' '//trim(block%kind)
                 state='true'
                 style=''
+                if (mode=='dot'.and.allocated(natural%loops)) then
+                    j=natural%by_header(i)
+                    if (j>0) then
+                        label=label//' [loop depth '//num(natural%loops(j)%depth)//']'
+                        style='style=filled,fillcolor="lightblue",'
+                    end if
+                end if
                 select case(block%reach)
                 case(unreachable)
                     state='false'
@@ -301,7 +385,13 @@ contains
                     comma=trim(merge(',',' ',i<size(g%edges)))
                     print '(a)', '  {"from":'//num(edge%source)//',"to":'//num(edge%target)//',"kind":'//quoted(kind)//'}'//comma
                 case('dot')
-                    print '(a)', '  B'//num(edge%source)//' -> B'//num(edge%target)//' [label='//quoted(kind)//'];'
+                    style=''
+                    if (allocated(natural%loops)) then
+                        if (natural%leaves(i)) style='color="darkorange3",penwidth=2,'
+                        if (natural%back(i)) style='color="blue3",penwidth=2,'
+                        if (natural%back(i).and.natural%leaves(i)) style='color="blue3:darkorange3",penwidth=2,'
+                    end if
+                    print '(a)', '  B'//num(edge%source)//' -> B'//num(edge%target)//' ['//style//'label='//quoted(kind)//'];'
                 case default
                     print '(a)', 'B'//num(edge%source)//' -> B'//num(edge%target)//'  '//kind
                 end select
