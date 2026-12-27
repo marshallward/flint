@@ -10,10 +10,10 @@ submodule (flint_semantics) statement_effect_analysis
         deallocate_object, pointer_access=>pointer, target_access=>target, update
     use expressions, only: keyword_node, conditional_node, defined_unary, defined_binary, implied_do_node, &
         power, multiply, divide, array_node, logical_and, logical_or, group_node
-    use flint_roles, only: role_mask, role_lhs, role_rhs, role_nullify, role_input, role_unit, role_iomsg, &
+    use flint_roles, only: role_condition, role_mask, role_lhs, role_rhs, role_nullify, role_input, role_unit, role_iomsg, &
         role_errmsg, role_newunit, role_id, role_iostat, role_stat, role_source, role_loop_variable, role_target, &
         role_association
-    use flint_statements, only: stmt_where, stmt_if, stmt_nullify, stmt_do, stmt_branch, &
+    use flint_statements, only: stmt_where, stmt_if, stmt_if_stmt, stmt_nullify, stmt_do, stmt_branch, &
         stmt_select, stmt_guard, stmt_forall, stmt_forall_stmt, stmt_critical, stmt_change, stmt_end_construct, &
         stmt_allocate, stmt_deallocate, stmt_read, stmt_write, stmt_endfile, stmt_lock, stmt_notify_wait
     use binding_maps, only: intrinsic_binding
@@ -245,7 +245,7 @@ contains
         type(reference_binding) :: callee
         type(assignment_check) :: assignment_result
         type(assignment_operands) :: operands
-        integer :: opening,lhs,rhs,region,component_budget
+        integer :: opening,lhs,rhs,region,component_budget,shared_gaps
         logical :: dispatch
         type(effect_subject) :: obj
         type(control_context) :: controls
@@ -260,6 +260,8 @@ contains
         result%unit_number=-1
         result%transfer_id=0
         result%gaps=0
+        result%condition_gaps=-1
+        role=0
         call self%translate(s,current,shift)
         call storage_groups(self%context,self%scopes,self%names,work)
         call self%regions(s,work%regions,access=.true.)
@@ -268,8 +270,10 @@ contains
         if (self%items(s)%action/=0) kind=self%items(s)%action_kind
         call describe_control(self%context,self%scopes,current,self%items(s),work,result,controls)
         if (controls%skip) return
+        ! Syntax and enclosing controls apply to both halves of an IF.
+        ! Action-specific gaps (e.g. RETURN cleanup) start below.
+        shared_gaps=result%gaps
         masked=controls%masked()
-        role=0
         escape_mask=.false.
         position=0
         association=0
@@ -385,6 +389,8 @@ contains
             end if
             associate(r=>work%regions%items(region))
                 role=r%role
+                if (role==role_condition.and.self%items(s)%kind==stmt_if_stmt.and. &
+                    r%tokens%last<self%items(s)%action) result%condition_gaps=shared_gaps
                 if (role==role_argument) position=position+1
                 if (role==role_callee) then
                     ! Get the CALL map once, without inferring the callee a second time.
@@ -887,6 +893,8 @@ contains
         subroutine gap(flag)
             integer, intent(in) :: flag
             result%gaps=ior(result%gaps,flag)
+            if (role==role_condition.and.result%condition_gaps>=0) &
+                result%condition_gaps=ior(result%condition_gaps,flag)
         end subroutine
 
         ! Retain candidate FINAL procedures as implicit calls. Local type

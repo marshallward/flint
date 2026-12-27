@@ -144,6 +144,16 @@ program test_effects
     call query(10)
     if (.not.any(r%events(:r%count)%operation==effect_ieee).or.iand(r%gaps,gap_environment)==0) &
         error stop 'floating environment'
+    call file%load_string('split.f90','subroutine check(x); integer x; if(x<0) return; '// &
+        'if (test(x)) call update(x); x=1; end',ok)
+    if (.not.ok) error stop 'single-line IF input'
+    call idx%build(file)
+    call query(3)
+    if (r%condition_gaps/=0.or.iand(r%gaps,gap_statement)==0) error stop 'return gap belongs to action'
+    call query(4)
+    if (r%condition_gaps<=0) error stop 'unresolved condition'
+    call query(5)
+    if (r%condition_gaps/=-1) error stop 'stale condition gaps'
     call file%load_string('guards.f90','program g; integer i,x,a(4); do i=1,4; if(i==1) then; x=1; '// &
         'else if(i==2) then; if(x>0) x=2; else; x=3; end if; end do; '// &
         'where(a>0); a=0; elsewhere(a<0); a=1; elsewhere; a=2; end where; '// &

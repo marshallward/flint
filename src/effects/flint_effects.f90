@@ -73,6 +73,8 @@ module flint_effects
     end type
     type statement_effects
         integer :: statement=0, count=0, nsubjects=0, gaps=0
+        ! Single-line IF test only; -1 when no separate test was analyzed.
+        integer :: condition_gaps=-1
         type(effect_event), allocatable :: events(:)
         type(effect_subject), allocatable :: subjects(:)
         type(effect_selection), allocatable :: selections(:)

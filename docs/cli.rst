@@ -457,6 +457,11 @@ an unresolved call may change a variable. A subsequent definite scalar
 assignment replaces the old value, so uncertainty about earlier writes
 need not affect later reads.
 
+For ``if (n < 0) return``, uncertainty about procedure cleanup belongs
+to the return. It does not affect the read of ``n`` or the path that
+continues past the test. A function call inside the test itself can
+still make that path uncertain.
+
 This first analysis uses standalone statement effects in the expanded
 source file. It tracks direct scalar reads by declaration, ordinary
 assignments and counted loop variables. It omits array elements,

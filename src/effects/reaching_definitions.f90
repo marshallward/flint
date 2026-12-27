@@ -82,8 +82,12 @@ contains
             kind=g%actions(a)%kind
             if (kind==stmt_continue.or.kind==stmt_entry) return
             barrier(a)=r%gaps/=0
+            if (kind==stmt_if_stmt.and.r%condition_gaps>=0) barrier(a)=r%condition_gaps/=0
             do j=1,r%count
                 associate(ev=>r%events(j))
+                    ! A guarded event belongs to the taken action, even
+                    ! if it has no token (e.g. an implicit call effect).
+                    if (kind==stmt_if_stmt.and.ev%guard==s) cycle
                     if (any(ev%operation==[effect_shape,effect_presence,effect_allocation,effect_association, &
                         effect_type,effect_length])) cycle
                     if (ev%operation==effect_invoke.and.ev%evidence==evidence_intrinsic) cycle

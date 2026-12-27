@@ -854,6 +854,13 @@ still returns syntactic access modes.
   aliases, concurrent loop control, hidden calls, I/O outcomes, intrinsic
   procedures and environmental effects. Some statements have no
   events and a nonzero gap mask.
+* ``condition_gaps`` is the gap mask for the test of a single-line
+  ``IF``, or ``-1`` when no separate test was analyzed. It includes
+  syntax and enclosing control gaps. For ``if (x<0) return``, missing
+  information about cleanup on return affects ``gaps`` but does not
+  make the test incomplete. Events guarded by the current statement
+  belong to the taken action. The whole-statement ``complete()`` check
+  still uses ``gaps``.
 
 For I/O, distinguish ``phase_error``, ``phase_eof`` and ``phase_eor``.
 ``effect_pending`` records possible asynchronous transfer;

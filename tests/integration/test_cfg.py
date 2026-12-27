@@ -280,6 +280,42 @@ end
         for option in ('--dot', '--loops', '--dominators', '--unreachable'):
             self.cfg('run', '--reaching', option, status=2)
 
+    def test_reaching_conditional_transfers(self):
+        result = self.reaching('''subroutine run(n,y)
+integer n,x,y
+x=1
+if (n<0) return
+y=x
+if (x>0) call update(x)
+y=x
+end
+''')
+        self.assertEqual([(r['read']['line'], r['unknown']) for r in result['reads']],
+                         [(4, False), (5, False), (6, False), (7, True)])
+        self.assertEqual([b['line'] for b in result['barriers']], [4, 6])
+        result = self.reaching('''subroutine run(n,y)
+integer n,y
+logical, external :: probe
+if (probe(n)) return
+y=n
+end
+''')
+        read, = [r for r in result['reads'] if r['read']['line'] == 5]
+        self.assertTrue(read['unknown'])
+        result = self.reaching('''subroutine run(n,y)
+integer n,x,y
+x=1
+do
+  if (n<0) exit
+  if (x>0) cycle
+  y=x
+end do
+end
+''')
+        # The taken CYCLE remains uncertain on a later iteration.
+        self.assertEqual([r['unknown'] for r in result['reads']], [True, True, True])
+        self.assertEqual([b['line'] for b in result['barriers']], [5, 6])
+
     def test_reaching_previous_iteration_and_zero_trips(self):
         result = self.reaching('''subroutine run(n,y)
 integer n,x,y,i
