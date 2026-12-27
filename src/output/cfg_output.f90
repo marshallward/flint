@@ -5,6 +5,7 @@ module cfg_output
     use procedure_sources, only: procedure_file, procedure_body
     use semantic_views, only: semantic_source
     use control_flow, only: flow_graph, build_flow, reachable, unreachable, unknown_reach
+    use flow_dominance, only: dominance_info, analyze_dominance
     use flint_statements, only: stmt_label, stmt_end_construct, stmt_guard, stmt_branch, stmt_continue, stmt_entry
     use json_output, only: quoted
     implicit none
@@ -15,11 +16,11 @@ module cfg_output
         integer :: line,block,statement
     end type
 contains
-    subroutine report_cfg(files,config,query,mode,diagnose,status)
+    subroutine report_cfg(files,config,query,mode,diagnose,dominators,status)
         type(string), intent(in) :: files(:)
         type(options), intent(in) :: config
         character(*), intent(in) :: query,mode
-        logical, intent(in) :: diagnose
+        logical, intent(in) :: diagnose,dominators
         integer, intent(out) :: status
         type(procedure_file), allocatable, target :: file,selected
         type(flow_graph) :: graph
@@ -86,7 +87,7 @@ contains
                 return
             end if
             if (.not.diagnose) then
-                call render(input,body,graph,mode)
+                call render(input,body,graph,mode,dominators)
                 return
             end if
             do b=1,size(graph%blocks)
@@ -169,18 +170,73 @@ contains
         text=trim(digits)
     end function
 
-    subroutine render(file,body,g,mode)
+    function parent_label(id,json) result(label)
+        integer, intent(in) :: id
+        logical, intent(in) :: json
+        character(:), allocatable :: label
+        if (id==0) then
+            label=trim(merge('null','-   ',json))
+        else
+            label=num(id)
+            if (.not.json) label='B'//label
+        end if
+    end function
+
+    subroutine dominance_table(file,body,g,info)
+        type(procedure_file), target, intent(in) :: file
+        type(procedure_body), intent(in) :: body
+        type(flow_graph), intent(in) :: g
+        type(dominance_info), intent(in) :: info
+        type(semantic_source), pointer :: v
+        character(:), allocatable :: path,description
+        integer :: i,line
+        v=>file%view()
+        print '(a)', body%name//'  '//body%path//':'//num(body%line), &
+            '   Block    idom   ipdom  First action'
+        do i=1,size(g%blocks)
+            associate(b=>g%blocks(i))
+                description=trim(b%kind)
+                if (b%first/=0) then
+                    associate(a=>g%actions(b%first))
+                        call file%locations%locate(v%source_lo(a%first),path,line)
+                        description=num(line)//': '//tokens(v,a%first,a%last)
+                        if (path/=body%path) description=path//':'//description
+                    end associate
+                end if
+                if (b%reach==unreachable) description='[unreachable] '//description
+                if (b%reach==unknown_reach) description='[reachability unknown] '//description
+                print '(3a8,2x,a)', 'B'//num(i),parent_label(info%idom(i),.false.), &
+                    parent_label(info%ipdom(i),.false.),description
+            end associate
+        end do
+    end subroutine
+
+    subroutine render(file,body,g,mode,dominators)
         type(procedure_file), target, intent(in) :: file
         type(procedure_body), intent(in) :: body
         type(flow_graph), intent(in) :: g
         character(*), intent(in) :: mode
+        logical, intent(in) :: dominators
+        type(dominance_info) :: info
         type(semantic_source), pointer :: v
         integer :: i,j,line
         character(:), allocatable :: label,path,text,kind,id,comma,part,state,style
         v=>file%view()
+        if (dominators) then
+            call analyze_dominance(g,info)
+            if (.not.info%complete) write(error_unit,'(a)') 'flint cfg: reachable unresolved transfer in '// &
+                body%name//'; dominance unavailable'
+            if (mode=='') then
+                call dominance_table(file,body,g,info)
+                return
+            end if
+        end if
         select case(mode)
         case('json')
-            print '(a)', '{"name":'//quoted(body%name)//',"path":'//quoted(body%path)//',"line":'//num(body%line)//',"blocks":['
+            part=''
+            if (dominators) part=',"dominance_complete":'//trim(merge('true ','false',info%complete))
+            print '(a)', '{"name":'//quoted(body%name)//',"path":'//quoted(body%path)//',"line":'//num(body%line)// &
+                part//',"blocks":['
         case('dot')
             print '(a)', 'digraph cfg {','  label='//quoted(body%name)//';','  node [shape=box];'
         case default
@@ -203,7 +259,14 @@ contains
                     style='style=filled,fillcolor="lightyellow",'
                 end select
                 if (mode=='json') then
-                    print '(a)', '  {"id":'//id//',"kind":'//quoted(trim(block%kind))//',"reachable":'//state//',"statements":['
+                    part=''
+                    if (dominators) part=',"idom":'//parent_label(info%idom(i),.true.)// &
+                        ',"ipdom":'//parent_label(info%ipdom(i),.true.)
+                    print '(a)', '  {"id":'//id//',"kind":'//quoted(trim(block%kind))//',"reachable":'//state// &
+                        part//',"statements":['
+                else if (mode=='dot'.and.dominators) then
+                    label=label//achar(92)//'lidom: '//parent_label(info%idom(i),.false.)// &
+                        '   ipdom: '//parent_label(info%ipdom(i),.false.)
                 else if (mode/='dot') then
                     print '(a)', label
                 end if

@@ -41,6 +41,7 @@ module command_line
         character(4) :: graph_mode=''
         logical :: coupling=.false.
         logical :: unreachable=.false.
+        logical :: dominators=.false.
         logical :: strict_includes=.false.
         character(10) :: report=''
         logical :: unused=.false.
@@ -137,6 +138,9 @@ contains
             case ('--unused-arguments')
                 if (cli%unused.or.cli%report/='procedures') call usage(command)
                 cli%report='arguments'
+            case ('--dominators')
+                if (cli%action/=cmd_cfg.or.cli%dominators) call usage(command)
+                cli%dominators=.true.
             case ('--unreachable')
                 if (cli%action/=cmd_cfg.or.cli%unreachable) call usage(command)
                 cli%unreachable=.true.
@@ -303,7 +307,7 @@ contains
             first = first+1
         end do
         if (cli%json .and. cli%context > 0) call usage(command)
-        if (cli%unreachable.and.cli%graph_mode=='dot') call usage(command)
+        if (cli%unreachable.and.(cli%graph_mode=='dot'.or.cli%dominators)) call usage(command)
         if (len(cli%build_dir)>0.and.cli%graph_mode/='make') call usage(command)
         if (double8.and..not.real8) call usage(command)
         associate(model=>cli%tags%processor)

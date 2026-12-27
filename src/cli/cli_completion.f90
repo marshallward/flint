@@ -138,7 +138,7 @@ contains
                 options=options//' --make --dot --json --build-dir --external'
             case ('cfg')
                 options=options//' --json'
-                if (argument(4)/='--unreachable') options=options//' --dot --unreachable'
+                if (argument(4)/='--unreachable') options=options//' --dot --dominators --unreachable'
             case ('complexity')
                 options=options//' --json'
             case ('coupling')

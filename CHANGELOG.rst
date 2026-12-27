@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* ``flint cfg NAME --dominators`` reports immediate dominators and
+  post-dominators in text, JSON and annotated DOT graphs.
 * ``flint cfg`` validates graphs and marks unreachable blocks. Run
   ``flint cfg --unreachable src/`` to review findings across procedures.
 * ``flint cfg NAME`` shows a procedure's control-flow graph, with

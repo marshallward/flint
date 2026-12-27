@@ -342,6 +342,44 @@ implicit termination or parallel scheduling. ``WHERE`` masks and
 ``FORALL`` operate within the scalar path. Use ``flint effects`` for
 information about masked accesses. A path in the graph may be infeasible.
 
+Dominators and post-dominators
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use ``--dominators`` to see which blocks a path must pass through::
+
+    build/flint cfg syntax::classify --dominators --openmp -I build src/
+
+Consider a branch where both alternatives continue to the same statement::
+
+    B1  entry
+          |
+    B2  if (x < 0) then
+        /       \
+    B3 y=-x    B4 y=x
+        \       /
+    B5  print *, y
+          |
+    B6  exit
+
+Every path from entry to B5 goes through B2. B2 is the closest such
+block before B5, its **immediate dominator** (``idom``). In the other
+direction, every path from B2 to exit passes through B5. B5 is the
+**immediate post-dominator** (``ipdom``) of B2. Neither B3 nor B4 is
+required. Adding a ``return`` in B3 would let execution bypass the print.
+
+The table shows block IDs and the first action of each block. Follow
+successive ``idom`` links to find all earlier dominators. ``--dot``
+annotates blocks while preserving control-flow edges. ``--json`` adds
+``idom`` and ``ipdom`` to each block and ``dominance_complete`` to the
+graph. A dash in text or ``null`` in JSON means no parent is available.
+
+Entry has no immediate dominator. Exit has no immediate post-dominator.
+Unreachable blocks have neither. Post-dominance considers only paths
+that reach the synthetic exit, including ``STOP`` and ``RETURN``. A
+block with no exit path has no post-dominator. If a reachable transfer
+has an unknown target, Flint withholds both trees, warns on stderr and
+sets ``dominance_complete`` to ``false``.
+
 Finding unreachable code
 ~~~~~~~~~~~~~~~~~~~~~~~~
 

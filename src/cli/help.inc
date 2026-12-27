@@ -59,9 +59,11 @@ subroutine usage(command,unit)
             'Show basic blocks and transfers for one procedure or main program.', &
             'Qualify ambiguous names with module::procedure. Use <main> for an unnamed main.', '', &
             'Examples:', '  flint cfg report tests/corpus/stations', &
+            '  flint cfg syntax::classify --dominators -I build src/', &
             '  flint cfg syntax::classify --dot -I build src/ | dot -Tsvg -o classify.svg', '', &
             '  flint cfg --unreachable --openmp -I build src/', '', &
-            '  --unreachable  Report unreachable code in NAME or all procedures (no --dot)', &
+            '  --dominators   Show immediate dominators and post-dominators of each block', &
+            '  --unreachable  Report unreachable code in NAME or all procedures (no --dot or --dominators)', &
             '  --dot          Emit Graphviz DOT', '  --json         Emit a graph or an array of findings'
     case ('complexity')
         write(out,'(a)') 'Usage: flint complexity [OPTIONS] [PATH...]', '', &

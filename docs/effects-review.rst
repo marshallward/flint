@@ -640,3 +640,13 @@ Implementation order and acceptance tests
    groups, control-flow joins and overlap. Only use absence of effects
    to justify a transformation when all relevant domains and paths are
    covered. Keep the existing CLI fields stable throughout.
+5. **Loops and data flow.** Use dominance to identify natural loops and
+   their exits. Track reaching definitions and liveness across joins and
+   loop iterations. Test alternate entries, early returns and unknown
+   targets before diagnosing possibly undefined reads.
+6. **Task dependency graphs.** Explore which computations must run in
+   order. Combine control dependencies with reads, writes, aliasing,
+   calls, I/O and synchronization. Test independent computations feeding
+   one consumer, then introduce shared storage or an unknown call and
+   check that Flint withholds any claim of independence. Treat runtime
+   costs and scheduling as separate questions.

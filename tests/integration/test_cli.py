@@ -79,7 +79,7 @@ class CLITests(unittest.TestCase):
         self.assertEqual(candidates('com'), ['complexity'])
         self.assertEqual(candidates('complexity', '--j'), ['--json'])
         self.assertEqual(candidates('cf'), ['cfg'])
-        self.assertEqual(candidates('cfg', 'work', '--do'), ['--dot'])
+        self.assertCountEqual(candidates('cfg', 'work', '--do'), ['--dot', '--dominators'])
         self.assertEqual(candidates('cfg', '--un'), ['--unreachable'])
         self.assertEqual(candidates('cfg', 'work', '--un'), ['--unreachable'])
         self.assertEqual(candidates('coupling', '--j'), ['--json'])

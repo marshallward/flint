@@ -38,7 +38,8 @@ $(OUT)/build_dependencies.o: $(OUT)/association_syntax.o $(OUT)/bulk.o $(OUT)/fl
     $(OUT)/project_names.o $(OUT)/semantic_views.o $(OUT)/syntax.o
 $(OUT)/bulk.o: src/lexical/states.inc
 $(OUT)/cfg_output.o: $(OUT)/bulk.o $(OUT)/control_flow.o $(OUT)/flint_statements.o \
-    $(OUT)/json_output.o $(OUT)/preprocess.o $(OUT)/procedure_sources.o $(OUT)/semantic_views.o
+    $(OUT)/flow_dominance.o $(OUT)/json_output.o $(OUT)/preprocess.o $(OUT)/procedure_sources.o \
+    $(OUT)/semantic_views.o
 $(OUT)/cli.o: $(OUT)/build_dependencies.o $(OUT)/bulk.o $(OUT)/cfg_output.o $(OUT)/cli_options.o \
     $(OUT)/complexity_output.o $(OUT)/config.o $(OUT)/dependency_output.o $(OUT)/doc_checks.o \
     $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/format_output.o $(OUT)/format_rules.o \
@@ -139,6 +140,7 @@ $(OUT)/flint_source.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/flint_lexical.o 
 $(OUT)/flint_standards.o: $(OUT)/control_syntax.o $(OUT)/declarations.o $(OUT)/expressions.o \
     $(OUT)/feature_catalog.o $(OUT)/flint_lexical.o $(OUT)/flint_roles.o $(OUT)/flint_semantics.o \
     $(OUT)/flint_statements.o
+$(OUT)/flow_dominance.o: $(OUT)/control_flow.o
 $(OUT)/form_model.o: $(OUT)/control_syntax.o $(OUT)/declarations.o $(OUT)/scope_syntax.o \
     $(OUT)/semantic_views.o $(OUT)/token_syntax.o
 $(OUT)/format.o: $(OUT)/binding_maps.o $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/edits.o \

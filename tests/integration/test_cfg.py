@@ -250,3 +250,83 @@ end
 ''')
         row, = json.loads(self.cfg('--unreachable', '--json'))
         self.assertEqual((row['line'], row['text']), (4, 'call skipped ( )'))
+
+    def test_diamond_dominators(self):
+        g = self.graph('''subroutine run(i)
+if (i>0) then
+  i=1
+else
+  i=2
+end if
+print *,i
+end
+''', 'run', '--dominators')
+        self.assertTrue(g['dominance_complete'])
+        self.assertEqual([(b['idom'], b['ipdom']) for b in g['blocks']],
+                         [(None, 2), (1, 5), (2, 5), (2, 5), (2, 6), (5, None)])
+        self.assertEqual(self.cfg('run', '--dominators').splitlines()[3].split()[:3], ['B2', 'B1', 'B5'])
+        self.assertIn('idom: B1   ipdom: B5', self.cfg('run', '--dominators', '--dot'))
+        self.assertEqual(g['edges'], json.loads(self.cfg('run', '--json'))['edges'])
+        self.cfg('run', '--unreachable', '--dominators', status=2)
+        self.cfg('--unreachable', '--dominators', status=2)
+
+    def test_dominance_with_nonterminating_path(self):
+        g = self.graph('''subroutine run(i)
+if (i>0) then
+  do
+    cycle
+  end do
+end if
+return
+end
+''', 'run', '--dominators')
+        def at(line):
+            return next(b for b in g['blocks'] if any(s['line'] == line for s in b['statements']))
+        self.assertEqual(at(2)['ipdom'], at(7)['id'])
+        self.assertIsNone(at(3)['ipdom'])
+        self.assertEqual(at(4)['idom'], at(3)['id'])
+        self.assertIsNone(at(5)['idom'])
+        self.assertIsNone(at(5)['ipdom'])
+
+    def test_unresolved_dominance(self):
+        g = self.graph('subroutine run(i)\nif(i>0) go to 99\nreturn\nend\n', 'run', '--dominators')
+        self.assertFalse(g['dominance_complete'])
+        self.assertTrue(all(b['idom'] is None and b['ipdom'] is None for b in g['blocks']))
+        g = self.graph('subroutine run\nreturn\ngo to 99\nend\n', 'run', '--dominators')
+        self.assertTrue(g['dominance_complete'])
+        self.assertEqual(g['blocks'][1]['idom'], 1)
+
+    def test_dominance_against_block_removal(self):
+        # Two entrances into a cycle, a shared exit and an early return.
+        g = self.graph('''subroutine run(i)
+if (i>0) go to 20
+10 i=i-1
+if (i==0) return
+20 i=i+2
+if (i<10) go to 10
+if (i>30) stop
+print *,i
+end
+''', 'run', '--dominators')
+        for key, root, src, dst in [('idom', 'entry', 'from', 'to'), ('ipdom', 'exit', 'to', 'from')]:
+            start = next(b['id'] for b in g['blocks'] if b['kind'] == root)
+
+            def visit(skip=None):
+                todo = [start] if start != skip else []
+                reached = set(todo)
+                for node in todo:
+                    for e in g['edges']:
+                        if e[src] == node and e[dst] != skip and e[dst] not in reached:
+                            reached.add(e[dst])
+                            todo.append(e[dst])
+                return reached
+
+            nodes = visit()
+            ancestors = {b: {cut for cut in nodes - {b} if b not in visit(cut)} for b in nodes}
+            for block in g['blocks']:
+                parents = ancestors[block['id']]
+                if not parents:
+                    self.assertIsNone(block[key])
+                else:
+                    self.assertIn(block[key], parents)
+                    self.assertEqual(ancestors[block[key]], parents - {block[key]})
