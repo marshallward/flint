@@ -7,7 +7,7 @@ module format_config
     use cli_arguments, only: argument
     use cli_help, only: usage
     use conditions, only: identifier
-    use formatting, only: policy, rules, commas, assignment, indentation
+    use format_rules, only: policy, rules, commas, assignment, indentation
     implicit none
     private
     public :: configure, format_option

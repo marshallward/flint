@@ -9,11 +9,10 @@ module inclusion
     use source_selection, only: select_source
     use expansion, only: semantic_source, expansion_workspace
     use frontend, only: source_file, source_index, index_buffer
-    use project, only: project_file, summarize
     use project_names, only: names
     implicit none
     private
-    public :: source_locations, summarize_includes, include_policy, all_headers
+    public :: source_locations, include_policy, all_headers
     public :: compose_includes, primary_map
 
     ! Whole statements are copied verbatim in token order. Each run has
@@ -158,24 +157,6 @@ contains
         if (q/='"'.and.q/="'") return
         include_line=v%hi(t+1)-v%lo(t+1)>2.and.v%text(v%hi(t+1))==q
     end function
-
-    subroutine summarize_includes(path,source,config,policy,file,locations,ok)
-        character(*), intent(in) :: path
-        type(source_file), intent(in) :: source
-        type(options), intent(in) :: config
-        class(include_policy), intent(in) :: policy
-        class(project_file), intent(out) :: file
-        type(source_locations), intent(out) :: locations
-        logical, intent(out) :: ok
-        type(semantic_source) :: joined
-        call compose_includes(path,source,config,policy,joined,ok,locations)
-        if (.not.ok) return
-        if (allocated(joined%stmt)) then
-            call summarize(joined,file,ok,navigation=.true.)
-        else
-            call summarize(source%index%view,file,ok,history=source%history,navigation=.true.)
-        end if
-    end subroutine
 
     ! Leave joined unallocated when the primary view alone suffices.
     subroutine compose_includes(path,source,config,policy,joined,ok,locations,mapping,headers)

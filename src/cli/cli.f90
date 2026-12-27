@@ -2,7 +2,7 @@
 module flint_cli
     use command_line, only: cli_options, parse_cli, cmd_index, cmd_outline, cmd_lexemes, cmd_format, cmd_tag, &
         cmd_navigate, cmd_macros, cmd_check, cmd_generate, cmd_dependencies, cmd_report, cmd_complexity, cmd_cfg
-    use cfg_output, only: report_cfg
+    use cfg_command, only: report_cfg
     use complexity_output, only: report_complexity
     use semantic_reports, only: report_semantics
     use build_dependencies, only: build_unit, collect_dependencies, coupling_node
@@ -95,8 +95,7 @@ contains
             end if
             if (cli%action==cmd_cfg) then
                 cli%config%cache=>cache
-                call report_cfg(files(:nfiles),cli%config,cli%query,cli%graph_mode,cli%unreachable, &
-                    cli%dominators,cli%loops,cli%reaching,status)
+                call report_cfg(files(:nfiles),cli%config,cli%query,cli%graph_mode,cli%cfg,status)
                 call exit_status(status)
             else if (cli%action==cmd_complexity) then
                 cli%config%cache=>cache

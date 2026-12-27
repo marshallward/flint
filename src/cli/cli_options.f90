@@ -13,12 +13,11 @@ module command_line
     use preprocessing, only: options, validate_macro
     use macro_records, only: cpp_mode_label
     use flint_source, only: name_search
-    use flint_project, only: query_calls, query_callers, query_extends, query_uses, query_label
+    use project_queries, only: query_calls, query_callers, query_extends, query_uses, query_label
     use format_config, only: format_option
-    use formatting, only: policy
-    use tag_reports, only: tag_options
-    use rst, only: doc_options, markup_plain, markup_label
-    use graphs, only: graph_options, graph_label, graph_none
+    use format_rules, only: policy
+    use report_options, only: tag_options, doc_options, markup_plain, markup_label, graph_options, graph_label, &
+        graph_none, cfg_options
     implicit none
     private
     public :: cli_options, parse_cli
@@ -40,10 +39,7 @@ module command_line
         type(names) :: dependencies, explicit_files, external_modules
         character(4) :: graph_mode=''
         logical :: coupling=.false.
-        logical :: unreachable=.false.
-        logical :: dominators=.false.
-        logical :: loops=.false.
-        logical :: reaching=.false.
+        type(cfg_options) :: cfg
         logical :: strict_includes=.false.
         character(10) :: report=''
         logical :: unused=.false.
@@ -112,6 +108,27 @@ contains
                     cycle
                 end if
             end if
+            if (.not.consume_argument()) exit
+            first = first+1
+        end do
+        call validate_options()
+        if (cli%tags%list_features) return
+        if (first > n .and. .not. paths_given) then
+            if (cli%action==cmd_format) then
+                write(error_unit,'(a)') 'flint format: provide a file or directory, or use --list-rules'
+                call exit_status(2)
+            end if
+            if (.not. cli%modern) call usage(command)
+            call select_source('.')
+        end if
+        do i = first, n
+            call select_source(argument(i))
+        end do
+    contains
+
+        ! False leaves the current word for legacy positional path handling.
+        logical function consume_argument() result(consumed)
+            consumed=.false.
             if (arg == 'docs') then
                 command='docs'
                 if (first==n) call usage(command,output_unit)
@@ -134,24 +151,6 @@ contains
                 cli%modern=.true.
                 cli%action=cmd_report
                 cli%report=arg
-            case ('--unused')
-                if (cli%unused.or.(cli%report/='imports'.and.cli%report/='procedures')) call usage(command)
-                cli%unused=.true.
-            case ('--unused-arguments')
-                if (cli%unused.or.cli%report/='procedures') call usage(command)
-                cli%report='arguments'
-            case ('--reaching')
-                if (cli%action/=cmd_cfg.or.cli%reaching) call usage(command)
-                cli%reaching=.true.
-            case ('--loops')
-                if (cli%action/=cmd_cfg.or.cli%loops) call usage(command)
-                cli%loops=.true.
-            case ('--dominators')
-                if (cli%action/=cmd_cfg.or.cli%dominators) call usage(command)
-                cli%dominators=.true.
-            case ('--unreachable')
-                if (cli%action/=cmd_cfg.or.cli%unreachable) call usage(command)
-                cli%unreachable=.true.
             case ('complexity')
                 command=arg
                 cli%modern=.true.
@@ -163,22 +162,6 @@ contains
                 cli%modern=.true.
                 cli%action=cmd_dependencies
                 cli%config%enabled=.true.
-            case ('--make','--dot')
-                if (cli%action==cmd_cfg) then
-                    if (arg/='--dot') call usage(command)
-                else if (cli%action/=cmd_dependencies.or.cli%coupling) then
-                    call usage(command)
-                end if
-                if (cli%graph_mode/='') call usage(command)
-                cli%graph_mode=arg(3:)
-            case ('--external')
-                if (cli%action/=cmd_dependencies.or.identifier(value)/=len(value)) call usage(command)
-                call cli%external_modules%add(lower(value))
-            case ('--build-dir')
-                if (cli%action/=cmd_dependencies.or.cli%coupling.or.len(cli%build_dir)>0) call usage(command)
-                cli%build_dir=value
-                cli%config%ndirs=cli%config%ndirs+1
-                cli%config%dirs(cli%config%ndirs)%value=value
             case ('check-docs','gendoc')
                 cli%modern=.true.
                 cli%action=merge(cmd_check,cmd_generate,arg=='check-docs')
@@ -186,34 +169,9 @@ contains
                 if (cli%action==cmd_generate) command='docs generate'
                 doc_discovery=cli%action==cmd_generate
                 cli%config%enabled=.true.
-            case ('--arguments','--strict')
-                if (cli%action/=cmd_check.and..not.((cli%action==cmd_tag.or.cli%coupling).and.arg=='--strict')) &
-                    call usage(command)
-                if (arg=='--arguments') cli%arguments=.true.
-                if (arg=='--strict') cli%strict=.true.
-            case ('--include')
-                cli%config%enabled=.true.
-                cli%config%ndirs=cli%config%ndirs+1
-                cli%config%dirs(cli%config%ndirs)%value=value
-            case ('--strict-includes')
-                if (cli%action==cmd_macros) call usage(command)
-                cli%strict_includes=.true.
-            case ('--exclude')
-                call cli%omit%add(value)
-            case ('--dependency')
-                if (.not.any(cli%action==[cmd_tag,cmd_navigate,cmd_report])) call usage(command)
-                call cli%dependencies%add(value)
-                if (cli%action==cmd_tag) then
-                    cli%tags%expressions=.true.
-                    cli%tags%trees=.true.
-                    cli%tags%types=.true.
-                end if
-            case ('--defer-include')
-                if (cli%action/=cmd_check) call usage(command)
-                call cli%deferred%add(value)
             case (source_commands(cmd_index),source_commands(cmd_outline),source_commands(cmd_lexemes), &
                   source_commands(cmd_format),source_commands(cmd_tag),'--outline','--lexemes')
-                if (cli%modern .or. len(cli%query) > 0 .or. any(cli%action==[cmd_outline,cmd_lexemes])) exit
+                if (cli%modern .or. len(cli%query) > 0 .or. any(cli%action==[cmd_outline,cmd_lexemes])) return
                 cli%modern = arg(1:1) /= '-'
                 if (cli%modern) then
                     command=arg
@@ -233,7 +191,7 @@ contains
                 if (cli%query=='--help'.or.cli%query=='-h') call usage(command,output_unit)
                 if (arg=='cfg'.and.cli%query=='--unreachable') then
                     cli%query=''
-                    cli%unreachable=.true.
+                    cli%cfg%unreachable=.true.
                 else if (len(cli%query)==0.or.index(cli%query,'-')==1) then
                     call usage(command)
                 end if
@@ -252,7 +210,7 @@ contains
                     end if
                 end if
             case ('find','--find')
-                if (cli%modern .or. any(cli%action==[cmd_outline,cmd_lexemes]) .or. len(cli%query) > 0) exit
+                if (cli%modern .or. any(cli%action==[cmd_outline,cmd_lexemes]) .or. len(cli%query) > 0) return
                 if (arg=='find') command='find'
                 cli%action=cmd_find
                 if (first == n) call usage(command)
@@ -268,6 +226,160 @@ contains
                     write(error_unit,'(a)') 'flint: expected an identifier or component chain such as GV%ke'
                     call exit_status(2)
                 end if
+            case ('--')
+                first = first+1
+                return
+            case ('--help','-h')
+                call usage(command,output_unit)
+            case ('--version')
+                print '(a)', 'flint '//version
+                stop
+            case default
+                if (index(arg,'-') /= 1) return
+                if (len(arg) < 2) call usage(command)
+                call apply_option()
+            end select
+            consumed=.true.
+        end function consume_argument
+
+        subroutine validate_options()
+            if (cli%json .and. cli%context > 0) call usage(command)
+            associate(cfg=>cli%cfg)
+                if (cfg%unreachable.and.cfg%reaching) call usage(command)
+                if (cfg%unreachable.or.cfg%reaching) then
+                    if (cli%graph_mode=='dot'.or.cfg%dominators.or.cfg%loops) call usage(command)
+                end if
+            end associate
+            if (len(cli%build_dir)>0.and.cli%graph_mode/='make') call usage(command)
+            call configure_processor()
+            if (cli%tags%features.and.cli%tags%expressions) call usage(command)
+            if (cli%tags%assignments.and.(cli%tags%grammar.or.cli%tags%dependencies.or.cli%tags%compact.or. &
+                cli%tags%show_kinds.or.cli%tags%access)) call usage(command)
+            if (cli%tags%expanded.and.(cli%tags%features.or.cli%tags%expressions)) call usage(command)
+            if (cli%tags%grammar.and.(cli%tags%features.or.cli%tags%expanded.or.cli%tags%dependencies)) call usage(command)
+            if (cli%action==cmd_tag.and.cli%strict.and.(.not.cli%tags%features.or.cli%tags%list_features)) call usage(command)
+            if (cli%tags%list_features) then
+                if (paths_given.or.first<=n.or.cli%tags%first/=0.or.cli%tags%inventory) call usage(command)
+                return
+            end if
+            if ((cli%tags%compact.or.cli%tags%ascii).and..not.cli%tags%trees) call usage(command)
+            if (cli%action==cmd_macros.and.(cli%config%enabled.or.cli%config%openmp)) call usage(command)
+            if (cli%config%standard) then
+                do i=1,cli%config%initial%used
+                    call validate_macro('<command line>',1,cli%config%initial%items(i)%replacement,valid)
+                    if (.not.valid) call exit_status(2)
+                end do
+            end if
+            if (cli%action==cmd_generate.and..not.allocated(cli%destination)) then
+                write(error_unit,'(a)') 'flint docs generate: specify an output directory with -o DIR'
+                call usage(command)
+            end if
+        end subroutine validate_options
+
+        subroutine configure_processor()
+            if (double8.and..not.real8) call usage(command)
+            associate(model=>cli%tags%processor)
+                if (integer8) then
+                    model%integer_kind=8
+                    model%logical_kind=8
+                end if
+                if (real8) then
+                    model%real_kind=8
+                    model%double_kind=merge(8,16,double8)
+                end if
+            end associate
+        end subroutine configure_processor
+
+        subroutine next_argument()
+            arg = argument(first)
+            if (cli%action==cmd_generate.and.index(arg,'-j')==1.and.len(arg)>2) then
+                if (arg(3:3)/='=') arg='-j='//arg(3:)
+            end if
+            if (index(arg,'-')==1) then
+                k=index(arg,'=')
+                if (k==0) k=len(arg)+1
+                select case(arg(:k-1))
+                case ('--fixed-line-length','--markup','--call-graphs','--graph-depth','--depth','--link-format','--index', &
+                      '--index-title','--std','--enable-feature','--disable-feature','--cpp-mode', &
+                      '--processor','--processor-file','--dependency','--build-dir','--external', &
+                      '--reports','--jobs','-j','--defer-include','--exclude','--include','--output','-o','-L','--lines')
+                    if (k<=len(arg)) then
+                        value=arg(k+1:)
+                        arg=arg(:k-1)
+                    else
+                        if (first==n) call usage(command)
+                        first=first+1
+                        value=argument(first)
+                    end if
+                    if (len(value)==0) call usage(command)
+                end select
+            end if
+        end subroutine next_argument
+
+        subroutine apply_option()
+            if (graph_option()) return
+            if (report_option()) return
+            if (source_option()) return
+            if (documentation_option()) return
+            if (tag_option()) return
+            select case (arg(:2))
+            case ('-I','-D','-U')
+                call macro_option()
+            case default
+                call usage(command)
+            end select
+        end subroutine apply_option
+
+        logical function graph_option() result(handled)
+            handled=.true.
+            select case(arg)
+            case ('--reaching')
+                if (cli%action/=cmd_cfg.or.cli%cfg%reaching) call usage(command)
+                cli%cfg%reaching=.true.
+            case ('--loops')
+                if (cli%action/=cmd_cfg.or.cli%cfg%loops) call usage(command)
+                cli%cfg%loops=.true.
+            case ('--dominators')
+                if (cli%action/=cmd_cfg.or.cli%cfg%dominators) call usage(command)
+                cli%cfg%dominators=.true.
+            case ('--unreachable')
+                if (cli%action/=cmd_cfg.or.cli%cfg%unreachable) call usage(command)
+                cli%cfg%unreachable=.true.
+            case ('--make','--dot')
+                if (cli%action==cmd_cfg) then
+                    if (arg/='--dot') call usage(command)
+                else if (cli%action/=cmd_dependencies.or.cli%coupling) then
+                    call usage(command)
+                end if
+                if (cli%graph_mode/='') call usage(command)
+                cli%graph_mode=arg(3:)
+            case ('--external')
+                if (cli%action/=cmd_dependencies.or.identifier(value)/=len(value)) call usage(command)
+                call cli%external_modules%add(lower(value))
+            case ('--build-dir')
+                if (cli%action/=cmd_dependencies.or.cli%coupling.or.len(cli%build_dir)>0) call usage(command)
+                cli%build_dir=value
+                cli%config%ndirs=cli%config%ndirs+1
+                cli%config%dirs(cli%config%ndirs)%value=value
+            case default
+                handled=.false.
+            end select
+        end function graph_option
+
+        logical function report_option() result(handled)
+            handled=.true.
+            select case(arg)
+            case ('--unused')
+                if (cli%unused.or.(cli%report/='imports'.and.cli%report/='procedures')) call usage(command)
+                cli%unused=.true.
+            case ('--unused-arguments')
+                if (cli%unused.or.cli%report/='procedures') call usage(command)
+                cli%report='arguments'
+            case ('--arguments','--strict')
+                if (cli%action/=cmd_check.and..not.((cli%action==cmd_tag.or.cli%coupling).and.arg=='--strict')) &
+                    call usage(command)
+                if (arg=='--arguments') cli%arguments=.true.
+                if (arg=='--strict') cli%strict=.true.
             case ('--flat','--ascii')
                 if (cli%action==cmd_tag.and.arg=='--ascii') then
                     cli%tags%ascii=.true.
@@ -299,108 +411,10 @@ contains
                 if (len(value) == 0 .or. verify(value,'0123456789') /= 0) call usage(command)
                 read(value,*,iostat=status) cli%context
                 if (status /= 0) call usage(command)
-            case ('--')
-                first = first+1
-                exit
-            case ('--help','-h')
-                call usage(command,output_unit)
-            case ('--version')
-                print '(a)', 'flint '//version
-                stop
             case default
-                if (index(arg,'-') /= 1) exit
-                if (len(arg) < 2) call usage(command)
-                call apply_option()
+                handled=.false.
             end select
-            first = first+1
-        end do
-        if (cli%json .and. cli%context > 0) call usage(command)
-        if (cli%unreachable.and.(cli%graph_mode=='dot'.or.cli%dominators.or.cli%loops)) call usage(command)
-        if (cli%reaching.and.(cli%graph_mode=='dot'.or.cli%dominators.or.cli%loops.or.cli%unreachable)) call usage(command)
-        if (len(cli%build_dir)>0.and.cli%graph_mode/='make') call usage(command)
-        if (double8.and..not.real8) call usage(command)
-        associate(model=>cli%tags%processor)
-            if (integer8) then
-                model%integer_kind=8
-                model%logical_kind=8
-            end if
-            if (real8) then
-                model%real_kind=8
-                model%double_kind=merge(8,16,double8)
-            end if
-        end associate
-        if (cli%tags%features.and.cli%tags%expressions) call usage(command)
-        if (cli%tags%assignments.and.(cli%tags%grammar.or.cli%tags%dependencies.or.cli%tags%compact.or. &
-            cli%tags%show_kinds.or.cli%tags%access)) call usage(command)
-        if (cli%tags%expanded.and.(cli%tags%features.or.cli%tags%expressions)) call usage(command)
-        if (cli%tags%grammar.and.(cli%tags%features.or.cli%tags%expanded.or.cli%tags%dependencies)) call usage(command)
-        if (cli%action==cmd_tag.and.cli%strict.and.(.not.cli%tags%features.or.cli%tags%list_features)) call usage(command)
-        if (cli%tags%list_features) then
-            if (paths_given.or.first<=n.or.cli%tags%first/=0.or.cli%tags%inventory) call usage(command)
-            return
-        end if
-        if ((cli%tags%compact.or.cli%tags%ascii).and..not.cli%tags%trees) call usage(command)
-        if (cli%action==cmd_macros.and.(cli%config%enabled.or.cli%config%openmp)) call usage(command)
-        if (cli%config%standard) then
-            do i=1,cli%config%initial%used
-                call validate_macro('<command line>',1,cli%config%initial%items(i)%replacement,valid)
-                if (.not.valid) call exit_status(2)
-            end do
-        end if
-        if (cli%action==cmd_generate.and..not.allocated(cli%destination)) then
-            write(error_unit,'(a)') 'flint docs generate: specify an output directory with -o DIR'
-            call usage(command)
-        end if
-        if (first > n .and. .not. paths_given) then
-            if (cli%action==cmd_format) then
-                write(error_unit,'(a)') 'flint format: provide a file or directory, or use --list-rules'
-                call exit_status(2)
-            end if
-            if (.not. cli%modern) call usage(command)
-            call select_source('.')
-        end if
-        do i = first, n
-            call select_source(argument(i))
-        end do
-    contains
-
-        subroutine next_argument()
-            arg = argument(first)
-            if (cli%action==cmd_generate.and.index(arg,'-j')==1.and.len(arg)>2) then
-                if (arg(3:3)/='=') arg='-j='//arg(3:)
-            end if
-            if (index(arg,'-')==1) then
-                k=index(arg,'=')
-                if (k==0) k=len(arg)+1
-                select case(arg(:k-1))
-                case ('--fixed-line-length','--markup','--call-graphs','--graph-depth','--depth','--link-format','--index', &
-                      '--index-title','--std','--enable-feature','--disable-feature','--cpp-mode', &
-                      '--processor','--processor-file','--dependency','--build-dir','--external', &
-                      '--reports','--jobs','-j','--defer-include','--exclude','--include','--output','-o','-L','--lines')
-                    if (k<=len(arg)) then
-                        value=arg(k+1:)
-                        arg=arg(:k-1)
-                    else
-                        if (first==n) call usage(command)
-                        first=first+1
-                        value=argument(first)
-                    end if
-                    if (len(value)==0) call usage(command)
-                end select
-            end if
-        end subroutine next_argument
-
-        subroutine apply_option()
-            if (source_option()) return
-            if (documentation_option()) return
-            if (tag_option()) return
-            select case (arg(:2))
-            case ('-I','-D','-U')
-                call macro_option()
-            case default
-                call usage(command)
-            end select
-        end subroutine apply_option
+        end function report_option
 
         logical function documentation_option() result(handled)
             handled = .true.
@@ -545,6 +559,26 @@ contains
         logical function source_option() result(handled)
             handled = .true.
             select case (arg)
+            case ('--include')
+                cli%config%enabled=.true.
+                cli%config%ndirs=cli%config%ndirs+1
+                cli%config%dirs(cli%config%ndirs)%value=value
+            case ('--strict-includes')
+                if (cli%action==cmd_macros) call usage(command)
+                cli%strict_includes=.true.
+            case ('--exclude')
+                call cli%omit%add(value)
+            case ('--dependency')
+                if (.not.any(cli%action==[cmd_tag,cmd_navigate,cmd_report])) call usage(command)
+                call cli%dependencies%add(value)
+                if (cli%action==cmd_tag) then
+                    cli%tags%expressions=.true.
+                    cli%tags%trees=.true.
+                    cli%tags%types=.true.
+                end if
+            case ('--defer-include')
+                if (cli%action/=cmd_check) call usage(command)
+                call cli%deferred%add(value)
             case ('--cpp')
                 cli%config%enabled = .true.
             case ('--openmp')

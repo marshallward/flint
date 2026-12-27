@@ -7,17 +7,13 @@ module rst
     use iso_fortran_env, only: error_unit
     use documentation, only: document, unit_doc
     use project, only: project_unit, unit_model, collect_project, published, names, sort_names
-    use graphs, only: graph_options, graph_node, export_graphs, graph_none
+    use graphs, only: graph_node, export_graphs
+    use report_options, only: graph_options, graph_none, doc_options, markup_plain, markup_rst
     use call_graph, only: connect
     use paths, only: lower, open_output
     implicit none
     private
-    public :: generate, doc_options
-    integer, parameter, public :: markup_plain=1, markup_rst=2, markup_doxygen=3
-    character(7), parameter, public :: markup_label(*) = [character(7) :: 'plain', 'rst', 'doxygen']
-    type doc_options
-        character(:), allocatable :: title,index_file,reports
-    end type
+    public :: generate
     character(*), parameter :: lf=achar(10), slash=achar(92)
     type entry
         type(unit_doc), pointer :: notes=>null()

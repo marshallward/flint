@@ -1,14 +1,15 @@
 ! Query linked summaries without building documentation or retaining token views.
 module flint_project
+    use project_queries, only: query_calls, query_callers, query_uses, query_extends, query_label
     use flint_statements, only: stmt_block, stmt_function, stmt_interface, stmt_procedure, stmt_program, stmt_subroutine, stmt_type
     use iso_fortran_env, only: error_unit
     use omp_lib, only: omp_get_max_threads, omp_get_num_procs
     use bulk_scanner, only: lower
-    use inclusion, only: source_locations, summarize_includes
-    use inclusion, only: include_policy
+    use inclusion, only: source_locations, compose_includes, include_policy
+    use semantic_views, only: semantic_source
     use preprocessing, only: string, options
     use frontend, only: source_file, analysis_request, analyze_file
-    use project, only: project_file, project_unit, unit_model, collect_project, names
+    use project, only: project_file, project_unit, unit_model, collect_project, names, summarize
     use project, only: site_call, site_import, site_extends, site_type, site_dispatch
     use binding_maps, only: procedure_binding, type_binding, ambiguous_binding, indirect_binding
     use call_graph, only: call_node, connect
@@ -16,8 +17,7 @@ module flint_project
     private
     public :: project_index, string, options, include_policy, project_visitor
     integer, parameter, public :: visit_ok = 0, visit_missing = 1, visit_error = 2
-    integer, parameter, public :: query_calls = 1, query_callers = 2, query_uses = 3, query_extends = 4
-    character(7), parameter, public :: query_label(*) = [character(7) :: 'calls','callers','uses','extends']
+    public :: query_calls, query_callers, query_uses, query_extends, query_label
     integer, parameter, public :: event_definition = 1, event_seen = 2, event_ambiguous = 3, event_unresolved = 4, &
         event_import = 5, event_extends = 6, event_declaration = 7, event_call = 8, event_constructor = 9
     character(11), parameter, public :: event_label(*) = [character(11) :: 'definition', 'seen', 'ambiguous', &
@@ -89,10 +89,18 @@ contains
         type(options), intent(in) :: config
         type(summary), intent(out) :: file
         type(source_file) :: source
+        type(semantic_source) :: joined
         logical :: ok
         call analyze_file(path, config, analysis_request(semantic=.true., capture_headers=.true.), source, ok)
         if (.not. ok) return
-        call summarize_includes(path, source, config, policy, file%project_file, file%locations, ok)
+        call compose_includes(path, source, config, policy, joined, ok, file%locations)
+        if (ok) then
+            if (allocated(joined%stmt)) then
+                call summarize(joined,file%project_file,ok,navigation=.true.)
+            else
+                call summarize(source%index%view,file%project_file,ok,history=source%history,navigation=.true.)
+            end if
+        end if
         if (.not. ok) then
             write(error_unit,'(a)') 'Cannot summarize '//path
             return

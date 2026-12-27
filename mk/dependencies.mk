@@ -37,11 +37,13 @@ $(OUT)/build_dependencies.o: $(OUT)/association_syntax.o $(OUT)/bulk.o $(OUT)/fl
     $(OUT)/frontend.o $(OUT)/inclusion.o $(OUT)/intrinsic_modules.o $(OUT)/preprocess.o \
     $(OUT)/project_names.o $(OUT)/semantic_views.o $(OUT)/syntax.o
 $(OUT)/bulk.o: src/lexical/states.inc
-$(OUT)/cfg_output.o: $(OUT)/bulk.o $(OUT)/control_flow.o $(OUT)/flint_semantics.o \
-    $(OUT)/flint_statements.o $(OUT)/flow_dominance.o $(OUT)/flow_loops.o $(OUT)/json_output.o \
+$(OUT)/cfg_command.o: $(OUT)/bulk.o $(OUT)/cfg_output.o $(OUT)/control_flow.o \
+    $(OUT)/flint_semantics.o $(OUT)/flint_statements.o $(OUT)/flow_dominance.o $(OUT)/flow_loops.o \
     $(OUT)/preprocess.o $(OUT)/procedure_sources.o $(OUT)/reaching_definitions.o \
-    $(OUT)/semantic_views.o
-$(OUT)/cli.o: $(OUT)/build_dependencies.o $(OUT)/bulk.o $(OUT)/cfg_output.o $(OUT)/cli_options.o \
+    $(OUT)/reaching_output.o $(OUT)/report_options.o $(OUT)/semantic_views.o
+$(OUT)/cfg_output.o: $(OUT)/control_flow.o $(OUT)/flint_statements.o $(OUT)/flow_dominance.o \
+    $(OUT)/flow_loops.o $(OUT)/json_output.o $(OUT)/procedure_sources.o $(OUT)/semantic_views.o
+$(OUT)/cli.o: $(OUT)/build_dependencies.o $(OUT)/bulk.o $(OUT)/cfg_command.o $(OUT)/cli_options.o \
     $(OUT)/complexity_output.o $(OUT)/config.o $(OUT)/dependency_output.o $(OUT)/doc_checks.o \
     $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/format_output.o $(OUT)/format_rules.o \
     $(OUT)/index_output.o $(OUT)/macros.o $(OUT)/navigation.o $(OUT)/paths.o $(OUT)/preprocess.o \
@@ -50,16 +52,17 @@ $(OUT)/cli_completion.o: $(OUT)/cli_arguments.o $(OUT)/feature_catalog.o $(OUT)/
 $(OUT)/cli_help.o: src/cli/help.inc $(OUT)/termination.o
 $(OUT)/cli_options.o: $(OUT)/version.inc $(OUT)/cli_arguments.o $(OUT)/cli_completion.o \
     $(OUT)/cli_help.o $(OUT)/conditions.o $(OUT)/config.o $(OUT)/flint_processor.o \
-    $(OUT)/flint_project.o $(OUT)/flint_source.o $(OUT)/format.o $(OUT)/graphs.o \
-    $(OUT)/macro_records.o $(OUT)/paths.o $(OUT)/preprocess.o $(OUT)/project_names.o $(OUT)/rst.o \
-    $(OUT)/tag_reports.o $(OUT)/termination.o
+    $(OUT)/flint_source.o $(OUT)/format_rules.o $(OUT)/macro_records.o $(OUT)/paths.o \
+    $(OUT)/preprocess.o $(OUT)/project_names.o $(OUT)/project_queries.o $(OUT)/report_options.o \
+    $(OUT)/termination.o
 $(OUT)/coarrays.o: $(OUT)/declarations.o $(OUT)/semantic_views.o
 $(OUT)/complexity_output.o: $(OUT)/json_output.o $(OUT)/preprocess.o $(OUT)/procedure_complexity.o
 $(OUT)/concurrent.o: $(OUT)/control_syntax.o $(OUT)/declarations.o $(OUT)/flint_statements.o \
     $(OUT)/semantic_views.o $(OUT)/syntax.o $(OUT)/type_selectors.o
 $(OUT)/conditions.o: $(OUT)/bulk.o
 $(OUT)/config.o: $(OUT)/explanations.inc src/cli/toml.inc $(OUT)/cli_arguments.o $(OUT)/cli_help.o \
-    $(OUT)/conditions.o $(OUT)/format.o $(OUT)/paths.o $(OUT)/preprocess.o $(OUT)/termination.o
+    $(OUT)/conditions.o $(OUT)/format_rules.o $(OUT)/paths.o $(OUT)/preprocess.o \
+    $(OUT)/termination.o
 $(OUT)/continuations.o: $(OUT)/bulk.o
 $(OUT)/control_flow.o: $(OUT)/action_syntax.o $(OUT)/control_syntax.o $(OUT)/flint_statements.o \
     $(OUT)/io_syntax.o $(OUT)/scope_syntax.o $(OUT)/semantic_views.o $(OUT)/syntax.o \
@@ -123,7 +126,7 @@ $(OUT)/flint_macros.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/preprocess.o $(O
 $(OUT)/flint_processor.o: $(OUT)/intrinsic_modules.o
 $(OUT)/flint_project.o: $(OUT)/binding_maps.o $(OUT)/bulk.o $(OUT)/call_graph.o \
     $(OUT)/flint_statements.o $(OUT)/frontend.o $(OUT)/inclusion.o $(OUT)/preprocess.o \
-    $(OUT)/project.o
+    $(OUT)/project.o $(OUT)/project_queries.o $(OUT)/semantic_views.o
 $(OUT)/flint_semantics.o: $(OUT)/access.o $(OUT)/action_syntax.o $(OUT)/argument_checks.o \
     $(OUT)/argument_reasons.o $(OUT)/array_characteristics.o $(OUT)/array_specs.o \
     $(OUT)/array_values.o $(OUT)/attribute_inquiries.o $(OUT)/binding_maps.o $(OUT)/bulk.o \
@@ -152,7 +155,7 @@ $(OUT)/formats.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/semantic_views.o
 $(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/continuations.o $(OUT)/expansion.o $(OUT)/fixed.o \
     $(OUT)/preprocess.o $(OUT)/source_selection.o $(OUT)/syntax.o
 $(OUT)/grammar_output.o: $(OUT)/flint_semantics.o $(OUT)/json_output.o $(OUT)/regions.o
-$(OUT)/graphs.o: $(OUT)/call_graph.o $(OUT)/termination.o
+$(OUT)/graphs.o: $(OUT)/call_graph.o $(OUT)/report_options.o $(OUT)/termination.o
 $(OUT)/header_syntax.o: $(OUT)/declarations.o $(OUT)/flint_statements.o $(OUT)/procedure_headers.o \
     $(OUT)/scope_syntax.o $(OUT)/semantic_views.o $(OUT)/syntax.o $(OUT)/token_syntax.o
 $(OUT)/image_syntax.o: $(OUT)/declarations.o $(OUT)/flint_roles.o $(OUT)/flint_statements.o \
@@ -163,7 +166,7 @@ $(OUT)/implicit_typing.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/declared_ty
 $(OUT)/import_usage.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/flint_lexical.o \
     $(OUT)/flint_semantics.o $(OUT)/flint_statements.o $(OUT)/project_names.o
 $(OUT)/inclusion.o: $(OUT)/bulk.o $(OUT)/expansion.o $(OUT)/frontend.o $(OUT)/preprocess.o \
-    $(OUT)/project.o $(OUT)/project_names.o $(OUT)/source_selection.o $(OUT)/syntax.o
+    $(OUT)/project_names.o $(OUT)/source_selection.o $(OUT)/syntax.o
 $(OUT)/index_output.o: $(OUT)/flint_source.o
 $(OUT)/integer_values.o: $(OUT)/array_characteristics.o $(OUT)/expressions.o \
     $(OUT)/intrinsic_catalog.o
@@ -252,6 +255,8 @@ $(OUT)/project_summary.o: $(OUT)/action_syntax.o $(OUT)/array_characteristics.o 
     $(OUT)/symbols.o $(OUT)/syntax.o
 $(OUT)/reaching_definitions.o: $(OUT)/control_flow.o $(OUT)/declarations.o $(OUT)/declared_types.o \
     $(OUT)/flint_effects.o $(OUT)/flint_semantics.o $(OUT)/flint_statements.o
+$(OUT)/reaching_output.o: $(OUT)/cfg_output.o $(OUT)/control_flow.o $(OUT)/json_output.o \
+    $(OUT)/procedure_sources.o $(OUT)/reaching_definitions.o $(OUT)/semantic_views.o
 $(OUT)/region_model.o: $(OUT)/array_specs.o $(OUT)/coarrays.o $(OUT)/control_syntax.o \
     $(OUT)/declarations.o $(OUT)/flint_roles.o $(OUT)/semantic_views.o
 $(OUT)/regions.o: $(OUT)/action_syntax.o $(OUT)/attribute_objects.o $(OUT)/concurrent.o \
@@ -259,11 +264,13 @@ $(OUT)/regions.o: $(OUT)/action_syntax.o $(OUT)/attribute_objects.o $(OUT)/concu
     $(OUT)/flint_statements.o $(OUT)/image_syntax.o $(OUT)/io_syntax.o $(OUT)/procedure_headers.o \
     $(OUT)/region_model.o $(OUT)/semantic_views.o $(OUT)/specification_syntax.o $(OUT)/syntax.o \
     $(OUT)/token_syntax.o
+$(OUT)/report_options.o: $(OUT)/feature_catalog.o $(OUT)/flint_processor.o
 $(OUT)/requirements.o: $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/flint_roles.o \
     $(OUT)/flint_statements.o $(OUT)/regions.o $(OUT)/semantic_views.o $(OUT)/syntax.o \
     $(OUT)/type_facts.o
 $(OUT)/rst.o: src/documentation/markup.inc $(OUT)/call_graph.o $(OUT)/documentation.o \
-    $(OUT)/flint_statements.o $(OUT)/graphs.o $(OUT)/paths.o $(OUT)/project.o $(OUT)/termination.o
+    $(OUT)/flint_statements.o $(OUT)/graphs.o $(OUT)/paths.o $(OUT)/project.o \
+    $(OUT)/report_options.o $(OUT)/termination.o
 $(OUT)/scope_syntax.o: $(OUT)/attribute_objects.o $(OUT)/control_syntax.o $(OUT)/declarations.o \
     $(OUT)/flint_statements.o $(OUT)/semantic_views.o $(OUT)/syntax.o
 $(OUT)/semantic_reports.o: $(OUT)/association_syntax.o $(OUT)/effect_output.o \
@@ -309,8 +316,8 @@ $(OUT)/tag.o: $(OUT)/access.o $(OUT)/binding_maps.o $(OUT)/declarations.o $(OUT)
     $(OUT)/flint_standards.o $(OUT)/flint_statements.o $(OUT)/frontend.o $(OUT)/grammar_output.o \
     $(OUT)/inclusion.o $(OUT)/json_output.o $(OUT)/project.o $(OUT)/regions.o \
     $(OUT)/semantic_views.o $(OUT)/syntax.o $(OUT)/tag_reports.o
-$(OUT)/tag_reports.o: $(OUT)/flint_processor.o $(OUT)/flint_semantics.o $(OUT)/flint_standards.o \
-    $(OUT)/flint_statements.o $(OUT)/inclusion.o $(OUT)/json_output.o $(OUT)/preprocess.o \
+$(OUT)/tag_reports.o: $(OUT)/flint_semantics.o $(OUT)/flint_standards.o $(OUT)/flint_statements.o \
+    $(OUT)/inclusion.o $(OUT)/json_output.o $(OUT)/preprocess.o $(OUT)/report_options.o \
     $(OUT)/semantic_views.o $(OUT)/syntax.o
 $(OUT)/token_syntax.o: $(OUT)/declarations.o $(OUT)/semantic_views.o
 $(OUT)/type_facts.o: $(OUT)/array_characteristics.o $(OUT)/binding_maps.o $(OUT)/bulk.o \

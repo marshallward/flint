@@ -1,19 +1,13 @@
 ! Resolved calls use project-wide unit indices. A traversal follows either
 ! adjacency list, but every exported edge points from caller to callee.
 module graphs
+    use report_options, only: graph_options, graph_dot, graph_label
     use call_graph, only: call_node, adjacency
     use termination, only: exit_status
     use iso_fortran_env, only: error_unit
     implicit none
     private
-    public :: graph_options, graph_node, export_graphs
-    integer, parameter, public :: graph_none = 0, graph_dot = 1, graph_d2 = 2
-    character(3), parameter, public :: graph_label(*) = [character(3) :: 'dot', 'd2']
-    type graph_options
-        integer :: format = graph_none
-        integer :: depth = 1
-        logical :: include_private = .false., html = .false.
-    end type
+    public :: graph_node, export_graphs
     type, extends(call_node) :: graph_node
         character(:), allocatable :: id, page, module_name
     end type

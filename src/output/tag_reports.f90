@@ -1,6 +1,6 @@
 ! Expanded source listings and language profile reports.
 module tag_reports
-    use flint_processor, only: processor_model, gfortran_model
+    use report_options, only: tag_options
     use iso_fortran_env, only: output_unit
     use syntax, only: statement, classify
     use flint_semantics, only: analysis_file
@@ -14,17 +14,6 @@ module tag_reports
     private
     public :: tag_options, tag_expanded, list_features, report_feature
 
-    type tag_options
-        type(processor_model) :: processor=gfortran_model
-        logical :: show_kinds=.false., assignments=.false.
-        type(language_profile) :: profile
-        logical :: features=.false.,inventory=.false.,list_features=.false.
-        logical :: access=.false.
-        logical :: expanded=.false.,grammar=.false.
-        logical :: dependencies=.false.,unresolved=.false.
-        logical :: expressions=.false., trees=.false., compact=.false., ascii=.false., types=.false.
-        integer :: first=0,last=huge(0)
-    end type
 contains
     ! A composed view has its own occurrence numbering. Display the
     ! origin of each statement, never a synthetic byte range for edits.

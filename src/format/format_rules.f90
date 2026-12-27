@@ -1,9 +1,11 @@
 ! Rule identifiers index the corresponding names and policy arrays.
 module format_rules
+    use iso_fortran_env, only: error_unit, output_unit
     implicit none
     private
     public :: rules, assignment, operators, commas, indentation, addition
     public :: trailing, statement_length, line_length, mixed_indent, statement_tabs
+    public :: policy
 
     integer, parameter :: assignment=1, operators=2, commas=3
     integer, parameter :: indentation=4, addition=5
@@ -11,4 +13,20 @@ module format_rules
     character(25), parameter :: rules(*) = [character(25) :: &
         'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses', &
         'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs']
+
+    type policy
+        logical :: strict(size(rules))=.false., controls=.false., diff=.false., write_file=.false.
+        logical :: module_contents=.false., strict_set=.false., controls_set=.false.
+        integer :: width=4, continuation=0, declaration=0
+        logical :: enabled(size(rules))=.true.
+        logical :: only(size(rules))=.false., skip(size(rules))=.false.
+        character(:), allocatable :: excluded
+    contains
+        procedure :: diagnostic_unit
+    end type
+contains
+    integer function diagnostic_unit(self)
+        class(policy), intent(in) :: self
+        diagnostic_unit=merge(error_unit,output_unit,self%diff)
+    end function
 end module format_rules

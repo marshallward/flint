@@ -97,9 +97,16 @@ directory can contain modules at several compilation stages.
 
 For token comparisons, import ``same_name`` from ``declarations``.
 The CLI reads feature names and standard labels from ``feature_catalog``
-and formatting rule names from ``format_rules``. Both catalogs compile
-independently of analysis. The existing ``declared_types``, ``flint_standards``
-and ``formatting`` exports remain available to library clients.
+and formatting rule names from ``format_rules``. The corresponding
+``language_profile`` and ``policy`` types live alongside their catalogs.
+``project_queries`` supplies navigation modes. These modules compile
+independently of analysis. The existing ``declared_types``, ``flint_standards``,
+``flint_project`` and ``formatting`` exports remain available to library clients.
+
+The argument parser and report writers share settings in ``report_options``.
+``cfg_command`` selects procedures and runs the requested analyses. Only
+``--reaching`` builds a semantic index. ``cfg_output`` renders structural
+graphs and diagnostics; ``reaching_output`` renders scalar read results.
 
 Keep Fortran basenames unique: the Makefile puts objects in one build
 directory. Make discovers ``src/*.f90`` and ``src/*/*.f90``. Files in
@@ -153,14 +160,18 @@ in the same file separate. The build graph below groups them by file.
 Run ``make source-graph`` to regenerate the file graph from Flint's
 ``dependencies --json --openmp`` output. Each arrow points from
 a consumer to a local module provider or submodule parent. For example,
-these paths explain why include composition lives in ``project/``::
+include composition and project summarization have independent callers::
 
-    flint_project  ----> inclusion --------+
-                            ^              |
-                            |              v
-    flint_analysis ---------+           project ---> project_reader
-          |                                ^  |
-          +--------> documentation --------+  +----> project_summary
+    procedure_sources ----> inclusion <---- flint_project
+                                                  |
+                                                  v
+    flint_analysis --------------------------> project ---> project_reader
+                                                  |
+                                                  +-------> project_summary
+
+``inclusion`` composes a view and maps source locations. The navigation
+scan in ``flint_project`` summarizes that view, falling back to the primary
+view and its preprocessing history when no joined view was needed.
 
 With Graphviz installed, run ``make source-views`` and open
 ``build/source-views/index.html`` for a weighted directory matrix,

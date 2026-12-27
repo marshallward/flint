@@ -1,7 +1,6 @@
 module formatting
-    use format_rules, only: rules, assignment, operators, commas, indentation, addition
+    use format_rules, only: policy, rules, assignment, operators, commas, indentation, addition
     use format_rules, only: trailing, statement_length, line_length, mixed_indent, statement_tabs
-    use iso_fortran_env, only: error_unit, output_unit
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
     use symbols, only: local_names
@@ -15,26 +14,11 @@ module formatting
     public :: policy, rules, propose_spacing
     public :: assignment, operators, commas, indentation, addition
     public :: trailing, statement_length, line_length, mixed_indent, statement_tabs
-    type policy
-        logical :: strict(size(rules))=.false., controls=.false., diff=.false., write_file=.false.
-        logical :: module_contents=.false., strict_set=.false., controls_set=.false.
-        integer :: width=4, continuation=0, declaration=0
-        logical :: enabled(size(rules))=.true.
-        logical :: only(size(rules))=.false., skip(size(rules))=.false.
-        character(:), allocatable :: excluded
-    contains
-        procedure :: diagnostic_unit
-    end type
     type group
         logical :: callable, compact, generic, arguments
         logical :: protected=.false.
     end type
 contains
-    integer function diagnostic_unit(self)
-        class(policy), intent(in) :: self
-        diagnostic_unit=merge(error_unit,output_unit,self%diff)
-    end function
-
     subroutine propose_spacing(opts,tokens,idx,linked,changes,ok)
         type(policy), intent(in) :: opts
         type(token_view), intent(in) :: tokens

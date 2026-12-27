@@ -2,7 +2,7 @@
 module feature_catalog
     implicit none
     private
-    public :: feature, catalog, standard_labels, standard_years
+    public :: language_profile, feature, catalog, standard_labels, standard_years
 
     character(5), parameter :: standard_labels(*)=[character(5)::'f66','f77','f90','f95','f2003','f2008','f2018','f2023']
     integer, parameter :: standard_years(size(standard_labels))=[1966,1977,1990,1995,2003,2008,2018,2023]
@@ -39,4 +39,69 @@ module feature_catalog
         feature('format-h',1966,1990,1995),feature('unlimited-format',2008),feature('format-ex',2018), &
         feature('format-at',2023),feature('format-leading-zero',2023),feature('typed-data-index',2018), &
         feature('consecutive-operators',0)]
+
+    type language_profile
+        private
+        integer :: year=2023
+        integer :: override(size(catalog))=0
+    contains
+        procedure :: select_standard
+        procedure :: set_feature
+        procedure :: status
+        procedure :: permits
+    end type
+contains
+    subroutine select_standard(self,name,ok)
+        class(language_profile), intent(inout) :: self
+        character(*), intent(in) :: name
+        logical, intent(out) :: ok
+        integer :: i
+        ok=.false.
+        do i=1,size(standard_labels)
+            if (name/=standard_labels(i)) cycle
+            self%year=standard_years(i)
+            ok=.true.
+            return
+        end do
+    end subroutine
+
+    subroutine set_feature(self,name,enabled,ok)
+        class(language_profile), intent(inout) :: self
+        character(*), intent(in) :: name
+        logical, intent(in) :: enabled
+        logical, intent(out) :: ok
+        integer :: i
+        ok=.false.
+        do i=1,size(catalog)
+            if (catalog(i)%name/=name) cycle
+            self%override(i)=merge(1,-1,enabled)
+            ok=.true.
+            return
+        end do
+    end subroutine
+
+    function status(self,id) result(label)
+        class(language_profile), intent(in) :: self
+        integer, intent(in) :: id
+        character(16) :: label
+        type(feature) :: f
+        f=catalog(id)
+        label='standard'
+        if (f%introduced==0) label='extension'
+        if (self%year<f%introduced) label='not-introduced'
+        if (f%obsolescent/=0.and.self%year>=f%obsolescent) label='obsolescent'
+        if (f%deleted/=0.and.self%year>=f%deleted) label='deleted'
+    end function
+
+    logical function permits(self,id)
+        class(language_profile), intent(in) :: self
+        integer, intent(in) :: id
+        if (self%override(id)/=0) then
+            permits=self%override(id)>0
+        else
+            permits=catalog(id)%introduced/=0.and.self%year>=catalog(id)%introduced.and. &
+                (catalog(id)%deleted==0.or.self%year<catalog(id)%deleted)
+        end if
+    end function
+
 end module feature_catalog

@@ -1,6 +1,6 @@
 ! Apply language policy and recognize feature uses in the semantic index.
 module flint_standards
-    use feature_catalog, only: feature, catalog, standard_years, standard_labels
+    use feature_catalog, only: feature, catalog, language_profile
     use control_syntax, only: loop_control, read_loop, goto_spec, read_goto, control_header, read_control
     use flint_lexical, only: lexical_form, describe_atom, name_rule
     use flint_semantics, only: semantic_index, concurrent_header, region_list, format_spec
@@ -21,16 +21,6 @@ module flint_standards
     private
     public :: language_profile, feature, catalog, feature_list, collect_features
 
-    type language_profile
-        private
-        integer :: year=2023
-        integer :: override(size(catalog))=0
-    contains
-        procedure :: select_standard
-        procedure :: set_feature
-        procedure :: status
-        procedure :: permits
-    end type
     type feature_use
         integer :: id,token
     end type
@@ -39,59 +29,6 @@ module flint_standards
         type(feature_use), allocatable :: items(:)
     end type
 contains
-    subroutine select_standard(self,name,ok)
-        class(language_profile), intent(inout) :: self
-        character(*), intent(in) :: name
-        logical, intent(out) :: ok
-        integer :: i
-        ok=.false.
-        do i=1,size(standard_labels)
-            if (name/=standard_labels(i)) cycle
-            self%year=standard_years(i)
-            ok=.true.
-            return
-        end do
-    end subroutine
-
-    subroutine set_feature(self,name,enabled,ok)
-        class(language_profile), intent(inout) :: self
-        character(*), intent(in) :: name
-        logical, intent(in) :: enabled
-        logical, intent(out) :: ok
-        integer :: i
-        ok=.false.
-        do i=1,size(catalog)
-            if (catalog(i)%name/=name) cycle
-            self%override(i)=merge(1,-1,enabled)
-            ok=.true.
-            return
-        end do
-    end subroutine
-
-    function status(self,id) result(label)
-        class(language_profile), intent(in) :: self
-        integer, intent(in) :: id
-        character(16) :: label
-        type(feature) :: f
-        f=catalog(id)
-        label='standard'
-        if (f%introduced==0) label='extension'
-        if (self%year<f%introduced) label='not-introduced'
-        if (f%obsolescent/=0.and.self%year>=f%obsolescent) label='obsolescent'
-        if (f%deleted/=0.and.self%year>=f%deleted) label='deleted'
-    end function
-
-    logical function permits(self,id)
-        class(language_profile), intent(in) :: self
-        integer, intent(in) :: id
-        if (self%override(id)/=0) then
-            permits=self%override(id)>0
-        else
-            permits=catalog(id)%introduced/=0.and.self%year>=catalog(id)%introduced.and. &
-                (catalog(id)%deleted==0.or.self%year<catalog(id)%deleted)
-        end if
-    end function
-
     subroutine collect_features(idx,s,list)
         type(semantic_index), intent(in) :: idx
         integer, intent(in) :: s
