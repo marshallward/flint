@@ -16,6 +16,7 @@ subroutine usage(command,unit)
             '  macros       List CPP names tested, defined or undefined', &
             '  dependencies Show Fortran compilation prerequisites', &
             '  coupling     Rank modules by direct consumers and show dependency counts', &
+            '  complexity   Rank procedures by cyclomatic complexity', &
             '  symbols      List declared names, types and scopes', &
             '  imports      Inspect USE associations and host imports', &
             '  procedures   List procedure signatures and interfaces', &
@@ -51,6 +52,13 @@ subroutine usage(command,unit)
         if (command=='procedures') write(out,'(a)') &
             '  --unused     Review public module procedures with no known consumers in these sources.', &
             '  --unused-arguments  Show dummy arguments with no apparent references in the procedure.'
+    case ('complexity')
+        write(out,'(a)') 'Usage: flint complexity [OPTIONS] [PATH...]', '', &
+            'Rank procedures and main programs by cyclomatic complexity.', &
+            'Scores start at one and increase with decisions. Also show maximum', &
+            'control nesting, body statement count and source location.', '', &
+            'Examples:', '  flint complexity src/', '  flint complexity --json --openmp -I build src/', '', &
+            '  --json       Emit a ranked JSON array'
     case ('coupling')
         write(out,'(a)') 'Usage: flint coupling [OPTIONS] [PATH...]', '', &
             'Rank modules by direct consumers (fan-in). Fan-out counts direct dependencies.', &
@@ -259,7 +267,9 @@ subroutine usage(command,unit)
             write(out,'(a)') '  --dependency PATH  Link additional sources without reporting them (repeatable)'
         end select
         if (command/='format') write(out,'(a)') '  PATH defaults to the current directory.'
-        if (command=='dependencies'.or.command=='coupling') then
+        if (command=='complexity') then
+            write(out,'(a)') '  Complexity uses active preprocessor branches.'
+        else if (command=='dependencies'.or.command=='coupling') then
             write(out,'(a)') '  Dependency analysis uses active preprocessor branches.'
         else if (command=='docs generate'.or.command=='docs check') then
             write(out,'(a)') '  Documentation uses active preprocessor branches.'

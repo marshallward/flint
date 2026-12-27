@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* ``flint complexity`` ranks procedures and main programs by cyclomatic
+  complexity, with nesting depth, statement counts and optional JSON output.
 * The native CLI now discovers unique headers recursively in selected
   directories after normal include lookup. Ambiguous matches list the
   candidates. Use ``-I`` to choose one or ``--strict-includes`` to

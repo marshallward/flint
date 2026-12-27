@@ -96,6 +96,7 @@ Replace ``src/`` with a source file or directory. For example::
    flint effects src/
    flint dependencies --make tests/corpus/stations
    flint coupling tests/corpus/stations
+   flint complexity tests/corpus/stations
    flint macros src/
    flint find 'grid%area' -C 2 src/
    flint tag --expressions tests/fixtures/demo.f90
@@ -114,6 +115,8 @@ Use `coupling <docs/cli.rst#module-coupling>`_ to see which modules
 have the most consumers and how far their dependencies reach.
 It warns about unresolved imports and counts only local providers.
 Use ``flint coupling --strict`` to treat unresolved imports as errors.
+Use `complexity <docs/cli.rst#procedure-complexity>`_ to rank procedures
+by cyclomatic complexity and compare nesting depth and statement counts.
 The `semantic reports <docs/cli.rst#semantic-reports>`_ show declarations,
 renames, procedure signatures and possible effects at each statement.
 
@@ -124,8 +127,8 @@ those active in a particular build::
    flint find temperature -DDEBUG -I include/ src/
 
 ``-D``, ``-U`` and ``-I`` enable preprocessing. Use ``--cpp`` to select
-active branches without extra definitions. Documentation, dependencies
-and coupling always select active branches. Flint looks for missing
+active branches without extra definitions. Documentation, dependencies,
+coupling and complexity always select active branches. Flint looks for missing
 headers in the directory trees you selected. Use ``-I`` to choose between
 matching headers or ``--strict-includes`` to disable this fallback.
 

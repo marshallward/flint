@@ -1,7 +1,8 @@
 ! Execute a validated command. Analysis and output workspaces live for one invocation.
 module flint_cli
     use command_line, only: cli_options, parse_cli, cmd_index, cmd_outline, cmd_lexemes, cmd_format, cmd_tag, &
-        cmd_navigate, cmd_macros, cmd_check, cmd_generate, cmd_dependencies, cmd_report
+        cmd_navigate, cmd_macros, cmd_check, cmd_generate, cmd_dependencies, cmd_report, cmd_complexity
+    use complexity_output, only: report_complexity
     use semantic_reports, only: report_semantics
     use build_dependencies, only: build_unit, collect_dependencies, coupling_node
     use dependency_output, only: report_dependencies, report_coupling
@@ -85,13 +86,18 @@ contains
         call add_dependencies(cli%dependencies,cli%explicit_files,cli%roots,cli%omit,inputs,failed)
         if (cli%dependencies%n>0.and.failed) call exit_status(2)
         if (.not.cli%strict_includes) call discover_headers(cli%config,cli%omit,any(cli%action==[cmd_check,cmd_generate]))
-        if (any(cli%action==[cmd_navigate,cmd_macros,cmd_dependencies])) then
+        if (any(cli%action==[cmd_navigate,cmd_macros,cmd_dependencies,cmd_complexity])) then
             if (failed) call exit_status(2)
             if (nfiles==0) then
                 write(error_unit,'(a)') 'flint: no Fortran sources selected'
                 call exit_status(1)
             end if
-            if (cli%action==cmd_dependencies) then
+            if (cli%action==cmd_complexity) then
+                cli%config%cache=>cache
+                call report_complexity(files(:nfiles),cli%config,cli%json,valid)
+                if (.not.valid) call exit_status(2)
+                return
+            else if (cli%action==cmd_dependencies) then
                 cli%config%cache=>cache
                 if (cli%coupling) then
                     call collect_dependencies(files(:nfiles),cli%config,cli%external_modules,units,valid,nodes,cli%strict)

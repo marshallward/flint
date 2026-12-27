@@ -19,6 +19,7 @@ Native command-line tool (flint)
   and `CPP macro inventory <cli.rst#macro-inventory>`_.
 * `Compilation dependencies and Makefile generation <cli.rst#compilation-dependencies>`_.
 * `Module coupling <cli.rst#module-coupling>`_.
+* `Procedure complexity <cli.rst#procedure-complexity>`_.
 * `Symbols, imports, procedures and effects <cli.rst#semantic-reports>`_.
 * `Selecting files and preprocessor branches <cli.rst#source-selection>`_.
 * `Statement tags <cli.rst#statement-tags-and-declaration-spans>`_ and

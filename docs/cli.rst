@@ -11,6 +11,7 @@ Run ``flint COMMAND --help`` for the options and exit statuses of a command.
 * `Project navigation <#project-navigation>`_ and `macro inventory <#macro-inventory>`_.
 * `Compilation dependencies <#compilation-dependencies>`_.
 * `Module coupling <#module-coupling>`_.
+* `Procedure complexity <#procedure-complexity>`_.
 * `Symbols, imports, procedures and effects <#semantic-reports>`_.
 * `Source files and preprocessor branches <#source-selection>`_.
 * `Formatting <#native-formatter>`_ and `documentation <#native-documentation>`_.
@@ -289,6 +290,45 @@ By default the reports inspect all branches. To analyze Flint itself
 with OpenMP lines and generated headers after building, for example::
 
     build/flint imports --json --openmp -I build src/
+
+Procedure complexity
+--------------------
+
+Use ``flint complexity`` to find procedures with many decisions. For
+example, run these commands from the Flint source tree after building::
+
+    build/flint complexity --openmp -I build src/
+    build/flint complexity --json --openmp -I build src/
+
+Flint ranks complete procedure definitions and main programs by decreasing
+cyclomatic complexity, preserving input order for ties. Internal procedures
+get their own scores. Interface bodies are skipped. Flint expands includes
+and selects active CPP branches; imported modules need not be available.
+
+Each score starts at one. Flint adds:
+
+* One per block or single-line ``IF`` and each ``ELSE IF``.
+* One per controlled ``DO`` (including ``WHILE`` and ``CONCURRENT``),
+  ``FORALL``, ``WHERE`` or masked ``ELSEWHERE``.
+* One per non-default branch of ``SELECT CASE``, ``SELECT TYPE`` or
+  ``SELECT RANK``. A list such as ``CASE (1, 2, 3)`` counts once.
+* Two per arithmetic ``IF`` and one per label in a computed ``GO TO``.
+
+For example, a counted loop containing ``if (a(i)>0 .and. valid) exit``
+scores three: one for entry, one for the loop and one for the test.
+Logical operators, unconditional ``DO``, ``ELSE``, default branches and
+unconditional transfers add nothing. This is a syntactic estimate. It
+does not model reachability, I/O error paths or alternate returns.
+
+``Nesting`` is the maximum depth of loops, selections and conditionals,
+including single-statement controls. Branches share their construct's
+level. ``Statements`` counts logical body statements, including declarations
+and construct endings, excluding the unit header, closing statement,
+interface blocks and the internal procedure section.
+
+``--json`` returns an array with ``name`` (qualified by enclosing units),
+``path``, ``line`` (one-based), ``cyclomatic``, ``nesting`` and
+``statements``. A headerless main program is named ``<main>``.
 
 Module coupling
 ---------------
