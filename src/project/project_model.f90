@@ -137,6 +137,7 @@ module project_model
         ! Root is the containing module, submodule or external group.
         ! Parent follows host association, including across module roots.
         integer :: parent = 0,root = 0
+        logical :: has_submodules = .false.
         ! R1541 inherits the dummies and result, not the interface's scope.
         integer :: interface_owner = 0
         integer :: first_child = 0, next_sibling = 0

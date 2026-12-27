@@ -106,6 +106,7 @@ contains
                 k = entries(k)%parent
             end do
             entries(i)%parent = j
+            if (j>1) entries(j)%has_submodules=.true.
         end do
         ! Small scopes use one chain. Large scopes keep source order
         ! within each bucket, including generic/specific overloads.

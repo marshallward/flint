@@ -47,7 +47,7 @@ submodule (flint_semantics) statement_effect_analysis
     use flint_effects, only: effect_environment, effect_command, effect_transfer
     use intrinsic_actions, only: action_contract, intrinsic_contract, map_action, input, output, update_value, &
         message, status, move_from, move_to, callback, partial_update
-    use declared_types, only: facts_for, declaration_facts, boolean
+    use declared_types, only: facts_for, declaration_facts
     use io_syntax, only: io_statement, io_control, read_io
     use flint_roles, only: role_format, role_output
     use flint_statements, only: stmt_namelist

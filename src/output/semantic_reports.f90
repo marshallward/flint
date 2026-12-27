@@ -9,6 +9,7 @@ module semantic_reports
     use json_output, only: json_buffer
     use effect_output, only: write_effects
     use flint_effects, only: gap_statement
+    use import_usage, only: usage_index
     implicit none
     private
     public :: report_semantics
@@ -22,6 +23,7 @@ contains
         type(json_buffer) :: out
         type(statement_effects) :: effects
         type(effect_workspace) :: work
+        type(usage_index) :: usage
         integer :: s,current,shift,k,kind,scope,code
 
         call idx%build(file,lookup=lookup)
@@ -45,6 +47,8 @@ contains
                 end do
             case('imports')
                 if (kind==stmt_use.or.kind==stmt_import) call imports()
+            case('unused')
+                if (kind==stmt_use) call unused_imports()
             case('procedures')
                 select case(kind)
                 case(stmt_function,stmt_subroutine,stmt_entry)
@@ -219,6 +223,37 @@ contains
                 if (json.and.line>0) call out%put(',"end_line":',line)
             end if
             call finish_record()
+        end subroutine
+
+        subroutine unused_imports()
+            type(use_spec) :: spec
+            type(use_item) :: item
+            type(name_resolution) :: resolution
+            character(:), allocatable :: local,remote,module_name,status
+            integer :: cursor
+            spec=read_use(idx%context,code,idx%context%stmt(current+1))
+            if (spec%only==0) return
+            module_name=idx%spelling(spec%module_token)
+            cursor=spec%list%first
+            do while(next_use_item(idx%context,spec,cursor,item))
+                if (item%local%first/=item%local%last) cycle
+                local=tokens(item%local)
+                if (.not.usage%unused(idx,scope,local)) cycle
+                remote=tokens(item%remote)
+                resolution=idx%resolve_name(s,local)
+                status=trim(resolution_label(resolution%status))
+                call begin_record(item%local%first,'unused import',local)
+                if (json) then
+                    call out%string(',"module":',module_name)
+                    call out%string(',"remote":',remote)
+                    call out%string(',"resolution":',status)
+                    if (resolution%incomplete) call out%put(',"incomplete":true')
+                else
+                    if (local/=remote) call out%put(' => '//remote)
+                    call out%put(' from '//module_name//' ('//status//')')
+                end if
+                call finish_record()
+            end do
         end subroutine
 
         subroutine imports()

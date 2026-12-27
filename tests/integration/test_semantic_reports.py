@@ -58,6 +58,77 @@ class SemanticReports(unittest.TestCase):
         self.assertIn('define? delta [body]', text)
         self.assertNotIn(': use ', text)
 
+    def test_unused_names_and_scopes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'work.f90'
+            path.write_text('''module work
+use kinds, only: rk, lk, ck, &
+    spare => original, kept => calc, limit, api
+use ops, only: operator(+), assignment(=)
+use wild, renamed => original
+private
+public :: api
+real :: value = 1.0_rk
+logical :: flag = .true._lk
+character :: ch = ck_'a'
+integer :: bounds(limit)
+contains
+subroutine run()
+call KEPT() ! spare
+print *, 'spare'
+end subroutine
+end module
+subroutine other()
+use kinds, only: spare => original
+call spare()
+end subroutine
+''')
+            row, = self.records('imports', '--unused', path)
+            self.assertEqual((row['scope'], row['module'], row['name'], row['remote']),
+                             ('work', 'kinds', 'spare', 'original'))
+            self.assertEqual((row['line'], row['column'], row['resolution']), (3, 5, 'unavailable'))
+            self.assertIn('unused import work::spare => original from kinds', self.report('imports', '--unused', path))
+
+    def test_unused_reexports_and_submodules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'api.f90').write_text('''module api
+use external_lib, only: exported
+end module
+module parent
+use external_lib, only: in_child
+private
+end module
+''')
+            (root / 'child.f90').write_text('''submodule(parent) child
+contains
+subroutine execute()
+call in_child()
+end subroutine
+end submodule
+''')
+            self.assertEqual(self.records('imports', '--unused', root), [])
+
+    def test_unused_configuration_and_include(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / 'src'
+            src.mkdir()
+            (root / 'work.inc').write_text('type(station) :: site\n')
+            (src / 'app.F90').write_text('''program app
+use readings, only: mean => daily_mean, station
+include 'work.inc'
+#ifdef DISPLAY
+print *, mean(site)
+#endif
+end program
+''')
+            args = ['--unused', '--dependency', self.stations / 'readings.f90', '-I', root, src]
+            row, = self.records('imports', '--cpp', *args)
+            self.assertEqual((row['name'], row['resolution']), ('mean', 'dependency'))
+            self.assertEqual(self.records('imports', '-DDISPLAY', *args), [])
+            self.assertEqual(self.records('imports', '--unused', self.stations), [])
+
     def test_interface_and_guard(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'tasks.F90'

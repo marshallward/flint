@@ -194,6 +194,27 @@ a name unavailable. To link a provider without reporting its own statements::
 
     flint imports --dependency tests/corpus/stations/readings.f90 tests/corpus/stations/report.f90
 
+To review unused imports, run::
+
+    flint imports --unused src/
+    build/flint imports --unused --json --openmp -I build src/
+
+``--unused`` lists individual names in ``USE, ONLY`` lists with no
+matching local spelling in the enclosing scope or its contained scopes.
+For ``mean => daily_mean`` it looks for ``mean``. It checks declarations,
+literal kind parameters and included code as well as executable statements.
+Comments, string contents and names following ``%`` do not count.
+JSON records give the location of the local name, its scope, the module,
+the remote spelling and the resolution status. No findings means empty
+output. Findings do not change the exit status.
+
+This is an advisory check. It skips wildcard associations, generic
+designators, public module imports and imports at module or submodule
+scope with known descendant submodules. A shadowing declaration or a
+matching keyword can hide an unused name. Missing includes, unselected
+submodules and inactive preprocessor branches can hide real uses.
+Review other build configurations before removing an import.
+
 ``procedures`` shows that ``daily_mean(site)`` is a pure real function
 with the explicit result ``average``. It also lists subroutines, separate
 module procedure bodies and entries. Interface bodies are marked.

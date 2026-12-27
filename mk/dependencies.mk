@@ -146,6 +146,8 @@ $(OUT)/image_syntax.o: $(OUT)/declarations.o $(OUT)/flint_roles.o $(OUT)/flint_s
 $(OUT)/implicit_typing.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/declared_types.o \
     $(OUT)/flint_statements.o $(OUT)/semantic_views.o $(OUT)/statement_forms.o $(OUT)/symbols.o \
     $(OUT)/syntax.o
+$(OUT)/import_usage.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/flint_lexical.o \
+    $(OUT)/flint_semantics.o $(OUT)/flint_statements.o $(OUT)/project_names.o
 $(OUT)/inclusion.o: $(OUT)/bulk.o $(OUT)/expansion.o $(OUT)/frontend.o $(OUT)/preprocess.o \
     $(OUT)/project.o $(OUT)/project_names.o $(OUT)/source_selection.o $(OUT)/syntax.o
 $(OUT)/index_output.o: $(OUT)/flint_source.o
@@ -246,7 +248,7 @@ $(OUT)/scope_syntax.o: $(OUT)/attribute_objects.o $(OUT)/control_syntax.o $(OUT)
     $(OUT)/flint_statements.o $(OUT)/semantic_views.o $(OUT)/syntax.o
 $(OUT)/semantic_reports.o: $(OUT)/association_syntax.o $(OUT)/effect_output.o \
     $(OUT)/flint_analysis.o $(OUT)/flint_effects.o $(OUT)/flint_semantics.o \
-    $(OUT)/flint_statements.o $(OUT)/json_output.o
+    $(OUT)/flint_statements.o $(OUT)/import_usage.o $(OUT)/json_output.o
 $(OUT)/semantic_views.o: $(OUT)/bulk.o $(OUT)/macro_records.o $(OUT)/program_units.o
 $(OUT)/source_input.o: $(OUT)/bulk.o
 $(OUT)/source_output.o: $(OUT)/flint_source.o $(OUT)/json_output.o

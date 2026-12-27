@@ -71,6 +71,7 @@ module project_reader
         logical, public :: has_bound_assignments=.false.
     contains
         procedure :: scope_owner
+        procedure :: exposed_import
         procedure :: storage
         procedure, private :: lookup_name
         procedure, private :: lookup_unit
@@ -213,6 +214,23 @@ contains
         if (scope < 0 .or. scope > ubound(self%owner, 1)) return
         owner = self%owner(scope)
     end function scope_owner
+
+    ! Public module names may be re-exported. Even private imports can
+    ! be host-associated into a separately compiled descendant.
+    logical function exposed_import(self,view,scope,name) result(exposed)
+        class(project_lookup), intent(in) :: self
+        type(semantic_source), intent(in) :: view
+        integer, intent(in) :: scope
+        character(*), intent(in) :: name
+        integer :: owner
+        exposed=.true.
+        owner=self%scope_owner(view,scope)
+        if (owner<=1) return
+        if (self%entries(owner)%unit%kind==stmt_module) then
+            if (visible(self%entries(owner)%unit,lower(name))) return
+        end if
+        exposed=self%entries(owner)%has_submodules
+    end function
 
     function storage(self,v,scope,t) result(info)
         class(project_lookup), intent(in) :: self

@@ -126,6 +126,9 @@ contains
                 cli%modern=.true.
                 cli%action=cmd_report
                 cli%report=arg
+            case ('--unused')
+                if (cli%report/='imports') call usage(command)
+                cli%report='unused'
             case ('dependencies')
                 command=arg
                 cli%modern=.true.

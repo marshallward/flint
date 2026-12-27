@@ -134,9 +134,14 @@ contains
         if (typed) then
             policy_includes%roots=cli%roots
             policy_includes%omit=cli%omit
+            if (cli%report=='unused') then
+                do i=1,cli%config%ndirs
+                    call policy_includes%roots%add(cli%config%dirs(i)%value)
+                end do
+            end if
         end if
         linked_ok=.false.
-        project_types=typed.and.nfiles>0.and.(cli%directory_input.or.nfiles>1.or.cli%dependencies%n>0)
+        project_types=typed.and.nfiles>0.and.(cli%directory_input.or.nfiles>1.or.cli%dependencies%n>0.or.cli%report=='unused')
         if ((bind_names.and.nfiles>1).or.project_types) then
             ! Keep source bytes and include probes, not project-wide token tables.
             cache%pinned=.true.

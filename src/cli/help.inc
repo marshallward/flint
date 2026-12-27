@@ -45,6 +45,8 @@ subroutine usage(command,unit)
         write(out,'(a)') '', 'Examples:', '  flint '//trim(command)//' tests/corpus/stations', &
             '  flint '//trim(command)//' --json --cpp --openmp src/', '', &
             'Options:', '  --json       Write one JSON object per record'
+        if (command=='imports') write(out,'(a)') &
+            '  --unused     Show unreferenced ONLY names for review; skip public re-exports.'
     case ('dependencies')
         write(out,'(a)') 'Usage: flint dependencies [OPTIONS] [PATH...]', '', &
             'List direct source dependencies and included headers for each file.', &
