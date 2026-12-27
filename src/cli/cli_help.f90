@@ -27,6 +27,7 @@ contains
             '  -DNAME[=VALUE]    Define a macro and enable --cpp', &
             '  -UNAME            Undefine a macro and enable --cpp', &
             '  -I, --include DIR Search for headers in DIR and enable --cpp', &
+            '  --strict-includes Disable fallback search in selected directory trees', &
             '  --no-standard     Allow Q exponents (--standard is the default)', '', &
             'Exit status: 0 = match, 1 = no matches, 2 = error.'
     end subroutine

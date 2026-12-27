@@ -15,6 +15,7 @@ subroutine usage(command,unit)
             '  extends NAME Show types derived from NAME', &
             '  macros       List CPP names tested, defined or undefined', &
             '  dependencies Show Fortran compilation prerequisites', &
+            '  coupling     Rank modules by direct consumers and show dependency counts', &
             '  symbols      List declared names, types and scopes', &
             '  imports      Inspect USE associations and host imports', &
             '  procedures   List procedure signatures and interfaces', &
@@ -50,6 +51,16 @@ subroutine usage(command,unit)
         if (command=='procedures') write(out,'(a)') &
             '  --unused     Review public module procedures with no known consumers in these sources.', &
             '  --unused-arguments  Show dummy arguments with no apparent references in the procedure.'
+    case ('coupling')
+        write(out,'(a)') 'Usage: flint coupling [OPTIONS] [PATH...]', '', &
+            'Rank modules by direct consumers (fan-in). Fan-out counts direct dependencies.', &
+            'Totals include indirect relationships, counting each reachable unit once.', &
+            'Unresolved USE modules produce warnings and are excluded from counts.', '', &
+            'Examples:', '  flint coupling tests/corpus/stations', &
+            '  flint coupling --json --openmp -I build src/', '', &
+            'Options:', '  --json           Emit a JSON array including direct consumers and dependencies', &
+            '  --external NAME  Acknowledge an external provider without a warning (repeatable)', &
+            '  --strict         Fail on unresolved modules unless declared external'
     case ('dependencies')
         write(out,'(a)') 'Usage: flint dependencies [OPTIONS] [PATH...]', '', &
             'List direct source dependencies and included headers for each file.', &
@@ -248,7 +259,7 @@ subroutine usage(command,unit)
             write(out,'(a)') '  --dependency PATH  Link additional sources without reporting them (repeatable)'
         end select
         if (command/='format') write(out,'(a)') '  PATH defaults to the current directory.'
-        if (command=='dependencies') then
+        if (command=='dependencies'.or.command=='coupling') then
             write(out,'(a)') '  Dependency analysis uses active preprocessor branches.'
         else if (command=='docs generate'.or.command=='docs check') then
             write(out,'(a)') '  Documentation uses active preprocessor branches.'
@@ -261,6 +272,7 @@ subroutine usage(command,unit)
             '  -DNAME[=VALUE]     Define a macro and enable preprocessing', &
             '  -UNAME             Undefine a macro and enable preprocessing', &
             '  -I, --include DIR  Search DIR for headers and enable preprocessing', &
+            '  --strict-includes  Disable fallback search in selected directory trees', &
             '  --no-standard      Allow Q exponents (--standard is the default)'
     end select
     if (present(unit)) stop

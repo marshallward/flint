@@ -3,15 +3,15 @@ module flint_cli
     use command_line, only: cli_options, parse_cli, cmd_index, cmd_outline, cmd_lexemes, cmd_format, cmd_tag, &
         cmd_navigate, cmd_macros, cmd_check, cmd_generate, cmd_dependencies, cmd_report
     use semantic_reports, only: report_semantics
-    use build_dependencies, only: build_unit, collect_dependencies
-    use dependency_output, only: report_dependencies
+    use build_dependencies, only: build_unit, collect_dependencies, coupling_node
+    use dependency_output, only: report_dependencies, report_coupling
     use termination, only: exit_status
     use iso_fortran_env, only: error_unit, int64
     use bulk_scanner, only: fixed_form
     use flint_source, only: input_file => source_file, source_fragment, name_match, index_file, metrics
     use preprocessing, only: header_cache
     use flint_analysis, only: analysis_file, analysis_set, analysis_request, format_plan, format_request, document
-    use paths, only: files, nfiles, selection, filter, open_output, source_directories, add_dependencies
+    use paths, only: files, nfiles, selection, filter, open_output, discover_headers, add_dependencies
     use tagging, only: tag_source, list_features, tag_expanded
     use source_output, only: show_match, show_outline
     use doc_checks, only: check_docs
@@ -37,6 +37,7 @@ contains
         type(result), allocatable :: results(:)
         type(metrics), allocatable :: stats(:)
         type(build_unit), allocatable :: units(:)
+        type(coupling_node), allocatable :: nodes(:)
         type(document), allocatable :: docs(:)
         type(analysis_set), target :: project
         logical :: bind_names,linked_ok,project_types,summary_failed,typed,references
@@ -72,7 +73,6 @@ contains
             call filter(cli%omit)
         end if
         if (any(cli%action==[cmd_check,cmd_generate])) then
-            call source_directories(cli%config,cli%action==cmd_generate)
             if (nfiles==0.or.failed) then
                 write(error_unit,'(a)') 'flint: unable to select Fortran sources'
                 call exit_status(2)
@@ -84,6 +84,7 @@ contains
         ! files. All output workspaces are sized by the primary count.
         call add_dependencies(cli%dependencies,cli%explicit_files,cli%roots,cli%omit,inputs,failed)
         if (cli%dependencies%n>0.and.failed) call exit_status(2)
+        if (.not.cli%strict_includes) call discover_headers(cli%config,cli%omit,any(cli%action==[cmd_check,cmd_generate]))
         if (any(cli%action==[cmd_navigate,cmd_macros,cmd_dependencies])) then
             if (failed) call exit_status(2)
             if (nfiles==0) then
@@ -92,8 +93,13 @@ contains
             end if
             if (cli%action==cmd_dependencies) then
                 cli%config%cache=>cache
-                call collect_dependencies(files(:nfiles),cli%config,cli%external_modules,units,valid)
-                if (valid) call report_dependencies(units,cli%dependency_mode,cli%build_dir,valid)
+                if (cli%coupling) then
+                    call collect_dependencies(files(:nfiles),cli%config,cli%external_modules,units,valid,nodes,cli%strict)
+                    if (valid) call report_coupling(nodes,cli%dependency_mode=='json')
+                else
+                    call collect_dependencies(files(:nfiles),cli%config,cli%external_modules,units,valid)
+                    if (valid) call report_dependencies(units,cli%dependency_mode,cli%build_dir,valid)
+                end if
                 if (.not.valid) call exit_status(2)
                 return
             else if (cli%action==cmd_macros) then

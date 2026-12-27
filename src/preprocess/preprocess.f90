@@ -1,5 +1,6 @@
 ! Mark inactive physical lines separately from the immutable source bytes.
 module preprocessing
+    use string_values, only: string
     use iso_fortran_env, only: error_unit, int8
     use bulk_scanner, only: bom, scan_file, fixed_form
     use conditions, only: environment, macro, identifier, evaluate, whitespace
@@ -10,18 +11,31 @@ module preprocessing
     use directive_text, only: clean, validate_macro, validate_extensions
     implicit none
     private
-    public :: options, string, preprocess, read_source, macro_history, macro_table, macro_timeline
+    public :: options, string, preprocess, read_source, macro_history, macro_table, macro_timeline, header_search
     public :: validate_extensions, validate_macro, header_cache, snapshot_id
     public :: clean, initial_snapshot
 
-    type string
-        character(:), allocatable :: value
+    ! Optional last resort after the including directory and explicit -I
+    ! paths. Library clients without a source tree keep normal CPP lookup.
+    type, abstract :: header_search
+    contains
+        procedure(search_header), deferred :: resolve
     end type
+    abstract interface
+        subroutine search_header(self,name,path,ok)
+            import header_search
+            class(header_search), intent(in) :: self
+            character(*), intent(in) :: name
+            character(:), allocatable, intent(out) :: path
+            logical, intent(out) :: ok
+        end subroutine
+    end interface
     type options
         character(5) :: form='auto'
         character(16) :: cpp_mode='default'
         integer :: fixed_length=72
         type(header_cache), pointer :: cache=>null()
+        class(header_search), pointer :: search=>null()
         integer :: log_unit=0
         type(environment) :: initial
         type(string), allocatable :: dirs(:)
@@ -293,21 +307,26 @@ contains
         logical :: validate
         character(:), allocatable :: name, candidate
         integer :: i, n,first_child
-        logical :: found,capture
+        logical :: found,capture,unique
 
         ok = .false.
         n = len(arg)
         if (n < 3 .or. level >= 64) return
         if (arg(1:1)//arg(n:n) /= '""' .and. arg(1:1)//arg(n:n) /= '<>') return
         name = arg(2:n-1)
-        do i = 0, config%ndirs
+        do i = 0, config%ndirs+1
             if (name(:1) == '/') then
+                if (i>0) return
                 candidate = name
             else if (i == 0) then
                 if (arg(1:1) == '<') cycle
                 candidate = path(:index(path,'/',back=.true.))//name
-            else
+            else if (i<=config%ndirs) then
                 candidate = config%dirs(i)%value//'/'//name
+            else
+                if (.not.associated(config%search)) return
+                call config%search%resolve(name,candidate,unique)
+                if (.not.unique.or..not.allocated(candidate)) return
             end if
             !$omp critical(file_io)
             call load_header(candidate,header,found,config%cache)

@@ -10,6 +10,7 @@ Run ``flint COMMAND --help`` for the options and exit statuses of a command.
   and `project statistics <#project-statistics>`_.
 * `Project navigation <#project-navigation>`_ and `macro inventory <#macro-inventory>`_.
 * `Compilation dependencies <#compilation-dependencies>`_.
+* `Module coupling <#module-coupling>`_.
 * `Symbols, imports, procedures and effects <#semantic-reports>`_.
 * `Source files and preprocessor branches <#source-selection>`_.
 * `Formatting <#native-formatter>`_ and `documentation <#native-documentation>`_.
@@ -151,7 +152,7 @@ in statement order. For example, if ``m.F90`` contains::
 
 and ``src/include/work.inc`` defines ``subroutine step``, use::
 
-    flint calls m::step -I src/include src/
+    flint calls m::step --cpp src/
 
 The definition belongs to ``m`` and the result points to the line in
 ``work.inc``. A fragment of executable statements belongs to the enclosing
@@ -166,8 +167,9 @@ include directory, also supply it as a source path.
 
 CPP includes require preprocessing (``--cpp``, ``-I`` or ``-D``).
 Fortran ``INCLUDE 'name'`` works independently of CPP. Flint looks in
-the including file's directory and then the ``-I`` directories. It reads
-the included Fortran without expanding CPP macros inside it.
+the including file's directory, then the ``-I`` directories and finally
+the selected directory trees. It reads the included Fortran without
+expanding CPP macros inside it.
 
 Semantic reports
 ----------------
@@ -287,6 +289,55 @@ By default the reports inspect all branches. To analyze Flint itself
 with OpenMP lines and generated headers after building, for example::
 
     build/flint imports --json --openmp -I build src/
+
+Module coupling
+---------------
+
+Run ``flint coupling tests/corpus/stations`` to rank modules by the
+number of direct consumers. Ties are sorted by name::
+
+      Fan-in Fan-out  Total-in Total-out  Module or file
+           1       0         1         0  network
+           1       0         1         0  readings
+           0       2         0         2  file:tests/corpus/stations/report.f90
+
+``Fan-in`` counts distinct consumers. ``Fan-out`` counts distinct
+dependencies. ``Total-in`` and ``Total-out`` also follow indirect links,
+counting each reachable unit once. For example, if two modules both
+import a third, a program using both has fan-out two and total-out three.
+
+Each module or submodule has its own row, even when several share a file.
+A ``USE`` inside a contained procedure counts toward its enclosing module.
+Submodules use ``ancestor:child`` names and depend on their direct parent.
+Consumers outside modules are grouped by source path under ``file:``.
+These are compilation relationships; the counts say nothing about how
+often a routine runs.
+
+To analyze Flint after building, include its generated headers::
+
+    build/flint coupling --openmp -I build src/
+    build/flint coupling --json --openmp -I build src/
+
+``--json`` emits an array of records with ``name``, ``path``, ``fan_in``,
+``fan_out``, ``total_in``, ``total_out`` and the sorted direct neighbor
+lists ``consumers`` and ``dependencies``. The command uses the same active
+branches, include expansion and module lookup as ``dependencies``.
+Only local providers count. By default, ``coupling`` assumes that a
+module named in a ``USE`` statement but missing from the selection is
+external. It warns once per unresolved module on stderr, naming the first
+source file that imports it. The report still goes to stdout and the
+command succeeds. Check these warnings for misspellings, omitted sources
+or unexpected preprocessor settings.
+
+Use ``--external NAME`` to acknowledge a known external provider and
+suppress its warning. Use ``--strict`` to fail on any remaining unresolved
+imports. For example::
+
+    flint coupling --strict --external mpi --external netcdf src/
+
+Missing headers, missing submodule parents, duplicate providers and
+module cycles remain errors (exit status 2). ``flint dependencies``
+always requires explicit acknowledgement of missing external providers.
 
 Compilation dependencies
 ------------------------
@@ -455,6 +506,27 @@ in name order, skipping hidden entries and symlinks. They select free-form
 fixed-form ``.f``, ``.for``, ``.ftn`` and ``.f77`` files
 case-insensitively. Explicit file arguments bypass extension filtering.
 Use ``--`` before paths beginning with a dash.
+
+During directory traversal Flint indexes regular files as potential
+headers, including files in directories with no Fortran sources. Quoted
+CPP includes and Fortran ``INCLUDE`` first try the including file's
+directory. Angle includes start with the explicit ``-I`` directories.
+Both forms try ``-I`` directories in command-line order before falling
+back to the index. For example::
+
+    flint coupling src/ config_src/
+    flint coupling -I config_src/memory/dynamic_symmetric src/ config_src/
+
+If a header is unique in the selected trees, the first command finds
+it automatically. If several files match, Flint lists the candidates.
+The second command chooses a configuration and still discovers other
+headers recursively. A request for ``group/flags.h`` must match that
+whole path suffix. ``--exclude`` removes candidates from discovery.
+Passing an individual file does not recursively search its neighbors.
+
+Use ``--strict-includes`` to disable automatic discovery when reproducing
+a compiler's include search. It leaves quoted local lookup and explicit
+``-I`` paths in effect. This option alone does not enable preprocessing.
 
 The native frontend selects the form per file, defaulting to free form
 for unfamiliar extensions. ``--fixed-form`` and ``--free-form`` override
@@ -1407,8 +1479,9 @@ Run ``flint docs`` to see the documentation commands. The original
 the same statement and declaration parser as ``tag``, extract per-file
 documentation in parallel, then check or link the results in source order.
 Set ``OMP_NUM_THREADS`` to control parallelism or use ``docs generate -j N``.
-The include search checks selected source directories after explicit
-``-I`` / ``--include`` paths. ``docs generate`` also checks header-only directories.
+Both commands use `recursive include discovery <#source-selection>`_.
+They also search the parent directories of individually named files
+after explicit ``-I`` paths unless ``--strict-includes`` is set.
 Repeat ``--exclude PATH`` to omit files or directory trees from discovery.
 For example, from the repository root::
 
@@ -1620,9 +1693,8 @@ the file names::
 The standalone Fortran preprocessor marks inactive source and preserves
 original line and byte positions. It handles nested conditional groups,
 ``defined``, ``#elifdef``, ``#elifndef``, ``#define``, ``#undef``,
-backslash-continued directives and nested includes. Quoted includes
-search the including directory first;
-angle includes search only the supplied directories. Header definitions
+backslash-continued directives and nested includes. See
+`source selection <#source-selection>`_ for include search order. Header definitions
 affect subsequent conditions, but header text and macro expansions are
 not injected into search results.
 

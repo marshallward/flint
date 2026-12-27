@@ -348,13 +348,22 @@ contains
             character, allocatable :: bytes(:),selected(:)
             integer :: k,base
             logical :: exists
-            do k=0,config%ndirs
+            do k=0,config%ndirs+1
                 if (leaf(:1)=='/') then
+                    if (k>0) exit
                     name=leaf
                 else if (k==0) then
                     name=parent(:index(parent,'/',back=.true.))//leaf
-                else
+                else if (k<=config%ndirs) then
                     name=config%dirs(k)%value//'/'//leaf
+                else
+                    if (.not.associated(config%search)) exit
+                    call config%search%resolve(leaf,name,ok)
+                    if (.not.ok) then
+                        write(error_unit,'(a)') parent//': cannot resolve include '//leaf
+                        return
+                    end if
+                    if (.not.allocated(name)) exit
                 end if
                 inquire(file=name,exist=exists)
                 if (.not.exists) cycle

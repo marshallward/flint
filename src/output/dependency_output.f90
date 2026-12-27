@@ -1,12 +1,51 @@
 module dependency_output
     use iso_fortran_env, only: error_unit, output_unit
-    use build_dependencies, only: build_unit
+    use build_dependencies, only: build_unit, coupling_node
     use project_names, only: names, sort_names
     use json_output, only: quoted
     implicit none
     private
-    public :: report_dependencies
+    public :: report_dependencies, report_coupling
 contains
+    subroutine report_coupling(nodes,json)
+        type(coupling_node), intent(in) :: nodes(:)
+        logical, intent(in) :: json
+        integer :: i,j,k
+        integer, allocatable :: order(:)
+        allocate(order(size(nodes)))
+        do i=1,size(nodes)
+            j=i
+            do while(j>1)
+                k=order(j-1)
+                if (nodes(k)%consumers%n>nodes(i)%consumers%n) exit
+                if (nodes(k)%consumers%n==nodes(i)%consumers%n.and.nodes(k)%name<nodes(i)%name) exit
+                order(j)=k
+                j=j-1
+            end do
+            order(j)=i
+        end do
+        if (json) then
+            print '(a)', '['
+        else
+            print '(a)', '  Fan-in Fan-out  Total-in Total-out  Module or file'
+        end if
+        do i=1,size(nodes)
+            associate(node=>nodes(order(i)))
+                if (json) then
+                    call put('  {"name":'//quoted(node%name)//',"path":'//quoted(node%path))
+                    write(output_unit,'(4(a,i0))',advance='no') ',"fan_in":',node%consumers%n, &
+                        ',"fan_out":',node%dependencies%n,',"total_in":',node%total_in,',"total_out":',node%total_out
+                    call json_list('consumers',node%consumers)
+                    call json_list('dependencies',node%dependencies)
+                    print '(a)', trim(merge('},','} ',i<size(nodes)))
+                else
+                    print '(2i8,2i10,2x,a)',node%consumers%n,node%dependencies%n,node%total_in,node%total_out,node%name
+                end if
+            end associate
+        end do
+        if (json) print '(a)', ']'
+    end subroutine
+
     subroutine report_dependencies(units,mode,build_dir,ok)
         type(build_unit), intent(in) :: units(:)
         character(*), intent(in) :: mode,build_dir

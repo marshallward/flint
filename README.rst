@@ -95,6 +95,7 @@ Replace ``src/`` with a source file or directory. For example::
    flint procedures --unused-arguments src/
    flint effects src/
    flint dependencies --make tests/corpus/stations
+   flint coupling tests/corpus/stations
    flint macros src/
    flint find 'grid%area' -C 2 src/
    flint tag --expressions tests/fixtures/demo.f90
@@ -109,6 +110,10 @@ Use `calls, callers and extends <docs/cli.rst#project-navigation>`_
 to follow procedure calls and type inheritance across files.
 Use `dependencies <docs/cli.rst#compilation-dependencies>`_ to inspect
 module imports and includes or generate GNU Make prerequisites.
+Use `coupling <docs/cli.rst#module-coupling>`_ to see which modules
+have the most consumers and how far their dependencies reach.
+It warns about unresolved imports and counts only local providers.
+Use ``flint coupling --strict`` to treat unresolved imports as errors.
 The `semantic reports <docs/cli.rst#semantic-reports>`_ show declarations,
 renames, procedure signatures and possible effects at each statement.
 
@@ -119,8 +124,10 @@ those active in a particular build::
    flint find temperature -DDEBUG -I include/ src/
 
 ``-D``, ``-U`` and ``-I`` enable preprocessing. Use ``--cpp`` to select
-active branches without extra definitions. Documentation and dependency commands always
-select active branches and accept the same build options.
+active branches without extra definitions. Documentation, dependencies
+and coupling always select active branches. Flint looks for missing
+headers in the directory trees you selected. Use ``-I`` to choose between
+matching headers or ``--strict-includes`` to disable this fallback.
 
 Use ``flint format --list-rules`` to see available checks and
 ``flint format --explain operator-spacing`` to read a rule. The formatter

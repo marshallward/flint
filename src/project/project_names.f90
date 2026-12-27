@@ -2,7 +2,7 @@
 ! as the set grows. Sort only sets whose positions are no longer referenced.
 module project_names
     use bulk_scanner, only: bucket
-    use preprocessing, only: string
+    use string_values, only: string
     implicit none
     private
     public :: names, name_index, sort_names

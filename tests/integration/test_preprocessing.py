@@ -10,6 +10,75 @@ from bulk import compiler
 
 @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
 class PreprocessingTests(unittest.TestCase):
+    def test_recursive_include_discovery(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, config = root / 'src', root / 'config'
+            framework = src / 'framework'
+            first, second = config / 'first', config / 'second'
+            for directory in (framework, first, second):
+                directory.mkdir(parents=True)
+            source = src / 'main.F90'
+            source.write_text('#include <memory.h>\nprogram app\nuse PROVIDER\nend\n')
+            (src / 'data.f90').write_text('module data\nend module\n')
+            (first / 'memory.h').write_text('#include <macros.h>\n')
+            (framework / 'macros.h').write_text('#define PROVIDER data\n')
+            args = [cli, 'coupling', '--json', src, config]
+            rows = json.loads(subprocess.check_output(args))
+            self.assertEqual(rows[0]['name'], 'data')
+            self.assertEqual(rows[0]['fan_in'], 1)
+            strict = subprocess.run([*args, '--strict-includes'], capture_output=True)
+            self.assertEqual(strict.returncode, 2)
+            self.assertIn(b'cannot process include <memory.h>', strict.stderr)
+            (second / 'memory.h').write_text('#error wrong config\n')
+            ambiguous = subprocess.run(args, capture_output=True, text=True)
+            self.assertEqual((ambiguous.returncode, ambiguous.stdout), (2, ''))
+            for detail in ('ambiguous include memory.h', str(first / 'memory.h'), str(second / 'memory.h'), '-I'):
+                self.assertIn(detail, ambiguous.stderr)
+            for options in (['-I', first], ['-I', first, '-I', second], ['--exclude', second],
+                            ['--strict-includes', '-I', first, '-I', framework]):
+                self.assertEqual(rows, json.loads(subprocess.check_output([*args, *options])))
+            deps = json.loads(subprocess.check_output([cli, 'dependencies', '--json', '-I', first, src, config]))
+            self.assertEqual(deps[1]['includes'], sorted(map(str, [first / 'memory.h', framework / 'macros.h'])))
+
+    def test_header_paths_and_local_precedence(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, inc = root / 'src', root / 'inc'
+            src.mkdir()
+            (inc / 'nested' / 'group').mkdir(parents=True)
+            (inc / '.hidden').mkdir()
+            (src / 'app.F90').write_text('#include "local.h"\n#include <group/flags>\ninteger :: FIELD\n')
+            (src / 'local.h').write_text('#define FIELD selected\n')
+            (inc / 'local.h').write_text('#error not local\n')
+            (inc / 'nested/group/flags').write_text('#define ENABLE 1\n')
+            (inc / 'flags').write_text('#error different suffix\n')
+            (inc / '.hidden/group').mkdir()
+            (inc / '.hidden/group/flags').write_text('#error hidden\n')
+            args = [cli, 'tag', '--cpp', '--json', src, inc, '-I', inc]
+            row = json.loads(subprocess.check_output(args))
+            self.assertEqual(row['entities'][0]['name'], 'selected')
+            self.assertEqual(row, json.loads(subprocess.check_output([*args, str(inc) + '/./nested'])))
+
+    def test_fortran_include_fallback(self):
+        cli = os.environ['FLINT_NATIVE']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'a').mkdir()
+            (root / 'b').mkdir()
+            (root / 'lib.f90').write_text("module lib\ninclude 'body.inc'\nend module\n")
+            (root / 'a/body.inc').write_text('integer :: n\n')
+            args = [cli, 'dependencies', '--json', root]
+            row, = json.loads(subprocess.check_output(args))
+            self.assertEqual(row['includes'], [str(root / 'a/body.inc')])
+            (root / 'b/body.inc').touch()
+            error = subprocess.run(args, capture_output=True)
+            self.assertEqual(error.returncode, 2)
+            self.assertIn(b'ambiguous include body.inc', error.stderr)
+            self.assertEqual([row], json.loads(subprocess.check_output([*args, '-I', root / 'a'])))
+
     def test_cpp_block_comments(self):
         cli = os.environ['FLINT_NATIVE']
         with tempfile.TemporaryDirectory() as tmp:

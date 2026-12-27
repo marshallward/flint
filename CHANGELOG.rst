@@ -5,6 +5,14 @@ Changelog
 Unreleased
 ==========
 
+* The native CLI now discovers unique headers recursively in selected
+  directories after normal include lookup. Ambiguous matches list the
+  candidates. Use ``-I`` to choose one or ``--strict-includes`` to
+  disable discovery.
+* ``flint coupling`` ranks modules by direct consumers and reports direct
+  and transitive dependency counts. Use ``--json`` to inspect the links.
+  Unresolved imports are treated as external with a warning unless
+  ``--strict`` is set.
 * Inspect declarations, associations, procedure signatures and statement
   effects with ``flint symbols``, ``imports``, ``procedures`` and ``effects``.
   Each command supports line-delimited JSON and additional dependency sources.

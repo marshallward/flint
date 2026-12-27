@@ -38,6 +38,8 @@ module command_line
         type(exclusions) :: omit, deferred, roots
         type(names) :: dependencies, explicit_files, external_modules
         character(4) :: dependency_mode=''
+        logical :: coupling=.false.
+        logical :: strict_includes=.false.
         character(10) :: report=''
         logical :: unused=.false.
         character(:), allocatable :: build_dir
@@ -133,19 +135,20 @@ contains
             case ('--unused-arguments')
                 if (cli%unused.or.cli%report/='procedures') call usage(command)
                 cli%report='arguments'
-            case ('dependencies')
+            case ('dependencies','coupling')
                 command=arg
+                cli%coupling=arg=='coupling'
                 cli%modern=.true.
                 cli%action=cmd_dependencies
                 cli%config%enabled=.true.
             case ('--make','--dot')
-                if (cli%action/=cmd_dependencies.or.cli%dependency_mode/='') call usage(command)
+                if (cli%action/=cmd_dependencies.or.cli%coupling.or.cli%dependency_mode/='') call usage(command)
                 cli%dependency_mode=arg(3:)
             case ('--external')
                 if (cli%action/=cmd_dependencies.or.identifier(value)/=len(value)) call usage(command)
                 call cli%external_modules%add(lower(value))
             case ('--build-dir')
-                if (cli%action/=cmd_dependencies.or.len(cli%build_dir)>0) call usage(command)
+                if (cli%action/=cmd_dependencies.or.cli%coupling.or.len(cli%build_dir)>0) call usage(command)
                 cli%build_dir=value
                 cli%config%ndirs=cli%config%ndirs+1
                 cli%config%dirs(cli%config%ndirs)%value=value
@@ -157,13 +160,17 @@ contains
                 doc_discovery=cli%action==cmd_generate
                 cli%config%enabled=.true.
             case ('--arguments','--strict')
-                if (cli%action/=cmd_check.and..not.(cli%action==cmd_tag.and.arg=='--strict')) call usage(command)
+                if (cli%action/=cmd_check.and..not.((cli%action==cmd_tag.or.cli%coupling).and.arg=='--strict')) &
+                    call usage(command)
                 if (arg=='--arguments') cli%arguments=.true.
                 if (arg=='--strict') cli%strict=.true.
             case ('--include')
                 cli%config%enabled=.true.
                 cli%config%ndirs=cli%config%ndirs+1
                 cli%config%dirs(cli%config%ndirs)%value=value
+            case ('--strict-includes')
+                if (cli%action==cmd_macros) call usage(command)
+                cli%strict_includes=.true.
             case ('--exclude')
                 call cli%omit%add(value)
             case ('--dependency')

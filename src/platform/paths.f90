@@ -3,12 +3,12 @@ module paths
     use project_names, only: names
     use termination, only: exit_status
     use iso_c_binding
-    use preprocessing, only: string, options
-    use bulk_scanner, only: lower, fixed_form
+    use preprocessing, only: string, options, header_search
+    use bulk_scanner, only: lower, fixed_form, bucket
     use inclusion, only: include_policy
     implicit none
     private
-    public :: source_directories, files, nfiles, collect, lower, canonical
+    public :: discover_headers, files, nfiles, collect, lower, canonical
     public :: add_dependencies
     public :: exclusions, filter, open_output, source_file, doc_discovery
     logical :: doc_discovery=.false.
@@ -29,6 +29,14 @@ module paths
     end type
     type(string), allocatable :: files(:)
     integer :: nfiles = 0
+    type, extends(header_search) :: tree_search
+        type(names) :: paths
+        integer, allocatable :: heads(:),next(:)
+    contains
+        procedure :: resolve
+    end type
+    type(tree_search), target :: tree
+    type(names) :: explicit_dirs
 
     interface
         integer(c_int) function ensure_directory(path) bind(c)
@@ -247,8 +255,18 @@ contains
         integer :: i
 
         path = transfer(bytes,path)
-        if (explicit_file==0.and..not.doc_discovery.and..not.source_file(path)) return
-        if (explicit_file==2.and..not.source_file(path)) return
+        ! Directory traversal already visits headers, including extensionless
+        ! ones. Explicit file arguments do not opt their siblings into search.
+        if (explicit_file==0) call tree%paths%add(path)
+        if (explicit_file==1) then
+            i=index(path,'/',back=.true.)
+            if (i==0) then
+                call explicit_dirs%add('.')
+            else
+                call explicit_dirs%add(path(:max(1,i-1)))
+            end if
+        end if
+        if ((explicit_file/=1.or.doc_discovery).and..not.source_file(path)) return
         if (.not. allocated(files)) allocate(files(64))
         if (nfiles == size(files)) then
             allocate(larger(2*nfiles))
@@ -262,36 +280,80 @@ contains
     end subroutine
 
 
-    ! Match documentation projects' include search order: explicit -I paths
-    ! first, then selected directories (including header-only directories
-    ! for gendoc). Only free-form sources enter the parallel parser.
-    subroutine source_directories(config,generating)
+    ! Build once after command-line exclusions and dependency roots are
+    ! known. Worker threads only read the chains, in traversal order.
+    subroutine discover_headers(config,omit,documentation)
         type(options), intent(inout) :: config
-        logical, intent(in) :: generating
-        type(string), allocatable :: dirs(:)
-        character(:), allocatable :: dir
-        integer :: j,h,pos,kept
-        allocate(dirs(config%ndirs+nfiles))
-        dirs(:config%ndirs)=config%dirs(:config%ndirs)
-        sources: do j=1,nfiles
-            pos=index(files(j)%value,'/',back=.true.)
-            dir='.'
-            if (pos>0) dir=files(j)%value(:max(1,pos-1))
-            do h=1,config%ndirs
-                if (dirs(h)%value==dir) cycle sources
+        type(exclusions), intent(in) :: omit
+        logical, intent(in) :: documentation
+        integer :: i,h,n
+        ! Documentation also accepts individually named files as include
+        ! roots. Each explicit file has its own command-line argument slot.
+        if (documentation) then
+            do i=1,explicit_dirs%n
+                if (omit%covers(canonical(explicit_dirs%list(i)%value))) cycle
+                config%ndirs=config%ndirs+1
+                config%dirs(config%ndirs)%value=explicit_dirs%list(i)%value
             end do
-            config%ndirs=config%ndirs+1
-            dirs(config%ndirs)%value=dir
-        end do sources
-        call move_alloc(dirs,config%dirs)
-        if (.not.generating) return
-        kept=0
-        do j=1,nfiles
-            if (.not.source_file(files(j)%value)) cycle
-            kept=kept+1
-            if (kept/=j) call move_alloc(files(j)%value,files(kept)%value)
+        end if
+        n=tree%paths%n
+        if (n==0) return
+        allocate(tree%heads(2*n+1),tree%next(n),source=0)
+        do i=n,1,-1
+            associate(path=>tree%paths%list(i)%value)
+                if (allocated(omit%paths)) then
+                    if (omit%covers(canonical(path))) cycle
+                end if
+                h=bucket(path(index(path,'/',back=.true.)+1:),size(tree%heads))
+                tree%next(i)=tree%heads(h)
+                tree%heads(h)=i
+            end associate
         end do
-        nfiles=kept
+        config%search=>tree
+    end subroutine
+
+    subroutine resolve(self,name,path,ok)
+        class(tree_search), intent(in) :: self
+        character(*), intent(in) :: name
+        character(:), allocatable, intent(out) :: path
+        logical, intent(out) :: ok
+        type(names) :: identities
+        integer :: i,j,start,first
+        character(:), allocatable :: message,key
+        ok=.true.
+        first=1
+        do while(first<len(name))
+            if (name(first:first+1)/='./') exit
+            first=first+2
+        end do
+        if (first>len(name)) return
+        i=self%heads(bucket(name(index(name,'/',back=.true.)+1:),size(self%heads)))
+        do while(i/=0)
+            j=i
+            i=self%next(j)
+            associate(candidate=>self%paths%list(j)%value)
+                ! Respect any directory components written in the include.
+                start=len(candidate)-len(name)+first
+                if (start<1) cycle
+                if (start>1) then
+                    if (candidate(start-1:start-1)/='/') cycle
+                end if
+                if (candidate(start:)/=name(first:)) cycle
+                if (.not.allocated(path)) then
+                    path=candidate
+                    cycle
+                end if
+                ! Overlapping roots can visit the same file under aliases.
+                if (identities%n==0) call identities%add(canonical(path))
+                key=canonical(candidate)
+                if (identities%has(key)) cycle
+                call identities%add(key)
+                if (ok) message='flint: ambiguous include '//name//'; select a directory with -I:'//new_line('a')//'  '//path
+                message=message//new_line('a')//'  '//candidate
+                ok=.false.
+            end associate
+        end do
+        if (.not.ok) write(error_unit,'(a)') message
     end subroutine
 
 end module

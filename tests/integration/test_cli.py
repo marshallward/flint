@@ -33,7 +33,7 @@ class CLITests(unittest.TestCase):
         for detail in (b'--markup', b'--only', b'gendoc', b'check-docs'):
             self.assertNotIn(detail, overview)
         for command in ('index', 'outline', 'tag', 'lexemes', 'format', 'docs', 'docs generate', 'docs check',
-                        'calls', 'callers', 'uses', 'extends', 'macros', 'dependencies',
+                        'calls', 'callers', 'uses', 'extends', 'macros', 'dependencies', 'coupling',
                         'symbols', 'imports', 'effects', 'procedures'):
             cmd = [cli, *command.split()]
             page = subprocess.check_output([*cmd, '--help'], text=True)
@@ -75,6 +75,9 @@ class CLITests(unittest.TestCase):
 
         self.assertEqual(candidates('fo'), ['format'])
         self.assertEqual(candidates('dep'), ['dependencies'])
+        self.assertEqual(candidates('cou'), ['coupling'])
+        self.assertEqual(candidates('coupling', '--j'), ['--json'])
+        self.assertCountEqual(candidates('coupling', '--strict'), ['--strict-includes', '--strict'])
         self.assertEqual(candidates('imports', '--un'), ['--unused'])
         self.assertEqual(candidates('procedures', '--un'), ['--unused', '--unused-arguments'])
         for command in ('symbols', 'imports', 'effects', 'procedures'):

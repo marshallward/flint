@@ -194,7 +194,7 @@ $(OUT)/navigation.o: $(OUT)/flint_project.o $(OUT)/json_output.o $(OUT)/paths.o
 $(OUT)/paths.o: $(OUT)/bulk.o $(OUT)/inclusion.o $(OUT)/preprocess.o $(OUT)/project_names.o \
     $(OUT)/termination.o
 $(OUT)/preprocess.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/directive_text.o \
-    $(OUT)/macro_records.o $(OUT)/source_input.o $(OUT)/source_selection.o
+    $(OUT)/macro_records.o $(OUT)/source_input.o $(OUT)/source_selection.o $(OUT)/string_values.o
 $(OUT)/procedure_checks.o: $(OUT)/argument_association.o $(OUT)/argument_checks.o \
     $(OUT)/argument_reasons.o $(OUT)/array_characteristics.o $(OUT)/array_specs.o $(OUT)/bulk.o \
     $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/expressions.o $(OUT)/flint_processor.o \
@@ -218,7 +218,7 @@ $(OUT)/project_model.o: $(OUT)/array_characteristics.o $(OUT)/binding_maps.o \
     $(OUT)/bound_expressions.o $(OUT)/declared_types.o $(OUT)/intrinsic_modules.o \
     $(OUT)/kind_queries.o $(OUT)/macro_records.o $(OUT)/procedure_interfaces.o \
     $(OUT)/project_names.o $(OUT)/storage_layouts.o
-$(OUT)/project_names.o: $(OUT)/bulk.o $(OUT)/preprocess.o
+$(OUT)/project_names.o: $(OUT)/bulk.o $(OUT)/string_values.o
 $(OUT)/project_reader.o: $(OUT)/array_characteristics.o $(OUT)/binding_maps.o \
     $(OUT)/bound_expressions.o $(OUT)/bulk.o $(OUT)/declared_types.o $(OUT)/expressions.o \
     $(OUT)/flint_processor.o $(OUT)/flint_statements.o $(OUT)/integer_values.o \

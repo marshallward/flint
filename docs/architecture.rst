@@ -145,6 +145,11 @@ even if another dependency already enforces the same compilation order.
 Inspecting the graph
 ~~~~~~~~~~~~~~~~~~~~
 
+After building, run ``build/flint coupling --openmp -I build src/`` to
+rank modules by direct consumers. Use ``--json`` to inspect the adjacent
+modules. The `coupling report <cli.rst#module-coupling>`_ keeps modules
+in the same file separate. The build graph below groups them by file.
+
 Run ``make source-graph`` to regenerate the file graph from Flint's
 ``dependencies --json --openmp`` output. Each arrow points from
 a consumer to a local module provider or submodule parent. For example,
@@ -176,6 +181,16 @@ compiler modules are outside this graph.
 
 Dependency review
 -----------------
+
+Separating name storage from preprocessing
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The first native coupling report showed that ``project_names`` had
+two direct dependencies and seven in total. Its only import from
+``preprocessing`` was the ``string`` type. Moving that type to
+``string_values`` reduced the total to two and reduced the number
+of direct or indirect consumers of ``preprocessing`` from 62 to 38.
+``preprocessing`` still exports ``string`` for existing clients.
 
 Growth in shared dependencies
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

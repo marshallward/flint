@@ -21,7 +21,7 @@ contains
                 call suggest(cur,prefix,'-h --help --version')
             else
                 ! A bare path is also valid input for the default index command.
-                call suggest(cur,prefix,'find calls callers uses extends macros dependencies '// &
+                call suggest(cur,prefix,'find calls callers uses extends macros dependencies coupling '// &
                              'outline index symbols imports effects procedures format docs tag lexemes', &
                              fallback=':files')
             end if
@@ -109,7 +109,7 @@ contains
                 return
             end if
             options='-h --help --version --standard --no-standard --fixed-form --free-form --exclude --include --cpp -I -D -U'
-            options=options//' --fixed-line-length --cpp-mode --openmp'
+            options=options//' --fixed-line-length --cpp-mode --openmp --strict-includes'
             select case(cmd)
             case ('format')
                 options=options//' --config --only --skip --list-rules --explain --diff --write --strict --no-strict'// &
@@ -130,6 +130,8 @@ contains
                 options=options//' --extended --json'
             case ('dependencies')
                 options=options//' --make --dot --json --build-dir --external'
+            case ('coupling')
+                options=options//' --json --external --strict'
             case ('tag')
                 options=options//' --dependency'
                 options=options//' --features --list-features --std --enable-feature --disable-feature --strict'
