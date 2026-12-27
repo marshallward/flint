@@ -76,6 +76,7 @@ class CLITests(unittest.TestCase):
         self.assertEqual(candidates('fo'), ['format'])
         self.assertEqual(candidates('dep'), ['dependencies'])
         self.assertEqual(candidates('imports', '--un'), ['--unused'])
+        self.assertEqual(candidates('procedures', '--un'), ['--unused'])
         for command in ('symbols', 'imports', 'effects', 'procedures'):
             self.assertIn(command, candidates(command[:3]))
             self.assertEqual(candidates(command, '--dep'), ['--dependency'])

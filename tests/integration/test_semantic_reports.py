@@ -58,6 +58,82 @@ class SemanticReports(unittest.TestCase):
         self.assertIn('define? delta [body]', text)
         self.assertNotIn(': use ', text)
 
+    def test_unused_public_procedures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = root / 'provider.f90'
+            provider.write_text('''module provider
+private
+public :: callback, exported, direct, idle, invoke, bound, specific, wrapped, via_pointer
+interface invoke
+  module procedure specific
+end interface
+type wrapper
+contains
+  procedure, nopass :: execute => wrapped
+end type
+contains
+subroutine callback()
+end subroutine
+subroutine exported()
+end subroutine
+subroutine direct()
+end subroutine
+recursive integer function idle(n) result(r)
+integer :: n
+r=0
+if (n>0) r=idle(n-1)
+end function idle
+subroutine bound() bind(c)
+end subroutine
+subroutine specific()
+end subroutine
+subroutine wrapped()
+end subroutine
+subroutine via_pointer()
+end subroutine
+subroutine hidden()
+procedure(), pointer :: ptr
+ptr => via_pointer
+end subroutine
+end module
+''')
+            consumer = root / 'consumer.f90'
+            consumer.write_text('''program app
+use provider
+use provider, only: renamed => exported
+call direct()
+call register(callback)
+end program
+''')
+            row, = self.records('procedures', '--unused', root)
+            self.assertEqual((row['scope'], row['name'], row['arguments']), ('provider', 'idle', ['n']))
+            self.assertTrue(row['unused'] and row['public'])
+            self.assertIn('provider::idle(n)', self.report('procedures', '--unused', root))
+            self.assertEqual([row], self.records('procedures', '--unused', provider, '--dependency', consumer))
+
+    def test_unused_procedures_respect_module_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'modules.f90'
+            path.write_text('''module a
+contains
+subroutine compute()
+end subroutine
+end module
+module b
+contains
+subroutine compute()
+end subroutine
+end module
+program main
+use a, only: run => compute
+call run()
+end program
+''')
+            row, = self.records('procedures', '--unused', path)
+            self.assertEqual((row['scope'], row['name']), ('b', 'compute'))
+            self.assertEqual(self.records('procedures', '--unused', self.stations), [])
+
     def test_unused_names_and_scopes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'work.f90'

@@ -162,7 +162,7 @@ contains
         allocate(self%summaries(n))
     end subroutine reserve
 
-    subroutine capture(self, i, file, ok, types, operands, statements, dependency_path)
+    subroutine capture(self, i, file, ok, types, operands, statements, dependency_path, references)
         class(analysis_set), intent(inout) :: self
         integer, intent(in) :: i
         type(analysis_file), intent(in) :: file
@@ -170,6 +170,7 @@ contains
         logical, intent(in) :: types, operands
         type(statement), allocatable, optional, intent(out) :: statements(:)
         character(*), optional, intent(in) :: dependency_path
+        logical, optional, intent(in) :: references
         type(project_map) :: map
         ! Linked units borrow the summaries. Replacing a slot would leave
         ! the reader pointing into the previous declaration tables.
@@ -188,9 +189,10 @@ contains
         else if (.not.types) then
             call summarize(file%source%index%view, self%summaries(i), ok, history=file%source%history, operands=operands)
         else if (allocated(file%joined%stmt)) then
-            call summarize(file%joined, self%summaries(i), ok, types=.true., declarations_only=.true.)
+            call summarize(file%joined, self%summaries(i), ok, types=.true., declarations_only=.true.,references=references)
         else
-            call summarize(file%source%index%view, self%summaries(i), ok, types=.true., declarations_only=.true.)
+            call summarize(file%source%index%view, self%summaries(i), ok, types=.true., declarations_only=.true., &
+                           references=references)
         end if
         if (ok.and.present(dependency_path)) self%summaries(i)%dependency_path=dependency_path
     end subroutine capture

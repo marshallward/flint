@@ -39,7 +39,7 @@ contains
         type(build_unit), allocatable :: units(:)
         type(document), allocatable :: docs(:)
         type(analysis_set), target :: project
-        logical :: bind_names,linked_ok,project_types,summary_failed,typed
+        logical :: bind_names,linked_ok,project_types,summary_failed,typed,references
         type(cli_options) :: cli
         logical :: generated, valid, failed, printed_tree
         character(:), allocatable :: label
@@ -127,6 +127,7 @@ contains
         end do
         if (.not.cli%style%write_file) cli%config%cache=>cache
         typed=cli%tags%types.or.cli%action==cmd_report
+        references=cli%unused.and.cli%report=='procedures'
         request%semantic=any(cli%action==[cmd_tag,cmd_report])
         request%capture_headers=any(cli%action==[cmd_check,cmd_generate]).or.typed.or.cli%tags%expanded
         if (cli%action==cmd_format) request=format_request(cli%style,cli%config)
@@ -134,14 +135,14 @@ contains
         if (typed) then
             policy_includes%roots=cli%roots
             policy_includes%omit=cli%omit
-            if (cli%report=='unused') then
+            if (cli%unused) then
                 do i=1,cli%config%ndirs
                     call policy_includes%roots%add(cli%config%dirs(i)%value)
                 end do
             end if
         end if
         linked_ok=.false.
-        project_types=typed.and.nfiles>0.and.(cli%directory_input.or.nfiles>1.or.cli%dependencies%n>0.or.cli%report=='unused')
+        project_types=typed.and.nfiles>0.and.(cli%directory_input.or.nfiles>1.or.cli%dependencies%n>0.or.cli%unused)
         if ((bind_names.and.nfiles>1).or.project_types) then
             ! Keep source bytes and include probes, not project-wide token tables.
             cache%pinned=.true.
@@ -158,6 +159,7 @@ contains
             if (summary_failed) call exit_status(2)
             call project%link(project_types,linked_ok)
             if (project_types.and..not.linked_ok) call exit_status(2)
+            if (references) call project%imports%index_consumers()
             if (bind_names) request%capture_headers=.false.
         end if
         if (bind_names.and.nfiles>1) then
@@ -237,7 +239,8 @@ contains
             if (i>nfiles) then
                 call file%load(files(i)%value,loaded,cli%config,request,includes=policy_includes)
                 if (.not.loaded) return
-                call project%capture(i,file,loaded,types=.true.,operands=.false.,dependency_path=files(i)%value)
+                call project%capture(i,file,loaded,types=.true.,operands=.false.,dependency_path=files(i)%value, &
+                                     references=references)
                 if (.not.loaded) write(error_unit,'(a)') 'flint: cannot summarize dependency: '//files(i)%value
                 return
             end if
@@ -247,7 +250,12 @@ contains
                 call file%load(results(i)%path,loaded,cli%config,request)
             end if
             if (.not.loaded) return
-            call project%capture(i,file,ok,project_types,cli%style%enabled(addition))
+            call project%capture(i,file,ok,project_types,cli%style%enabled(addition),references=references)
+            if (references.and..not.ok) then
+                write(error_unit,'(a)') 'flint: cannot analyze procedure references: '//results(i)%path
+                loaded=.false.
+                return
+            end if
             ! An unfinished primary can still be reported from its snapshot.
             ! The linker skips its incomplete summary. Explicit dependencies
             ! above must supply a usable summary because that is their only role.
@@ -351,7 +359,7 @@ contains
                     end if
                 end if
                 if (cli%action==cmd_report) then
-                    call report_semantics(cli%report,cli%json,info%path,file,project%imports)
+                    call report_semantics(cli%report,cli%json,cli%unused,info%path,file,project%imports)
                 else
                     call tag_source(cli%json,cli%tags,info%path,file,project%imports,info%issues)
                 end if

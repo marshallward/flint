@@ -120,7 +120,7 @@ contains
                 options=options//' --ascii --depth --json --dependency'
             case ('uses','symbols','imports','effects','procedures')
                 options=options//' --json --dependency'
-                if (cmd=='imports') options=options//' --unused'
+                if (cmd=='imports'.or.cmd=='procedures') options=options//' --unused'
             case ('macros')
                 options='-h --help --version --exclude --json'
             case ('outline')

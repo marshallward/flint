@@ -9,6 +9,8 @@ Unreleased
   effects with ``flint symbols``, ``imports``, ``procedures`` and ``effects``.
   Each command supports line-delimited JSON and additional dependency sources.
   Use ``flint imports --unused`` to review unreferenced ``ONLY`` names.
+  ``flint procedures --unused`` finds public module procedures with no
+  known consumers in the selected project.
 * ``flint dependencies`` lists compilation prerequisites for Fortran
   sources, including module imports, submodule parents and nested headers.
   Use ``--make`` for GNU Make rules, ``--dot`` for Graphviz or ``--json``

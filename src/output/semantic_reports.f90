@@ -14,9 +14,9 @@ module semantic_reports
     private
     public :: report_semantics
 contains
-    subroutine report_semantics(report,json,path,file,lookup)
+    subroutine report_semantics(report,json,unused,path,file,lookup)
         character(*), intent(in) :: report,path
-        logical, intent(in) :: json
+        logical, intent(in) :: json,unused
         type(analysis_file), target, intent(in) :: file
         type(project_lookup), optional, target, intent(inout) :: lookup
         type(semantic_index), target :: idx
@@ -46,9 +46,11 @@ contains
                     call symbol(k)
                 end do
             case('imports')
-                if (kind==stmt_use.or.kind==stmt_import) call imports()
-            case('unused')
-                if (kind==stmt_use) call unused_imports()
+                if (unused) then
+                    if (kind==stmt_use) call unused_imports()
+                else if (kind==stmt_use.or.kind==stmt_import) then
+                    call imports()
+                end if
             case('procedures')
                 select case(kind)
                 case(stmt_function,stmt_subroutine,stmt_entry)
@@ -175,6 +177,10 @@ contains
             logical :: interface_body
             call idx%header(s,h)
             if (h%name<=0.or.h%name>file%source%index%view%stmt(s+1)) return
+            if (unused) then
+                if (.not.associated(idx%lookup).or.h%binding%first/=0.or..not.h%complete) return
+                if (.not.idx%lookup%unused_procedure(idx%context,current)) return
+            end if
             interface_body=idx%scopes(scope)%kind==stmt_interface
             call begin_record(h%name+shift,trim(stmt_label(kind)),idx%spelling(h%name+shift))
             prefix=''
@@ -184,6 +190,7 @@ contains
                 prefix=prefix//idx%spelling(t+shift)
             end do
             if (json) then
+                if (unused) call out%put(',"public":true,"unused":true')
                 call out%string(',"prefix":',prefix)
                 call out%put(',"interface":'//trim(merge('true ','false',interface_body)))
                 call out%put(',"complete":'//trim(merge('true ','false',h%complete)))
@@ -213,6 +220,7 @@ contains
                 end if
             end if
             if (.not.json) then
+                if (unused) call out%put(' [public, no known consumers]')
                 if (len(prefix)>0) call out%put(' ['//prefix//']')
                 if (interface_body) call out%put(' [interface]')
                 if (.not.h%complete) call out%put(' [incomplete]')

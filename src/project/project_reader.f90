@@ -68,10 +68,12 @@ module project_reader
         integer, allocatable :: layout_units(:)
         type(snapshot_id) :: snapshot
         type(name_lookup), allocatable :: recent(:)
+        logical, allocatable :: consumed(:)
         logical, public :: has_bound_assignments=.false.
     contains
         procedure :: scope_owner
         procedure :: exposed_import
+        procedure :: index_consumers, unused_procedure
         procedure :: storage
         procedure, private :: lookup_name
         procedure, private :: lookup_unit
@@ -214,6 +216,59 @@ contains
         if (scope < 0 .or. scope > ubound(self%owner, 1)) return
         owner = self%owner(scope)
     end function scope_owner
+
+    subroutine index_consumers(self)
+        class(project_lookup), intent(inout) :: self
+        integer :: i,j,f
+        if (allocated(self%consumed)) return
+        allocate(self%consumed(size(self%entries)),source=.false.)
+        do i=2,size(self%entries)
+            f=self%entries(i)%file
+            if (.not.allocated(self%files(f)%references)) then
+                ! Incomplete coverage cannot establish absence.
+                self%consumed=.true.
+                return
+            end if
+            associate(refs=>self%files(f)%references(self%entries(i)%local),imports=>self%entries(i)%unit%imports)
+                do j=1,refs%n
+                    call mark(i,refs%list(j)%value)
+                end do
+                ! An explicit USE is an API dependency even without a call.
+                do j=1,imports%n
+                    call mark(i,imports%list(j)%local)
+                end do
+            end associate
+        end do
+    contains
+        subroutine mark(scope,key)
+            integer, intent(in) :: scope
+            character(*), intent(in) :: key
+            type(binding_result) :: answer
+            logical :: incomplete
+            answer=self%lookup_unit(scope,key,site_operand,incomplete)
+            if (answer%kind/=procedure_binding.or.answer%owner<=1) return
+            if (answer%owner/=scope) self%consumed(answer%owner)=.true.
+        end subroutine
+    end subroutine
+
+    logical function unused_procedure(self,view,opening) result(unused)
+        class(project_lookup), intent(in) :: self
+        type(semantic_source), intent(in) :: view
+        integer, intent(in) :: opening
+        integer :: id,parent
+        unused=.false.
+        if (.not.allocated(self%consumed)) return
+        id=self%scope_owner(view,opening)
+        if (id<=1) return
+        if (self%consumed(id)) return
+        associate(d=>self%entries(id)%unit)
+            if (d%body.or..not.any(d%kind==[stmt_function,stmt_subroutine])) return
+        end associate
+        parent=self%entries(id)%parent
+        if (parent<=1) return
+        if (self%entries(parent)%unit%kind/=stmt_module) return
+        unused=visible(self%entries(parent)%unit,self%entries(id)%key)
+    end function
 
     ! Public module names may be re-exported. Even private imports can
     ! be host-associated into a separately compiled descendant.

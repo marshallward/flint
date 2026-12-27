@@ -39,6 +39,7 @@ module command_line
         type(names) :: dependencies, explicit_files, external_modules
         character(4) :: dependency_mode=''
         character(10) :: report=''
+        logical :: unused=.false.
         character(:), allocatable :: build_dir
         type(name_search) :: search
         integer :: jobs=0, context=0
@@ -127,8 +128,8 @@ contains
                 cli%action=cmd_report
                 cli%report=arg
             case ('--unused')
-                if (cli%report/='imports') call usage(command)
-                cli%report='unused'
+                if (cli%unused.or.(cli%report/='imports'.and.cli%report/='procedures')) call usage(command)
+                cli%unused=.true.
             case ('dependencies')
                 command=arg
                 cli%modern=.true.

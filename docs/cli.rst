@@ -221,6 +221,28 @@ module procedure bodies and entries. Interface bodies are marked.
 Arguments and prefixes describe the written header; an implementation
 can inherit its signature from a separate interface.
 
+``procedures --unused`` lists public module functions and subroutines
+with no known consumers in the selected sources. Compare the library
+and executable with the same sources plus their native tests::
+
+    build/flint procedures --unused --openmp -I build src/
+    build/flint procedures --unused --openmp -I build src/ tests/*.f90
+
+For example, ``flint_flow::overlap`` has a consumer in ``tests/effects.f90``.
+The first command can flag it for review; the second sees that consumer.
+Use ``--dependency PATH`` to include callers without reporting their
+own procedures. ``--json`` adds ``"public":true`` and ``"unused":true``
+to each matching procedure record. Findings leave the exit status unchanged.
+
+The check resolves names in their declaring scopes. Explicit imports
+(including renames), local calls, generic specifics, binding targets and
+callback references can all count as consumers. A procedure's own
+recursive call does not count. Interface bodies, separate module procedure
+bodies, internal procedures and ``BIND(C)`` entry points are excluded.
+Matching names can conceal unused procedures. External clients,
+unresolved references and other build configurations may also account
+for a finding. Review the public API before changing visibility.
+
 ``effects`` reports operations by statement. For example, the call to
 ``compare_neighbor`` undefines ``delta`` on entry through an ``INTENT(OUT)``
 dummy. ``define? delta [body]`` marks a possible definition inferred from

@@ -91,6 +91,7 @@ Replace ``src/`` with a source file or directory. For example::
    flint imports src/
    flint imports --unused src/
    flint procedures src/
+   flint procedures --unused src/
    flint effects src/
    flint dependencies --make tests/corpus/stations
    flint macros src/

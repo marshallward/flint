@@ -8,7 +8,7 @@ module project_summary
     use declared_types, only: declaration_facts
     use kind_queries, only: kind_query, read_query
     use procedure_interfaces, only: read_interface
-    use flint_statements, only: stmt_subroutine
+    use flint_statements, only: stmt_subroutine, stmt_end
     use declared_types, only: attributes_known, whole
     use flint_statements, only: stmt_function, stmt_program, stmt_module,stmt_submodule, stmt_type
     use bulk_scanner, only: lower
@@ -56,14 +56,14 @@ module project_summary
         type(header_map), allocatable :: headers(:)
     end type
 contains
-    subroutine summarize(view,file,ok,map,history,operands,navigation,types,declarations_only)
+    subroutine summarize(view,file,ok,map,history,operands,navigation,types,declarations_only,references)
         type(semantic_source), intent(in) :: view
         class(project_file), intent(out) :: file
         logical, intent(out) :: ok
         type(project_map), optional, intent(out) :: map
         type(macro_history), optional, intent(in) :: history
         logical, optional, intent(in) :: operands
-        logical, optional, intent(in) :: navigation,types,declarations_only
+        logical, optional, intent(in) :: navigation,types,declarations_only,references
         type(project_map) :: work
         type(expansion_workspace) :: scratch
         type(header_map) :: temporary
@@ -79,6 +79,9 @@ contains
         end if
         call summarize_source(view, file, ok, work%source_map, .true., operands, navigation, types, declarations_only)
         if (.not. ok) return
+        if (present(references)) then
+            if (references) call collect_references(view,work%source_map,file)
+        end if
         if (present(map)) allocate(work%headers(n))
         s = 1
         do i=1,n
@@ -181,6 +184,38 @@ contains
                 if (attribute_only) d%types%objects(slot)%rank = prior_rank
             end if
         end if
+    end subroutine
+
+    ! Keep one spelling per scope, including callbacks, procedure pointers
+    ! and specification expressions. The linker resolves them after capture.
+    subroutine collect_references(v,map,file)
+        type(semantic_source), intent(in) :: v
+        type(source_map), intent(in) :: map
+        class(project_file), intent(inout) :: file
+        integer :: s,t,p,first
+        character(:), allocatable :: key
+        allocate(file%references(ubound(file%units,1)))
+        do s=1,size(v%stmt)-1
+            associate(item=>map%st(s))
+                if (any(item%kind==[stmt_end,stmt_public,stmt_private,stmt_use])) cycle
+                p=map%owner(item%scope)
+                if (map%owner(s)>0) p=map%owner(s)
+                ! Generic specifics and type binding targets are names
+                ! in the host, even when the interface itself is unnamed.
+                if (p==0) cycle
+                if (any(file%units(p)%kind==[stmt_interface,stmt_type])) p=file%units(p)%parent
+                if (p==0) cycle
+                first=item%code
+                do t=first,v%stmt(s+1)
+                    if (v%hash(t)==0.or.t==item%name) cycle
+                    if (t>first) then
+                        if (spelling(v%text,v%lo,v%hi,t-1)=='%') cycle
+                    end if
+                    key=transfer(v%text(v%lo(t)+1:v%hi(t)),repeat(' ',v%hi(t)-v%lo(t)))
+                    call file%references(p)%add(lower(key))
+                end do
+            end associate
+        end do
     end subroutine
 
     subroutine summarize_source(view,file,ok,map,main_file,operands,navigation,types,declarations_only)

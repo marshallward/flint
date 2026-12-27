@@ -116,6 +116,8 @@ module project_model
     type project_file
         type(snapshot_id) :: snapshot
         type(unit_model), allocatable :: units(:)
+        ! Optional per-scope references for the public procedure audit.
+        type(names), allocatable :: references(:)
         logical :: complete = .false.
         ! One label per external source, independent of its exported names.
         character(:), allocatable :: dependency_path
