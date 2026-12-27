@@ -2,14 +2,15 @@
 ! distinguish the test and assignment of a single-line IF.
 module reaching_definitions
     use control_flow, only: flow_graph, reachable
-    use flint_semantics, only: semantic_index, statement_effects, effect_workspace
+    use flint_semantics, only: semantic_index, statement_effects, effect_workspace, attribute_info
     use flint_effects, only: effect_read, effect_define, evidence_direct, phase_iteration
     use flint_effects, only: effect_shape, effect_presence, effect_allocation, effect_association, &
         effect_type, effect_length, effect_invoke, evidence_intrinsic
-    use declared_types, only: is_constant, is_pointer, is_target, is_allocatable
+    use declared_types, only: attributes_known, is_constant, is_pointer, is_target, is_allocatable
     use flint_statements, only: stmt_assignment, stmt_do, stmt_continue, stmt_entry, stmt_if_stmt, &
-        stmt_equivalence, stmt_common, stmt_volatile, stmt_asynchronous
-    use declarations, only: attr_volatile, attr_asynchronous
+        stmt_equivalence, stmt_common, stmt_volatile, stmt_asynchronous, stmt_function, stmt_subroutine, stmt_program
+    use declarations, only: attr_volatile, attr_asynchronous, attr_pointer, attr_target, attr_allocatable, &
+        attr_codimension, attr_bind, attr_dimension
     implicit none
     private
     public :: reaching_info, reaching_read, analyze_reaching
@@ -33,8 +34,9 @@ contains
         type(effect_workspace) :: work
         type(reaching_read), allocatable :: reads(:),more(:)
         integer, allocatable :: pred(:),link(:),block(:),writer(:),stack(:),seen(:),found(:)
+        integer, allocatable :: partial(:),declaration(:),local_scope(:)
         logical, allocatable :: barrier(:)
-        integer :: n,m,a,b,e,i,s,t,count,last,top
+        integer :: n,m,a,b,e,i,j,s,t,count,last,top
         logical :: unsafe
 
         if (allocated(g%problem)) return
@@ -42,6 +44,8 @@ contains
         if (g%blocks(n)%kind=='unresolved'.and.g%blocks(n)%reach==reachable) return
         m=size(g%actions)
         allocate(pred(n),link(size(g%edges)),block(m),writer(m),seen(m),found(m),source=0)
+        allocate(partial(m),declaration(size(idx%context%hash)),source=0)
+        allocate(local_scope(size(declaration)),source=-1)
         allocate(stack(m),reads(16))
         allocate(barrier(m),source=.false.)
         do e=1,size(g%edges)
@@ -56,6 +60,10 @@ contains
                 if (any(st%kind==[stmt_equivalence,stmt_common,stmt_volatile,stmt_asynchronous])) unsafe=.true.
                 if (allocated(st%decl)) then
                     if (st%decl%has(attr_volatile).or.st%decl%has(attr_asynchronous)) unsafe=.true.
+                    do j=1,size(st%decl%entities)
+                        t=st%decl%entities(j)%tokens%first
+                        if (t>0) declaration(t)=i
+                    end do
                 end if
             end associate
         end do
@@ -71,14 +79,14 @@ contains
                 call collect()
             end do
         end do
-        info%barriers=pack([(i,i=1,m)],barrier)
+        info%barriers=pack([(i,i=1,m)],barrier.or.partial/=0)
         do i=1,count
             call trace(reads(i),i)
         end do
         info%reads=reads(:count)
     contains
         subroutine collect()
-            integer :: j,kind
+            integer :: j,kind,t
             kind=g%actions(a)%kind
             if (kind==stmt_continue.or.kind==stmt_entry) return
             barrier(a)=r%gaps/=0
@@ -108,13 +116,24 @@ contains
                         end if
                         t=obj%root%declaration_token
                         if (iand(obj%root%attributes,is_constant)/=0) cycle
-                        if (t==0.or.obj%root%object_slot/=0.or.obj%selected.or.obj%indirect.or.obj%rank/=0.or.obj%alias/=0.or. &
+                        if (t<=0.or.obj%root%object_slot/=0.or.obj%indirect.or.obj%alias/=0.or. &
                             obj%storage_group/=0.or.obj%image/=0.or.obj%locality/=0.or. &
-                            iand(obj%root%attributes,is_target+is_pointer+is_allocatable)/=0.or. &
+                            iand(obj%root%attributes,is_target+is_pointer)/=0.or. &
                             ev%evidence/=evidence_direct.or.ev%possible.or.ev%masked) then
-                            ! A read outside our scalar domain is not a
-                            ! write. Independent effect gaps still apply.
                             if (ev%operation==effect_define) barrier(a)=.true.
+                            cycle
+                        end if
+                        if (obj%selected.or.obj%rank/=0.or.iand(obj%root%attributes,is_allocatable)/=0) then
+                            if (ev%operation/=effect_define) cycle
+                            ! Preserve the root of a direct array or component
+                            ! assignment, without treating it as a whole write.
+                            if (kind==stmt_assignment.and.partial(a)==0.and. &
+                                (obj%selected.or.obj%rank>0).and.obj%rank>=0.and. &
+                                iand(obj%root%attributes,attributes_known)/=0) then
+                                partial(a)=t
+                            else
+                                barrier(a)=.true.
+                            end if
                             cycle
                         end if
                         if (ev%operation==effect_define) then
@@ -139,6 +158,46 @@ contains
             end do
         end subroutine
 
+        ! Unequal tokens alone do not rule out argument or storage
+        ! association. Require an independent local in this procedure,
+        ! including evidence from separate attribute statements and ENTRY.
+        logical function uncertain(k,token) result(answer)
+            integer, intent(in) :: k,token
+            integer :: d,scope
+            answer=barrier(k)
+            if (answer.or.partial(k)==0) return
+            answer=.true.
+            if (unsafe.or.partial(k)==token) return
+            d=declaration(partial(k))
+            if (d==0) return
+            scope=idx%items(g%actions(k)%statement)%scope
+            if (scope==0.or.idx%items(d)%scope/=scope) return
+            if (local_scope(token)<0) local_scope(token)=independent_scope(token)
+            answer=local_scope(token)/=scope
+        end function
+
+        integer function independent_scope(token) result(scope)
+            integer, intent(in) :: token
+            type(attribute_info) :: attrs
+            integer :: d,owner,k
+            scope=0
+            d=declaration(token)
+            if (d==0) return
+            owner=idx%items(d)%scope
+            if (.not.any(idx%items(owner)%kind==[stmt_function,stmt_subroutine,stmt_program])) return
+            do k=1,size(idx%items(d)%decl%entities)
+                if (idx%items(d)%decl%entities(k)%tokens%first/=token) cycle
+                attrs=idx%attributes(d,k)
+                if (attrs%name/=token.or.attrs%incomplete.or.attrs%dummy/=0.or.attrs%result_name/=0) return
+                if (attrs%common_object/=0.or.attrs%blank_common) return
+                if (attrs%saved.and..not.attrs%scope_save) return
+                if (any(attrs%first([attr_pointer,attr_target,attr_allocatable,attr_codimension, &
+                    attr_bind,attr_dimension])/=0)) return
+                scope=owner
+                return
+            end do
+        end function
+
         ! Start BEFORE the read's action. A loop can lead back to the
         ! very same assignment, this time on the preceding iteration.
         subroutine trace(read,id)
@@ -146,7 +205,7 @@ contains
             integer, intent(in) :: id
             integer :: k
             top=0
-            read%unknown=unsafe.or.barrier(read%action)
+            read%unknown=unsafe.or.uncertain(read%action,read%declaration)
             call predecessors(read,id,read%action,.true.)
             do while(top>0)
                 k=stack(top)
@@ -157,7 +216,7 @@ contains
                     ! destination even if evaluating the RHS has gaps.
                     cycle
                 end if
-                if (barrier(k)) read%unknown=.true.
+                if (uncertain(k,read%declaration)) read%unknown=.true.
                 call predecessors(read,id,k,.false.)
             end do
             read%definitions=pack([(k,k=1,m)],found==id)

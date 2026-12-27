@@ -462,14 +462,31 @@ to the return. It does not affect the read of ``n`` or the path that
 continues past the test. A function call inside the test itself can
 still make that path uncertain.
 
-This first analysis uses standalone statement effects in the expanded
-source file. It tracks direct scalar reads by declaration, ordinary
-assignments and counted loop variables. It omits array elements,
-components, pointers, targets and allocatables. Calls, unsupported writes
-and gaps in statement effects can make answers uncertain even for
-unrelated variables. Shared storage, volatile or asynchronous declarations
-can affect the entire file. A listed assignment identifies a source site;
-it says nothing about the validity of the value computed there.
+The analysis uses standalone statement effects in the expanded source
+file. It tracks direct scalar reads by declaration, ordinary assignments
+and counted loop variables. Consider a write to an array::
+
+    subroutine fill(a, y)
+      integer a(2), y, x
+      x = 7
+      a(1) = x
+      y = x
+    end
+
+Both reads of ``x`` trace to line 3. Flint can establish that ``x`` is a
+local scalar with storage independent of ``a``. It can make the same
+distinction for direct writes to array sections and derived-type
+components. The write still appears in ``barriers`` because Flint does
+not track the values of individual elements or components. Use each
+read's ``unknown`` flag to see whether its sources are uncertain.
+
+Distinct dummy argument names alone do not establish independence.
+Pointers, targets and allocatables are outside the scalar analysis.
+Calls, unsupported writes and gaps in statement effects can make answers
+uncertain even for unrelated variables. Shared storage, volatile or
+asynchronous declarations can affect the entire file. A listed assignment
+identifies a source site; it says nothing about the validity of the value
+computed there.
 
 Use ``--reaching --json`` for a separate report with ``name``, ``reads``
 and ``barriers`` (actions with incomplete effects for this analysis).

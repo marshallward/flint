@@ -992,7 +992,11 @@ validated graph and a semantic index built on the same primary view
 (including expanded statements). ``info%reads`` records action IDs,
 read and declaration tokens, possible defining action IDs and the
 ``entry`` and ``unknown`` flags. ``info%barriers`` contains action IDs
-with incomplete effects. Unallocated arrays mean analysis was unavailable.
+with incomplete effects. A direct array or component assignment can be
+a barrier for one read and harmless for another. The analysis checks
+the root declaration and consults ``idx%attributes`` for evidence that a
+different scalar is local to the same procedure. It caches this evidence
+for the duration of the query. Unallocated arrays mean analysis was unavailable.
 See `reaching definitions <cli.rst#reaching-definitions>`_ for scope and
 examples. The search starts immediately before each read, follows
 predecessors once per action per query and stops each path at a definite

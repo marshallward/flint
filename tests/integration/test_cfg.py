@@ -280,6 +280,81 @@ end
         for option in ('--dot', '--loops', '--dominators', '--unreachable'):
             self.cfg('run', '--reaching', option, status=2)
 
+    def test_reaching_independent_array_and_component_writes(self):
+        result = self.reaching('''subroutine run(a,y)
+integer a(4), y, i, x
+type pair
+  integer value
+end type
+type(pair) p
+x=7
+do i=1,4
+  a(i)=x
+end do
+p%value=x
+a(:)=0
+y=x
+end
+''')
+        reads = [r for r in result['reads'] if r['variable'] == 'x']
+        self.assertEqual([r['read']['line'] for r in reads], [9, 11, 13])
+        for read in reads:
+            self.assertFalse(read['unknown'])
+            self.assertFalse(read['entry'])
+            self.assertEqual([d['line'] for d in read['definitions']], [7])
+        self.assertEqual([b['line'] for b in result['barriers']], [9, 11, 12])
+
+    def test_reaching_partial_write_is_specific_to_each_read(self):
+        result = self.reaching('''subroutine run(a,b,y)
+integer a(2), b, x, y
+x=1
+a(1)=0
+y=x+b
+end
+''')
+        self.assertEqual({r['variable']: r['unknown'] for r in result['reads']}, {'x': False, 'b': True})
+        # A declaration can also be a dummy of an alternate entry.
+        result = self.reaching('''subroutine run(a,y)
+integer a(2),x,y
+return
+entry other(a,x,y)
+a(1)=2
+y=x
+end
+''')
+        read, = result['reads']
+        self.assertTrue(read['entry'] and read['unknown'])
+
+    def test_reaching_possible_storage_association(self):
+        for declaration, write in [
+                ('integer a(2)\\nequivalence (x,a(1))', 'a(1)=2'),
+                ('integer a(2)\\ntarget x', 'a(1)=2'),
+                ('integer, target :: b(2)\ninteger, pointer :: a(:)\na=>b', 'a(1)=2'),
+                ('integer a(2)\\nsave x', 'a(1)=2'),
+                ('integer a(2)', 'a(1)=unknown_function()')]:
+            with self.subTest(declaration=declaration, write=write):
+                result = self.reaching(f'''subroutine run(y)
+integer x,y
+{declaration}
+x=1
+{write}
+y=x
+end
+''')
+                read, = [r for r in result['reads'] if r['variable'] == 'x']
+                self.assertTrue(read['unknown'])
+
+    def test_reaching_same_root_substring(self):
+        result = self.reaching('''subroutine run(y)
+character(3) x,y
+x='abc'
+x(1:1)='d'
+y=x
+end
+''')
+        read, = [r for r in result['reads'] if r['variable'] == 'x']
+        self.assertTrue(read['unknown'])
+
     def test_reaching_conditional_transfers(self):
         result = self.reaching('''subroutine run(n,y)
 integer n,x,y
