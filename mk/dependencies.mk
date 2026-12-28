@@ -200,6 +200,9 @@ $(OUT)/intrinsic_types.o: $(OUT)/argument_checks.o $(OUT)/array_specs.o $(OUT)/d
     $(OUT)/declared_types.o $(OUT)/expression_results.o $(OUT)/expressions.o $(OUT)/flint_lexical.o \
     $(OUT)/intrinsic_arguments.o $(OUT)/intrinsic_catalog.o $(OUT)/semantic_views.o $(OUT)/symbols.o \
     $(OUT)/type_facts.o
+$(OUT)/io_effects.o: $(OUT)/array_specs.o $(OUT)/declarations.o $(OUT)/flint_effects.o \
+    $(OUT)/flint_roles.o $(OUT)/flint_statements.o $(OUT)/region_model.o $(OUT)/semantic_views.o \
+    $(OUT)/type_facts.o
 $(OUT)/io_syntax.o: $(OUT)/declarations.o $(OUT)/flint_roles.o $(OUT)/flint_statements.o \
     $(OUT)/semantic_views.o $(OUT)/token_syntax.o
 $(OUT)/json_output.o: $(OUT)/declarations.o
@@ -305,7 +308,7 @@ $(OUT)/statement_effects.o: $(OUT)/access.o $(OUT)/array_specs.o $(OUT)/binding_
     $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/effect_controls.o $(OUT)/expressions.o \
     $(OUT)/flint_effects.o $(OUT)/flint_roles.o $(OUT)/flint_semantics.o $(OUT)/flint_statements.o \
     $(OUT)/intrinsic_actions.o $(OUT)/intrinsic_arguments.o $(OUT)/intrinsic_catalog.o \
-    $(OUT)/io_syntax.o $(OUT)/procedure_resolution.o $(OUT)/scope_syntax.o \
+    $(OUT)/io_effects.o $(OUT)/io_syntax.o $(OUT)/procedure_resolution.o $(OUT)/scope_syntax.o \
     $(OUT)/storage_association.o $(OUT)/token_syntax.o $(OUT)/type_facts.o
 $(OUT)/statement_forms.o: $(OUT)/array_specs.o $(OUT)/association_syntax.o \
     $(OUT)/attribute_objects.o $(OUT)/coarrays.o $(OUT)/declarations.o $(OUT)/execution_forms.o \

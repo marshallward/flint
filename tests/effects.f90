@@ -525,6 +525,7 @@ program test_effects
         r%events(:r%count)%operation==effect_define)) error stop 'SIZE end of record'
     j=find(effect_define,'a')
     if (.not.r%events(j)%possible.or.r%events(j)%phase/=phase_success) error stop 'input success'
+    call check_guarded_input()
     block
         type(action_contract) :: c
         do t=1,size(procedures)
@@ -644,6 +645,29 @@ program test_effects
     call check_compact_effects()
     call check_dependency_inputs()
 contains
+    subroutine check_guarded_input()
+        use flint_effects, only: evidence_direct, phase_evaluate
+        integer :: item,k
+        call file%load_string('guard.f90','program guard; integer, asynchronous :: x; integer ios; '// &
+            'character(3) mode; logical enabled; if (enabled) read(10,asynchronous=mode,iostat=ios) x; end',ok)
+        if (.not.ok) error stop 'guarded input'
+        call idx%build(file)
+        call query(6)
+        item=r%events(find(effect_define,'x'))%subject
+        associate(events=>r%events(:r%count))
+            if (count(events%subject==item)/=5) error stop 'runtime transfer phases'
+            do k=1,size(events)
+                if (events(k)%subject/=item) cycle
+                if (events(k)%guard/=6.or.events(k)%evidence/=evidence_direct.or.events(k)%dummy/=0) &
+                    error stop 'transfer context'
+                if (events(k)%possible.neqv.(events(k)%phase/=phase_error.and.events(k)%phase/=phase_eof)) &
+                    error stop 'transfer certainty'
+            end do
+            k=find(effect_define,'ios')
+            if (events(k)%phase/=phase_evaluate.or.events(k)%possible) error stop 'status context'
+        end associate
+    end subroutine
+
     subroutine check_compact_effects()
         type(statement_effects) :: saved
         integer :: token

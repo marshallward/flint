@@ -34,9 +34,10 @@ submodule (flint_semantics) statement_effect_analysis
     use effect_controls, only: control_context, describe_control
     use array_specs, only: literal_bound
     use flint_effects, only: subscript_range
-    use flint_effects, only: effect_type, effect_length, effect_pending, effect_wait, phase_completion, phase_eof, phase_eor
+    use flint_effects, only: effect_type, effect_length, effect_pending, effect_wait, phase_completion
     use flint_statements, only: stmt_wait
-    use flint_roles, only: role_size, role_iolength, role_inquiry_result, role_asynchronous
+    use flint_roles, only: role_size, role_iolength, role_inquiry_result
+    use io_effects, only: transfer_mode
     use intrinsic_catalog, only: kind_check, huge_check, length_check, no_rule, no_check, numeric_reduction, &
         logical_reduction, ordered_reduction, count_reduction, reshape_result, ieee_predicate
     use flint_statements, only: stmt_final
@@ -317,6 +318,31 @@ contains
         end do
     end subroutine
 
+    ! Classify expression-wide effects without changing the current
+    ! occurrence or its predicate. The mask buffer is optional scratch.
+    subroutine expression_flags(work,masked,conditional,defined,ieee)
+        type(effect_workspace), intent(in) :: work
+        logical, intent(in) :: masked
+        logical, intent(out) :: conditional,defined,ieee(0:1)
+        integer :: i,escape
+        conditional=.false.
+        defined=.false.
+        ieee=.false.
+        do i=1,work%tree%count
+            select case(work%tree%nodes(i)%kind)
+            case(conditional_node,implied_do_node)
+                conditional=.true.
+            case(defined_unary,defined_binary)
+                defined=.true.
+            case(add,subtract,multiply,divide,power)
+                if (work%facts(i)%category/=floating.and.work%facts(i)%category/=cmplx_type) cycle
+                escape=0
+                if (masked) escape=merge(1,0,work%unmasked(i))
+                ieee(escape)=.true.
+            end select
+        end do
+    end subroutine
+
     module procedure collect_effects
         integer :: current,shift,kind,k,i,role,position,slot,subject,source,phase,association
         integer, allocatable :: mapping(:)
@@ -328,8 +354,9 @@ contains
         type(effect_subject) :: obj
         type(control_context) :: controls
         type(action_contract) :: action
-        logical :: masked,conditional,has_source,optional_actual,async,sync_possible
-        logical :: escape_mask,masked_ieee,unmasked_ieee
+        type(transfer_mode) :: transfer
+        logical :: masked,conditional,has_source,optional_actual
+        logical :: escape_mask,defined,ieee(0:1)
         if (.not.self%typed.or..not.self%trees) error stop 'statement_effects requires trees and types'
         result%snapshot=self%context%snapshot
         result%statement=s
@@ -369,8 +396,6 @@ contains
         source=evidence_direct
         conditional=.false.
         has_source=.false.
-        async=.false.
-        sync_possible=.true.
         dispatch=.false.
         component_budget=512
         select case(kind)
@@ -430,30 +455,8 @@ contains
         case(stmt_read:stmt_endfile)
             call emit(effect_io)
             if (kind==stmt_wait) call emit(effect_wait)
-            do k=1,work%regions%count
-                associate(reg=>work%regions%items(k))
-                    if (reg%role==role_unit) then
-                        if (literal_bound(self%context,span(reg%tokens%first+shift,reg%tokens%last+shift),i)) &
-                            result%unit_number=max(-1,i)
-                    else if (reg%role==role_id.or.reg%role==role_wait_id) then
-                        result%transfer_id=-1
-                    end if
-                end associate
-                if (work%regions%items(k)%role/=role_asynchronous) cycle
-                if (kind/=stmt_read.and.kind/=stmt_write) cycle
-                async=.true.
-                associate(v=>self%context,b=>work%regions%items(k)%tokens)
-                    if (b%first/=b%last) cycle
-                    i=b%first+shift
-                    select case(selector(v,v%lo(i),v%hi(i)))
-                    case("'no'",'"no"')
-                        async=.false.
-                    case("'yes'",'"yes"')
-                        sync_possible=.false.
-                    end select
-                end associate
-            end do
-            if (async) call emit(effect_pending,.true.)
+            call transfer%read_controls(self%context,work%regions,kind,shift,result)
+            if (transfer%asynchronous) call emit(effect_pending,.true.)
             if (kind==stmt_read.or.kind==stmt_write) call namelist_transfer()
             call gap(gap_io)
         case(stmt_lock:stmt_notify_wait)
@@ -515,37 +518,20 @@ contains
                 call capture_operand(self%context,role,work%tree,work%facts,work%refs,operands)
                 if (role==role_lhs) call defined_assignment()
             end if
-            conditional=.false.
             if (masked) call evaluation_masks()
-            masked_ieee=.false.
-            unmasked_ieee=.false.
-            do i=1,work%tree%count
-                select case(work%tree%nodes(i)%kind)
-                case(conditional_node,implied_do_node)
-                    conditional=.true.
-                    call gap(gap_control)
-                case(defined_unary,defined_binary)
-                    call gap(gap_body)
-                case(add,subtract,multiply,divide,power)
-                    if (work%facts(i)%category/=floating.and.work%facts(i)%category/=cmplx_type) cycle
-                    if (masked) escape_mask=work%unmasked(i)
-                    if (escape_mask) then
-                        unmasked_ieee=.true.
-                    else
-                        masked_ieee=.true.
-                    end if
-                end select
-            end do
-            escape_mask=.false.
-            if (masked_ieee.or.unmasked_ieee) then
-                subject=0
-                source=evidence_implicit
-                if (masked_ieee) call emit(effect_ieee,.true.)
-                if (unmasked_ieee) then
-                    escape_mask=.true.
-                    call emit(effect_ieee,.true.)
-                    escape_mask=.false.
-                end if
+            call expression_flags(work,masked,conditional,defined,ieee)
+            if (conditional) call gap(gap_control)
+            if (defined) call gap(gap_body)
+            if (any(ieee)) then
+                do i=0,1
+                    if (.not.ieee(i)) cycle
+                    block
+                        type(effect_event) :: event
+                        event=effect_event(effect_ieee,evidence=evidence_implicit,possible=.true.)
+                        call controls%apply(event,result,role,i==1)
+                        call result%append(event)
+                    end block
+                end do
                 call ieee_gap()
             end if
             do i=1,work%tree%count
@@ -787,30 +773,6 @@ contains
             phase=phase_evaluate
         end subroutine
 
-        ! Explicit list items and implicit namelist members follow the
-        ! same input phases. SIZE= shares asynchronous completion but
-        ! also supplies a count at end of record.
-        subroutine input_events()
-            if (async) then
-                call emit(effect_undefine,.true.)
-                phase=phase_completion
-                call emit(effect_define,.true.)
-            end if
-            if (sync_possible) then
-                phase=phase_success
-                call emit(effect_define,role/=role_size)
-                if (role==role_size) then
-                    phase=phase_eor
-                    call emit(effect_define)
-                end if
-            end if
-            if (role==role_size) return
-            phase=phase_error
-            call emit(effect_undefine)
-            phase=phase_eof
-            call emit(effect_undefine)
-        end subroutine
-
         subroutine namelist_transfer()
             type(io_statement) :: io
             type(io_control) :: control
@@ -862,7 +824,7 @@ contains
                             if (kind==stmt_write) then
                                 call emit(effect_read,.true.)
                             else
-                                call input_events()
+                                call transfer%definitions(result,current_event(effect_define),kind,role)
                             end if
                         end do
                     end do
@@ -1242,13 +1204,22 @@ contains
             end associate
         end subroutine
 
-        subroutine emit(op,possible)
+        function current_event(op) result(event)
             integer, intent(in) :: op
-            logical, optional, intent(in) :: possible
             type(effect_event) :: event
             event=effect_event(op,subject,phase,source,slot,possible=conditional.or.optional_actual)
-            if (present(possible)) event%possible=event%possible.or.possible
             call controls%apply(event,result,role,escape_mask)
+        end function
+
+        subroutine emit(op,possible,when,evidence)
+            integer, intent(in) :: op
+            logical, optional, intent(in) :: possible
+            integer, optional, intent(in) :: when,evidence
+            type(effect_event) :: event
+            event=current_event(op)
+            if (present(possible)) event%possible=event%possible.or.possible
+            if (present(when)) event%phase=when
+            if (present(evidence)) event%evidence=evidence
             call result%append(event)
         end subroutine
 
@@ -1333,11 +1304,9 @@ contains
                             return
                         end if
                         if (alloc.and.part==id) then
-                            source=evidence_implicit
-                            call emit(effect_deallocate,.true.)
-                            call emit(effect_undefine,.true.)
-                            call emit(effect_allocate,.true.)
-                            source=evidence_direct
+                            call emit(effect_deallocate,.true.,evidence=evidence_implicit)
+                            call emit(effect_undefine,.true.,evidence=evidence_implicit)
+                            call emit(effect_allocate,.true.,evidence=evidence_implicit)
                         end if
                         if (category==derived) call finalize(work%facts(path))
                         call emit(effect_define,complex_object)
@@ -1345,38 +1314,14 @@ contains
                     case(role_loop_variable)
                         call emit(effect_define)
                         if (controls%counted) then
-                            phase=phase_iteration
-                            source=evidence_implicit
-                            call emit(effect_read)
-                            call emit(effect_define)
+                            call emit(effect_read,when=phase_iteration,evidence=evidence_implicit)
+                            call emit(effect_define,when=phase_iteration,evidence=evidence_implicit)
                         end if
-                    case(role_input,role_size)
-                        call input_events()
-                    case(role_iolength)
-                        call emit(effect_define)
-                    case(role_inquiry_result)
-                        phase=phase_success
-                        call emit(effect_define,.true.)
-                        call emit(effect_undefine,.true.)
-                        phase=phase_error
-                        call emit(effect_undefine)
-                    case(role_errmsg,role_iomsg)
-                        phase=phase_error
-                        call emit(effect_define)
-                        if (role==role_iomsg.and.(kind==stmt_read.or.kind==stmt_wait)) then
-                            phase=phase_eof
-                            call emit(effect_define)
-                            phase=phase_eor
-                            call emit(effect_define)
-                        end if
-                    case(role_id,role_newunit)
-                        phase=phase_success
-                        call emit(effect_define)
-                        if (role==role_id) then
-                            phase=phase_error
-                            call emit(effect_undefine)
-                        end if
-                    case(role_iostat,role_stat)
+                    case(role_input,role_size,role_iolength,role_inquiry_result,role_iomsg,role_id,role_newunit,role_iostat)
+                        call transfer%definitions(result,current_event(effect_define),kind,role)
+                    case(role_errmsg)
+                        call emit(effect_define,when=phase_error)
+                    case(role_stat)
                         call emit(effect_define)
                     case default
                         call emit(effect_define,.true.)
@@ -1439,10 +1384,8 @@ contains
                     call argument(path)
                 case(uncertain)
                     if (role==role_unit.and.category==string_type.and.kind==stmt_write) then
-                        phase=phase_success
-                        call emit(effect_define,.true.)
-                        phase=phase_error
-                        call emit(effect_undefine,.true.)
+                        call emit(effect_define,.true.,when=phase_success)
+                        call emit(effect_undefine,.true.,when=phase_error)
                     else if (role==role_unit.and..not.complex_object) then
                         call emit(effect_read)
                     else
