@@ -1,4 +1,5 @@
 import json
+from itertools import product
 import os
 from pathlib import Path
 import shutil
@@ -454,6 +455,31 @@ end
                 for loop, conflict in zip(loops, expected):
                     self.assertEqual({(i['reason'], i['variable']) for i in loop['issues']},
                                      {('unordered-conflict', 'a')} if conflict else set())
+
+    def test_concurrent_conflicts_by_enumeration(self):
+        # Compare actual element addresses for each pair of iterations.
+        # These inputs exercise the analyzer; conflicts violate DO CONCURRENT.
+        declarations = ['subroutine run()', 'integer i,j']
+        body, expected = [], []
+        strides = [range(3, 8), range(3, 8, 2), range(7, 2, -2)]
+        cases = product(strides, strides, range(-2, 3), range(-2, 3))
+        for n, (rows, cols, dj, di) in enumerate(cases):
+            declarations.append(f'integer a{n}(10,10)')
+            body.extend([f'do concurrent(j={rows[0]}:{rows[-1]}:{rows.step})',
+                         f'do concurrent(i={cols[0]}:{cols[-1]}:{cols.step})',
+                         f'a{n}(i,j)=a{n}(i{di:+d},j{dj:+d})', 'end do', 'end do'])
+            iterations = list(product(rows, cols))
+            conflicts = set()
+            for (j, i), (y, x) in product(iterations, repeat=2):
+                if (j, i) != (y, x) and (j, i) == (y + dj, x + di):
+                    conflicts.add('j' if j != y else 'i')
+            expected.extend(axis in conflicts for axis in ('j', 'i'))
+        loops = self.loop_deps('\n'.join(declarations + body + ['end', '']))
+        self.assertEqual(len(loops), len(expected))
+        for loop, conflict in zip(loops, expected):
+            self.assertEqual(loop['status'], 'unknown' if conflict else 'none-detected', loop['line'])
+            self.assertEqual({i['reason'] for i in loop['issues']},
+                             {'unordered-conflict'} if conflict else set(), loop['line'])
 
     def test_array_carried_paths(self):
         nodes, edges = self.array_graph('''subroutine run()

@@ -1114,7 +1114,10 @@ validated graph from ``control_flow::build_flow`` and a semantic index built on 
 the same file number used for ``analysis_set%select_file``. Keep the set
 alive and the view selected throughout the query. A project object is
 eligible only when its origin matches both this file and the local
-declaration token. Omitting ``file_id`` excludes objects with project
+declaration token. ``idx%matches_declaration(binding,file_id)`` applies
+this check for both scalar and array searches. A match permits use of
+the token as a lookup key; it says nothing about possible aliases.
+Omitting ``file_id`` excludes objects with project
 identities. ``info%reads`` records action IDs,
 read and declaration tokens, possible defining action IDs and the
 ``entry`` and ``unknown`` flags. ``info%barriers`` contains action IDs

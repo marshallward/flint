@@ -184,6 +184,7 @@ module flint_semantics
         procedure :: assignment
         procedure, private :: assignment_interface
         procedure :: signature
+        procedure :: matches_declaration
         procedure, nopass :: effects => classify_access
         procedure :: expression
         procedure :: dependencies
@@ -447,6 +448,21 @@ contains
         if (t==0.and.associated(self%lookup)) &
             call self%lookup%object_origin(binding%object_owner,binding%object_slot,file,t)
     end subroutine
+
+    ! A token can key a dependency search only in its own source.
+    ! Linked locals also have a project slot; verify both identities.
+    logical function matches_declaration(self,binding,file_id) result(ok)
+        class(semantic_index), intent(in) :: self
+        type(reference_binding), intent(in) :: binding
+        integer, optional, intent(in) :: file_id
+        integer :: file,token
+        ok=binding%declaration_token>0.and.binding%declaration_token<=size(self%context%hash)
+        if (.not.ok.or.binding%object_slot==0) return
+        ok=.false.
+        if (.not.present(file_id).or..not.associated(self%lookup)) return
+        call self%lookup%object_origin(binding%object_owner,binding%object_slot,file,token)
+        ok=file==file_id.and.token==binding%declaration_token
+    end function
 
     ! Cheap necessary condition for a subscript starting with a specified
     ! single-letter name. Calls and other comma lists can also match.

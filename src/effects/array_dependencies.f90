@@ -5,7 +5,7 @@ submodule (data_dependencies) array_dependencies
     use flint_semantics, only: statement_effects, effect_workspace
     use flint_effects, only: effect_read, effect_define, evidence_direct, select_index, select_component, &
         select_unknown, loop_iteration, concurrent_iteration, locality_shared
-    use flint_effects, only: evidence_intrinsic, evidence_interface, gap_alias
+    use flint_effects, only: effect_event, effect_subject, evidence_intrinsic, evidence_interface, gap_alias
     use flint_flow, only: iteration_distance, distance_info, distance_candidate, distance_disjoint, &
         iteration_overlap, overlap_shared, overlap_unknown
     use flint_statements, only: stmt_assignment, stmt_do, stmt_goto, stmt_if_stmt
@@ -94,10 +94,54 @@ contains
             end associate
         end subroutine
 
+        ! Classify the reference before retaining a copy of its effects.
+        ! An intrinsic can read an element; only a direct assignment
+        ! supplies a definite element write.
+        function exclusion(o,ev,kind) result(cause)
+            type(effect_subject), intent(in) :: o
+            type(effect_event), intent(in) :: ev
+            integer, intent(in) :: kind
+            character(24) :: cause
+            integer :: l
+            logical :: write
+            write=ev%operation==effect_define
+            if (o%indirect.or.iand(o%root%attributes,is_pointer)/=0) then
+                cause='array-pointer'
+            else if (iand(o%root%attributes,is_target)/=0) then
+                cause='array-target'
+            else if (ev%evidence==evidence_interface) then
+                cause='array-call-argument'
+            else if (ev%evidence/=evidence_direct.and.(write.or.ev%evidence/=evidence_intrinsic)) then
+                cause='array-effect'
+            else if (o%alias/=0.or.o%storage_group/=0.or.o%image/=0.or. &
+                     .not.any(o%locality==[0,locality_shared])) then
+                cause='array-storage'
+            else if (ev%possible.or.ev%masked.or.(write.and.kind/=stmt_assignment)) then
+                cause='array-effect'
+            else if (o%rank/=0) then
+                cause='array-rank'
+            else if (.not.idx%matches_declaration(o%root,file_id)) then
+                cause='array-storage'
+            else
+                cause='array-subscript-unknown'
+                do l=o%first,o%last
+                    associate(part=>r%selections(l))
+                        if (part%kind==select_component) cycle
+                        if (part%kind==select_index.and.(part%index_token/=0.or.part%bounds%stride/=0)) cycle
+                        return
+                    end associate
+                end do
+                ! Bounds precede the iterations; a mask belongs to the body.
+                cause=''
+                if (kind==stmt_do.and.o%role/=role_mask) cause='array-bound'
+            end if
+        end function
+
         subroutine capture(action,event)
             integer, intent(in) :: action,event
             type(access_site), allocatable :: more(:)
-            integer :: id,t,l,root,file,token
+            integer :: id,t,l,root
+            character(24) :: cause
             logical :: write
             associate(ev=>r%events(event),act=>g%actions(action),rec=>records(action))
                 id=ev%subject
@@ -114,61 +158,9 @@ contains
                     nodes(action)%action=action
                     nodes(action)%array_access=.true.
                     root=o%root%declaration_token
-                    ! An intrinsic such as ABS can read a selected element
-                    ! in a mask. Only direct assignments qualify as writers.
-                    if (o%indirect.or.iand(o%root%attributes,is_pointer)/=0) then
-                        call report(action,array_issue(t,'array-pointer'))
-                        return
-                    end if
-                    if (iand(o%root%attributes,is_target)/=0) then
-                        call report(action,array_issue(t,'array-target'))
-                        return
-                    end if
-                    if (ev%evidence==evidence_interface) then
-                        call report(action,array_issue(t,'array-call-argument'))
-                        return
-                    end if
-                    if (ev%evidence/=evidence_direct.and.(write.or.ev%evidence/=evidence_intrinsic)) then
-                        call report(action,array_issue(t,'array-effect'))
-                        return
-                    end if
-                    if (root<=0.or.root>size(head).or.o%alias/=0.or.o%storage_group/=0.or.o%image/=0.or. &
-                        (o%locality/=0.and.o%locality/=locality_shared)) then
-                        call report(action,array_issue(t,'array-storage'))
-                        return
-                    end if
-                    if (ev%possible.or.ev%masked.or.(write.and.act%kind/=stmt_assignment)) then
-                        call report(action,array_issue(t,'array-effect'))
-                        return
-                    end if
-                    if (o%rank/=0) then
-                        call report(action,array_issue(t,'array-rank'))
-                        return
-                    end if
-                    if (o%root%object_slot/=0) then
-                        file=0
-                        token=0
-                        if (present(file_id).and.associated(idx%lookup)) then
-                            call idx%lookup%object_origin(o%root%object_owner,o%root%object_slot,file,token)
-                            if (file/=file_id) token=0
-                        end if
-                        if (token/=root) then
-                            call report(action,array_issue(t,'array-storage'))
-                            return
-                        end if
-                    end if
-                    do l=o%first,o%last
-                        associate(part=>r%selections(l))
-                            if (part%kind==select_component) cycle
-                            if (part%kind==select_index.and.(part%index_token/=0.or.part%bounds%stride/=0)) cycle
-                            call report(action,array_issue(t,'array-subscript-unknown'))
-                            return
-                        end associate
-                    end do
-                    ! Bounds are evaluated before the iterations. A mask
-                    ! reads elements in the same index space as the body.
-                    if (act%kind==stmt_do.and.o%role/=role_mask) then
-                        call report(action,array_issue(t,'array-bound'))
+                    cause=exclusion(o,ev,act%kind)
+                    if (cause/='') then
+                        call report(action,array_issue(t,cause))
                         return
                     end if
                     if (.not.allocated(rec%loops)) then

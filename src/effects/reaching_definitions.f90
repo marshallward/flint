@@ -149,17 +149,9 @@ contains
 
         logical function direct_root(obj)
             type(effect_subject), intent(in) :: obj
-            integer :: file,token
-            direct_root=obj%root%declaration_token>0.and. &
-                .not.obj%indirect.and.obj%alias==0.and.obj%storage_group==0.and.obj%image==0.and. &
+            direct_root=.not.obj%indirect.and.obj%alias==0.and.obj%storage_group==0.and.obj%image==0.and. &
                 iand(obj%root%attributes,is_target+is_pointer)==0
-            if (.not.direct_root.or.obj%root%object_slot==0) return
-            ! Linked locals also carry a project identity. Token numbers
-            ! alone cannot distinguish declarations in different files.
-            direct_root=.false.
-            if (.not.present(file_id).or..not.associated(idx%lookup)) return
-            call idx%lookup%object_origin(obj%root%object_owner,obj%root%object_slot,file,token)
-            direct_root=file==file_id.and.token==obj%root%declaration_token
+            if (direct_root) direct_root=idx%matches_declaration(obj%root,file_id)
         end function
 
         ! A LOCAL counted index has no write to the outer declaration
