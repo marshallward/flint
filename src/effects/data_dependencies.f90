@@ -1,7 +1,7 @@
 ! Intraprocedural data dependencies. Keep each read
 ! occurrence distinct even when two operands have the same producer.
 module data_dependencies
-    use control_flow, only: flow_graph
+    use control_flow, only: flow_graph, flow_origin
     use reaching_definitions, only: reaching_info
     use flint_semantics, only: semantic_index
     use flint_flow, only: distance_axis
@@ -35,6 +35,8 @@ module data_dependencies
     type data_graph
         type(data_node), allocatable :: nodes(:)
         type(data_edge), allocatable :: edges(:)
+        type(flow_origin) :: origin
+        logical :: loop_ready=.false.
     end type
     interface
         module subroutine array_edges(idx,g,nodes,edges,file_id)
@@ -56,6 +58,11 @@ contains
         integer :: i,j,n,k
 
         if (.not.allocated(info%reads)) return
+        if (.not.info%origin%matches(g%origin).or.allocated(g%problem)) return
+        if (present(idx)) then
+            if (.not.g%origin%snapshot%matches(idx%context%snapshot)) return
+        end if
+        graph%origin=g%origin
         allocate(nodes(size(g%actions)))
         do i=1,size(info%barriers)
             j=info%barriers(i)
@@ -106,7 +113,10 @@ contains
                 end associate
             end do
         end if
-        if (present(idx)) call array_edges(idx,g,nodes,graph%edges,file_id)
+        if (present(idx)) then
+            call array_edges(idx,g,nodes,graph%edges,file_id)
+            graph%loop_ready=allocated(info%writes)
+        end if
         graph%nodes=pack(nodes,nodes%action/=0)
     contains
         subroutine connect(source)

@@ -1109,7 +1109,7 @@ transfer is pending. Call ``io%reset()`` before switching views.
 
 For a graph query, import ``reaching_info`` and ``analyze_reaching`` from
 ``reaching_definitions``. Call ``analyze_reaching(idx,g,info)`` with a
-validated graph and a semantic index built on the same primary view
+validated graph from ``control_flow::build_flow`` and a semantic index built on the same primary view
 (including expanded statements). For a linked index, pass ``file_id=`` with
 the same file number used for ``analysis_set%select_file``. Keep the set
 alive and the view selected throughout the query. A project object is
@@ -1127,6 +1127,13 @@ See `reaching definitions <cli.rst#reaching-definitions>`_ for scope and
 examples. The search starts immediately before each read, follows
 predecessors once per action per query and stops each path at a definite
 definition of the requested scalar.
+
+The graph and its results carry a ``flow_origin``: the source snapshot
+and the first, last and closing statements passed to ``build_flow``.
+Dependency queries reject mismatched origins or source snapshots by
+leaving result arrays unallocated. Keep using the same graph and linked
+context; the origin does not track edits to the graph or a change of
+providers with unchanged primary source.
 
 For an uncertain read, ``invariant_opening`` can identify the innermost
 ``DO CONCURRENT`` in which the scalar is invariant. Zero means no such
@@ -1184,6 +1191,8 @@ the same action and reason fields for IEEE effects and uncertain incoming
 scalars. Warnings do not determine the storage status. The result is
 unallocated when analysis is unavailable. The summary covers reachable
 source ``DO`` constructs, including ones without a reachable back edge.
+``graph%loop_ready`` requires both the array pass and write searches.
+A scalar-only or read-only graph leaves the loop result unallocated.
 
 For a ``type(flow_cursor) :: cursor``, call ``cursor%advance(idx,result)``
 after each inquiry in source order. ``cursor%previous(i)`` gives a

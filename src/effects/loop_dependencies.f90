@@ -39,6 +39,9 @@ contains
         logical :: repeats
 
         if (.not.allocated(deps%nodes).or..not.allocated(info%writes)) return
+        if (.not.deps%loop_ready.or.allocated(g%problem)) return
+        if (.not.g%origin%snapshot%matches(idx%context%snapshot)) return
+        if (.not.info%origin%matches(g%origin).or..not.deps%origin%matches(g%origin)) return
         m=size(g%actions)
         allocate(owner(m),writer(m),node(m),succ(size(g%blocks)),source=0)
         allocate(trips(m),source=-1)

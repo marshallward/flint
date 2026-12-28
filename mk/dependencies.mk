@@ -70,8 +70,8 @@ $(OUT)/config.o: $(OUT)/explanations.inc src/cli/toml.inc $(OUT)/cli_arguments.o
     $(OUT)/termination.o
 $(OUT)/continuations.o: $(OUT)/bulk.o
 $(OUT)/control_flow.o: $(OUT)/action_syntax.o $(OUT)/control_syntax.o $(OUT)/flint_statements.o \
-    $(OUT)/io_syntax.o $(OUT)/scope_syntax.o $(OUT)/semantic_views.o $(OUT)/syntax.o \
-    $(OUT)/token_syntax.o
+    $(OUT)/io_syntax.o $(OUT)/macro_records.o $(OUT)/scope_syntax.o $(OUT)/semantic_views.o \
+    $(OUT)/syntax.o $(OUT)/token_syntax.o
 $(OUT)/control_syntax.o: $(OUT)/declarations.o $(OUT)/flint_statements.o $(OUT)/semantic_views.o \
     $(OUT)/token_syntax.o
 $(OUT)/data_dependencies.o: $(OUT)/control_flow.o $(OUT)/flint_flow.o $(OUT)/flint_semantics.o \

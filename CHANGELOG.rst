@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* Reject native dependency queries that mix source snapshots or procedure
+  ranges, and loop summaries requested from incomplete graph passes.
 * Identify the reference and cause of array uncertainty in dependency
   reports. Keep separate conflicts in nested concurrent loops. Native
   ``data_node%array_issues`` replaces the previous loop scope fields.

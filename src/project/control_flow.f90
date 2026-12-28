@@ -2,6 +2,7 @@
 ! required. First connect individual actions, then coalesce straight runs.
 module control_flow
     use semantic_views, only: semantic_source
+    use macro_records, only: snapshot_id, initial_snapshot
     use syntax, only: statement
     use token_syntax, only: token_word
     use scope_syntax, only: construct_link, read_link
@@ -13,7 +14,7 @@ module control_flow
         stmt_goto, stmt_arithmetic_if, stmt_call, stmt_read, stmt_endfile, stmt_interface, stmt_type, stmt_entry
     implicit none
     private
-    public :: flow_graph, build_flow
+    public :: flow_graph, flow_origin, build_flow
     integer, parameter, public :: unknown_reach=0, reachable=1, unreachable=2
 
     type flow_action
@@ -28,15 +29,31 @@ module control_flow
         integer :: source,target
         character(16) :: kind
     end type
+    ! Statement and token numbers belong to one expanded source.
+    ! Action numbers restart for each procedure in that source.
+    type flow_origin
+        type(snapshot_id) :: snapshot=initial_snapshot
+        integer :: first=0,last=0,closing=0
+    contains
+        procedure :: matches
+    end type
     type flow_graph
         type(flow_action), allocatable :: actions(:)
         type(basic_block), allocatable :: blocks(:)
         type(flow_edge), allocatable :: edges(:)
         character(:), allocatable :: problem
+        type(flow_origin) :: origin
     contains
         procedure :: analyze
     end type
 contains
+    pure logical function matches(self,other)
+        class(flow_origin), intent(in) :: self
+        type(flow_origin), intent(in) :: other
+        matches=self%snapshot%matches(other%snapshot).and.self%first==other%first.and. &
+            self%last==other%last.and.self%closing==other%closing
+    end function
+
     subroutine build_flow(v,st,first,last,closing,g)
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: st(0:)
@@ -50,6 +67,7 @@ contains
         type(control_header) :: header
         logical :: fallback
 
+        g%origin=flow_origin(v%snapshot,first,last,closing)
         allocate(point(0:closing),arm(0:closing),latch(0:closing),following(0:closing),source=0)
         allocate(g%actions(2*(last-first+1)+3))
         n=1 ! synthetic entry

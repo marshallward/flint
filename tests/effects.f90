@@ -641,7 +641,53 @@ program test_effects
             if (btest(g%direct,effect_define).or..not.btest(g%reachable,effect_define)) error stop 'linked module write'
         end associate
     end block
+    call check_dependency_inputs()
 contains
+    subroutine check_dependency_inputs()
+        use control_flow, only: flow_graph, build_flow
+        use reaching_definitions, only: reaching_info, analyze_reaching
+        use data_dependencies, only: data_graph, build_data_graph
+        use loop_dependencies, only: loop_summary, analyze_loop_dependencies
+        type(flow_graph) :: g,other
+        type(reaching_info) :: info,raw
+        type(data_graph) :: deps,partial
+        type(loop_summary), allocatable :: loops(:)
+        call file%load_string('inputs.f90','subroutine run; integer i,a(8); do i=2,8; a(i)=a(i-1); end do; end; '// &
+            'subroutine next; integer x; x=1; end',ok)
+        if (.not.ok) error stop 'dependency inputs'
+        call idx%build(file)
+        call build_flow(idx%context,idx%items,2,5,6,g)
+        call build_flow(idx%context,idx%items,8,9,10,other)
+        call analyze_reaching(idx,g,info,include_writes=.true.)
+        call build_data_graph(g,info,deps,idx)
+        call analyze_loop_dependencies(idx,g,info,deps,loops)
+        if (.not.allocated(loops)) error stop 'full graph rejected'
+        if (size(loops)/=1) error stop 'loop count'
+        if (loops(1)%status/='carried') error stop 'missing array recurrence'
+        call build_data_graph(g,info,partial)
+        if (.not.allocated(partial%nodes)) error stop 'scalar graph rejected'
+        call analyze_loop_dependencies(idx,g,info,partial,loops)
+        if (allocated(loops)) error stop 'scalar graph accepted'
+        call analyze_reaching(idx,g,raw,include_writes=.false.)
+        call build_data_graph(g,raw,partial,idx)
+        call analyze_loop_dependencies(idx,g,info,partial,loops)
+        if (allocated(loops)) error stop 'missing write searches'
+        call build_data_graph(other,info,partial,idx)
+        if (allocated(partial%nodes)) error stop 'cross-procedure graph'
+        call analyze_reaching(idx,other,raw,include_writes=.true.)
+        call analyze_loop_dependencies(idx,other,raw,deps,loops)
+        if (allocated(loops)) error stop 'cross-procedure summary'
+        call file%load_string('inputs.f90','subroutine run; integer x; x=1; end',ok)
+        if (.not.ok) error stop 'revised dependency inputs'
+        call idx%build(file)
+        call analyze_loop_dependencies(idx,g,info,deps,loops)
+        if (allocated(loops)) error stop 'stale summary'
+        call build_data_graph(g,info,partial,idx)
+        if (allocated(partial%nodes)) error stop 'stale graph'
+        call analyze_reaching(idx,g,raw)
+        if (allocated(raw%reads)) error stop 'stale reaching'
+    end subroutine
+
     subroutine query(s)
         integer, intent(in) :: s
         call idx%statement_effects(s,r,w)

@@ -1,7 +1,7 @@
 ! Demand-driven reaching definitions and write ordering. Action IDs
 ! distinguish the test and assignment of a single-line IF.
 module reaching_definitions
-    use control_flow, only: flow_graph, reachable
+    use control_flow, only: flow_graph, flow_origin, reachable
     use flint_semantics, only: semantic_index, statement_effects, effect_workspace, attribute_info
     use flint_semantics, only: procedure_interface, arguments_valid
     use flint_effects, only: gap_body, evidence_interface
@@ -39,6 +39,7 @@ module reaching_definitions
         type(reaching_read), allocatable :: reads(:)
         type(reaching_write), allocatable :: writes(:)
         integer, allocatable :: barriers(:)
+        type(flow_origin) :: origin
     end type
     type limited_write
         integer :: scope=0
@@ -63,6 +64,8 @@ contains
         logical :: unsafe,entry
 
         if (allocated(g%problem)) return
+        if (.not.g%origin%snapshot%matches(idx%context%snapshot)) return
+        info%origin=g%origin
         n=size(g%blocks)
         if (g%blocks(n)%kind=='unresolved'.and.g%blocks(n)%reach==reachable) return
         m=size(g%actions)
