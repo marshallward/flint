@@ -951,6 +951,34 @@ are disjoint, while ``a(i+1)`` and ``a(1+i)`` share an element.
 One disjoint dimension suffices for ``a(i,k)`` and ``a(i-1,m)``.
 These answers do not compare different iterations: the element
 written as ``a(i)`` may be read as ``a(i-1)`` on the next iteration.
+
+For two statements, keep separate ``statement_effects`` results from
+the same semantic index and selected view. Use
+``iteration_overlap(idx,r,left,s,right,opening)`` from ``flint_flow``.
+``left`` indexes ``r%subjects`` and ``right`` indexes ``s%subjects``.
+Pass the common loop's opening statement number from the composed view
+(``controls(k)%opening``). For example::
+
+    do j = 1, m
+      do i = 2, n
+        a(i,j) = b(i,j)
+        x = a(i,j)
+        y = a(i-1,j)
+      end do
+    end do
+
+For the same iteration of the inner loop, the write shares an element
+with the read in ``x`` and is disjoint from the read in ``y``. For the
+same iteration of the outer loop alone, both answers are unknown:
+the two statements could execute with different values of ``i``.
+A ``DO CONCURRENT`` iteration fixes all indices in its header, including
+in the mask. Bounds are evaluated outside that iteration.
+
+The query compares selections assuming the same underlying storage.
+It does not establish that both statements execute, that storage remains
+allocated between them, or that one write reaches a particular read.
+Unrelated loops and incompatible snapshots give ``overlap_unknown``.
+
 ``storage_group`` identifies a shared starting position for base objects.
 Subjects with the same nonzero ``storage_sequence`` can be compared
 by ``storage_offset`` and ``storage_units`` when both are nonnegative.

@@ -6,9 +6,11 @@ module flint_flow
         evidence_direct, evidence_interface, phase_body,phase_initial
     use flint_effects, only: subscript_range, select_component, select_index, select_range
     use flint_effects, only: locality_shared, condition_true, condition_false
+    use flint_effects, only: loop_iteration, concurrent_iteration
+    use flint_roles, only: role_mask
     use flint_effects, only: effect_pending, effect_wait, effect_undefine, gap_io
     use flint_statements, only: stmt_read, stmt_write, stmt_wait
-    use flint_statements, only: stmt_if, stmt_branch, stmt_end_construct
+    use flint_statements, only: stmt_if, stmt_branch, stmt_end_construct, stmt_do
     use declarations, only: attr_volatile, attr_asynchronous, span, same_name
     use declared_types, only: is_dummy, is_constant, argument_lists
     use flint_statements, only: stmt_module, stmt_submodule
@@ -17,7 +19,7 @@ module flint_flow
     implicit none
     private
     public :: procedure_summary, dummy_effects, storage_effects, summarize, propagate, flow_cursor
-    public :: overlap
+    public :: overlap, iteration_overlap
     public :: transfer_cursor
     integer, parameter, public :: overlap_unknown=0, overlap_disjoint=1, overlap_shared=2
     type dummy_effects
@@ -201,11 +203,56 @@ contains
         type(semantic_index), intent(in) :: idx
         type(statement_effects), intent(in) :: r
         integer, intent(in) :: left,right
+        answer=compare_paths(idx,r,left,r,right,huge(0))
+    end function
+
+    ! Compare two accesses assuming both occur in the same iteration
+    ! of opening. This says nothing about execution order or reachability.
+    integer function iteration_overlap(idx,r,left,s,right,opening) result(answer)
+        type(semantic_index), intent(in) :: idx
+        type(statement_effects), intent(in) :: r,s
+        integer, intent(in) :: left,right,opening
+        answer=overlap_unknown
+        if (opening<1.or.opening>ubound(idx%scopes,1)) return
+        if (idx%scopes(opening)%kind/=stmt_do.or.idx%scopes(opening)%closing<=opening) return
+        if (.not.inside(r,left)) return
+        if (.not.inside(s,right)) return
+        answer=compare_paths(idx,r,left,s,right,opening)
+    contains
+        logical function inside(e,k)
+            type(statement_effects), intent(in) :: e
+            integer, intent(in) :: k
+            integer :: j,current,shift
+            inside=.false.
+            if (.not.e%snapshot%matches(idx%context%snapshot)) return
+            if (k<1.or.k>e%nsubjects) return
+            associate(obj=>e%subjects(k))
+                ! An alias can freeze a selector at a different time.
+                if (obj%alias/=0) return
+                if (obj%construct>opening.and.obj%locality/=locality_shared) return
+                do j=1,e%ncontrols
+                    if (e%controls(j)%opening/=opening) cycle
+                    inside=any(e%controls(j)%kind==[loop_iteration,concurrent_iteration])
+                    return
+                end do
+                ! A concurrent mask belongs to its header's iteration;
+                ! the loop bounds on the same statement do not.
+                if (obj%role/=role_mask) return
+                call idx%translate(e%statement,current,shift)
+                inside=current==opening
+            end associate
+        end function
+    end function
+
+    integer function compare_paths(idx,r,left,s,right,fixed_through) result(answer)
+        type(semantic_index), intent(in) :: idx
+        type(statement_effects), intent(in) :: r,s
+        integer, intent(in) :: left,right,fixed_through
         integer :: i,j,k,relation
         logical :: uncertain
         answer=overlap_unknown
-        if (min(left,right)<1.or.max(left,right)>r%nsubjects) return
-        associate(a=>r%subjects(left),b=>r%subjects(right))
+        if (left<1.or.left>r%nsubjects.or.right<1.or.right>s%nsubjects) return
+        associate(a=>r%subjects(left),b=>s%subjects(right))
             if (a%construct/=b%construct.or.a%local_token/=b%local_token) return
             if (a%indirect.or.b%indirect.or.a%image/=0.or.b%image/=0) return
             if (a%storage_sequence/=0.and.a%storage_sequence==b%storage_sequence) then
@@ -228,7 +275,7 @@ contains
                 end if
             end do
             do k=b%first,b%last
-                if (r%selections(k)%bounds%empty()) then
+                if (s%selections(k)%bounds%empty()) then
                     answer=overlap_disjoint
                     return
                 end if
@@ -237,7 +284,7 @@ contains
             i=a%first
             j=b%first
             do while(i<=a%last.and.j<=b%last)
-                associate(x=>r%selections(i),y=>r%selections(j))
+                associate(x=>r%selections(i),y=>s%selections(j))
                     if (x%kind==select_component.or.y%kind==select_component) then
                         if (x%kind/=y%kind) return
                         associate(v=>idx%context)
@@ -249,9 +296,10 @@ contains
                     else
                         relation=overlap_unknown
                         if (x%index_token/=0.or.y%index_token/=0) then
-                            ! Both selections belong to one evaluation of
-                            ! this statement, hence the same iteration.
-                            if (x%index_token==y%index_token.and.x%loop_opening==y%loop_opening) &
+                            ! Enclosing headers precede the fixed loop in
+                            ! the composed view. Inner indices may vary.
+                            if (x%index_token==y%index_token.and.x%loop_opening==y%loop_opening.and. &
+                                x%loop_opening<=fixed_through) &
                                 relation=merge(overlap_shared,overlap_disjoint,x%offset==y%offset)
                         else if (x%origin==y%origin) then
                             relation=intersection(x%bounds,y%bounds)
@@ -271,7 +319,7 @@ contains
                 if (r%selections(k)%bounds%stride==0) return
             end do
             do k=j,b%last
-                if (r%selections(k)%bounds%stride==0) return
+                if (s%selections(k)%bounds%stride==0) return
             end do
             ! Two whole arrays can both be empty. An explicit nonempty
             ! selection or a scalar provides a witness.

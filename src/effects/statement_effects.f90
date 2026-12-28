@@ -316,6 +316,7 @@ contains
         logical :: masked,conditional,has_source,optional_actual,async,sync_possible
         logical :: escape_mask,masked_ieee,unmasked_ieee
         if (.not.self%typed.or..not.self%trees) error stop 'statement_effects requires trees and types'
+        result%snapshot=self%context%snapshot
         result%statement=s
         result%count=0
         result%nsubjects=0

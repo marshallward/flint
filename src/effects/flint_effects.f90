@@ -79,6 +79,7 @@ module flint_effects
         integer :: depth=0
     end type
     type statement_effects
+        type(snapshot_id) :: snapshot=initial_snapshot
         integer :: statement=0, count=0, nsubjects=0, gaps=0
         ! Single-line IF test only; -1 when no separate test was analyzed.
         integer :: condition_gaps=-1

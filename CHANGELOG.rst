@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* ``iteration_overlap`` in ``flint_flow`` compares array accesses in separate
+  statements for a specified loop iteration, allowing inner indices to vary.
 * Statement effects bind simple array subscripts to counted ``DO`` and
   ``DO CONCURRENT`` indices. The native overlap query compares their
   literal offsets within a single statement evaluation.

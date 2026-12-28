@@ -2,7 +2,7 @@ program test_effects
     use flint_semantics, only: analysis_file, semantic_index, statement_effects, effect_workspace
     use flint_analysis, only: analysis_set
     use flint_flow, only: flow_cursor, transfer_cursor, procedure_summary, summarize, propagate
-    use flint_flow, only: overlap, overlap_shared, overlap_disjoint, overlap_unknown
+    use flint_flow, only: overlap, iteration_overlap, overlap_shared, overlap_disjoint, overlap_unknown
     use flint_effects, only: select_index, select_range, select_component, effect_ieee, gap_environment
     use flint_effects, only: locality_init, locality_local, locality_reduce, locality_shared, locality_index, &
         phase_termination, phase_iteration_end, effect_type, effect_length, effect_finalize, effect_pending, &
@@ -344,8 +344,26 @@ program test_effects
     if (any(r%selections(3:6)%loop_opening/=3)) error stop 'mask indices'
     if (r%selections(5)%offset/=1) error stop 'mask offset'
     t=r%selections(3)%index_token
-    call query(4)
-    if (t==0.or.r%selections(1)%index_token/=t) error stop 'mask and body index identity'
+    block
+        type(statement_effects) :: header
+        integer :: k,body,reads(3),n
+        header=r
+        call query(4)
+        if (t==0.or.r%selections(1)%index_token/=t) error stop 'mask and body index identity'
+        body=r%events(find(effect_define,'a'))%subject
+        n=0
+        do k=1,header%nsubjects
+            if (.not.header%subjects(k)%selected) cycle
+            n=n+1
+            if (n>3) error stop 'extra mask access'
+            reads(n)=k
+        end do
+        if (n/=3) error stop 'missing mask access'
+        if (iteration_overlap(idx,header,reads(1),r,body,3)/=overlap_unknown) error stop 'bound outside iteration'
+        if (iteration_overlap(idx,header,reads(2),r,body,3)/=overlap_shared) error stop 'mask and body'
+        if (iteration_overlap(idx,header,reads(3),r,body,3)/=overlap_disjoint) error stop 'shifted mask and body'
+    end block
+    call check_iteration_overlap()
     call file%load_string('join.f90','program join; integer x,y,z; logical flag; x=1; y=2; if(flag)then; '// &
         'y=x; z=y; else; z=y; end if; z=x+y; end',ok)
     if (.not.ok) error stop 'join input'
@@ -616,6 +634,71 @@ contains
     subroutine query(s)
         integer, intent(in) :: s
         call idx%statement_effects(s,r,w)
+    end subroutine
+
+    subroutine check_iteration_overlap()
+        type(statement_effects) :: write_site
+        integer :: left,right,k,expected
+        call file%load_string('pairs.f90','program pairs; integer a(10,10),i,j,x; '// &
+            'do j=2,9; do i=2,9; a(i,j)=1; x=a(i,j); x=a(i-1,j); x=a(i,j+1); '// &
+            'x=a(j,i); end do; do i=2,9; x=a(i,j); end do; end do; '// &
+            'do concurrent(i=2:9,j=2:9); a(i,j)=1; x=a(i,j); x=a(i+1,j); end do; end',ok)
+        if (.not.ok) error stop 'iteration input'
+        call idx%build(file)
+        call query(5)
+        left=r%events(find(effect_define,'a'))%subject
+        write_site=r
+        do k=6,9
+            call query(k)
+            right=r%events(find(effect_read,'a'))%subject
+            select case(k)
+            case(6)
+                expected=overlap_shared
+            case(7,8)
+                expected=overlap_disjoint
+            case(9)
+                expected=overlap_unknown
+            end select
+            if (iteration_overlap(idx,write_site,left,r,right,4)/=expected) error stop 'inner iteration'
+            if (iteration_overlap(idx,r,right,write_site,left,4)/=expected) error stop 'reversed pair'
+            expected=merge(overlap_disjoint,overlap_unknown,k==8)
+            if (iteration_overlap(idx,write_site,left,r,right,3)/=expected) error stop 'outer iteration'
+        end do
+        call query(12)
+        right=r%events(find(effect_read,'a'))%subject
+        do k=3,4
+            if (iteration_overlap(idx,write_site,left,r,right,k)/=overlap_unknown) error stop 'sibling loops'
+        end do
+        call query(16)
+        left=r%events(find(effect_define,'a'))%subject
+        write_site=r
+        do k=17,18
+            call query(k)
+            right=r%events(find(effect_read,'a'))%subject
+            expected=merge(overlap_shared,overlap_disjoint,k==17)
+            if (iteration_overlap(idx,write_site,left,r,right,15)/=expected) error stop 'concurrent pair'
+            if (iteration_overlap(idx,write_site,left,r,right,16)/=overlap_unknown) error stop 'non-loop'
+            if (iteration_overlap(idx,write_site,0,r,right,15)/=overlap_unknown) error stop 'invalid subject'
+        end do
+        call file%load_string('other.f90','program other; integer a(10),i,x; do i=1,10; '// &
+            'a(1:9:2)=1; x=sum(a(2:10:2)); x=sum(a(3:7)); end do; end',ok)
+        if (.not.ok) error stop 'other input'
+        call idx%build(file)
+        call query(4)
+        left=r%events(find(effect_define,'a'))%subject
+        write_site=r
+        do k=5,6
+            call query(k)
+            right=r%events(find(effect_read,'a'))%subject
+            expected=merge(overlap_disjoint,overlap_shared,k==5)
+            if (iteration_overlap(idx,write_site,left,r,right,3)/=expected) error stop 'section pair'
+        end do
+        call file%load_string('changed.f90','program other; integer a(10),i,x; do i=1,10; x=a(3); end do; end',ok)
+        if (.not.ok) error stop 'changed input'
+        call idx%build(file)
+        call query(4)
+        right=r%events(find(effect_read,'a'))%subject
+        if (iteration_overlap(idx,write_site,left,r,right,3)/=overlap_unknown) error stop 'different snapshots'
     end subroutine
 
     subroutine check_indices(s,expected)
