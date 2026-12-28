@@ -203,7 +203,7 @@ contains
         else
             call idx%build(expanded)
         end if
-        call analyze_reaching(idx,g,info,file_id)
+        call analyze_reaching(idx,g,info,file_id,include_writes=data_deps)
         if (data_deps) then
             call build_data_graph(g,info,deps)
             call data_report(file,body,g,deps,mode)

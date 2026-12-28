@@ -470,8 +470,25 @@ to the return. It does not affect the read of ``n`` or the path that
 continues past the test. A function call inside the test itself can
 still make that path uncertain.
 
-The analysis uses standalone statement effects in the expanded source
-file. It tracks direct scalar reads by declaration, ordinary assignments
+For a resolved pure procedure, Flint can sometimes exclude writes even
+when it has no body summary. For example, suppose ``bump`` is a pure
+subroutine taking an integer with ``intent(inout)``::
+
+    x = 1
+    t = 2
+    call bump(t)
+    y = x + t
+
+If ``x`` is an independent local integer, its value still comes from
+``x = 1``. The source of ``t`` remains uncertain. This check requires a
+validated standalone call with simple scalar arguments. Pure functions
+with validated arguments and intrinsic results can also preserve earlier
+definitions. Flint still flags missing reads: a pure procedure can read
+host or module state. An ordinary impure call with the same argument
+intents can change other objects.
+
+The analysis uses statement effects in the expanded source file.
+It tracks direct scalar reads by declaration, ordinary assignments
 and counted loop variables. Consider a write to an array::
 
     subroutine fill(a, y)
@@ -525,14 +542,26 @@ from ``--dot``, ``--loops``, ``--dominators`` and ``--unreachable``.
 Scalar data dependencies
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-``flint cfg NAME --data-deps`` shows how values can flow between actions
-in one procedure. Each arrow points from a possible source to a read of
-the named scalar (a read-after-write dependency). Try the ``sum.f90``
-example above::
+``flint cfg NAME --data-deps`` shows possible dependencies between
+actions in one procedure. Try the ``sum.f90`` example above::
 
     flint cfg run --data-deps sum.f90
     flint cfg run --data-deps --dot sum.f90 | dot -Tsvg -o sum.svg
     flint cfg run --data-deps --json sum.f90
+
+For ``x = 1; y = x; x = 2``, the graph has three arrows:
+
+* ``RAW`` (read after write): the first assignment supplies ``x`` to
+  ``y = x``. Text and DOT label these arrows with the variable alone.
+* ``WAR`` (write after read): ``y = x`` reads the old value before
+  ``x = 2`` overwrites it.
+* ``WAW`` (write after write): the two assignments to ``x`` must keep
+  their order to preserve the final value.
+
+For each tracked write, Flint searches backwards on each path for the
+preceding write and the reads between them. A definite write ends that
+path's search. The graph orders separate actions; it does not add WAR
+edges for evaluation within one assignment.
 
 The assignment ``x = x + i`` has an arrow back to itself: a previous
 iteration can supply the value of ``x``. The initial assignments can also
@@ -540,19 +569,23 @@ supply it. The test and assignment of a single-line ``IF`` have separate
 action IDs even though they share a line. ``entry`` means a path reaches
 the start of the procedure without a tracked definition.
 
-The graph includes tracked reads, their possible sources and actions with
+The graph includes tracked reads, writes and actions with
 incomplete effects. A dashed arrow in DOT or ``[unknown]`` in text means
-the read may have other sources. An action marked ``[incomplete effects]``
+the list of possible predecessors may be incomplete. ``[order unknown]``
+marks a write whose earlier reads or writes may be missing, even when
+there is no arrow to mark. An action marked ``[incomplete effects]``
 can affect some reads while leaving others alone. The graph uses the same
 project linking and restrictions as ``--reaching``. It omits dependencies
-due to write ordering, control flow and untracked storage. Missing arrows
+due to control flow and untracked storage. Missing arrows
 do not establish that actions can run in parallel.
 
 JSON ``nodes`` have an action ``id``, ``kind``, ``statement``, ``path``,
-``line``, ``text``, ``barrier`` and ``unknown`` (any uncertain read at
-that action). Entry has ID 1 and statement 0. Each of ``edges`` gives
-``from`` and ``to`` action IDs, ``variable``, ``declaration_token``,
-``read_token`` and the read's ``unknown`` flag. Tokens use the expanded
+``line``, ``text``, ``barrier``, ``unknown`` (any uncertain read at
+that action) and ``order_unknown``. Entry has ID 1 and statement 0.
+Each edge gives ``from`` and ``to`` action IDs, ``kind`` (``RAW``,
+``WAR`` or ``WAW``), ``variable``, ``declaration_token`` and ``unknown``.
+RAW and WAR include ``read_token``. WAR and WAW include the destination
+``write_token``. Tokens use the expanded
 source. Repeated operands such as ``x + x`` produce separate edges.
 A reachable unresolved transfer makes both arrays ``null``.
 

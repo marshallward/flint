@@ -651,7 +651,9 @@ Treat the pointer as read-only. Its lifetime is bounded by the index
 and, when linked, the underlying project summaries. A null pointer means
 no declared interface is available. An unallocated dummy list means
 the header was incomplete or unsupported; a zero-sized list means no
-arguments. ``sig%elemental`` describes the procedure. The dummy records
+arguments. ``sig%elemental`` describes the procedure. ``sig%pure_procedure``
+includes implicit purity of elemental procedures unless explicitly
+declared impure. The dummy records
 are in declaration order from the header and carry type and rank facts,
 attribute flags, ``assumed_shape``, ``value``, ``contiguous`` and
 ``intent`` (``intent_unspecified``, ``intent_in``, ``intent_out`` or
@@ -1015,15 +1017,26 @@ examples. The search starts immediately before each read, follows
 predecessors once per action per query and stops each path at a definite
 definition of the requested scalar.
 
+``info%writes`` records each tracked write's action, token and declaration.
+Its ``definitions`` are previous writer action IDs and ``reads`` are
+indices into ``info%reads`` for intervening reads. ``unknown`` applies to
+previous writes and ``reads_unknown`` to intervening reads. For example,
+pure calls can have unknown reads even when writes are ruled out.
+Pass ``include_writes=.false.`` to skip write searches and leave
+``info%writes`` unallocated, as the ``--reaching`` report does.
+
 Use ``data_graph`` and ``build_data_graph`` from ``data_dependencies``
-to convert these results into scalar read-after-write edges. Pass the
+to convert these results into scalar dependencies. Pass the
 same flow graph and its reaching results to
 ``build_data_graph(g,info,graph)``. ``graph%nodes`` is a compact list:
 ``node%action``, ``edge%source`` and ``edge%target`` index ``g%actions``,
-not the compact list. Action 1 represents entry. Each edge carries the
-read token, declaration token and uncertainty flag. Unallocated arrays
+not the compact list. Action 1 represents entry. ``edge%kind`` is
+``RAW``, ``WAR`` or ``WAW``. ``edge%token`` identifies the read for RAW
+and WAR, or the destination write for WAW. ``edge%write_token`` is the
+destination write for WAR and WAW, zero for RAW. Omitting the write
+searches produces only RAW edges. Unallocated graph arrays
 mean analysis was unavailable; allocated empty arrays mean the graph
-has no tracked reads or barriers.
+has no tracked actions or barriers.
 
 For a ``type(flow_cursor) :: cursor``, call ``cursor%advance(idx,result)``
 after each inquiry in source order. ``cursor%previous(i)`` gives a

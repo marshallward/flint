@@ -1,8 +1,11 @@
-! Demand-driven reaching definitions for direct scalar reads. Action IDs
+! Demand-driven reaching definitions and write ordering. Action IDs
 ! distinguish the test and assignment of a single-line IF.
 module reaching_definitions
     use control_flow, only: flow_graph, reachable
     use flint_semantics, only: semantic_index, statement_effects, effect_workspace, attribute_info
+    use flint_semantics, only: procedure_interface, arguments_valid
+    use flint_effects, only: gap_body, evidence_interface
+    use declared_types, only: intent_in, intent_out, intent_inout, is_optional, is_procedure, derived, unknown
     use flint_effects, only: effect_subject, effect_read, effect_define, evidence_direct, phase_iteration
     use flint_effects, only: effect_allocate, effect_deallocate, effect_undefine
     use flint_effects, only: effect_shape, effect_presence, effect_allocation, effect_association, &
@@ -14,15 +17,22 @@ module reaching_definitions
         attr_codimension, attr_bind, attr_dimension
     implicit none
     private
-    public :: reaching_info, reaching_read, analyze_reaching
+    public :: reaching_info, reaching_read, reaching_write, analyze_reaching
 
     type reaching_read
         integer :: action=0, token=0, declaration=0
         integer, allocatable :: definitions(:)
         logical :: entry=.false., unknown=.false.
     end type
+    type reaching_write
+        integer :: action=0, token=0, declaration=0
+        ! Earlier writer action IDs and indices into reaching_info%reads.
+        integer, allocatable :: definitions(:), reads(:)
+        logical :: unknown=.false., reads_unknown=.false.
+    end type
     type reaching_info
         type(reaching_read), allocatable :: reads(:)
+        type(reaching_write), allocatable :: writes(:)
         integer, allocatable :: barriers(:)
     end type
     type limited_write
@@ -31,20 +41,21 @@ module reaching_definitions
     end type
 contains
     ! idx and g must use the same expanded token and statement numbering.
-    subroutine analyze_reaching(idx,g,info,file_id)
+    subroutine analyze_reaching(idx,g,info,file_id,include_writes)
         type(semantic_index), intent(inout) :: idx
         type(flow_graph), intent(in) :: g
         type(reaching_info), intent(out) :: info
         integer, optional, intent(in) :: file_id
+        logical, optional, intent(in) :: include_writes
         type(statement_effects) :: r
         type(effect_workspace) :: work
         type(reaching_read), allocatable :: reads(:),more(:)
         integer, allocatable :: pred(:),link(:),block(:),writer(:),stack(:),seen(:),found(:)
-        integer, allocatable :: declaration(:),local_scope(:)
+        integer, allocatable :: declaration(:),local_scope(:),write_token(:),first_read(:),last_read(:),used(:)
         type(limited_write), allocatable :: limited(:)
-        logical, allocatable :: barrier(:)
-        integer :: n,m,a,b,e,i,j,s,t,count,last,top
-        logical :: unsafe
+        logical, allocatable :: barrier(:),call_gap(:)
+        integer :: n,m,a,b,e,i,j,s,t,nreads,last,top
+        logical :: unsafe,entry
 
         if (allocated(g%problem)) return
         n=size(g%blocks)
@@ -52,10 +63,11 @@ contains
         m=size(g%actions)
         allocate(pred(n),link(size(g%edges)),block(m),writer(m),seen(m),found(m),source=0)
         allocate(limited(m))
+        allocate(write_token(m),first_read(m),last_read(m),source=0)
         allocate(declaration(size(idx%context%hash)),source=0)
         allocate(local_scope(size(declaration)),source=-1)
         allocate(stack(m),reads(16))
-        allocate(barrier(m),source=.false.)
+        allocate(barrier(m),call_gap(m),source=.false.)
         do e=1,size(g%edges)
             if (g%blocks(g%edges(e)%source)%reach/=reachable) cycle
             b=g%edges(e)%target
@@ -75,7 +87,7 @@ contains
                 end if
             end associate
         end do
-        count=0
+        nreads=0
         last=0
         do b=2,n
             if (g%blocks(b)%reach/=reachable.or.g%blocks(b)%first==0) cycle
@@ -84,14 +96,35 @@ contains
                 s=g%actions(a)%statement
                 if (s/=last) call idx%statement_effects(s,r,work)
                 last=s
+                first_read(a)=nreads+1
                 call collect()
+                last_read(a)=nreads
             end do
         end do
-        info%barriers=pack([(i,i=1,m)],barrier.or.limited%scope/=0)
-        do i=1,count
-            call trace(reads(i),i)
+        info%barriers=pack([(i,i=1,m)],barrier.or.limited%scope/=0.or.call_gap)
+        do i=1,nreads
+            associate(rdr=>reads(i))
+                call trace(rdr%action,rdr%declaration,i,rdr%definitions,rdr%entry,rdr%unknown)
+            end associate
         end do
-        info%reads=reads(:count)
+        info%reads=reads(:nreads)
+        if (present(include_writes)) then
+            if (.not.include_writes) return
+        end if
+        allocate(used(nreads),source=0)
+        allocate(info%writes(count(writer/=0)))
+        j=0
+        do a=1,m
+            if (writer(a)==0) cycle
+            j=j+1
+            associate(w=>info%writes(j))
+                w%action=a
+                w%token=write_token(a)
+                w%declaration=writer(a)
+                ! Negative visit IDs keep write searches separate from reads.
+                call trace(a,writer(a),-j,w%definitions,entry,w%unknown,w%reads,w%reads_unknown)
+            end associate
+        end do
     contains
         logical function direct_object(obj)
             type(effect_subject), intent(in) :: obj
@@ -113,9 +146,16 @@ contains
             kind=g%actions(a)%kind
             if (kind==stmt_continue.or.kind==stmt_entry) return
             nroots=0
+            if (r%simple_call.and.r%gaps==gap_body) then
+                if (limit_call()) return
+            end if
             barrier(a)=r%gaps/=0
             if (kind/=stmt_if_stmt.and.r%allocation_gap_only) barrier(a)=.false.
             if (kind==stmt_if_stmt.and.r%condition_gaps>=0) barrier(a)=r%condition_gaps/=0
+            if (barrier(a).and.r%pure_function_gap_only.and.r%gaps==gap_body) then
+                call_gap(a)=.true.
+                barrier(a)=.false.
+            end if
             do j=1,r%count
                 associate(ev=>r%events(j))
                     ! A guarded event belongs to the taken action, even
@@ -123,7 +163,7 @@ contains
                     if (kind==stmt_if_stmt.and.ev%guard==s) cycle
                     if (any(ev%operation==[effect_shape,effect_presence,effect_allocation,effect_association, &
                         effect_type,effect_length])) cycle
-                    if (ev%operation==effect_invoke.and.ev%evidence==evidence_intrinsic) cycle
+                    if (ev%operation==effect_invoke.and.(ev%evidence==evidence_intrinsic.or.call_gap(a))) cycle
                     if (ev%subject==0) then
                         barrier(a)=.true.
                         cycle
@@ -175,25 +215,76 @@ contains
                         if (ev%operation==effect_define) then
                             if ((kind==stmt_assignment.or.kind==stmt_do).and.writer(a)==0) then
                                 writer(a)=t
+                                write_token(a)=obj%token
                             else
                                 barrier(a)=.true.
                             end if
                         else
-                            if (count==size(reads)) then
-                                allocate(more(2*count))
-                                more(:count)=reads
+                            if (nreads==size(reads)) then
+                                allocate(more(2*nreads))
+                                more(:nreads)=reads
                                 call move_alloc(more,reads)
                             end if
-                            count=count+1
-                            reads(count)%action=a
-                            reads(count)%token=obj%token
-                            reads(count)%declaration=t
+                            nreads=nreads+1
+                            reads(nreads)%action=a
+                            reads(nreads)%token=obj%token
+                            reads(nreads)%declaration=t
                         end if
                     end associate
                 end associate
             end do
             if (kind/=stmt_if_stmt.and..not.barrier(a)) call limit_writes(roots(:nroots))
         end subroutine
+
+        ! A pure subroutine can read host state, but cannot redefine it.
+        ! Bound possible writes by the actuals of its writable dummies.
+        ! Never turn INTENT(OUT) or INOUT into a definite assignment.
+        logical function limit_call() result(limited_call)
+            type(procedure_interface), pointer :: sig
+            integer :: j,d,t,nroots,roots(r%count)
+            logical, allocatable :: matched(:)
+            limited_call=.false.
+            if (r%count==0) return
+            if (r%events(1)%operation/=effect_invoke.or.r%events(1)%subject==0) return
+            associate(binding=>r%subjects(r%events(1)%subject)%root)
+                if (binding%argument_status/=arguments_valid) return
+                sig=>idx%signature(binding)
+            end associate
+            if (.not.associated(sig)) return
+            if (.not.sig%pure_procedure.or..not.allocated(sig%dummy)) return
+            allocate(matched(size(sig%dummy)),source=.false.)
+            do d=1,size(sig%dummy)
+                associate(arg=>sig%dummy(d))
+                    if (arg%declared%rank/=0.or.any(arg%declared%category==[derived,unknown])) return
+                    if (iand(arg%attributes,is_pointer+is_target+is_allocatable+is_optional+is_procedure)/=0) return
+                    matched(d)=arg%value.or.arg%intent==intent_in
+                    if (.not.matched(d).and..not.any(arg%intent==[intent_out,intent_inout])) return
+                end associate
+            end do
+            nroots=0
+            do j=2,r%count
+                associate(ev=>r%events(j))
+                    if (ev%evidence/=evidence_interface.or.ev%subject==0.or.ev%masked) return
+                    if (.not.any(ev%operation==[effect_read,effect_define,effect_undefine])) return
+                    associate(obj=>r%subjects(ev%subject))
+                        if (.not.direct_object(obj).or.obj%rank/=0.or.obj%selected) return
+                        if (iand(obj%root%attributes,is_allocatable)/=0) return
+                        if (ev%operation==effect_read) cycle
+                        d=obj%dummy
+                        if (d<1.or.d>size(matched)) return
+                        t=obj%root%declaration_token
+                        matched(d)=.true.
+                        if (any(roots(:nroots)==t)) cycle
+                        nroots=nroots+1
+                        roots(nroots)=t
+                    end associate
+                end associate
+            end do
+            if (.not.all(matched)) return
+            call limit_writes(roots(:nroots))
+            call_gap(a)=.true.
+            limited_call=.true.
+        end function
 
         subroutine limit_writes(roots)
             integer, intent(in) :: roots(:)
@@ -250,32 +341,47 @@ contains
             end do
         end function
 
-        ! Start BEFORE the read's action. A loop can lead back to the
-        ! very same assignment, this time on the preceding iteration.
-        subroutine trace(read,id)
-            type(reaching_read), intent(inout) :: read
-            integer, intent(in) :: id
-            integer :: k
+        ! Start before the action. For a write, also collect intervening
+        ! reads of the old value. Reads in the previous writer's RHS
+        ! precede its definition and therefore belong to the older value.
+        subroutine trace(action,token,id,definitions,entry,unknown,prior_reads,reads_unknown)
+            integer, intent(in) :: action,token,id
+            integer, allocatable, intent(out) :: definitions(:)
+            logical, intent(out) :: entry,unknown
+            integer, allocatable, optional, intent(out) :: prior_reads(:)
+            logical, optional, intent(out) :: reads_unknown
+            integer :: k,l
+            logical :: missing_reads
             top=0
-            read%unknown=unsafe.or.uncertain(read%action,read%declaration)
-            call predecessors(read,id,read%action,.true.)
+            entry=.false.
+            unknown=unsafe.or.uncertain(action,token)
+            missing_reads=.false.
+            call predecessors(entry,id,action,.not.present(prior_reads))
             do while(top>0)
                 k=stack(top)
                 top=top-1
-                if (writer(k)==read%declaration) then
+                if (writer(k)==token) then
                     found(k)=id
                     ! A definite intrinsic assignment replaces its old
                     ! destination even if evaluating the RHS has gaps.
                     cycle
                 end if
-                if (uncertain(k,read%declaration)) read%unknown=.true.
-                call predecessors(read,id,k,.false.)
+                if (uncertain(k,token)) unknown=.true.
+                if (present(prior_reads)) then
+                    if (call_gap(k)) missing_reads=.true.
+                    do l=first_read(k),last_read(k)
+                        if (reads(l)%declaration==token) used(l)=id
+                    end do
+                end if
+                call predecessors(entry,id,k,.false.)
             end do
-            read%definitions=pack([(k,k=1,m)],found==id)
+            definitions=pack([(k,k=1,m)],found==id)
+            if (present(prior_reads)) prior_reads=pack([(k,k=1,nreads)],used==id)
+            if (present(reads_unknown)) reads_unknown=unknown.or.missing_reads
         end subroutine
 
-        subroutine predecessors(read,id,action,initial)
-            type(reaching_read), intent(inout) :: read
+        subroutine predecessors(entry,id,action,initial)
+            logical, intent(inout) :: entry
             integer, intent(in) :: id,action
             logical, intent(in) :: initial
             integer :: owner,edge,p
@@ -296,7 +402,7 @@ contains
                 end if
                 p=g%edges(edge)%source
                 if (p==1) then
-                    read%entry=.true.
+                    entry=.true.
                 else
                     call push(g%blocks(p)%last,id)
                 end if

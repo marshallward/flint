@@ -274,7 +274,10 @@ end
         self.assertNotIn(10, [n['line'] for n in nodes.values()])
         self.assertEqual([n['kind'] for n in nodes.values() if n['line'] == 4],
                          ['if-stmt', 'assignment'])
-        edges = graph['edges']
+        edges = [e for e in graph['edges'] if e['kind'] == 'RAW']
+        waw = [(nodes[e['from']]['line'], nodes[e['to']]['line'])
+               for e in graph['edges'] if e['kind'] == 'WAW' and e['variable'] == 'x']
+        self.assertCountEqual(waw, [(3, 4), (3, 6), (4, 6), (6, 6)])
         self.assertFalse(any(e['unknown'] for e in edges))
         self.assertEqual([(nodes[e['from']]['kind'], nodes[e['to']]['kind'])
                           for e in edges if e['variable'] == 'n'], [('entry', 'if-stmt'), ('entry', 'do')])
@@ -287,6 +290,50 @@ end
         self.assertEqual([nodes[e['to']]['line'] for e in x], [6] * 3 + [8] * 6)
         for option in ('--reaching', '--unreachable', '--dominators', '--loops', '--data-deps'):
             self.cfg('run', '--data-deps', option, status=2)
+
+    def test_write_order_across_branches_and_overwrites(self):
+        (self.root / 'app.F90').write_text('''subroutine run(p,y)
+logical p
+integer x,y
+x=1
+if (p) then
+  y=x+x
+else
+  x=2
+end if
+x=3
+x=4
+end
+''')
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        lines = {n['id']: n['line'] for n in graph['nodes']}
+        edges = [e for e in graph['edges'] if e['variable'] == 'x']
+        self.assertCountEqual([(e['kind'], lines[e['from']], lines[e['to']]) for e in edges],
+                              [('RAW', 4, 6)] * 2 + [('WAR', 6, 10)] * 2 +
+                              [('WAW', 4, 8), ('WAW', 4, 10), ('WAW', 8, 10), ('WAW', 10, 11)])
+        for e in edges:
+            self.assertEqual('read_token' in e, e['kind'] != 'WAW')
+            self.assertEqual('write_token' in e, e['kind'] != 'RAW')
+            self.assertFalse(e['unknown'])
+        self.assertEqual({e['read_token'] for e in edges if e['kind'] == 'WAR'},
+                         {e['read_token'] for e in edges if e['kind'] == 'RAW'})
+        self.assertIn('WAR x', self.cfg('run', '--data-deps'))
+        self.assertIn('label="WAW x"', self.cfg('run', '--data-deps', '--dot'))
+
+    def test_loop_carried_write_after_read(self):
+        (self.root / 'app.F90').write_text('''subroutine run(n,y)
+integer i,n,x,y
+do i=1,n
+  x=i
+  y=x
+end do
+end
+''')
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        lines = {n['id']: n['line'] for n in graph['nodes']}
+        self.assertCountEqual([(e['kind'], lines[e['from']], lines[e['to']])
+                               for e in graph['edges'] if e['variable'] == 'x'],
+                              [('RAW', 4, 5), ('WAR', 5, 4), ('WAW', 4, 4)])
 
     def test_data_dependencies_incomplete_effects(self):
         (self.root / 'init.inc').write_text('x=1\n')
@@ -377,9 +424,88 @@ end
         self.assertEqual((read['variable'], read['unknown']), ('k', False))
         self.assertEqual([d['line'] for d in read['definitions']], [6])
         graph = json.loads(self.cfg('run', '--data-deps', '--json'))
-        edge, = graph['edges']
+        edge, = [e for e in graph['edges'] if e['kind'] == 'RAW']
         self.assertEqual((edge['variable'], edge['unknown']), ('k', False))
         self.assertEqual(edge['declaration_token'], read['declaration_token'])
+
+    def test_pure_call_write_limits(self):
+        provider = self.root / 'ops.f90'
+        source = '''subroutine run(y)
+use ops, only: update
+implicit none
+integer :: x,t,y
+x=1
+t=2
+call update(b=t,a=x)
+y=x+t
+x=3
+end
+'''
+        for prefix, uncertain in [('pure', False), ('elemental', False),
+                                  ('impure elemental', True), ('', True)]:
+            with self.subTest(prefix=prefix):
+                provider.write_text(f'''module ops
+contains
+{prefix} subroutine update(a,b)
+integer,intent(in) :: a
+integer,intent(inout) :: b
+b=b+a
+end subroutine
+end module
+''')
+                reads = self.reaching(source)['reads']
+                self.assertEqual([(r['variable'], r['unknown']) for r in reads], [('x', uncertain), ('t', True)])
+                self.assertEqual([[d['line'] for d in r['definitions']] for r in reads], [[5], [6]])
+                graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+                order = {e['kind']: e['unknown'] for e in graph['edges'] if e['variable'] == 'x'}
+                self.assertEqual(order, {'RAW': uncertain, 'WAR': True, 'WAW': uncertain})
+
+    def test_pure_call_out_and_nested_expression(self):
+        source = '''module ops
+contains
+pure subroutine update(a,b)
+integer,intent(in) :: a
+integer,intent(out) :: b
+b=a
+end subroutine
+subroutine run(y)
+integer :: x,t,y
+x=1
+t=2
+call update(x,t)
+y=x+t
+end subroutine
+end module
+'''
+        reads = self.reaching(source)['reads']
+        self.assertEqual([r['unknown'] for r in reads], [False, True])
+        self.assertEqual([d['line'] for d in reads[1]['definitions']], [11])
+        nested = self.reaching(source.replace('update(x,t)', 'update(int(f(x)),t)'))
+        self.assertEqual([r['unknown'] for r in nested['reads'] if r['read']['line'] == 13], [True, True])
+
+    def test_pure_function_and_mixed_calls(self):
+        source = '''module ops
+contains
+pure integer function f(a)
+integer,intent(in) :: a
+f=a+1
+end function
+integer function g(a)
+integer,intent(in) :: a
+g=a
+end function
+subroutine run(y)
+integer x,y
+x=1
+y=f(1)+f(2)
+y=x
+end subroutine
+end module
+'''
+        for expr, uncertain in [('f(1)+f(2)', False), ('g(1)+f(2)', True), ('f(1)+g(2)', True)]:
+            with self.subTest(expr=expr):
+                read, = self.reaching(source.replace('f(1)+f(2)', expr))['reads']
+                self.assertEqual((read['variable'], read['unknown']), ('x', uncertain))
 
     def test_reaching_joins_and_overwrites(self):
         result = self.reaching('''subroutine run(n,y)

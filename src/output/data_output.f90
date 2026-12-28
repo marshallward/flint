@@ -57,11 +57,13 @@ contains
                 end if
                 if (node%barrier) label=label//' [incomplete effects]'
                 if (node%unknown) label=label//' [unknown]'
+                if (node%order_unknown) label=label//' [order unknown]'
                 select case(mode)
                 case('json')
                     print '(a)', '{"id":'//id//',"kind":'//quoted(kind)//',"statement":'//num(s)// &
                         ',"path":'//quoted(path)//',"line":'//num(line)//',"text":'//quoted(text)// &
-                        ',"barrier":'//boolean(node%barrier)//',"unknown":'//boolean(node%unknown)//'}'// &
+                        ',"barrier":'//boolean(node%barrier)//',"unknown":'//boolean(node%unknown)// &
+                        ',"order_unknown":'//boolean(node%order_unknown)//'}'// &
                         trim(merge(',',' ',i<size(graph%nodes)))
                 case('dot')
                     print '(a)', '  A'//id//' [label='//quoted(label)//'];'
@@ -76,18 +78,23 @@ contains
                 source=num(e%source)
                 target=num(e%target)
                 variable=tokens(v,e%token,e%token)
+                label=variable
+                if (e%kind/='RAW') label=e%kind//' '//variable
                 select case(mode)
                 case('json')
-                    print '(a)', '{"from":'//source//',"to":'//target//',"variable":'//quoted(variable)// &
-                        ',"read_token":'//num(e%token)//',"declaration_token":'//num(e%declaration)// &
+                    text=''
+                    if (e%kind/='WAW') text=',"read_token":'//num(e%token)
+                    if (e%kind/='RAW') text=text//',"write_token":'//num(e%write_token)
+                    print '(a)', '{"from":'//source//',"to":'//target//',"kind":'//quoted(e%kind)// &
+                        ',"variable":'//quoted(variable)//text//',"declaration_token":'//num(e%declaration)// &
                         ',"unknown":'//boolean(e%unknown)//'}'//trim(merge(',',' ',i<size(graph%edges)))
                 case('dot')
                     style=''
                     if (e%unknown) style='style=dashed,'
-                    print '(a)', '  A'//source//' -> A'//target//' ['//style//'label='//quoted(variable)//'];'
+                    print '(a)', '  A'//source//' -> A'//target//' ['//style//'label='//quoted(label)//'];'
                 case default
-                    if (e%unknown) variable=variable//' [unknown]'
-                    print '(a)', '  A'//source//' -> A'//target//'  '//variable
+                    if (e%unknown) label=label//' [unknown]'
+                    print '(a)', '  A'//source//' -> A'//target//'  '//label
                 end select
             end associate
         end do

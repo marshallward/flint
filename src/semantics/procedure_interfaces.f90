@@ -23,7 +23,7 @@ module procedure_interfaces
     end type
     type procedure_interface
         integer :: opening=0
-        logical :: elemental=.false.
+        logical :: elemental=.false., pure_procedure=.false.
         character(63), allocatable :: names(:)
         type(dummy_characteristics), allocatable :: dummy(:)
         type(integer_instruction), allocatable :: formula(:)

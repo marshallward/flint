@@ -36,6 +36,7 @@ contains
         call read_procedure_header(v,st(s),s,h)
         if (.not.h%complete.or.st(s)%closing<=s) return
         sig%elemental=h%elemental
+        sig%pure_procedure=(h%pure_prefix.or.h%elemental).and..not.h%impure_prefix
         n=max(0,(h%arguments%last-h%arguments%first)/2)
         allocate(sig%names(n))
         do i=1,n
@@ -132,7 +133,7 @@ contains
             type(type_specification) :: spec
             type(bound_term), allocatable :: terms(:)
             integer :: result_token,body,p,q
-            if (st(s)%kind/=stmt_function.or.h%impure_prefix.or..not.(h%pure_prefix.or.h%elemental)) return
+            if (st(s)%kind/=stmt_function.or..not.sig%pure_procedure) return
             if (st(s)%closing>size(v%stmt)-1.or.n>max_integer_args) return
             do p=1,n
                 associate(arg=>sig%dummy(p))

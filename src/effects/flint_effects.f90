@@ -86,6 +86,10 @@ module flint_effects
         integer :: ncontrols=0
         integer :: unit_number=-1, transfer_id=0
         logical :: allocation_gap_only=.false.
+        ! Standalone CALL with single-token actuals (no nested expressions).
+        logical :: simple_call=.false.
+        ! All missing bodies are validated pure function references.
+        logical :: pure_function_gap_only=.false.
     contains
         procedure :: complete
         procedure :: add_subject

@@ -66,7 +66,7 @@ subroutine usage(command,unit)
             '  --dominators   Show immediate dominators and post-dominators of each block', &
             '  --loops        Show natural loop headers, nesting, back edges and exits', &
             '  --reaching     Show possible sources of scalar reads (text or JSON)', &
-            '  --data-deps    Graph scalar read-after-write dependencies (text, DOT or JSON)', &
+            '  --data-deps    Graph scalar RAW, WAR and WAW dependencies (text, DOT or JSON)', &
             '  --unreachable  Report unreachable code in NAME or all procedures (only with text or JSON)', &
             '  --dot          Emit Graphviz DOT', '  --json         Emit a graph or an array of findings'
     case ('complexity')

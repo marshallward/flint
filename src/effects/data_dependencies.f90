@@ -1,4 +1,4 @@
-! Intraprocedural scalar read-after-write dependencies. Keep each read
+! Intraprocedural scalar dependencies. Keep each read
 ! occurrence distinct even when two operands have the same producer.
 module data_dependencies
     use control_flow, only: flow_graph
@@ -9,11 +9,13 @@ module data_dependencies
 
     type data_node
         integer :: action=0
-        logical :: barrier=.false., unknown=.false.
+        logical :: barrier=.false., unknown=.false., order_unknown=.false.
     end type
     type data_edge
         integer :: source,target,token,declaration
         logical :: unknown
+        character(3) :: kind='RAW'
+        integer :: write_token=0
     end type
     type data_graph
         type(data_node), allocatable :: nodes(:)
@@ -25,7 +27,7 @@ contains
         type(reaching_info), intent(in) :: info
         type(data_graph), intent(out) :: graph
         type(data_node), allocatable :: nodes(:)
-        integer :: i,j,n
+        integer :: i,j,n,k
 
         if (.not.allocated(info%reads)) return
         allocate(nodes(size(g%actions)))
@@ -39,6 +41,13 @@ contains
                 n=n+size(r%definitions)+merge(1,0,r%entry)
             end associate
         end do
+        if (allocated(info%writes)) then
+            do i=1,size(info%writes)
+                associate(w=>info%writes(i))
+                    n=n+size(w%definitions)+size(w%reads)
+                end associate
+            end do
+        end if
         allocate(graph%edges(n))
         n=0
         do i=1,size(info%reads)
@@ -52,6 +61,25 @@ contains
                 end do
             end associate
         end do
+        if (allocated(info%writes)) then
+            do i=1,size(info%writes)
+                associate(w=>info%writes(i))
+                    nodes(w%action)%action=w%action
+                    nodes(w%action)%order_unknown=w%reads_unknown.or.w%unknown
+                    do j=1,size(w%reads)
+                        k=w%reads(j)
+                        n=n+1
+                        graph%edges(n)=data_edge(info%reads(k)%action,w%action,info%reads(k)%token, &
+                            w%declaration,w%reads_unknown,'WAR',w%token)
+                    end do
+                    do j=1,size(w%definitions)
+                        n=n+1
+                        graph%edges(n)=data_edge(w%definitions(j),w%action,w%token,w%declaration, &
+                            w%unknown,'WAW',w%token)
+                    end do
+                end associate
+            end do
+        end if
         graph%nodes=pack(nodes,nodes%action/=0)
     contains
         subroutine connect(source)

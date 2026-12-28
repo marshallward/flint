@@ -263,6 +263,8 @@ contains
         result%gaps=0
         result%condition_gaps=-1
         result%allocation_gap_only=.false.
+        result%simple_call=self%items(s)%kind==stmt_call
+        result%pure_function_gap_only=.false.
         role=0
         call self%translate(s,current,shift)
         call storage_groups(self%context,self%scopes,self%names,work)
@@ -392,7 +394,10 @@ contains
                 role=r%role
                 if (role==role_condition.and.self%items(s)%kind==stmt_if_stmt.and. &
                     r%tokens%last<self%items(s)%action) result%condition_gaps=shared_gaps
-                if (role==role_argument) position=position+1
+                if (role==role_argument) then
+                    position=position+1
+                    if (r%tokens%first/=r%tokens%last) result%simple_call=.false.
+                end if
                 if (role==role_callee) then
                     ! Get the CALL map once, without inferring the callee a second time.
                     callee=self%call_binding(s,mapping)
@@ -899,9 +904,23 @@ contains
 
         subroutine gap(flag)
             integer, intent(in) :: flag
+            if (flag==gap_body) result%pure_function_gap_only=.false.
             result%gaps=ior(result%gaps,flag)
             if (role==role_condition.and.result%condition_gaps>=0) &
                 result%condition_gaps=ior(result%condition_gaps,flag)
+        end subroutine
+
+        subroutine function_gap(binding,category)
+            type(reference_binding), intent(in) :: binding
+            integer, intent(in) :: category
+            type(procedure_interface), pointer :: sig
+            logical :: eligible
+            eligible=iand(result%gaps,gap_body)==0.or.result%pure_function_gap_only
+            call gap(gap_body)
+            if (.not.eligible.or.binding%argument_status/=arguments_valid) return
+            if (any(category==[derived,unknown]).or.iand(binding%attributes,is_pointer)/=0) return
+            sig=>self%signature(binding)
+            if (associated(sig)) result%pure_function_gap_only=sig%pure_procedure
         end subroutine
 
         ! Retain candidate FINAL procedures as implicit calls. Local type
@@ -1307,7 +1326,7 @@ contains
                             end if
                         end if
                     else
-                        call gap(gap_body)
+                        call function_gap(b(part),category)
                     end if
                     if (b(part)%argument_status==arguments_invalid) call gap(gap_interface)
                 case(actual)
