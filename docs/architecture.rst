@@ -469,3 +469,30 @@ moving individual event producers. An advisory report should consume
 the existing loop issues, warnings and carried edges together. In
 particular, 41 of the 61 concurrent loops with ``none-detected`` in
 the measured procedure still have warnings.
+
+Results after refactoring
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The combined ``analyze_dependencies`` query now streams each reachable
+statement's effects to both collectors. The array collector saves only
+active entries, including events, for actions that need comparisons.
+On ``btstep`` this brings the retained array payload to 632,968 bytes
+and reduces effects requests from 2,920 to 1,460. Array ordering and
+loop attribution share a ``flow_successors`` index and keep their own
+search rules. Standalone ``--reaching`` skips both array collection
+and write searches.
+
+Repeating the alternating four-run comparison through ``fcb239b``
+gave median times of 39.13 ms for the original three passes together
+and 23.31 ms for the combined query. The original instrumented build
+also counted individual effects calls and copied bytes; the new build
+timed just the combined call. Treat this as an estimate for one
+procedure, excluding loading and linking. Both dependency JSON
+reports matched byte for byte.
+
+``io_effects`` now derives transfer phases from a single guarded event.
+Expression classification reads the workspace without changing the
+current subject or predicate. Cyclomatic complexity dropped from 78
+to 64 for ``collect_effects`` and from 63 to 58 for ``occurrence``.
+Both still coordinate several event producers. The quadratic access
+pair comparison described above also remains.

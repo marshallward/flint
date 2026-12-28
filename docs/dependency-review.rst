@@ -174,7 +174,7 @@ cyclomatic complexity 78 for ``collect_effects``, 63 for its internal
 collection reduced ``capture`` from 29 to 15; ``exclusion`` measures 13.
 These counts measure decisions in source code.
 
-Three maintenance concerns remain:
+The first phase identified three maintenance concerns:
 
 1. The scalar and array passes each request effects. A shared pass could
    save repeated expression work, but retaining every statement's
@@ -190,7 +190,8 @@ Three maintenance concerns remain:
    more expensive comparisons or retaining additional graph state.
 
 The `architecture measurements <architecture.rst#dependency-analysis-at-81f4863>`_
-quantify these costs and give an order for addressing them.
+quantify these costs. The combined inquiry now shares collection and
+forward indexing. Pair comparison remains a scaling concern.
 
 This phase ends at candidate dependencies and review diagnostics.
 General pointer association, interprocedural storage tracking, stronger
