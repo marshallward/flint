@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* ``flint cfg NAME --data-deps`` adds candidate array RAW, WAR and WAW
+  edges with iteration distances and flags unresolved array accesses.
 * ``iteration_distance`` in ``flint_flow`` computes candidate signed
   distances between array accesses in counted and concurrent loop nests.
 * ``iteration_overlap`` in ``flint_flow`` compares array accesses in separate

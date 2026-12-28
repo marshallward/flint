@@ -539,8 +539,8 @@ flags. Locations include ``path``, ``line`` and ``statement``. A reachable
 unresolved transfer makes both arrays ``null``. Use this report separately
 from ``--dot``, ``--loops``, ``--dominators`` and ``--unreachable``.
 
-Scalar data dependencies
-~~~~~~~~~~~~~~~~~~~~~~~~
+Data dependencies
+~~~~~~~~~~~~~~~~~
 
 ``flint cfg NAME --data-deps`` shows possible dependencies between
 actions in one procedure. Try the ``sum.f90`` example above::
@@ -558,7 +558,7 @@ For ``x = 1; y = x; x = 2``, the graph has three arrows:
 * ``WAW`` (write after write): the two assignments to ``x`` must keep
   their order to preserve the final value.
 
-For each tracked write, Flint searches backwards on each path for the
+For each tracked scalar write, Flint searches backwards on each path for the
 preceding write and the reads between them. A definite write ends that
 path's search. The graph orders separate actions; it does not add WAR
 edges for evaluation within one assignment.
@@ -588,6 +588,43 @@ RAW and WAR include ``read_token``. WAR and WAW include the destination
 ``write_token``. Tokens use the expanded
 source. Repeated operands such as ``x + x`` produce separate edges.
 A reachable unresolved transfer makes both arrays ``null``.
+
+Array elements in loops
+^^^^^^^^^^^^^^^^^^^^^^^
+
+For direct accesses in the same loop nest, Flint also reports array
+dependency candidates. For example::
+
+    do i = 2, n-1
+      a(i) = a(i-1)
+      b(i) = b(i+1)
+      c(i) = a(i)
+    end do
+
+The first assignment writes an element read one iteration later
+(``RAW a distance [1]``). The second reads an element overwritten one
+iteration later (``WAR b distance [1]``). The last reads the value just
+written in the same iteration (``RAW a distance [0]``). In a nest,
+``[0,1]`` means the same outer iteration and one inner iteration later.
+Distances count iterations, including for descending loops.
+
+Flint checks for a control-flow path between accesses. A definite write
+to the same element blocks that path. For a carried dependency it checks
+paths to and from the loop header. Longer distances and shifts across
+outer iterations are marked uncertain because intermediate iterations
+can overwrite the element. A path may still be infeasible at run time.
+
+JSON nodes with detected array accesses add ``array_access`` and
+``array_unknown``. The latter (``[array unknown]`` in text and DOT)
+flags incomplete analysis, including unsupported selectors, accesses
+outside loops, different nests, and comparisons without a unique
+distance. Flint leaves conflicts between unordered ``DO CONCURRENT``
+iterations unresolved. It does not infer independence between different
+array names or track array values from procedure entry.
+
+Array edges add ``distance`` and the corresponding ``indices`` in
+outer-to-inner order (header order for concurrent indices), plus
+``source_token`` and ``target_token`` for the two occurrences.
 
 Finding unreachable code
 ~~~~~~~~~~~~~~~~~~~~~~~~

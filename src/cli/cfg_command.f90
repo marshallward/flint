@@ -205,7 +205,7 @@ contains
         end if
         call analyze_reaching(idx,g,info,file_id,include_writes=data_deps)
         if (data_deps) then
-            call build_data_graph(g,info,deps)
+            call build_data_graph(g,info,deps,idx,file_id)
             call data_report(file,body,g,deps,mode)
         else
             call reaching_report(file,body,g,info,mode=='json')

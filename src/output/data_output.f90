@@ -19,7 +19,8 @@ contains
         character(*), intent(in) :: mode
         type(semantic_source), pointer :: v
         character(:), allocatable :: path,text,kind,label,id,source,target,variable,style
-        integer :: i,line,s
+        character(:), allocatable :: vector,indices,extra
+        integer :: i,line,s,j,t
 
         if (.not.allocated(graph%nodes)) then
             write(error_unit,'(a)') 'flint cfg: reachable unresolved transfer; data dependencies unavailable'
@@ -58,12 +59,15 @@ contains
                 if (node%barrier) label=label//' [incomplete effects]'
                 if (node%unknown) label=label//' [unknown]'
                 if (node%order_unknown) label=label//' [order unknown]'
+                if (node%array_unknown) label=label//' [array unknown]'
+                extra=''
+                if (node%array_access) extra=',"array_access":true,"array_unknown":'//boolean(node%array_unknown)
                 select case(mode)
                 case('json')
                     print '(a)', '{"id":'//id//',"kind":'//quoted(kind)//',"statement":'//num(s)// &
                         ',"path":'//quoted(path)//',"line":'//num(line)//',"text":'//quoted(text)// &
                         ',"barrier":'//boolean(node%barrier)//',"unknown":'//boolean(node%unknown)// &
-                        ',"order_unknown":'//boolean(node%order_unknown)//'}'// &
+                        ',"order_unknown":'//boolean(node%order_unknown)//extra//'}'// &
                         trim(merge(',',' ',i<size(graph%nodes)))
                 case('dot')
                     print '(a)', '  A'//id//' [label='//quoted(label)//'];'
@@ -80,6 +84,24 @@ contains
                 variable=tokens(v,e%token,e%token)
                 label=variable
                 if (e%kind/='RAW') label=e%kind//' '//variable
+                extra=''
+                if (allocated(e%axes)) then
+                    vector='['
+                    indices='['
+                    do j=1,size(e%axes)
+                        if (j>1) then
+                            vector=vector//','
+                            indices=indices//','
+                        end if
+                        t=e%axes(j)%index_token
+                        vector=vector//num(e%axes(j)%distance)
+                        indices=indices//quoted(tokens(v,t,t))
+                    end do
+                    vector=vector//']'
+                    label=e%kind//' '//variable//' distance '//vector
+                    extra=',"distance":'//vector//',"indices":'//indices//'],"source_token":'//num(e%source_token)// &
+                        ',"target_token":'//num(e%target_token)
+                end if
                 select case(mode)
                 case('json')
                     text=''
@@ -87,7 +109,7 @@ contains
                     if (e%kind/='RAW') text=text//',"write_token":'//num(e%write_token)
                     print '(a)', '{"from":'//source//',"to":'//target//',"kind":'//quoted(e%kind)// &
                         ',"variable":'//quoted(variable)//text//',"declaration_token":'//num(e%declaration)// &
-                        ',"unknown":'//boolean(e%unknown)//'}'//trim(merge(',',' ',i<size(graph%edges)))
+                        ',"unknown":'//boolean(e%unknown)//extra//'}'//trim(merge(',',' ',i<size(graph%edges)))
                 case('dot')
                     style=''
                     if (e%unknown) style='style=dashed,'

@@ -1,8 +1,10 @@
-! Intraprocedural scalar dependencies. Keep each read
+! Intraprocedural data dependencies. Keep each read
 ! occurrence distinct even when two operands have the same producer.
 module data_dependencies
     use control_flow, only: flow_graph
     use reaching_definitions, only: reaching_info
+    use flint_semantics, only: semantic_index
+    use flint_flow, only: distance_axis
     implicit none
     private
     public :: data_graph, data_edge, data_node, build_data_graph
@@ -10,22 +12,36 @@ module data_dependencies
     type data_node
         integer :: action=0
         logical :: barrier=.false., unknown=.false., order_unknown=.false.
+        logical :: array_access=.false., array_unknown=.false.
     end type
     type data_edge
         integer :: source,target,token,declaration
         logical :: unknown
         character(3) :: kind='RAW'
         integer :: write_token=0
+        integer :: source_token=0,target_token=0
+        type(distance_axis), allocatable :: axes(:)
     end type
     type data_graph
         type(data_node), allocatable :: nodes(:)
         type(data_edge), allocatable :: edges(:)
     end type
+    interface
+        module subroutine array_edges(idx,g,nodes,edges,file_id)
+            type(semantic_index), intent(inout) :: idx
+            type(flow_graph), intent(in) :: g
+            type(data_node), intent(inout) :: nodes(:)
+            type(data_edge), allocatable, intent(inout) :: edges(:)
+            integer, optional, intent(in) :: file_id
+        end subroutine
+    end interface
 contains
-    subroutine build_data_graph(g,info,graph)
+    subroutine build_data_graph(g,info,graph,idx,file_id)
         type(flow_graph), intent(in) :: g
         type(reaching_info), intent(in) :: info
         type(data_graph), intent(out) :: graph
+        type(semantic_index), optional, intent(inout) :: idx
+        integer, optional, intent(in) :: file_id
         type(data_node), allocatable :: nodes(:)
         integer :: i,j,n,k
 
@@ -80,6 +96,7 @@ contains
                 end associate
             end do
         end if
+        if (present(idx)) call array_edges(idx,g,nodes,graph%edges,file_id)
         graph%nodes=pack(nodes,nodes%action/=0)
     contains
         subroutine connect(source)

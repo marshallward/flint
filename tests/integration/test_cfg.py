@@ -291,6 +291,116 @@ end
         for option in ('--reaching', '--unreachable', '--dominators', '--loops', '--data-deps'):
             self.cfg('run', '--data-deps', option, status=2)
 
+    def array_graph(self, source):
+        (self.root / 'app.F90').write_text(source)
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        nodes = {n['id']: n for n in graph['nodes']}
+        edges = [e for e in graph['edges'] if 'distance' in e]
+        for e in edges:
+            for end in ('from', 'to'):
+                self.assertTrue(nodes[e[end]]['array_access'])
+            self.assertNotEqual(e['source_token'], e['target_token'])
+        return nodes, edges
+
+    def test_array_dependencies(self):
+        nodes, edges = self.array_graph('''subroutine run(n)
+integer n,i,a(n),b(n),c(n),d(n)
+do i=2,n-1
+  a(i)=1
+  b(i)=a(i)+a(i)
+  a(i)=2
+  c(i)=c(i-1)
+  d(i)=d(i+1)
+end do
+end
+''')
+        self.assertCountEqual([(e['kind'], nodes[e['from']]['line'], nodes[e['to']]['line'], e['distance'][0])
+                               for e in edges], [('RAW', 4, 5, 0)] * 2 + [('WAR', 5, 6, 0)] * 2 +
+                              [('WAW', 4, 6, 0), ('RAW', 7, 7, 1), ('WAR', 8, 8, 1)])
+        self.assertTrue(all(e['indices'] == ['i'] and not e['unknown'] for e in edges))
+        self.assertEqual(len({e['read_token'] for e in edges if e['kind'] == 'RAW'}), 3)
+        self.assertIn('RAW c distance [1]', self.cfg('run', '--data-deps'))
+        self.assertIn('label="WAR d distance [1]"', self.cfg('run', '--data-deps', '--dot'))
+
+    def test_array_paths(self):
+        nodes, edges = self.array_graph('''subroutine run(p,a)
+integer i,a(12),x
+logical p
+do i=2,10
+  a(i)=0
+  if (p) then
+    a(i)=1
+  else
+    x=a(i)
+  end if
+  x=a(i)
+  a(i)=2
+  x=a(i)
+  exit
+end do
+end
+''')
+        self.assertCountEqual([(nodes[e['from']]['line'], nodes[e['to']]['line'])
+                               for e in edges if e['kind'] == 'RAW'], [(5, 9), (5, 11), (7, 11), (12, 13)])
+        self.assertCountEqual([(nodes[e['from']]['line'], nodes[e['to']]['line'])
+                               for e in edges if e['kind'] == 'WAW'], [(5, 7), (5, 12), (7, 12)])
+
+    def test_array_nests_and_uncertainty(self):
+        nodes, edges = self.array_graph('''subroutine run()
+integer i,j,a(12,12),b(12),c(12),d(12),e(12),f(12)
+do j=2,10
+  do i=10,2,-2
+    a(i,j)=a(i+2,j)
+    b(i)=b(i)+1
+  end do
+end do
+do concurrent(i=2:10)
+  c(i)=c(i-1)
+  d(i)=1
+  e(i)=d(i)
+end do
+do i=2,10,2
+  f(i)=f(i-1)
+end do
+end
+''')
+        self.assertCountEqual([(e['variable'], e['indices'], e['distance']) for e in edges],
+                              [('a', ['j', 'i'], [0, 1]), ('d', ['i'], [0])])
+        self.assertEqual({n['line'] for n in nodes.values() if n.get('array_unknown')}, {6, 10})
+
+    def test_unresolved_array_writes(self):
+        nodes, edges = self.array_graph('''subroutine run(a,b,k)
+integer a(20),b(20),k,i
+integer,pointer::p(:)
+do i=2,10
+  a(i)=0
+  a(k)=1
+  b(i)=a(i)
+  p(i)=p(i-1)
+end do
+end
+''')
+        self.assertEqual({n['line'] for n in nodes.values() if n.get('array_unknown')}, {6, 8})
+        self.assertEqual([(e['variable'], e['kind'], e['unknown']) for e in edges], [('a', 'RAW', True)])
+
+    def test_array_carried_paths(self):
+        nodes, edges = self.array_graph('''subroutine run()
+integer i,a(12),b(12),c(12)
+do i=2,10
+  a(i)=0
+  a(i)=a(i-1)
+  b(i)=1
+  b(i+1)=2
+end do
+do i=2,10
+  c(i)=c(i-1)
+  exit
+end do
+end
+''')
+        self.assertCountEqual([(e['kind'], nodes[e['from']]['line'], nodes[e['to']]['line'], e['distance'])
+                               for e in edges], [('WAW', 4, 5, [0]), ('RAW', 5, 5, [1]), ('WAW', 7, 6, [1])])
+
     def test_write_order_across_branches_and_overwrites(self):
         (self.root / 'app.F90').write_text('''subroutine run(p,y)
 logical p

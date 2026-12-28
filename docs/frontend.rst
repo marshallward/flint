@@ -1123,6 +1123,16 @@ searches produces only RAW edges. Unallocated graph arrays
 mean analysis was unavailable; allocated empty arrays mean the graph
 has no tracked actions or barriers.
 
+Pass ``build_data_graph(g,info,graph,idx,file_id)`` to append loop array
+dependencies. Use the same expanded semantic index as ``analyze_reaching``
+and supply the defining file ID for linked locals. The array pass collects
+its own reads and writes. ``node%array_access`` marks detected array
+accesses and ``node%array_unknown`` flags incomplete analysis. Array edges
+have allocated ``edge%axes`` in ``iteration_distance`` order, oriented
+from ``edge%source_token`` to ``edge%target_token``. These edges describe
+possible ordering constraints within a common nest; see the CLI data
+dependencies section for limitations.
+
 For a ``type(flow_cursor) :: cursor``, call ``cursor%advance(idx,result)``
 after each inquiry in source order. ``cursor%previous(i)`` gives a
 primary statement number for a tracked read event or zero when unknown.

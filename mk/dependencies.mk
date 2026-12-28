@@ -12,6 +12,9 @@ $(OUT)/argument_checks.o: $(OUT)/array_characteristics.o $(OUT)/array_specs.o $(
     $(OUT)/flint_lexical.o $(OUT)/requirements.o $(OUT)/semantic_views.o $(OUT)/type_facts.o
 $(OUT)/argument_usage.o: $(OUT)/attribute_objects.o $(OUT)/declarations.o $(OUT)/declared_types.o \
     $(OUT)/flint_semantics.o $(OUT)/flint_statements.o
+$(OUT)/array_dependencies.o: $(OUT)/control_flow.o $(OUT)/data_dependencies.o \
+    $(OUT)/declared_types.o $(OUT)/flint_effects.o $(OUT)/flint_flow.o $(OUT)/flint_semantics.o \
+    $(OUT)/flint_statements.o
 $(OUT)/array_specs.o: $(OUT)/declarations.o $(OUT)/expressions.o $(OUT)/flint_lexical.o \
     $(OUT)/semantic_views.o
 $(OUT)/array_values.o: $(OUT)/array_characteristics.o $(OUT)/array_specs.o \
@@ -70,7 +73,8 @@ $(OUT)/control_flow.o: $(OUT)/action_syntax.o $(OUT)/control_syntax.o $(OUT)/fli
     $(OUT)/token_syntax.o
 $(OUT)/control_syntax.o: $(OUT)/declarations.o $(OUT)/flint_statements.o $(OUT)/semantic_views.o \
     $(OUT)/token_syntax.o
-$(OUT)/data_dependencies.o: $(OUT)/control_flow.o $(OUT)/reaching_definitions.o
+$(OUT)/data_dependencies.o: $(OUT)/control_flow.o $(OUT)/flint_flow.o $(OUT)/flint_semantics.o \
+    $(OUT)/reaching_definitions.o
 $(OUT)/data_output.o: $(OUT)/cfg_output.o $(OUT)/control_flow.o $(OUT)/data_dependencies.o \
     $(OUT)/flint_statements.o $(OUT)/json_output.o $(OUT)/procedure_sources.o \
     $(OUT)/semantic_views.o
