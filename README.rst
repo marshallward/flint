@@ -127,6 +127,11 @@ Use `--loops <docs/cli.rst#natural-loops>`_ to inspect loop headers,
 nesting and exits, including loops formed with ``GO TO``.
 Use `--reaching <docs/cli.rst#reaching-definitions>`_ to trace possible
 sources of scalar values across branches and loop iterations.
+Use `--data-deps <docs/cli.rst#data-dependencies>`_ to inspect candidate
+scalar and array dependencies and
+`--loop-deps <docs/cli.rst#loop-carried-dependencies>`_ to find which
+loops may carry them. These experimental reports cannot certify
+parallel safety.
 Use ``flint cfg --unreachable src/`` to find code with no path from a
 procedure entry point.
 The `semantic reports <docs/cli.rst#semantic-reports>`_ show declarations,

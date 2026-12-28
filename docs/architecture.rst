@@ -104,9 +104,14 @@ independently of analysis. The existing ``declared_types``, ``flint_standards``,
 ``flint_project`` and ``formatting`` exports remain available to library clients.
 
 The argument parser and report writers share settings in ``report_options``.
-``cfg_command`` selects procedures and runs the requested analyses. Only
-``--reaching`` builds a semantic index. ``cfg_output`` renders structural
-graphs and diagnostics; ``reaching_output`` renders scalar read results.
+``cfg_command`` selects procedures and runs the requested analyses.
+Structural queries use the expanded syntax and control-flow graph.
+``--reaching``, ``--data-deps`` and ``--loop-deps`` also build a
+semantic index and use project lookup for multi-file input.
+``cfg_output`` renders structural graphs and diagnostics. Separate
+writers render reaching definitions, data graphs and loop summaries.
+See the `dependency analysis review <dependency-review.rst>`_ for the
+evidence each pass consumes and the limits of its conclusions.
 
 Keep Fortran basenames unique: the Makefile puts objects in one build
 directory. Make discovers ``src/*.f90`` and ``src/*/*.f90``. Files in

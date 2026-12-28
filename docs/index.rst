@@ -21,6 +21,8 @@ Native command-line tool (flint)
 * `Module coupling <cli.rst#module-coupling>`_.
 * `Procedure complexity <cli.rst#procedure-complexity>`_.
 * `Control-flow graphs <cli.rst#control-flow-graphs>`_.
+* `Data dependencies <cli.rst#data-dependencies>`_ and
+  `loop-carried dependencies <cli.rst#loop-carried-dependencies>`_.
 * `Symbols, imports, procedures and effects <cli.rst#semantic-reports>`_.
 * `Selecting files and preprocessor branches <cli.rst#source-selection>`_.
 * `Statement tags <cli.rst#statement-tags-and-declaration-spans>`_ and
@@ -85,5 +87,7 @@ Maintenance
   project bindings and scope.
 * `Effects review <effects-review.rst>`_: Fortran definition contexts,
   storage identity, procedure effects and MOM6 measurements.
+* `Dependency analysis review <dependency-review.rst>`_: interpreting
+  loop results, correctness checks, architecture and remaining limits.
 * `Releasing Flint <releasing.rst>`_: tag the source, verify the builds
   and publish to GitHub and PyPI.
