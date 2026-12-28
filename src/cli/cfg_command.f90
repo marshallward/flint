@@ -15,9 +15,9 @@ module cfg_command
     use report_options, only: cfg_options
     use cfg_output, only: finding, report_findings, render, tokens, num
     use reaching_output, only: reaching_report
-    use data_dependencies, only: data_graph, build_data_graph
+    use data_dependencies, only: data_graph
     use data_output, only: data_report
-    use loop_dependencies, only: loop_summary, analyze_loop_dependencies
+    use loop_dependencies, only: loop_summary, analyze_dependencies
     use loop_dependency_output, only: loop_dependency_report
     implicit none
     private
@@ -206,16 +206,14 @@ contains
         else
             call idx%build(expanded)
         end if
-        call analyze_reaching(idx,g,info,file_id,include_writes=.not.request%reaching)
-        if (request%data_deps.or.request%loop_deps) then
-            call build_data_graph(g,info,deps,idx,file_id)
-            if (request%loop_deps) then
-                call analyze_loop_dependencies(idx,g,info,deps,loops)
-                call loop_dependency_report(file,body,g,deps,loops,mode)
-            else
-                call data_report(file,body,g,deps,mode)
-            end if
+        if (request%loop_deps) then
+            call analyze_dependencies(idx,g,deps,loops,file_id)
+            call loop_dependency_report(file,body,g,deps,loops,mode)
+        else if (request%data_deps) then
+            call analyze_dependencies(idx,g,deps,file_id=file_id)
+            call data_report(file,body,g,deps,mode)
         else
+            call analyze_reaching(idx,g,info,file_id,include_writes=.false.)
             call reaching_report(file,body,g,info,mode=='json')
         end if
     end subroutine

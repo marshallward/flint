@@ -14,7 +14,7 @@ module control_flow
         stmt_goto, stmt_arithmetic_if, stmt_call, stmt_read, stmt_endfile, stmt_interface, stmt_type, stmt_entry
     implicit none
     private
-    public :: flow_graph, flow_origin, build_flow
+    public :: flow_graph, flow_origin, flow_successors, build_flow
     integer, parameter, public :: unknown_reach=0, reachable=1, unreachable=2
 
     type flow_action
@@ -46,7 +46,32 @@ module control_flow
     contains
         procedure :: analyze
     end type
+    ! Optional index for forward searches. Actions in unreachable
+    ! blocks have no owner. Edge IDs preserve branch and latch kinds.
+    type flow_successors
+        integer, allocatable :: owner(:), first(:), next(:)
+    contains
+        procedure :: build => index_successors
+    end type
 contains
+    subroutine index_successors(self,g)
+        class(flow_successors), intent(out) :: self
+        type(flow_graph), intent(in) :: g
+        integer :: b,e
+        allocate(self%owner(size(g%actions)),self%first(size(g%blocks)),source=0)
+        allocate(self%next(size(g%edges)))
+        do b=2,size(g%blocks)
+            associate(bb=>g%blocks(b))
+                if (bb%reach==reachable.and.bb%first>0) self%owner(bb%first:bb%last)=b
+            end associate
+        end do
+        do e=1,size(g%edges)
+            b=g%edges(e)%source
+            self%next(e)=self%first(b)
+            self%first(b)=e
+        end do
+    end subroutine
+
     pure logical function matches(self,other)
         class(flow_origin), intent(in) :: self
         type(flow_origin), intent(in) :: other

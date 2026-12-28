@@ -14,7 +14,7 @@ $(OUT)/argument_usage.o: $(OUT)/attribute_objects.o $(OUT)/declarations.o $(OUT)
     $(OUT)/flint_semantics.o $(OUT)/flint_statements.o
 $(OUT)/array_dependencies.o: $(OUT)/control_flow.o $(OUT)/data_dependencies.o \
     $(OUT)/declared_types.o $(OUT)/flint_effects.o $(OUT)/flint_flow.o $(OUT)/flint_roles.o \
-    $(OUT)/flint_semantics.o $(OUT)/flint_statements.o
+    $(OUT)/flint_semantics.o $(OUT)/flint_statements.o $(OUT)/reaching_definitions.o
 $(OUT)/array_specs.o: $(OUT)/declarations.o $(OUT)/expressions.o $(OUT)/flint_lexical.o \
     $(OUT)/semantic_views.o
 $(OUT)/array_values.o: $(OUT)/array_characteristics.o $(OUT)/array_specs.o \

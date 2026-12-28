@@ -1107,7 +1107,24 @@ tracked candidates on that unit. Unsupported statements, branches
 and gaps can discard history. Zero matches cannot prove that no
 transfer is pending. Call ``io%reset()`` before switching views.
 
-For a graph query, import ``reaching_info`` and ``analyze_reaching`` from
+For a data graph with optional loop summaries, use the combined inquiry::
+
+    use data_dependencies, only: data_graph
+    use loop_dependencies, only: loop_summary, analyze_dependencies
+    type(data_graph) :: deps
+    type(loop_summary), allocatable :: loops(:)
+
+    call analyze_dependencies(idx,g,deps,loops)
+
+Omit ``loops`` for the graph alone. For a linked view, supply
+``file_id=`` as described below. Both forms share one pass through
+the reachable statements for scalar and array effects. Loop summaries
+index the returned graph's edges. Check ``allocated(deps%nodes)``
+before using the results. For separate reaching results and a data
+graph in one pass, use ``analyze_data_dependencies(idx,g,info,deps)``
+from ``data_dependencies``.
+
+For a scalar query, import ``reaching_info`` and ``analyze_reaching`` from
 ``reaching_definitions``. Call ``analyze_reaching(idx,g,info)`` with a
 validated graph from ``control_flow::build_flow`` and a semantic index built on the same primary view
 (including expanded statements). For a linked index, pass ``file_id=`` with

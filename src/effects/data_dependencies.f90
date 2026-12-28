@@ -1,13 +1,13 @@
 ! Intraprocedural data dependencies. Keep each read
 ! occurrence distinct even when two operands have the same producer.
 module data_dependencies
-    use control_flow, only: flow_graph, flow_origin
+    use control_flow, only: flow_graph, flow_origin, flow_successors
     use reaching_definitions, only: reaching_info
     use flint_semantics, only: semantic_index
     use flint_flow, only: distance_axis
     implicit none
     private
-    public :: data_graph, data_edge, data_node, array_issue, build_data_graph
+    public :: data_graph, data_edge, data_node, array_issue, build_data_graph, analyze_data_dependencies
 
     ! Filter against enclosing DO openings only. A single opening
     ! identifies an individual axis group in a partial distance.
@@ -39,11 +39,19 @@ module data_dependencies
         logical :: loop_ready=.false.
     end type
     interface
-        module subroutine array_edges(idx,g,nodes,edges,file_id)
+        module subroutine analyze_data_dependencies(idx,g,info,graph,file_id,forward)
             type(semantic_index), intent(inout) :: idx
             type(flow_graph), intent(in) :: g
-            type(data_node), intent(inout) :: nodes(:)
-            type(data_edge), allocatable, intent(inout) :: edges(:)
+            type(reaching_info), intent(out) :: info
+            type(data_graph), intent(out) :: graph
+            integer, optional, intent(in) :: file_id
+            type(flow_successors), optional, intent(out) :: forward
+        end subroutine
+        module subroutine graph_with_arrays(idx,g,info,graph,file_id)
+            type(semantic_index), intent(inout) :: idx
+            type(flow_graph), intent(in) :: g
+            type(reaching_info), intent(in) :: info
+            type(data_graph), intent(out) :: graph
             integer, optional, intent(in) :: file_id
         end subroutine
     end interface
@@ -55,18 +63,29 @@ contains
         type(semantic_index), optional, intent(inout) :: idx
         integer, optional, intent(in) :: file_id
         type(data_node), allocatable :: nodes(:)
-        integer :: i,j,n,k
 
         if (.not.allocated(info%reads)) return
         if (.not.info%origin%matches(g%origin).or.allocated(g%problem)) return
         if (present(idx)) then
             if (.not.g%origin%snapshot%matches(idx%context%snapshot)) return
+            call graph_with_arrays(idx,g,info,graph,file_id)
+        else
+            graph%origin=g%origin
+            allocate(nodes(size(g%actions)))
+            call scalar_edges(info,nodes,graph%edges)
+            graph%nodes=pack(nodes,nodes%action/=0)
         end if
-        graph%origin=g%origin
-        allocate(nodes(size(g%actions)))
+    end subroutine
+
+    subroutine scalar_edges(info,nodes,edges)
+        type(reaching_info), intent(in) :: info
+        type(data_node), intent(inout) :: nodes(:)
+        type(data_edge), allocatable, intent(out) :: edges(:)
+        integer :: i,j,n,k
         do i=1,size(info%barriers)
             j=info%barriers(i)
-            nodes(j)=data_node(j,barrier=.true.)
+            nodes(j)%action=j
+            nodes(j)%barrier=.true.
         end do
         n=0
         do i=1,size(info%reads)
@@ -81,7 +100,7 @@ contains
                 end associate
             end do
         end if
-        allocate(graph%edges(n))
+        allocate(edges(n))
         n=0
         do i=1,size(info%reads)
             associate(r=>info%reads(i))
@@ -102,29 +121,24 @@ contains
                     do j=1,size(w%reads)
                         k=w%reads(j)
                         n=n+1
-                        graph%edges(n)=data_edge(info%reads(k)%action,w%action,info%reads(k)%token, &
+                        edges(n)=data_edge(info%reads(k)%action,w%action,info%reads(k)%token, &
                             w%declaration,w%reads_unknown,'WAR',w%token)
                     end do
                     do j=1,size(w%definitions)
                         n=n+1
-                        graph%edges(n)=data_edge(w%definitions(j),w%action,w%token,w%declaration, &
+                        edges(n)=data_edge(w%definitions(j),w%action,w%token,w%declaration, &
                             w%unknown,'WAW',w%token)
                     end do
                 end associate
             end do
         end if
-        if (present(idx)) then
-            call array_edges(idx,g,nodes,graph%edges,file_id)
-            graph%loop_ready=allocated(info%writes)
-        end if
-        graph%nodes=pack(nodes,nodes%action/=0)
     contains
         subroutine connect(source)
             integer, intent(in) :: source
             nodes(source)%action=source
             n=n+1
             associate(r=>info%reads(i))
-                graph%edges(n)=data_edge(source,r%action,r%token,r%declaration,r%unknown)
+                edges(n)=data_edge(source,r%action,r%token,r%declaration,r%unknown)
             end associate
         end subroutine
     end subroutine

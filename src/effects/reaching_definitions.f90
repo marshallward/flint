@@ -22,6 +22,24 @@ module reaching_definitions
     private
     public :: reaching_info, reaching_read, reaching_write, analyze_reaching
 
+    ! A combined query can consume the same evidence before the scratch
+    ! result is reused. A split IF visits both actions with one result.
+    type, abstract, public :: action_visitor
+    contains
+        procedure(visit_action), deferred :: visit
+    end type
+    abstract interface
+        subroutine visit_action(self,idx,g,a,r,file_id)
+            import action_visitor,semantic_index,flow_graph,statement_effects
+            class(action_visitor), intent(inout) :: self
+            type(semantic_index), intent(in) :: idx
+            type(flow_graph), intent(in) :: g
+            integer, intent(in) :: a
+            type(statement_effects), intent(in) :: r
+            integer, optional, intent(in) :: file_id
+        end subroutine
+    end interface
+
     type reaching_read
         integer :: action=0, token=0, declaration=0
         ! An uncertain incoming value can still be invariant in this loop.
@@ -47,12 +65,13 @@ module reaching_definitions
     end type
 contains
     ! idx and g must use the same expanded token and statement numbering.
-    subroutine analyze_reaching(idx,g,info,file_id,include_writes)
+    subroutine analyze_reaching(idx,g,info,file_id,include_writes,visitor)
         type(semantic_index), intent(inout) :: idx
         type(flow_graph), intent(in) :: g
         type(reaching_info), intent(out) :: info
         integer, optional, intent(in) :: file_id
         logical, optional, intent(in) :: include_writes
+        class(action_visitor), optional, intent(inout) :: visitor
         type(statement_effects) :: r
         type(effect_workspace) :: work
         type(reaching_read), allocatable :: reads(:),more(:)
@@ -112,6 +131,7 @@ contains
                 first_read(a)=nreads+1
                 call collect()
                 last_read(a)=nreads
+                if (present(visitor)) call visitor%visit(idx,g,a,r,file_id)
             end do
         end do
         info%barriers=pack([(i,i=1,m)],barrier.or.limited%scope/=0.or.call_gap)

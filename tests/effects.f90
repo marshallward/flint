@@ -672,11 +672,12 @@ contains
         use control_flow, only: flow_graph, build_flow
         use reaching_definitions, only: reaching_info, analyze_reaching
         use data_dependencies, only: data_graph, build_data_graph
-        use loop_dependencies, only: loop_summary, analyze_loop_dependencies
+        use loop_dependencies, only: loop_summary, analyze_loop_dependencies, analyze_dependencies
         type(flow_graph) :: g,other
         type(reaching_info) :: info,raw
         type(data_graph) :: deps,partial
-        type(loop_summary), allocatable :: loops(:)
+        type(loop_summary), allocatable :: loops(:),combined(:)
+        integer :: e
         call file%load_string('inputs.f90','subroutine run; integer i,a(8); do i=2,8; a(i)=a(i-1); end do; end; '// &
             'subroutine next; integer x; x=1; end',ok)
         if (.not.ok) error stop 'dependency inputs'
@@ -689,6 +690,18 @@ contains
         if (.not.allocated(loops)) error stop 'full graph rejected'
         if (size(loops)/=1) error stop 'loop count'
         if (loops(1)%status/='carried') error stop 'missing array recurrence'
+        call analyze_dependencies(idx,g,partial,combined)
+        if (.not.partial%loop_ready.or..not.allocated(combined)) error stop 'combined dependencies'
+        if (size(combined)/=size(loops).or.size(partial%edges)/=size(deps%edges).or. &
+            size(partial%nodes)/=size(deps%nodes)) error stop 'combined result sizes'
+        if (any(partial%nodes%action/=deps%nodes%action).or.any(partial%nodes%barrier.neqv.deps%nodes%barrier).or. &
+            any(partial%edges%source/=deps%edges%source).or.any(partial%edges%target/=deps%edges%target).or. &
+            any(partial%edges%kind/=deps%edges%kind)) error stop 'combined nodes and edges'
+        if (combined(1)%status/=loops(1)%status.or.size(combined(1)%carried)/=size(loops(1)%carried)) &
+            error stop 'combined loop classification'
+        if (any(combined(1)%carried/=loops(1)%carried)) error stop 'combined carried indices'
+        e=combined(1)%carried(1)
+        if (any(partial%edges(e)%axes%distance/=deps%edges(e)%axes%distance)) error stop 'combined distance'
         call build_data_graph(g,info,partial)
         if (.not.allocated(partial%nodes)) error stop 'scalar graph rejected'
         call analyze_loop_dependencies(idx,g,info,partial,loops)
@@ -705,6 +718,8 @@ contains
         call file%load_string('inputs.f90','subroutine run; integer x; x=1; end',ok)
         if (.not.ok) error stop 'revised dependency inputs'
         call idx%build(file)
+        call analyze_dependencies(idx,g,partial,combined)
+        if (allocated(partial%nodes).or.allocated(combined)) error stop 'stale combined analysis'
         call analyze_loop_dependencies(idx,g,info,deps,loops)
         if (allocated(loops)) error stop 'stale summary'
         call build_data_graph(g,info,partial,idx)

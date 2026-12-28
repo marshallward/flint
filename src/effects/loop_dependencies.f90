@@ -1,15 +1,15 @@
 ! Attribute candidate dependencies to reachable structured DO headers.
 module loop_dependencies
-    use control_flow, only: flow_graph, reachable
+    use control_flow, only: flow_graph, flow_successors
     use loop_distances, only: distance_info, read_axes
     use flint_semantics, only: semantic_index
     use flint_statements, only: stmt_do, stmt_goto, stmt_exit, stmt_return, stmt_stop, stmt_error_stop, &
         stmt_arithmetic_if, stmt_fail_image, stmt_cycle
-    use data_dependencies, only: data_graph, data_edge
+    use data_dependencies, only: data_graph, data_edge, analyze_data_dependencies
     use reaching_definitions, only: reaching_info
     implicit none
     private
-    public :: loop_summary, loop_issue, analyze_loop_dependencies
+    public :: loop_summary, loop_issue, analyze_loop_dependencies, analyze_dependencies
 
     type loop_issue
         integer :: action
@@ -24,40 +24,56 @@ module loop_dependencies
         type(loop_issue), allocatable :: issues(:),warnings(:)
     end type
 contains
+    ! One selected view, one stream of statement effects. The graph
+    ! owns the edges referenced by the optional loop summaries.
+    subroutine analyze_dependencies(idx,g,deps,loops,file_id)
+        type(semantic_index), intent(inout) :: idx
+        type(flow_graph), intent(in) :: g
+        type(data_graph), intent(out) :: deps
+        type(loop_summary), allocatable, optional, intent(out) :: loops(:)
+        integer, optional, intent(in) :: file_id
+        type(reaching_info) :: info
+        type(flow_successors) :: forward
+        call analyze_data_dependencies(idx,g,info,deps,file_id,forward)
+        if (.not.present(loops).or..not.deps%loop_ready) return
+        call summarize_loops(idx,g,info,deps,forward,loops)
+    end subroutine
+
     subroutine analyze_loop_dependencies(idx,g,info,deps,loops)
         type(semantic_index), intent(in) :: idx
         type(flow_graph), intent(in) :: g
         type(reaching_info), intent(in) :: info
         type(data_graph), intent(in) :: deps
         type(loop_summary), allocatable, intent(out) :: loops(:)
-        integer, allocatable :: owner(:),succ(:),link(:),writer(:),node(:),queue(:),edges(:),trips(:)
-        integer, allocatable :: invariant(:)
-        type(loop_issue), allocatable :: issues(:),warnings(:)
-        logical, allocatable :: seen(:),conflict(:)
-        integer :: m,a,b,i,h,n,opening,closing,ne,ni,nw
-        type(distance_info), allocatable :: controls(:)
-        logical :: repeats
+        type(flow_successors) :: forward
 
         if (.not.allocated(deps%nodes).or..not.allocated(info%writes)) return
         if (.not.deps%loop_ready.or.allocated(g%problem)) return
         if (.not.g%origin%snapshot%matches(idx%context%snapshot)) return
         if (.not.info%origin%matches(g%origin).or..not.deps%origin%matches(g%origin)) return
+        call forward%build(g)
+        call summarize_loops(idx,g,info,deps,forward,loops)
+    end subroutine
+
+    subroutine summarize_loops(idx,g,info,deps,forward,loops)
+        type(semantic_index), intent(in) :: idx
+        type(flow_graph), intent(in) :: g
+        type(reaching_info), intent(in) :: info
+        type(data_graph), intent(in) :: deps
+        type(flow_successors), intent(in) :: forward
+        type(loop_summary), allocatable, intent(out) :: loops(:)
+        integer, allocatable :: writer(:),node(:),queue(:),edges(:),trips(:),invariant(:)
+        type(loop_issue), allocatable :: issues(:),warnings(:)
+        logical, allocatable :: seen(:),conflict(:)
+        integer :: m,a,i,h,n,opening,closing,ne,ni,nw
+        type(distance_info), allocatable :: controls(:)
+        logical :: repeats
         m=size(g%actions)
-        allocate(owner(m),writer(m),node(m),succ(size(g%blocks)),source=0)
+        allocate(writer(m),node(m),source=0)
         allocate(trips(m),source=-1)
         allocate(warnings(2*m))
         allocate(invariant(m),source=0)
-        allocate(queue(m),seen(m),conflict(m),link(size(g%edges)),edges(size(deps%edges)),issues(m+1))
-        do b=2,size(g%blocks)
-            associate(bb=>g%blocks(b))
-                if (bb%reach==reachable.and.bb%first>0) owner(bb%first:bb%last)=b
-            end associate
-        end do
-        do i=1,size(g%edges)
-            b=g%edges(i)%source
-            link(i)=succ(b)
-            succ(b)=i
-        end do
+        allocate(queue(m),seen(m),conflict(m),edges(size(deps%edges)),issues(m+1))
         do i=1,size(info%writes)
             writer(info%writes(i)%action)=info%writes(i)%declaration
         end do
@@ -74,11 +90,11 @@ contains
         do i=1,size(deps%nodes)
             node(deps%nodes(i)%action)=i
         end do
-        allocate(loops(count(owner/=0.and.g%actions%kind==stmt_do)))
+        allocate(loops(count(forward%owner/=0.and.g%actions%kind==stmt_do)))
         allocate(controls(size(loops)))
         n=0
         do h=2,m
-            if (owner(h)==0.or.g%actions(h)%kind/=stmt_do) cycle
+            if (forward%owner(h)==0.or.g%actions(h)%kind/=stmt_do) cycle
             n=n+1
             loops(n)%header=h
             opening=g%actions(h)%statement
@@ -103,7 +119,7 @@ contains
             end if
             do a=h,m
                 if (a>h.and.g%actions(a)%statement>closing) exit
-                if (owner(a)==0) cycle
+                if (forward%owner(a)==0) cycle
                 call check_action(a)
             end do
             do i=1,size(deps%edges)
@@ -229,8 +245,8 @@ contains
             do while(front<=tail)
                 current=queue(front)
                 front=front+1
-                block=owner(current)
-                edge=succ(block)
+                block=forward%owner(current)
+                edge=forward%first(block)
                 if (current<g%blocks(block)%last) edge=-1
                 do while(edge/=0)
                     if (edge<0) then
@@ -238,7 +254,7 @@ contains
                         edge=0
                     else
                         via=edge
-                        edge=link(edge)
+                        edge=forward%next(edge)
                         if (trips(current)==0.and.g%edges(via)%kind=='body') cycle
                         next=g%blocks(g%edges(via)%target)%first
                     end if

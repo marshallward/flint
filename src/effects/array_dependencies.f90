@@ -2,6 +2,7 @@
 ! the iterations; CFG paths constrain the ordering within an iteration.
 submodule (data_dependencies) array_dependencies
     use control_flow, only: reachable
+    use reaching_definitions, only: analyze_reaching, action_visitor
     use flint_semantics, only: statement_effects, effect_workspace
     use flint_effects, only: effect_read, effect_define, evidence_direct, select_index, select_component, &
         select_unknown, loop_iteration, concurrent_iteration, locality_shared
@@ -22,77 +23,100 @@ submodule (data_dependencies) array_dependencies
         integer :: writer=0
         logical :: gap=.false.
     end type
-contains
-    module procedure array_edges
+    type, extends(action_visitor) :: array_scan
+        type(data_node), allocatable :: nodes(:)
         type(action_record), allocatable :: records(:)
         type(access_site), allocatable :: sites(:)
+        integer, allocatable :: head(:),header(:)
+        integer :: count=0
+    contains
+        procedure :: visit => collect_arrays
+    end type
+contains
+    module procedure analyze_data_dependencies
+        type(array_scan) :: scan
+        type(flow_successors) :: local
+        if (allocated(g%problem).or..not.g%origin%snapshot%matches(idx%context%snapshot)) return
+        call initialize(scan,idx,g)
+        call analyze_reaching(idx,g,info,file_id,include_writes=.true.,visitor=scan)
+        if (.not.allocated(info%reads)) return
+        if (present(forward)) then
+            call finish(scan,idx,g,info,graph,forward)
+        else
+            call finish(scan,idx,g,info,graph,local)
+        end if
+    end procedure
+
+    ! Standalone graph construction already has scalar results.
+    module procedure graph_with_arrays
+        type(array_scan) :: scan
+        type(flow_successors) :: forward
         type(statement_effects) :: r
         type(effect_workspace) :: work
-        integer, allocatable :: head(:),block(:),succ(:),link(:),header(:),queue(:)
-        logical, allocatable :: seen(:)
-        integer :: m,a,b,e,j,k,s,last,n,used,gaps
-        logical :: condition
-
-        m=size(g%actions)
-        allocate(records(m),sites(m),queue(m),seen(m),link(size(g%edges)))
-        allocate(head(size(idx%context%hash)),block(m),succ(size(g%blocks)),header(size(idx%items)),source=0)
-        do e=1,size(g%edges)
-            b=g%edges(e)%source
-            link(e)=succ(b)
-            succ(b)=e
-        end do
-        n=0
+        integer :: a,b,s,last
+        call initialize(scan,idx,g)
         last=0
         do b=2,size(g%blocks)
             if (g%blocks(b)%reach/=reachable.or.g%blocks(b)%first==0) cycle
             do a=g%blocks(b)%first,g%blocks(b)%last
-                block(a)=b
                 s=g%actions(a)%statement
-                if (g%actions(a)%kind==stmt_do) header(s)=a
                 if (s/=last) call idx%statement_effects(s,r,work,concurrent_controls=.true.)
                 last=s
-                do j=1,r%count
-                    call capture(a,j)
-                end do
-                condition=g%actions(a)%kind==stmt_if_stmt
-                gaps=r%storage_gaps(condition)
-                records(a)%gap=gaps/=0.or.nodes(a)%array_unknown
-                nodes(a)%element_write=records(a)%writer/=0.and.gaps==0
-                nodes(a)%ieee_gap=merge(r%ieee_condition,r%ieee_action,condition)
-                if (nodes(a)%ieee_gap) nodes(a)%action=a
-                nodes(a)%alias_gap=gaps==gap_alias
+                call scan%visit(idx,g,a,r,file_id)
             end do
         end do
-        used=size(edges)
-        do j=1,n
-            ! A single write may revisit the same element, e.g. a(i)
-            ! inside an outer k loop. Flag an unconstrained self pair.
-            if (sites(j)%write) call compare(j,j)
-            k=sites(j)%previous
-            do while(k/=0)
-                if (sites(j)%write.or.sites(k)%write) call compare(k,j)
-                k=sites(k)%previous
-            end do
-        end do
-        if (used<size(edges)) edges=edges(:used)
-    contains
-        subroutine report(action,issue)
-            integer, intent(in) :: action
-            type(array_issue), intent(in) :: issue
-            integer :: k
-            associate(item=>nodes(action))
-                item%array_unknown=.true.
-                if (.not.allocated(item%array_issues)) allocate(item%array_issues(0))
-                do k=1,size(item%array_issues)
-                    associate(old=>item%array_issues(k))
-                        if (old%token/=issue%token.or.old%cause/=issue%cause.or.old%first/=issue%first) cycle
-                        old%last=max(old%last,issue%last)
-                        return
-                    end associate
-                end do
-                item%array_issues=[item%array_issues,issue]
+        call finish(scan,idx,g,info,graph,forward)
+    end procedure
+
+    subroutine initialize(scan,idx,g)
+        type(array_scan), intent(out) :: scan
+        type(semantic_index), intent(in) :: idx
+        type(flow_graph), intent(in) :: g
+        integer :: m
+        m=size(g%actions)
+        allocate(scan%nodes(m),scan%records(m),scan%sites(m))
+        allocate(scan%head(size(idx%context%hash)),scan%header(size(idx%items)),source=0)
+    end subroutine
+
+    subroutine report(item,issue)
+        type(data_node), intent(inout) :: item
+        type(array_issue), intent(in) :: issue
+        integer :: k
+        item%array_unknown=.true.
+        if (.not.allocated(item%array_issues)) allocate(item%array_issues(0))
+        do k=1,size(item%array_issues)
+            associate(old=>item%array_issues(k))
+                if (old%token/=issue%token.or.old%cause/=issue%cause.or.old%first/=issue%first) cycle
+                old%last=max(old%last,issue%last)
+                return
             end associate
-        end subroutine
+        end do
+        item%array_issues=[item%array_issues,issue]
+    end subroutine
+
+    subroutine collect_arrays(self,idx,g,a,r,file_id)
+        class(array_scan), intent(inout) :: self
+        type(semantic_index), intent(in) :: idx
+        type(flow_graph), intent(in) :: g
+        integer, intent(in) :: a
+        type(statement_effects), intent(in) :: r
+        integer, optional, intent(in) :: file_id
+        integer :: j,gaps
+        logical :: condition
+        associate(act=>g%actions(a),node=>self%nodes(a),rec=>self%records(a))
+            if (act%kind==stmt_do) self%header(act%statement)=a
+            do j=1,r%count
+                call capture(a,j)
+            end do
+            condition=act%kind==stmt_if_stmt
+            gaps=r%storage_gaps(condition)
+            rec%gap=gaps/=0.or.node%array_unknown
+            node%element_write=rec%writer/=0.and.gaps==0
+            node%ieee_gap=merge(r%ieee_condition,r%ieee_action,condition)
+            if (node%ieee_gap) node%action=a
+            node%alias_gap=gaps==gap_alias
+        end associate
+    contains
 
         ! Classify the reference before retaining a copy of its effects.
         ! An intrinsic can read an element; only a direct assignment
@@ -143,7 +167,7 @@ contains
             integer :: id,t,l,root
             character(24) :: cause
             logical :: write
-            associate(ev=>r%events(event),act=>g%actions(action),rec=>records(action))
+            associate(ev=>r%events(event),act=>g%actions(action),rec=>self%records(action),node=>self%nodes(action))
                 id=ev%subject
                 if (id==0.or..not.any(ev%operation==[effect_read,effect_define])) return
                 write=ev%operation==effect_define
@@ -155,12 +179,12 @@ contains
                         if (.not.any(r%selections(o%first:o%last)%kind==select_index).and. &
                             .not.any(r%selections(o%first:o%last)%kind==select_unknown)) return
                     end if
-                    nodes(action)%action=action
-                    nodes(action)%array_access=.true.
+                    node%action=action
+                    node%array_access=.true.
                     root=o%root%declaration_token
                     cause=exclusion(o,ev,act%kind)
                     if (cause/='') then
-                        call report(action,array_issue(t,cause))
+                        call report(node,array_issue(t,cause))
                         return
                     end if
                     if (.not.allocated(rec%loops)) then
@@ -172,26 +196,68 @@ contains
                         if (act%kind==stmt_do) rec%loops=[rec%loops,act%statement]
                     end if
                     if (size(rec%loops)==0) then
-                        call report(action,array_issue(t,'array-outside-loop'))
+                        call report(node,array_issue(t,'array-outside-loop'))
                         return
                     end if
                     if (.not.allocated(rec%effects)) then
                         allocate(rec%effects)
                         call r%copy_active(rec%effects)
                     end if
-                    if (n==size(sites)) then
-                        allocate(more(2*n))
-                        more(:n)=sites
-                        call move_alloc(more,sites)
+                    if (self%count==size(self%sites)) then
+                        allocate(more(2*self%count))
+                        more(:self%count)=self%sites
+                        call move_alloc(more,self%sites)
                     end if
-                    n=n+1
-                    sites(n)=access_site(action,id,head(root),write)
-                    head(root)=n
-                    if (write) rec%writer=n
+                    self%count=self%count+1
+                    self%sites(self%count)=access_site(action,id,self%head(root),write)
+                    self%head(root)=self%count
+                    if (write) rec%writer=self%count
                 end associate
             end associate
         end subroutine
+    end subroutine
 
+    subroutine finish(scan,idx,g,info,graph,forward)
+        type(array_scan), intent(inout) :: scan
+        type(semantic_index), intent(in) :: idx
+        type(flow_graph), intent(in) :: g
+        type(reaching_info), intent(in) :: info
+        type(data_graph), intent(out) :: graph
+        type(flow_successors), intent(out) :: forward
+        call forward%build(g)
+        graph%origin=g%origin
+        call scalar_edges(info,scan%nodes,graph%edges)
+        call array_edges(idx,g,forward,scan%nodes,scan%records,scan%sites(:scan%count),scan%header,graph%edges)
+        graph%loop_ready=allocated(info%writes)
+        graph%nodes=pack(scan%nodes,scan%nodes%action/=0)
+    end subroutine
+
+    subroutine array_edges(idx,g,forward,nodes,records,sites,header,edges)
+        type(semantic_index), intent(in) :: idx
+        type(flow_graph), intent(in) :: g
+        type(flow_successors), intent(in) :: forward
+        type(data_node), intent(inout) :: nodes(:)
+        type(action_record), intent(in) :: records(:)
+        type(access_site), intent(in) :: sites(:)
+        integer, intent(in) :: header(:)
+        type(data_edge), allocatable, intent(inout) :: edges(:)
+        integer, allocatable :: queue(:)
+        logical, allocatable :: seen(:)
+        integer :: j,k,used
+        allocate(queue(size(g%actions)),seen(size(g%actions)))
+        used=size(edges)
+        do j=1,size(sites)
+            ! A single write may revisit the same element, e.g. a(i)
+            ! inside an outer k loop. Flag an unconstrained self pair.
+            if (sites(j)%write) call compare(j,j)
+            k=sites(j)%previous
+            do while(k/=0)
+                if (sites(j)%write.or.sites(k)%write) call compare(k,j)
+                k=sites(k)%previous
+            end do
+        end do
+        if (used<size(edges)) edges=edges(:used)
+    contains
         subroutine compare(i,j)
             integer, intent(in) :: i,j
             type(distance_info) :: d
@@ -272,9 +338,11 @@ contains
             integer, intent(in) :: i,j,first,last_opening
             character(*), intent(in) :: cause
             associate(x=>sites(i),y=>sites(j))
-                call report(x%action,array_issue(records(x%action)%effects%subjects(x%subject)%token,cause,first,last_opening))
+                call report(nodes(x%action),array_issue(records(x%action)%effects%subjects(x%subject)%token, &
+                    cause,first,last_opening))
                 if (i==j) return
-                call report(y%action,array_issue(records(y%action)%effects%subjects(y%subject)%token,cause,first,last_opening))
+                call report(nodes(y%action),array_issue(records(y%action)%effects%subjects(y%subject)%token, &
+                    cause,first,last_opening))
             end associate
         end subroutine
 
@@ -302,8 +370,8 @@ contains
                     if (overwritten(current,site,opening,uncertain)) cycle
                 end if
                 if (g%actions(current)%kind==stmt_goto) uncertain=.true.
-                owner=block(current)
-                edge=succ(owner)
+                owner=forward%owner(current)
+                edge=forward%first(owner)
                 if (current<g%blocks(owner)%last) edge=-1
                 do while(edge/=0)
                     if (edge<0) then
@@ -311,7 +379,7 @@ contains
                         edge=0
                     else
                         next=g%blocks(g%edges(edge)%target)%first
-                        edge=link(edge)
+                        edge=forward%next(edge)
                     end if
                     if (next==finish) then
                         found=.true.
@@ -371,5 +439,5 @@ contains
                 call move_alloc(d%axes,out%axes)
             end associate
         end subroutine
-    end procedure
+    end subroutine
 end submodule array_dependencies

@@ -5,6 +5,9 @@ Changelog
 Unreleased
 ==========
 
+* Share statement effects and forward CFG indexing in the native
+  ``analyze_dependencies`` inquiry used by ``--data-deps`` and
+  ``--loop-deps``. Retain only active effect entries for comparison.
 * Reject native dependency queries that mix source snapshots or procedure
   ranges, and loop summaries requested from incomplete graph passes.
 * Identify the reference and cause of array uncertainty in dependency
