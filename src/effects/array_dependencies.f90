@@ -175,7 +175,10 @@ contains
                         call report(action,array_issue(t,'array-outside-loop'))
                         return
                     end if
-                    if (.not.allocated(rec%effects)) allocate(rec%effects,source=r)
+                    if (.not.allocated(rec%effects)) then
+                        allocate(rec%effects)
+                        call r%copy_active(rec%effects)
+                    end if
                     if (n==size(sites)) then
                         allocate(more(2*n))
                         more(:n)=sites

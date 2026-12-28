@@ -100,6 +100,7 @@ module flint_effects
     contains
         procedure :: complete
         procedure :: storage_gaps
+        procedure :: copy_active
         procedure :: add_subject
         procedure :: select_part
         procedure :: add_control
@@ -140,6 +141,33 @@ contains
         if (self%other_environment) return
         if (self%ieee_condition.or.self%ieee_action) gaps=iand(gaps,not(gap_environment))
     end function
+
+    ! Preserve a statement across workspace reuse. Intrinsic assignment
+    ! would also copy spare slots left by the largest statement so far.
+    subroutine copy_active(self,copy)
+        class(statement_effects), intent(in) :: self
+        type(statement_effects), intent(out) :: copy
+        copy%snapshot=self%snapshot
+        copy%statement=self%statement
+        copy%gaps=self%gaps
+        copy%condition_gaps=self%condition_gaps
+        copy%ieee_condition=self%ieee_condition
+        copy%ieee_action=self%ieee_action
+        copy%other_environment=self%other_environment
+        copy%unit_number=self%unit_number
+        copy%transfer_id=self%transfer_id
+        copy%allocation_gap_only=self%allocation_gap_only
+        copy%simple_call=self%simple_call
+        copy%pure_function_gap_only=self%pure_function_gap_only
+        copy%count=self%count
+        copy%nsubjects=self%nsubjects
+        copy%nselections=self%nselections
+        copy%ncontrols=self%ncontrols
+        if (self%count>0) copy%events=self%events(:self%count)
+        if (self%nsubjects>0) copy%subjects=self%subjects(:self%nsubjects)
+        if (self%nselections>0) copy%selections=self%selections(:self%nselections)
+        if (self%ncontrols>0) copy%controls=self%controls(:self%ncontrols)
+    end subroutine
 
     subroutine add_control(self,opening,statement,kind)
         class(statement_effects), intent(inout) :: self

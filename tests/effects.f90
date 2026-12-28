@@ -641,8 +641,33 @@ program test_effects
             if (btest(g%direct,effect_define).or..not.btest(g%reachable,effect_define)) error stop 'linked module write'
         end associate
     end block
+    call check_compact_effects()
     call check_dependency_inputs()
 contains
+    subroutine check_compact_effects()
+        type(statement_effects) :: saved
+        integer :: token
+        call file%load_string('compact.f90','subroutine run; real a(20); integer i; do i=1,10; '// &
+            'a(i)=a(1)+a(2)+a(3)+a(4)+a(5)+a(6)+a(7)+a(8)+a(9); a(i)=a(i)*2.; end do; end',ok)
+        if (.not.ok) error stop 'compact effects input'
+        call idx%build(file)
+        call query(5)
+        call query(6)
+        if (size(r%subjects)<=r%nsubjects) error stop 'missing spare capacity'
+        call r%copy_active(saved)
+        if (size(saved%events)/=r%count.or.size(saved%subjects)/=r%nsubjects.or. &
+            size(saved%controls)/=r%ncontrols.or.size(saved%selections)/=r%nselections) error stop 'retained capacity'
+        if (.not.saved%snapshot%matches(r%snapshot).or.saved%statement/=6.or. &
+            .not.saved%ieee_action.or.saved%gaps/=r%gaps) error stop 'retained metadata'
+        token=r%subjects(1)%token
+        call query(5)
+        if (saved%subjects(1)%token/=token.or.saved%nselections/=2) error stop 'retained workspace alias'
+        call query(7)
+        call r%copy_active(saved)
+        if (allocated(saved%events).or.allocated(saved%subjects).or.allocated(saved%selections)) &
+            error stop 'empty statement copy'
+    end subroutine
+
     subroutine check_dependency_inputs()
         use control_flow, only: flow_graph, build_flow
         use reaching_definitions, only: reaching_info, analyze_reaching
