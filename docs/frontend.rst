@@ -861,6 +861,14 @@ still returns syntactic access modes.
   make the test incomplete. Events guarded by the current statement
   belong to the taken action. The whole-statement ``complete()`` check
   still uses ``gaps``.
+* ``allocation_gap_only`` means an ``ALLOCATE`` or ``DEALLOCATE``
+  statement recorded only the general allocation gap. Other effects
+  such as ``STAT=`` writes can still be present. The subject flag
+  ``intrinsic_allocatable`` identifies a known intrinsic allocation
+  target, including an allocatable component or a destination subject
+  to reallocation on assignment. Reaching definitions checks the flags,
+  all events and storage independence before preserving a local scalar
+  across the operation.
 
 For I/O, distinguish ``phase_error``, ``phase_eof`` and ``phase_eor``.
 ``effect_pending`` records possible asynchronous transfer;

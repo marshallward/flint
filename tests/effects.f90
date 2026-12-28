@@ -11,7 +11,7 @@ program test_effects
     use intrinsic_actions, only: action_contract, intrinsic_contract
     use intrinsic_catalog, only: procedures, generic_subroutine
     use flint_effects, only: loop_iteration, condition_true, condition_false, mask_true, mask_false, selected_arm, &
-        gap_control, gap_alias
+        gap_control, gap_alias, gap_implicit
     use flint_effects, only: effect_read, effect_define, effect_undefine, effect_invoke, effect_shape, &
         effect_associate, effect_disassociate, effect_target, effect_allocate, effect_deallocate, effect_io, &
         effect_sync, effect_invalidate, gap_body, gap_interface, gap_io, gap_statement, phase_entry, phase_iteration
@@ -74,11 +74,15 @@ program test_effects
     j=find(effect_shape,'a')
     call query(17)
     j=find(effect_allocate,'v')
+    if (.not.r%subjects(r%events(j)%subject)%intrinsic_allocatable) error stop 'allocation type'
+    if (.not.r%allocation_gap_only.or.r%gaps/=gap_implicit) error stop 'allocation gap'
     j=find(effect_undefine,'v')
     call query(18)
     j=find(effect_deallocate,'v')
+    if (.not.r%subjects(r%events(j)%subject)%intrinsic_allocatable) error stop 'deallocation type'
     j=find(effect_undefine,'v')
     call query(19)
+    if (r%allocation_gap_only) error stop 'stale allocation gap'
     j=find(effect_define,'buf')
     if (r%events(1)%operation/=effect_io) error stop 'internal file'
     call query(20)

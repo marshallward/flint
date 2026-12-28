@@ -3,7 +3,8 @@
 module reaching_definitions
     use control_flow, only: flow_graph, reachable
     use flint_semantics, only: semantic_index, statement_effects, effect_workspace, attribute_info
-    use flint_effects, only: effect_read, effect_define, evidence_direct, phase_iteration
+    use flint_effects, only: effect_subject, effect_read, effect_define, evidence_direct, phase_iteration
+    use flint_effects, only: effect_allocate, effect_deallocate, effect_undefine
     use flint_effects, only: effect_shape, effect_presence, effect_allocation, effect_association, &
         effect_type, effect_length, effect_invoke, evidence_intrinsic
     use declared_types, only: attributes_known, is_constant, is_pointer, is_target, is_allocatable
@@ -24,7 +25,18 @@ module reaching_definitions
         type(reaching_read), allocatable :: reads(:)
         integer, allocatable :: barriers(:)
     end type
+    type limited_write
+        integer :: scope=0
+        integer, allocatable :: roots(:)
+    end type
 contains
+    logical function direct_object(obj)
+        type(effect_subject), intent(in) :: obj
+        direct_object=obj%root%declaration_token>0.and.obj%root%object_slot==0.and. &
+            .not.obj%indirect.and.obj%alias==0.and.obj%storage_group==0.and.obj%image==0.and. &
+            obj%locality==0.and.iand(obj%root%attributes,is_target+is_pointer)==0
+    end function
+
     ! idx and g must use the same expanded token and statement numbering.
     subroutine analyze_reaching(idx,g,info)
         type(semantic_index), intent(inout) :: idx
@@ -34,7 +46,8 @@ contains
         type(effect_workspace) :: work
         type(reaching_read), allocatable :: reads(:),more(:)
         integer, allocatable :: pred(:),link(:),block(:),writer(:),stack(:),seen(:),found(:)
-        integer, allocatable :: partial(:),declaration(:),local_scope(:)
+        integer, allocatable :: declaration(:),local_scope(:)
+        type(limited_write), allocatable :: limited(:)
         logical, allocatable :: barrier(:)
         integer :: n,m,a,b,e,i,j,s,t,count,last,top
         logical :: unsafe
@@ -44,7 +57,8 @@ contains
         if (g%blocks(n)%kind=='unresolved'.and.g%blocks(n)%reach==reachable) return
         m=size(g%actions)
         allocate(pred(n),link(size(g%edges)),block(m),writer(m),seen(m),found(m),source=0)
-        allocate(partial(m),declaration(size(idx%context%hash)),source=0)
+        allocate(limited(m))
+        allocate(declaration(size(idx%context%hash)),source=0)
         allocate(local_scope(size(declaration)),source=-1)
         allocate(stack(m),reads(16))
         allocate(barrier(m),source=.false.)
@@ -79,17 +93,19 @@ contains
                 call collect()
             end do
         end do
-        info%barriers=pack([(i,i=1,m)],barrier.or.partial/=0)
+        info%barriers=pack([(i,i=1,m)],barrier.or.limited%scope/=0)
         do i=1,count
             call trace(reads(i),i)
         end do
         info%reads=reads(:count)
     contains
         subroutine collect()
-            integer :: j,kind,t
+            integer :: j,kind,t,nroots,roots(r%count)
             kind=g%actions(a)%kind
             if (kind==stmt_continue.or.kind==stmt_entry) return
+            nroots=0
             barrier(a)=r%gaps/=0
+            if (kind/=stmt_if_stmt.and.r%allocation_gap_only) barrier(a)=.false.
             if (kind==stmt_if_stmt.and.r%condition_gaps>=0) barrier(a)=r%condition_gaps/=0
             do j=1,r%count
                 associate(ev=>r%events(j))
@@ -110,16 +126,26 @@ contains
                         end if
                         ! The DO header represents both initialization and increment.
                         if (kind==stmt_do.and.ev%phase==phase_iteration) cycle
+                        t=obj%root%declaration_token
+                        if (obj%intrinsic_allocatable.and.any(ev%operation==[effect_allocate,effect_deallocate, &
+                            effect_define,effect_undefine])) then
+                            ! A single statement can allocate several objects.
+                            ! Reallocation on assignment emits several events
+                            ! for the same destination.
+                            if (.not.direct_object(obj).or.ev%masked) then
+                                barrier(a)=.true.
+                            else if (.not.any(roots(:nroots)==t)) then
+                                nroots=nroots+1
+                                roots(nroots)=t
+                            end if
+                            cycle
+                        end if
                         if (ev%operation/=effect_read.and.ev%operation/=effect_define) then
                             barrier(a)=.true.
                             cycle
                         end if
-                        t=obj%root%declaration_token
                         if (iand(obj%root%attributes,is_constant)/=0) cycle
-                        if (t<=0.or.obj%root%object_slot/=0.or.obj%indirect.or.obj%alias/=0.or. &
-                            obj%storage_group/=0.or.obj%image/=0.or.obj%locality/=0.or. &
-                            iand(obj%root%attributes,is_target+is_pointer)/=0.or. &
-                            ev%evidence/=evidence_direct.or.ev%possible.or.ev%masked) then
+                        if (.not.direct_object(obj).or.ev%evidence/=evidence_direct.or.ev%possible.or.ev%masked) then
                             if (ev%operation==effect_define) barrier(a)=.true.
                             cycle
                         end if
@@ -127,10 +153,11 @@ contains
                             if (ev%operation/=effect_define) cycle
                             ! Preserve the root of a direct array or component
                             ! assignment, without treating it as a whole write.
-                            if (kind==stmt_assignment.and.partial(a)==0.and. &
+                            if (kind==stmt_assignment.and.nroots==0.and. &
                                 (obj%selected.or.obj%rank>0).and.obj%rank>=0.and. &
                                 iand(obj%root%attributes,attributes_known)/=0) then
-                                partial(a)=t
+                                nroots=1
+                                roots(1)=t
                             else
                                 barrier(a)=.true.
                             end if
@@ -156,6 +183,27 @@ contains
                     end associate
                 end associate
             end do
+            if (kind/=stmt_if_stmt.and..not.barrier(a)) call limit_writes(roots(:nroots))
+        end subroutine
+
+        subroutine limit_writes(roots)
+            integer, intent(in) :: roots(:)
+            integer :: k,d,scope
+            if (size(roots)==0) then
+                barrier(a)=r%allocation_gap_only
+                return
+            end if
+            barrier(a)=.true.
+            scope=idx%items(s)%scope
+            if (scope==0) return
+            do k=1,size(roots)
+                d=declaration(roots(k))
+                if (d==0) return
+                if (idx%items(d)%scope/=scope) return
+            end do
+            limited(a)%scope=scope
+            limited(a)%roots=roots
+            barrier(a)=.false.
         end subroutine
 
         ! Unequal tokens alone do not rule out argument or storage
@@ -163,17 +211,12 @@ contains
         ! including evidence from separate attribute statements and ENTRY.
         logical function uncertain(k,token) result(answer)
             integer, intent(in) :: k,token
-            integer :: d,scope
             answer=barrier(k)
-            if (answer.or.partial(k)==0) return
+            if (answer.or.limited(k)%scope==0) return
             answer=.true.
-            if (unsafe.or.partial(k)==token) return
-            d=declaration(partial(k))
-            if (d==0) return
-            scope=idx%items(g%actions(k)%statement)%scope
-            if (scope==0.or.idx%items(d)%scope/=scope) return
+            if (unsafe.or.any(limited(k)%roots==token)) return
             if (local_scope(token)<0) local_scope(token)=independent_scope(token)
-            answer=local_scope(token)/=scope
+            answer=local_scope(token)/=limited(k)%scope
         end function
 
         integer function independent_scope(token) result(scope)

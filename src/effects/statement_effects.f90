@@ -18,6 +18,7 @@ submodule (flint_semantics) statement_effect_analysis
         stmt_allocate, stmt_deallocate, stmt_read, stmt_write, stmt_endfile, stmt_lock, stmt_notify_wait
     use binding_maps, only: intrinsic_binding
     use declared_types, only: derived, unknown, whole, string_type, floating, cmplx_type, is_constant,declared_entity,is_procedure
+    use declared_types, only: attributes_known, is_polymorphic, is_target
     use flint_statements, only: stmt_declaration,stmt_exit,stmt_cycle,stmt_type,stmt_data
     use flint_effects, only: phase_initial
     use token_syntax, only: token_word
@@ -261,6 +262,7 @@ contains
         result%transfer_id=0
         result%gaps=0
         result%condition_gaps=-1
+        result%allocation_gap_only=.false.
         role=0
         call self%translate(s,current,shift)
         call storage_groups(self%context,self%scopes,self%names,work)
@@ -342,7 +344,6 @@ contains
             do k=1,work%regions%count
                 if (work%regions%items(k)%role==role_source) has_source=.true.
             end do
-            call gap(gap_implicit)
         case(stmt_read:stmt_endfile)
             call emit(effect_io)
             if (kind==stmt_wait) call emit(effect_wait)
@@ -482,6 +483,12 @@ contains
             end if
         end if
         call iteration_names(self,result,merge(current,0,controls%concurrent))
+        if (kind==stmt_allocate.or.kind==stmt_deallocate) then
+            ! Keep the general allocation gap distinct from gaps found
+            ! while evaluating bounds, SOURCE, or finalization effects.
+            result%allocation_gap_only=result%gaps==0
+            call gap(gap_implicit)
+        end if
     contains
         ! R805: an initial data/procedure target and a null initializer
         ! change association status, never the definition of the target.
@@ -1176,10 +1183,16 @@ contains
                     obj%storage_group==0.and.obj%root%declaration_token>0) result%transfer_id=obj%root%declaration_token
                 if (obj%indirect.or.obj%image/=0) call gap(gap_alias)
                 if (mode/=call_site.and.obj%root%declaration_token==0.and.obj%root%object_slot==0) call gap(gap_identity)
-                call result%add_subject(obj)
-                subject=result%nsubjects
                 category=work%facts(path)%category
                 complex_object=category==derived.or.category==unknown
+                if (alloc.and..not.complex_object.and.work%facts(path)%corank==0) then
+                    obj%intrinsic_allocatable=iand(b(part)%attributes,attributes_known)/=0.and. &
+                        iand(b(part)%attributes,is_pointer+is_target+is_polymorphic)==0.and. &
+                        (mode==allocate_object.or.mode==deallocate_object.or. &
+                         (mode==write_value.and.role==role_lhs.and.part==id))
+                end if
+                call result%add_subject(obj)
+                subject=result%nsubjects
                 if (complex_object.and.mode/=call_site) call gap(gap_implicit)
                 select case(mode)
                 case(read_value)

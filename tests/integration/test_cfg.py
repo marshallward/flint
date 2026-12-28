@@ -355,6 +355,51 @@ end
         read, = [r for r in result['reads'] if r['variable'] == 'x']
         self.assertTrue(read['unknown'])
 
+    def test_reaching_intrinsic_allocation(self):
+        result = self.reaching('''subroutine run(y)
+integer y,n
+type buffer
+  integer, allocatable :: data(:)
+end type
+type(buffer) buf
+integer, allocatable :: a(:)
+n=4
+allocate(a(n),buf%data(n),source=0)
+deallocate(a,buf%data)
+a=[n,n]
+y=n
+end
+''')
+        reads = [r for r in result['reads'] if r['variable'] == 'n']
+        self.assertEqual([r['read']['line'] for r in reads], [9, 9, 11, 11, 12])
+        for r in reads:
+            self.assertFalse(r['unknown'])
+            self.assertEqual([d['line'] for d in r['definitions']], [8])
+        self.assertEqual([b['line'] for b in result['barriers']], [9, 10, 11])
+
+    def test_reaching_allocation_with_other_effects(self):
+        for action in ['allocate(a(n),stat=i)', 'allocate(a(f(n)))', 'allocate(a(n),source=f(n))',
+                       'allocate(a(n),p(n))', 'allocate(a(n),obj)', 'deallocate(obj)']:
+            with self.subTest(action=action):
+                setup = 'allocate(obj)' if action == 'deallocate(obj)' else ''
+                result = self.reaching(f'''subroutine run(y)
+integer y,n,i
+integer, external :: f
+type resource
+  integer data
+end type
+type(resource), allocatable :: obj
+integer, allocatable :: a(:)
+integer, pointer :: p(:)
+{setup}
+n=4
+{action}
+y=n
+end
+''')
+                self.assertEqual(result['reads'][-1]['variable'], 'n')
+                self.assertTrue(result['reads'][-1]['unknown'])
+
     def test_reaching_conditional_transfers(self):
         result = self.reaching('''subroutine run(n,y)
 integer n,x,y

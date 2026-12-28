@@ -64,6 +64,9 @@ module flint_effects
         integer :: locality=0, local_token=0, construct=0
         integer :: storage_group=0
         integer :: storage_sequence=0,storage_offset=-1,storage_units=-1
+        ! Allocation target (possibly a component), with no derived-type
+        ! finalization or coarray synchronization of its own.
+        logical :: intrinsic_allocatable=.false.
     end type
     type effect_event
         integer :: operation=0, subject=0, phase=phase_evaluate, evidence=evidence_direct
@@ -82,6 +85,7 @@ module flint_effects
         type(effect_control), allocatable :: controls(:)
         integer :: ncontrols=0
         integer :: unit_number=-1, transfer_id=0
+        logical :: allocation_gap_only=.false.
     contains
         procedure :: complete
         procedure :: add_subject

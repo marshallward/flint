@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* ``flint cfg NAME --reaching`` preserves independent scalar definitions
+  across allocation, reallocation and deallocation of intrinsic objects.
 * ``flint cfg NAME --reaching`` preserves the sources of independent
   local scalars across direct writes to arrays and components.
 * ``flint cfg NAME --reaching`` traces direct scalar reads to possible

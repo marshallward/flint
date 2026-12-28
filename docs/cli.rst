@@ -480,6 +480,24 @@ components. The write still appears in ``barriers`` because Flint does
 not track the values of individual elements or components. Use each
 read's ``unknown`` flag to see whether its sources are uncertain.
 
+The same reasoning applies to allocation. For example::
+
+    subroutine resize(y)
+      integer, allocatable :: work(:)
+      integer n, y
+      n = 4
+      allocate(work(n))
+      work = [1, 2]
+      deallocate(work)
+      y = n
+    end
+
+The assignment can implicitly resize ``work``. Neither resizing this
+integer array nor explicitly allocating or freeing it changes the local
+scalar ``n``. Flint checks every allocation target. A pointer, a derived
+type that could run a finalizer, a ``STAT=`` write or an unresolved call
+in a bound can still make a read uncertain.
+
 Distinct dummy argument names alone do not establish independence.
 Pointers, targets and allocatables are outside the scalar analysis.
 Calls, unsupported writes and gaps in statement effects can make answers
