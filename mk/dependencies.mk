@@ -42,9 +42,10 @@ $(OUT)/build_dependencies.o: $(OUT)/association_syntax.o $(OUT)/bulk.o $(OUT)/fl
 $(OUT)/bulk.o: src/lexical/states.inc
 $(OUT)/cfg_command.o: $(OUT)/bulk.o $(OUT)/cfg_output.o $(OUT)/control_flow.o \
     $(OUT)/data_dependencies.o $(OUT)/data_output.o $(OUT)/flint_analysis.o $(OUT)/flint_semantics.o \
-    $(OUT)/flint_statements.o $(OUT)/flow_dominance.o $(OUT)/flow_loops.o $(OUT)/preprocess.o \
-    $(OUT)/procedure_sources.o $(OUT)/reaching_definitions.o $(OUT)/reaching_output.o \
-    $(OUT)/report_options.o $(OUT)/semantic_views.o
+    $(OUT)/flint_statements.o $(OUT)/flow_dominance.o $(OUT)/flow_loops.o $(OUT)/loop_dependencies.o \
+    $(OUT)/loop_dependency_output.o $(OUT)/preprocess.o $(OUT)/procedure_sources.o \
+    $(OUT)/reaching_definitions.o $(OUT)/reaching_output.o $(OUT)/report_options.o \
+    $(OUT)/semantic_views.o
 $(OUT)/cfg_output.o: $(OUT)/control_flow.o $(OUT)/flint_statements.o $(OUT)/flow_dominance.o \
     $(OUT)/flow_loops.o $(OUT)/json_output.o $(OUT)/procedure_sources.o $(OUT)/semantic_views.o
 $(OUT)/cli.o: $(OUT)/build_dependencies.o $(OUT)/bulk.o $(OUT)/cfg_command.o $(OUT)/cli_options.o \
@@ -209,6 +210,12 @@ $(OUT)/local_lifetimes.o: $(OUT)/array_characteristics.o $(OUT)/array_values.o \
     $(OUT)/attribute_inquiries.o $(OUT)/declarations.o $(OUT)/declared_types.o \
     $(OUT)/macro_records.o $(OUT)/procedure_interfaces.o $(OUT)/semantic_views.o $(OUT)/syntax.o \
     $(OUT)/type_facts.o
+$(OUT)/loop_dependencies.o: $(OUT)/control_flow.o $(OUT)/data_dependencies.o \
+    $(OUT)/flint_semantics.o $(OUT)/flint_statements.o $(OUT)/loop_distances.o \
+    $(OUT)/reaching_definitions.o
+$(OUT)/loop_dependency_output.o: $(OUT)/cfg_output.o $(OUT)/control_flow.o \
+    $(OUT)/data_dependencies.o $(OUT)/json_output.o $(OUT)/loop_dependencies.o \
+    $(OUT)/procedure_sources.o $(OUT)/semantic_views.o
 $(OUT)/loop_distances.o: $(OUT)/array_characteristics.o $(OUT)/array_specs.o $(OUT)/concurrent.o \
     $(OUT)/control_syntax.o $(OUT)/flint_statements.o $(OUT)/semantic_views.o $(OUT)/syntax.o \
     $(OUT)/token_syntax.o

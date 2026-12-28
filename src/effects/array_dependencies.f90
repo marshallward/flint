@@ -52,6 +52,8 @@ contains
                     call capture(a,j)
                 end do
                 records(a)%gap=r%gaps/=0.or.nodes(a)%array_unknown
+                nodes(a)%element_write=records(a)%writer/=0.and.r%gaps==0
+                if (nodes(a)%array_unknown) nodes(a)%unresolved_through=huge(0)
             end do
         end do
         used=size(edges)
@@ -142,17 +144,20 @@ contains
         subroutine compare(i,j)
             integer, intent(in) :: i,j
             type(distance_info) :: d
-            integer :: x,y,inner,axis,from,to,carry
+            integer :: x,y,inner,axis,from,to,carry,common
             logical :: uncertain
             x=sites(i)%action
             y=sites(j)%action
             associate(p=>records(x),q=>records(y))
-                if (size(p%loops)/=size(q%loops)) then
-                    call unresolved(x,y)
-                    return
-                end if
-                if (any(p%loops/=q%loops)) then
-                    call unresolved(x,y)
+                common=0
+                do axis=1,min(size(p%loops),size(q%loops))
+                    if (p%loops(axis)/=q%loops(axis)) exit
+                    common=axis
+                end do
+                if (common/=max(size(p%loops),size(q%loops))) then
+                    inner=0
+                    if (common>0) inner=p%loops(common)
+                    call unresolved(x,y,inner)
                     return
                 end if
                 inner=p%loops(size(p%loops))
@@ -160,7 +165,7 @@ contains
             end associate
             if (d%status==distance_disjoint) return
             if (d%status/=distance_candidate) then
-                call unresolved(x,y)
+                call unresolved(x,y,inner)
                 return
             end if
             from=i
@@ -170,7 +175,9 @@ contains
                 if (d%axes(axis)%distance==0) cycle
                 ! No before/after ordering between concurrent iterations.
                 if (d%axes(axis)%concurrent) then
-                    call unresolved(x,y)
+                    call unresolved(x,y,d%axes(axis)%opening)
+                    nodes(x)%concurrent_conflict=d%axes(axis)%opening
+                    nodes(y)%concurrent_conflict=d%axes(axis)%opening
                     return
                 end if
                 carry=d%axes(axis)%opening
@@ -190,7 +197,7 @@ contains
                 ! Require a route to a latch and from the next header to
                 ! the consumer. Longer distances may span other writes.
                 if (header(carry)==0) then
-                    call unresolved(x,y)
+                    call unresolved(x,y,inner)
                     return
                 end if
                 if (carry/=inner.or.d%axes(axis)%distance/=1) uncertain=.true.
@@ -200,10 +207,12 @@ contains
             call append_edge(from,to,d,uncertain)
         end subroutine
 
-        subroutine unresolved(x,y)
-            integer, intent(in) :: x,y
+        subroutine unresolved(x,y,through)
+            integer, intent(in) :: x,y,through
             nodes(x)%array_unknown=.true.
             nodes(y)%array_unknown=.true.
+            nodes(x)%unresolved_through=max(nodes(x)%unresolved_through,through)
+            nodes(y)%unresolved_through=max(nodes(y)%unresolved_through,through)
         end subroutine
 
         ! Search within a single iteration. Do not cross the header or

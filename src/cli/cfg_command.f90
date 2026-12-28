@@ -17,6 +17,8 @@ module cfg_command
     use reaching_output, only: reaching_report
     use data_dependencies, only: data_graph, build_data_graph
     use data_output, only: data_report
+    use loop_dependencies, only: loop_summary, analyze_loop_dependencies
+    use loop_dependency_output, only: loop_dependency_report
     implicit none
     private
     public :: report_cfg
@@ -38,7 +40,7 @@ contains
         status=2
         match=0
         selected_id=0
-        link_reads=(request%reaching.or.request%data_deps).and.size(files)>1
+        link_reads=(request%reaching.or.request%data_deps.or.request%loop_deps).and.size(files)>1
         if (link_reads) call project%reserve(size(files))
         count=0
         allocate(findings(8))
@@ -116,8 +118,8 @@ contains
                 write(error_unit,'(a)') body%path//':'//num(body%line)//': invalid CFG for '//body%name//': '//graph%problem
                 return
             end if
-            if (request%reaching.or.request%data_deps) then
-                call inspect_reads(input,body,graph,mode,request%data_deps,project,selected_id,ok)
+            if (request%reaching.or.request%data_deps.or.request%loop_deps) then
+                call inspect_reads(input,body,graph,mode,request,project,selected_id,ok)
                 return
             end if
             if (.not.request%unreachable) then
@@ -175,12 +177,12 @@ contains
         write(error_unit,'(a,i0)') '  '//body%name//'  '//body%path//':',body%line
     end subroutine
 
-    subroutine inspect_reads(file,body,g,mode,data_deps,project,file_id,ok)
+    subroutine inspect_reads(file,body,g,mode,request,project,file_id,ok)
         type(procedure_file), target, intent(in) :: file
         type(procedure_body), intent(in) :: body
         type(flow_graph), intent(in) :: g
         character(*), intent(in) :: mode
-        logical, intent(in) :: data_deps
+        type(cfg_options), intent(in) :: request
         type(analysis_set), target, intent(inout) :: project
         integer, intent(in) :: file_id
         logical, intent(out) :: ok
@@ -188,6 +190,7 @@ contains
         type(semantic_index), target :: idx
         type(reaching_info) :: info
         type(data_graph) :: deps
+        type(loop_summary), allocatable :: loops(:)
 
         ! Use the expanded view as primary so included statements are
         ! queryable in exactly the same coordinate system as CFG actions.
@@ -203,10 +206,15 @@ contains
         else
             call idx%build(expanded)
         end if
-        call analyze_reaching(idx,g,info,file_id,include_writes=data_deps)
-        if (data_deps) then
+        call analyze_reaching(idx,g,info,file_id,include_writes=.not.request%reaching)
+        if (request%data_deps.or.request%loop_deps) then
             call build_data_graph(g,info,deps,idx,file_id)
-            call data_report(file,body,g,deps,mode)
+            if (request%loop_deps) then
+                call analyze_loop_dependencies(idx,g,info,deps,loops)
+                call loop_dependency_report(file,body,g,deps,loops,mode)
+            else
+                call data_report(file,body,g,deps,mode)
+            end if
         else
             call reaching_report(file,body,g,info,mode=='json')
         end if

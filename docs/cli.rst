@@ -626,6 +626,53 @@ Array edges add ``distance`` and the corresponding ``indices`` in
 outer-to-inner order (header order for concurrent indices), plus
 ``source_token`` and ``target_token`` for the two occurrences.
 
+Loop-carried dependencies
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use ``flint cfg NAME --loop-deps`` to review each reachable ``DO`` in
+a procedure. For example, save this as ``sweep.f90``::
+
+    subroutine sweep(a)
+      real a(100,100)
+      integer i,j
+      do j=1,100
+        do i=2,100
+          a(i,j)=a(i-1,j)
+        end do
+      end do
+    end
+
+Run ``flint cfg sweep --loop-deps sweep.f90``. The distance ``[0,1]``
+means that the write and the later read share a column ``j`` and differ
+by one iteration of ``i``. Flint lists this RAW candidate under ``i``.
+Only the first nonzero coordinate carries the dependency. For scalar
+edges Flint checks whether a path through the loop header connects the
+two actions without another definition of that scalar. Loop counter
+updates are excluded.
+
+Each loop has one status:
+
+* ``carried``: at least one candidate crosses iterations. The loop can
+  also have unresolved effects. A scalar accumulation may be a reduction;
+  a temporary may need a private copy per iteration.
+* ``unknown``: no carried edge was established and some effects,
+  array selections or transfers remain unresolved. In particular,
+  ``unordered-conflict`` flags possible shared storage across
+  ``DO CONCURRENT`` iterations without imposing an execution order.
+* ``none-detected``: no carried candidate or outstanding issue was
+  found within this analysis. This does **not** prove independence,
+  safe parallel execution or SIMD eligibility. The limitations of
+  ``--data-deps`` still apply, including incomplete alias analysis.
+
+``--loop-deps --json`` returns ``name`` and ``loops`` in source order.
+Each loop has a ``header`` action ID, ``path``, ``line``, ``text``,
+``status``, ``carried`` and ``issues``. Each carried edge gives the
+``from`` and ``to`` action IDs used by ``--data-deps``, source and target
+locations, kind, variable, uncertainty and distance (``null`` for
+scalars). Issues give an action ID, location and reason. A reachable
+unresolved transfer makes ``loops`` null. Use this report separately
+from ``--loops``, which describes natural cycles in the CFG.
+
 Finding unreachable code
 ~~~~~~~~~~~~~~~~~~~~~~~~
 

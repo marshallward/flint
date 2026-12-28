@@ -1133,6 +1133,16 @@ from ``edge%source_token`` to ``edge%target_token``. These edges describe
 possible ordering constraints within a common nest; see the CLI data
 dependencies section for limitations.
 
+Use ``loop_summary`` and ``analyze_loop_dependencies`` from
+``loop_dependencies`` for a per-loop view. After building the graph
+with ``idx`` and write searches enabled, pass
+``analyze_loop_dependencies(idx,g,info,graph,loops)`` an allocatable
+array of ``loop_summary``. ``header`` and ``issues(:)%action`` index
+``g%actions``. ``carried`` contains indices into ``graph%edges``.
+Inspect ``issues`` even when ``status`` is ``carried``. The result is
+unallocated when analysis is unavailable. The summary covers reachable
+source ``DO`` constructs, including ones without a reachable back edge.
+
 For a ``type(flow_cursor) :: cursor``, call ``cursor%advance(idx,result)``
 after each inquiry in source order. ``cursor%previous(i)`` gives a
 primary statement number for a tracked read event or zero when unknown.

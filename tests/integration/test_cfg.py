@@ -468,6 +468,114 @@ end
         if shutil.which('dot'):
             subprocess.run(['dot', '-Tsvg'], input=dot, text=True, capture_output=True, check=True)
 
+    def loop_deps(self, source):
+        (self.root / 'app.F90').write_text(source)
+        return json.loads(self.cfg('run', '--loop-deps', '--json'))['loops']
+
+    def test_loop_dependency_vectors(self):
+        outer, inner = self.loop_deps('''subroutine run()
+integer i,j,a(20,20),b(20,20),c(20,20)
+do j=2,19
+  do i=2,19
+    a(i,j)=a(i-1,j)
+    b(i,j)=b(i+1,j-1)
+    c(i,j)=a(i,j)
+  end do
+end do
+end
+''')
+        self.assertEqual((outer['line'], inner['line']), (3, 4))
+        for loop, variable, distance in [(outer, 'b', [1, -1]), (inner, 'a', [0, 1])]:
+            self.assertEqual(loop['status'], 'carried')
+            self.assertEqual([(e['kind'], e['variable'], e['distance']) for e in loop['carried']],
+                             [('RAW', variable, distance)])
+        self.assertIn('RAW b distance [1,-1]', self.cfg('run', '--loop-deps'))
+
+    def test_loop_dependency_siblings(self):
+        loops = self.loop_deps('''subroutine run()
+integer i,a(12),b(12)
+do i=1,12
+  a(i)=i
+  b(i)=a(i)
+end do
+do i=2,12
+  a(i)=b(i)
+end do
+return
+do i=2,12
+  a(i)=a(i-1)
+end do
+end
+''')
+        self.assertEqual([x['status'] for x in loops], ['none-detected'] * 2)
+        self.assertTrue(all(not x['issues'] and not x['carried'] for x in loops))
+
+    def test_loop_dependency_scalars(self):
+        loops = self.loop_deps('''subroutine run()
+integer i,j,total,x
+total=0
+do j=1,10
+  x=0
+  do i=1,10
+    x=x+i
+    total=total+i
+  end do
+end do
+do i=1,1
+  total=total+1
+end do
+end
+''')
+        def raw(loop):
+            return {e['variable'] for e in loop['carried'] if e['kind'] == 'RAW'}
+        self.assertEqual(raw(loops[0]), {'total'})
+        self.assertEqual(raw(loops[1]), {'x', 'total'})
+        self.assertEqual(loops[2]['carried'], [])
+        self.assertTrue(all(e['distance'] is None for x in loops for e in x['carried']))
+
+    def test_loop_dependency_required_inner_write(self):
+        outer, inner = self.loop_deps('''subroutine run()
+integer i,j,x,y
+do j=1,3
+  y=x
+  x=0
+  do i=1,3
+    x=x+1
+  end do
+end do
+end
+''')
+        raw = [e for e in outer['carried'] if e['kind'] == 'RAW']
+        self.assertEqual(len(raw), 1)
+        self.assertTrue(raw[0]['source_location'].endswith(':7'))
+        self.assertTrue(raw[0]['target_location'].endswith(':4'))
+        self.assertEqual(inner['status'], 'carried')
+
+    def test_loop_dependency_uncertainty(self):
+        loops = self.loop_deps('''subroutine run(k)
+integer k,i,a(20),b(20)
+do concurrent(i=2:10)
+  a(i)=a(i-1)
+end do
+do i=2,10
+  b(k)=i
+end do
+do while(k>0)
+  call update(k)
+end do
+end
+''')
+        self.assertEqual([x['status'] for x in loops], ['unknown'] * 3)
+        for loop, reason in zip(loops, ['unordered-conflict', 'array-unknown', 'unsupported-loop']):
+            self.assertIn(reason, {i['reason'] for i in loop['issues']})
+            self.assertFalse(loop['carried'])
+
+    def test_loop_dependency_options_and_unavailable(self):
+        self.assertEqual(self.loop_deps('subroutine run\nend\n'), [])
+        self.assertIsNone(self.loop_deps('subroutine run\ngo to 99\nend\n'))
+        for option in ('--reaching', '--unreachable', '--dominators', '--loops', '--data-deps', '--loop-deps', '--dot'):
+            self.cfg('run', '--loop-deps', option, status=2)
+
     def test_data_dependencies_empty_and_unavailable(self):
         path = self.root / 'app.F90'
         for body, expected in [('', []), ('go to 99\n', None)]:

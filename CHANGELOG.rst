@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* ``flint cfg NAME --loop-deps`` reports potential loop-carried scalar
+  and array dependencies and unresolved effects for each reachable ``DO``.
 * ``flint cfg NAME --data-deps`` adds candidate array RAW, WAR and WAW
   edges with iteration distances and flags unresolved array accesses.
 * ``iteration_distance`` in ``flint_flow`` computes candidate signed

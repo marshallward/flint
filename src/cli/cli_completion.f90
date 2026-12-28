@@ -139,7 +139,7 @@ contains
             case ('cfg')
                 options=options//' --json'
                 if (argument(4)/='--unreachable') &
-                    options=options//' --dot --dominators --loops --reaching --data-deps --unreachable'
+                    options=options//' --dot --dominators --loops --reaching --data-deps --loop-deps --unreachable'
             case ('complexity')
                 options=options//' --json'
             case ('coupling')
