@@ -303,6 +303,49 @@ program test_effects
             if (overlap(idx,r,1,r%events(j)%subject)/=overlap_unknown) error stop 'unrelated origins'
         end select
     end do
+    call file%load_string('indices.f90','program indices; integer i,j,k,a(20,20); do j=2,18; do i=2,18; '// &
+        'a(i,j)=a(I,j); a(i+1,j)=a(1+i,j); a(i,j)=a(i-1,j); a(i,j)=a(j,i); '// &
+        'a(k,j)=a(k,j+1); a(i,j)=a(i+2*k,j); a(i,j)=a(2,j); '// &
+        'block; integer i; a(i,j)=a(i,j); end block; end do; end do; '// &
+        'do concurrent(i=2:18,j=2:18); a(i,j)=a(i,j); a(i,j)=a(i,j-1); a(i,j)=a(j,i); end do; '// &
+        'a(i,j)=a(i,j); end',ok)
+    if (.not.ok) error stop 'loop indices input'
+    call idx%build(file)
+    call check_indices(5,overlap_shared)
+    if (any(r%selections(:4)%loop_opening/=[4,3,4,3])) error stop 'nested loop bindings'
+    if (any(r%selections(:4)%bounds%stride/=0).or.any(r%selections(:4)%origin/=0)) error stop 'mutable bound'
+    if (r%selections(1)%index_token/=r%controls(2)%index_token) error stop 'counted index'
+    call check_indices(6,overlap_shared)
+    if (any(r%selections(:4)%offset/=[1,0,1,0])) error stop 'commuted offset'
+    call check_indices(7,overlap_disjoint)
+    if (r%selections(3)%offset/=-1) error stop 'negative offset'
+    call check_indices(8,overlap_unknown)
+    call check_indices(9,overlap_disjoint)
+    call check_indices(10,overlap_unknown)
+    call check_indices(11,overlap_unknown)
+    call check_indices(14,overlap_unknown)
+    if (r%selections(1)%index_token/=0) error stop 'shadowed index'
+    call check_indices(19,overlap_shared)
+    if (any(r%selections(:4)%loop_opening/=18)) error stop 'concurrent opening'
+    if (r%selections(1)%index_token==r%selections(2)%index_token) error stop 'distinct concurrent indices'
+    j=find(effect_read,'i')
+    if (r%selections(1)%index_token/=r%subjects(r%events(j)%subject)%local_token) error stop 'concurrent index'
+    call check_indices(20,overlap_disjoint)
+    call check_indices(21,overlap_unknown)
+    call check_indices(23,overlap_unknown)
+    if (any(r%selections(:4)%index_token/=0)) error stop 'stale index'
+    call file%load_string('mask.f90','program mask; integer i,j,a(20,20); '// &
+        'do concurrent(i=1:a(i,1),j=1:10,a(i,j)>a(i+1,j)); a(i,j)=1; end do; end',ok)
+    if (.not.ok) error stop 'concurrent mask input'
+    call idx%build(file)
+    call query(3)
+    if (r%nselections/=6) error stop 'mask selections'
+    if (any(r%selections(:2)%loop_opening/=0)) error stop 'concurrent limits use outer names'
+    if (any(r%selections(3:6)%loop_opening/=3)) error stop 'mask indices'
+    if (r%selections(5)%offset/=1) error stop 'mask offset'
+    t=r%selections(3)%index_token
+    call query(4)
+    if (t==0.or.r%selections(1)%index_token/=t) error stop 'mask and body index identity'
     call file%load_string('join.f90','program join; integer x,y,z; logical flag; x=1; y=2; if(flag)then; '// &
         'y=x; z=y; else; z=y; end if; z=x+y; end',ok)
     if (.not.ok) error stop 'join input'
@@ -573,6 +616,18 @@ contains
     subroutine query(s)
         integer, intent(in) :: s
         call idx%statement_effects(s,r,w)
+    end subroutine
+
+    subroutine check_indices(s,expected)
+        integer, intent(in) :: s,expected
+        integer :: left,right
+        call query(s)
+        left=find(effect_define,'a')
+        right=find(effect_read,'a')
+        if (overlap(idx,r,r%events(left)%subject,r%events(right)%subject)/=expected) then
+            print *, 'statement',s,'openings',r%selections(:r%nselections)%loop_opening
+            error stop 'loop-relative overlap'
+        end if
     end subroutine
 
     subroutine check_mask(op,name,depth,guard,masked)

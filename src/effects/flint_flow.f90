@@ -248,7 +248,14 @@ contains
                         end associate
                     else
                         relation=overlap_unknown
-                        if (x%origin==y%origin) relation=intersection(x%bounds,y%bounds)
+                        if (x%index_token/=0.or.y%index_token/=0) then
+                            ! Both selections belong to one evaluation of
+                            ! this statement, hence the same iteration.
+                            if (x%index_token==y%index_token.and.x%loop_opening==y%loop_opening) &
+                                relation=merge(overlap_shared,overlap_disjoint,x%offset==y%offset)
+                        else if (x%origin==y%origin) then
+                            relation=intersection(x%bounds,y%bounds)
+                        end if
                         if (relation==overlap_disjoint) then
                             answer=relation
                             return

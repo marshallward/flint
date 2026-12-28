@@ -35,6 +35,7 @@ module flint_effects
 
     type effect_control
         integer :: opening=0, statement=0, kind=0
+        integer :: index_token=0 ! counted DO variable in the header
     end type
     ! Zero stride means no established constant range. Preserve the
     ! written direction, including descending and empty sections.
@@ -49,6 +50,9 @@ module flint_effects
         type(subscript_range) :: bounds
         ! Nonzero for offsets relative to a named integer constant.
         integer :: origin=0
+        ! Scalar loop-relative index. Keep bounds unknown: the index
+        ! is stable only within this iteration, unlike a PARAMETER.
+        integer :: loop_opening=0, index_token=0, offset=0
     end type
     type effect_subject
         type(reference_binding) :: root

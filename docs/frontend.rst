@@ -812,8 +812,16 @@ still returns syntactic access modes.
   ``bounds%stride``. With nonzero ``origin``, the endpoints are offsets
   from the named integer constant declared at that token. For example,
   ``n:n+6:2`` supplies offsets 0 and 6 and stride 2. Zero stride means
-  unknown. ``bounds%empty()``
-  tests for a known empty selection. ``selector`` marks reads used to
+  no fixed range. ``bounds%empty()`` tests for a known empty selection.
+  For a scalar subscript relative to an enclosing counted ``DO`` or
+  ``DO CONCURRENT`` index, ``loop_opening`` gives the opening statement,
+  ``index_token`` the index name in that header and ``offset`` the
+  signed literal displacement. These use the composed view. For example,
+  ``a(i-1,j)`` has offsets -1 and 0. Two concurrent indices can share an
+  opening but have different tokens. A zero ``index_token`` means no
+  loop binding was established. Loop indices leave ``bounds%stride``
+  zero so a later iteration cannot reuse them as constant bounds.
+  ``selector`` marks reads used to
   compute selections.
   ``indirect`` records pointer involvement. The operation distinguishes
   association changes from definitions through the pointer.
@@ -937,6 +945,12 @@ subject indices from the same inquiry. The answer describes selections
 before masking: ``overlap_shared``, ``overlap_disjoint`` or
 ``overlap_unknown``. For example, ``a(1:9:2)`` and ``a(10:2:-2)``
 are disjoint. Distinct declaration names alone leave overlap unknown.
+Within one execution of a loop statement, ``a(i)`` and ``a(i+1)``
+are disjoint, while ``a(i+1)`` and ``a(1+i)`` share an element.
+``a(i)`` and ``a(j)`` can coincide even for different loop indices.
+One disjoint dimension suffices for ``a(i,k)`` and ``a(i-1,m)``.
+These answers do not compare different iterations: the element
+written as ``a(i)`` may be read as ``a(i-1)`` on the next iteration.
 ``storage_group`` identifies a shared starting position for base objects.
 Subjects with the same nonzero ``storage_sequence`` can be compared
 by ``storage_offset`` and ``storage_units`` when both are nonnegative.

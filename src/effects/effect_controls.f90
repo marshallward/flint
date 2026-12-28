@@ -187,6 +187,7 @@ contains
                 if (prefix%guard==0) prefix%guard=p
                 loop=read_loop(v,st(p)%code,v%stmt(p+1))
                 call result%add_control(p,p,merge(concurrent_iteration,loop_iteration,loop%concurrent/=0))
+                if (ordinary(loop)) result%controls(result%ncontrols)%index_token=loop%variable
                 if (.not.ordinary(loop)) result%gaps=ior(result%gaps,gap_control)
             case(stmt_select)
                 if (st(child)%kind/=stmt_guard) then

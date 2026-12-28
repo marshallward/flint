@@ -125,20 +125,29 @@ contains
 
     ! The tree already distinguishes triplet operands, including omitted
     ! bounds. Leave omitted endpoints symbolic until shape evidence exists.
-    subroutine add_subscript(v,tree,node,which,result,refs,facts)
-        type(semantic_source), intent(in) :: v
+    subroutine add_subscript(idx,tree,node,which,result,refs,facts,mask_opening)
+        type(semantic_index), intent(in) :: idx
+        type(semantic_source), pointer :: v
         type(expression_tree), intent(in) :: tree
         type(reference_binding), intent(in) :: refs(:)
         type(type_fact), intent(in) :: facts(:)
+        integer, optional, intent(in) :: mask_opening
         integer, intent(in) :: node,which
         type(statement_effects), intent(inout) :: result
         integer :: c,k,values(3),origin(3)
         logical :: known(3)
+        v=>idx%context
         origin=0
         associate(n=>tree%nodes)
             call result%select_part(which,n(node)%first,n(node)%last)
             select case(which)
             case(select_index)
+                ! ASSOCIATE selectors are evaluated at their opening;
+                ! only current expressions supply an index here.
+                if (present(mask_opening)) then
+                    if (result%ncontrols>0.or.mask_opening/=0) call loop_index()
+                    if (result%selections(result%nselections)%index_token/=0) return
+                end if
                 if (.not.endpoint(node,1)) return
                 values(2)=values(1)
                 values(3)=1
@@ -161,6 +170,59 @@ contains
             result%selections(result%nselections)%origin=origin(1)
         end associate
     contains
+        subroutine loop_index()
+            type(entity_ref) :: ref
+            integer :: a,b,h,p,t,delta
+            associate(n=>tree%nodes,part=>result%selections(result%nselections))
+                a=node
+                delta=0
+                if (n(node)%kind==add.or.n(node)%kind==subtract) then
+                    a=n(node)%child
+                    b=n(a)%next
+                    if (n(node)%kind==add.and.n(b)%kind==name_node) then
+                        b=a
+                        a=n(b)%next
+                    end if
+                    if (.not.literal_bound(v,span(n(b)%first,n(b)%last),delta)) return
+                    if (n(node)%kind==subtract) delta=-delta
+                end if
+                if (n(a)%kind/=name_node.or.facts(a)%category/=whole.or.facts(a)%rank/=0) return
+                if (facts(a)%associate_token/=0) return
+                ! A concurrent mask is evaluated inside its own iteration,
+                ! but the bounds in that same header are evaluated outside.
+                t=facts(a)%index_token
+                if (mask_opening/=0.and.t/=0) then
+                    do h=idx%aliases%count,1,-1
+                        if (idx%aliases%names(h)%opening<mask_opening) exit
+                        if (idx%aliases%names(h)%token/=t) cycle
+                        part%loop_opening=mask_opening
+                        part%index_token=t
+                        part%offset=delta
+                        return
+                    end do
+                end if
+                do h=result%ncontrols,1,-1
+                    p=result%controls(h)%opening
+                    t=result%controls(h)%index_token
+                    if (result%controls(h)%kind==concurrent_iteration) then
+                        ! The expression binder distinguishes concurrent
+                        ! indices from outer names and implied DO indices.
+                        t=facts(a)%index_token
+                        if (t<=v%stmt(p).or.t>v%stmt(p+1)) cycle
+                    else
+                        if (t==0.or.facts(a)%index_token/=0.or.refs(a)%declaration_token==0) cycle
+                        if (.not.same_name(v%text,v%lo,v%hi,v%hash,t,n(a)%token)) cycle
+                        ref=idx%names%find(v%text,v%lo,v%hi,v%hash,t,idx%scopes(p)%scope,.true.)
+                        if (ref%name/=refs(a)%declaration_token) return
+                    end if
+                    part%loop_opening=p
+                    part%index_token=t
+                    part%offset=delta
+                    return
+                end do
+            end associate
+        end subroutine
+
         ! Compare offsets only when the base is immutable. This also
         ! works for ASSOCIATE selectors evaluated in an earlier statement.
         logical function endpoint(j,axis) result(ok)
@@ -227,7 +289,7 @@ contains
                     else if (facts(c)%rank/=0) then
                         return
                     end if
-                    call add_subscript(idx%context,tree,c,which,result,ref,facts)
+                    call add_subscript(idx,tree,c,which,result,ref,facts)
                     c=tree%nodes(c)%next
                 end do
                 obj%selected=.true.
@@ -1437,7 +1499,8 @@ contains
                         if (work%facts(c)%rank==0) which=select_index
                         if (work%facts(c)%rank==1) which=select_vector
                         if (n(c)%kind==triplet_node) which=select_range
-                        call add_subscript(self%context,work%tree,c,which,result,work%refs,work%facts)
+                        call add_subscript(self,work%tree,c,which,result,work%refs,work%facts, &
+                            merge(current,0,controls%concurrent.and.role==role_mask))
                         c=n(c)%next
                     end do
                 case default

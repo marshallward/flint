@@ -5,6 +5,9 @@ Changelog
 Unreleased
 ==========
 
+* Statement effects bind simple array subscripts to counted ``DO`` and
+  ``DO CONCURRENT`` indices. The native overlap query compares their
+  literal offsets within a single statement evaluation.
 * ``flint cfg NAME --data-deps`` graphs possible scalar read-after-write,
   write-after-read and write-after-write dependencies within a procedure
   in text, Graphviz DOT or JSON.
