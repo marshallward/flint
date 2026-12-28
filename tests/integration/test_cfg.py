@@ -570,6 +570,83 @@ end
             self.assertIn(reason, {i['reason'] for i in loop['issues']})
             self.assertFalse(loop['carried'])
 
+    def test_concurrent_element_dependencies(self):
+        loops = self.loop_deps('''subroutine run()
+integer i,j,a(12,12),b(12,12),c(12,12)
+do concurrent(i=1:12,j=1:12)
+  a(i,j)=b(i,j)+i
+  c(i,j)=a(i,j)
+end do
+do concurrent(i=1:12,j=1:12,a(i,j)>0) shared(a)
+  a(i,j)=1
+end do
+do concurrent(i=2:12,j=1:12,abs(a(i-1,j))>0)
+  a(i,j)=1
+end do
+end
+''')
+        self.assertEqual([x['status'] for x in loops], ['none-detected', 'none-detected', 'unknown'])
+        self.assertEqual({i['reason'] for i in loops[2]['issues']}, {'unordered-conflict'})
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        self.assertCountEqual([(e['kind'], e['distance']) for e in graph['edges'] if 'distance' in e],
+                              [('RAW', [0, 0]), ('WAR', [0, 0])])
+
+    def test_concurrent_index_shadowing(self):
+        loops = self.loop_deps('''subroutine run()
+integer i,a(12),x
+i=10
+do concurrent(i=1:i)
+  a(i)=abs(i)
+end do
+x=i
+end
+''')
+        self.assertEqual(loops[0]['status'], 'none-detected')
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        lines = {n['id']: n['line'] for n in graph['nodes']}
+        self.assertCountEqual([(lines[e['from']], lines[e['to']]) for e in graph['edges']
+                               if e['kind'] == 'RAW' and e['variable'] == 'i'], [(3, 4), (3, 7)])
+
+    def test_concurrent_alias_and_environment(self):
+        loops = self.loop_deps('''subroutine run()
+integer i
+real a(12),b(12)
+real,pointer::p(:)
+do concurrent(i=1:12)
+  a(i)=b(i)*2.
+end do
+do concurrent(i=1:12)
+  b(i)=p(i)
+end do
+end
+''')
+        for loop, reason in zip(loops, ['ieee-environment', 'alias-unknown']):
+            self.assertEqual(loop['status'], 'unknown')
+            self.assertIn(reason, {issue['reason'] for issue in loop['issues']})
+
+    def test_concurrent_unresolved_effects(self):
+        loops = self.loop_deps('''subroutine run()
+integer i,j,x,a(12),b(12)
+do concurrent(i=1:12)
+  x=x+a(i)
+end do
+do concurrent(i=1:12) local(x)
+  x=i
+  b(i)=x
+end do
+do concurrent(i=1:12)
+  call update(a(i))
+end do
+do concurrent(i=1:12,j=1:12)
+  a(i)=j
+end do
+end
+''')
+        self.assertTrue(all(loop['status'] == 'unknown' for loop in loops))
+        for loop, reason in zip(loops, ['unordered-conflict', 'incomplete-effects',
+                                        'incomplete-effects', 'array-unknown']):
+            self.assertIn(reason, {issue['reason'] for issue in loop['issues']})
+
     def test_loop_dependency_options_and_unavailable(self):
         self.assertEqual(self.loop_deps('subroutine run\nend\n'), [])
         self.assertIsNone(self.loop_deps('subroutine run\ngo to 99\nend\n'))

@@ -125,7 +125,15 @@ contains
                 end if
                 ! A tracked element write limits scalar reaching definitions
                 ! but is already considered by the array dependence pass.
-                if (item%barrier.and..not.item%element_write) call flag(k,'incomplete-effects')
+                if (item%barrier.and..not.item%element_write) then
+                    if (item%ieee_gap) then
+                        call flag(k,'ieee-environment')
+                    else if (item%alias_gap) then
+                        call flag(k,'alias-unknown')
+                    else
+                        call flag(k,'incomplete-effects')
+                    end if
+                end if
                 ! Incoming bounds are evaluated before this loop starts.
                 if (k/=h.and.(item%unknown.or.item%order_unknown)) call flag(k,'scalar-unknown')
             end associate

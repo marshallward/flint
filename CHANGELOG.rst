@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* Dependency reports recognize ``DO CONCURRENT`` indices and mask reads,
+  flag unordered conflicts and distinguish IEEE and alias uncertainty.
 * ``flint cfg NAME --loop-deps`` reports potential loop-carried scalar
   and array dependencies and unresolved effects for each reachable ``DO``.
 * ``flint cfg NAME --data-deps`` adds candidate array RAW, WAR and WAW

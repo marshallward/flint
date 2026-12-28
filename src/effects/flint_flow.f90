@@ -297,7 +297,11 @@ contains
         answer=overlap_unknown
         if (left<1.or.left>r%nsubjects.or.right<1.or.right>s%nsubjects) return
         associate(a=>r%subjects(left),b=>s%subjects(right))
-            if (a%construct/=b%construct.or.a%local_token/=b%local_token) return
+            ! SHARED retains the outer storage, including when the mask
+            ! references it before the body locality bindings apply.
+            if (.not.any(a%locality==[0,locality_shared]).or..not.any(b%locality==[0,locality_shared])) then
+                if (a%construct/=b%construct.or.a%local_token/=b%local_token) return
+            end if
             if (a%indirect.or.b%indirect.or.a%image/=0.or.b%image/=0) return
             if (a%storage_sequence/=0.and.a%storage_sequence==b%storage_sequence) then
                 if (min(a%storage_offset,b%storage_offset)>=0) then

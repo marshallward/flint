@@ -5,9 +5,11 @@ submodule (data_dependencies) array_dependencies
     use flint_semantics, only: statement_effects, effect_workspace
     use flint_effects, only: effect_read, effect_define, evidence_direct, select_index, select_component, &
         select_unknown, loop_iteration, concurrent_iteration, locality_shared
+    use flint_effects, only: evidence_intrinsic, effect_ieee, gap_environment, gap_alias
     use flint_flow, only: iteration_distance, distance_info, distance_candidate, distance_disjoint, &
         iteration_overlap, overlap_shared, overlap_unknown
     use flint_statements, only: stmt_assignment, stmt_do, stmt_goto
+    use flint_roles, only: role_mask
     use declared_types, only: is_pointer, is_target, is_constant
     implicit none
     type access_site
@@ -46,13 +48,16 @@ contains
                 block(a)=b
                 s=g%actions(a)%statement
                 if (g%actions(a)%kind==stmt_do) header(s)=a
-                if (s/=last) call idx%statement_effects(s,r,work)
+                if (s/=last) call idx%statement_effects(s,r,work,concurrent_controls=.true.)
                 last=s
                 do j=1,r%count
                     call capture(a,j)
                 end do
                 records(a)%gap=r%gaps/=0.or.nodes(a)%array_unknown
                 nodes(a)%element_write=records(a)%writer/=0.and.r%gaps==0
+                if (r%gaps==gap_environment.and.r%count>0) &
+                    nodes(a)%ieee_gap=any(r%events(:r%count)%operation==effect_ieee)
+                nodes(a)%alias_gap=r%gaps==gap_alias
                 if (nodes(a)%array_unknown) nodes(a)%unresolved_through=huge(0)
             end do
         end do
@@ -89,7 +94,13 @@ contains
                     nodes(action)%action=action
                     nodes(action)%array_access=.true.
                     root=o%root%declaration_token
-                    if (root<=0.or.root>size(head).or.o%rank/=0.or.ev%evidence/=evidence_direct.or.ev%possible.or.ev%masked.or. &
+                    ! An intrinsic such as ABS can read a selected element
+                    ! in a mask. Only direct assignments qualify as writers.
+                    if (ev%evidence/=evidence_direct.and.(write.or.ev%evidence/=evidence_intrinsic)) then
+                        nodes(action)%array_unknown=.true.
+                        return
+                    end if
+                    if (root<=0.or.root>size(head).or.o%rank/=0.or.ev%possible.or.ev%masked.or. &
                         o%indirect.or.o%alias/=0.or.o%storage_group/=0.or.o%image/=0.or. &
                         (o%locality/=0.and.o%locality/=locality_shared).or. &
                         iand(o%root%attributes,is_pointer+is_target)/=0.or.(write.and.act%kind/=stmt_assignment)) then
@@ -116,14 +127,21 @@ contains
                             return
                         end associate
                     end do
+                    ! Bounds are evaluated before the iterations. A mask
+                    ! reads elements in the same index space as the body.
+                    if (act%kind==stmt_do.and.o%role/=role_mask) then
+                        nodes(action)%array_unknown=.true.
+                        return
+                    end if
                     if (.not.allocated(rec%loops)) then
                         allocate(rec%loops(0))
                         do l=1,r%ncontrols
                             if (any(r%controls(l)%kind==[loop_iteration,concurrent_iteration])) &
                                 rec%loops=[rec%loops,r%controls(l)%opening]
                         end do
+                        if (act%kind==stmt_do) rec%loops=[rec%loops,act%statement]
                     end if
-                    if (size(rec%loops)==0.or.act%kind==stmt_do) then
+                    if (size(rec%loops)==0) then
                         nodes(action)%array_unknown=.true.
                         return
                     end if

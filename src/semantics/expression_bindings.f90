@@ -40,7 +40,7 @@ contains
         type(region_list) :: regions
         type(concurrent_header) :: header
         type(control_header) :: control
-        integer :: s, closing, k, capacity
+        integer :: s, closing, k, capacity,first,last
 
         count = 0
         capacity = 0
@@ -61,8 +61,17 @@ contains
             case (stmt_do, stmt_forall, stmt_forall_stmt)
                 call read_concurrent(v, s, st(s), header)
                 if (.not. header%complete) cycle
+                first=0
+                last=0
+                if (st(s)%kind==stmt_do) then
+                    ! Bounds and strides use the enclosing scope. The new
+                    ! indices first become visible in the mask or body.
+                    first=v%stmt(s+1)+1
+                    if (header%mask%first/=0) first=header%mask%first
+                    last=v%stmt(closing)
+                end if
                 do k = 1, size(header%controls)
-                    call append(association_name(header%controls(k)%name, s, closing, .true.), header%integer_spec)
+                    call append(association_name(header%controls(k)%name, s, closing, .true.,first,last), header%integer_spec)
                 end do
             case (stmt_associate, stmt_change, stmt_select)
                 call collect_regions(v, s, st(s), regions)

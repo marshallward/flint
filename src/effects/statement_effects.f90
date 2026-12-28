@@ -74,6 +74,23 @@ contains
         end select
     end function
 
+    ! Index bindings have a header token instead of an object declaration.
+    ! An implied DO can also have an index token, but no concurrent binding.
+    integer function concurrent_opening(idx,token) result(opening)
+        class(semantic_index), intent(in) :: idx
+        integer, intent(in) :: token
+        integer :: k
+        opening=0
+        if (token==0) return
+        do k=idx%aliases%count,1,-1
+            associate(binding=>idx%aliases%names(k))
+                if (binding%token/=token) cycle
+                if (binding%concurrent_index.and.idx%scopes(binding%opening)%kind==stmt_do) opening=binding%opening
+                return
+            end associate
+        end do
+    end function
+
     subroutine iteration_names(idx,result,opening)
         class(semantic_index), intent(in) :: idx
         type(statement_effects), intent(inout) :: result
@@ -192,14 +209,12 @@ contains
                 ! but the bounds in that same header are evaluated outside.
                 t=facts(a)%index_token
                 if (mask_opening/=0.and.t/=0) then
-                    do h=idx%aliases%count,1,-1
-                        if (idx%aliases%names(h)%opening<mask_opening) exit
-                        if (idx%aliases%names(h)%token/=t) cycle
+                    if (concurrent_opening(idx,t)==mask_opening) then
                         part%loop_opening=mask_opening
                         part%index_token=t
                         part%offset=delta
                         return
-                    end do
+                    end if
                 end if
                 do h=result%ncontrols,1,-1
                     p=result%controls(h)%opening
@@ -335,7 +350,7 @@ contains
         if (.not.work%regions%complete()) call gap(gap_syntax)
         kind=self%items(s)%kind
         if (self%items(s)%action/=0) kind=self%items(s)%action_kind
-        call describe_control(self%context,self%scopes,current,self%items(s),work,result,controls)
+        call describe_control(self%context,self%scopes,current,self%items(s),work,result,controls,concurrent_controls)
         if (controls%skip) return
         ! Syntax and enclosing controls apply to both halves of an IF.
         ! Action-specific gaps (e.g. RETURN cleanup) start below.
@@ -1264,7 +1279,16 @@ contains
                 if ((role==role_id.or.role==role_wait_id).and.tree%count==1.and..not.obj%indirect.and. &
                     obj%storage_group==0.and.obj%root%declaration_token>0) result%transfer_id=obj%root%declaration_token
                 if (obj%indirect.or.obj%image/=0) call gap(gap_alias)
-                if (mode/=call_site.and.obj%root%declaration_token==0.and.obj%root%object_slot==0) call gap(gap_identity)
+                if (mode/=call_site.and.obj%root%declaration_token==0.and.obj%root%object_slot==0) then
+                    if ((mode==read_value.or.mode==actual).and.n(root)%kind==name_node) &
+                        obj%construct=concurrent_opening(self,work%facts(root)%index_token)
+                    if (obj%construct/=0) then
+                        obj%local_token=work%facts(root)%index_token
+                        obj%locality=locality_index
+                    else
+                        call gap(gap_identity)
+                    end if
+                end if
                 category=work%facts(path)%category
                 complex_object=category==derived.or.category==unknown
                 if (alloc.and..not.complex_object.and.work%facts(path)%corank==0) then

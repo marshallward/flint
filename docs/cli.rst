@@ -659,10 +659,21 @@ Each loop has one status:
   array selections or transfers remain unresolved. In particular,
   ``unordered-conflict`` flags possible shared storage across
   ``DO CONCURRENT`` iterations without imposing an execution order.
+  ``ieee-environment`` identifies a possible floating-point environment
+  effect, and ``alias-unknown`` identifies unresolved storage association.
 * ``none-detected``: no carried candidate or outstanding issue was
   found within this analysis. This does **not** prove independence,
   safe parallel execution or SIMD eligibility. The limitations of
   ``--data-deps`` still apply, including incomplete alias analysis.
+
+For ``DO CONCURRENT`` with no locality clauses or only ``SHARED``,
+Flint compares reads in the mask with writes in the body. For example,
+``do concurrent(i=2:n, a(i)>0)`` followed by ``a(i)=0`` tests and
+writes the same element within an iteration. Changing the test to
+``a(i-1)>0`` introduces a possible conflict with another iteration.
+Flint also tracks selected elements read by intrinsics such as ``abs``.
+``LOCAL``, ``LOCAL_INIT``, ``DEFAULT(NONE)`` and ``REDUCE`` still
+retain a control gap.
 
 ``--loop-deps --json`` returns ``name`` and ``loops`` in source order.
 Each loop has a ``header`` action ID, ``path``, ``line``, ``text``,

@@ -7,6 +7,7 @@ module reaching_definitions
     use flint_effects, only: gap_body, evidence_interface
     use declared_types, only: intent_in, intent_out, intent_inout, is_optional, is_procedure, derived, unknown
     use flint_effects, only: effect_subject, effect_read, effect_define, evidence_direct, phase_iteration
+    use flint_effects, only: concurrent_iteration, locality_shared
     use flint_effects, only: effect_allocate, effect_deallocate, effect_undefine
     use flint_effects, only: effect_shape, effect_presence, effect_allocation, effect_association, &
         effect_type, effect_length, effect_invoke, evidence_intrinsic
@@ -94,7 +95,7 @@ contains
             do a=g%blocks(b)%first,g%blocks(b)%last
                 block(a)=b
                 s=g%actions(a)%statement
-                if (s/=last) call idx%statement_effects(s,r,work)
+                if (s/=last) call idx%statement_effects(s,r,work,concurrent_controls=.true.)
                 last=s
                 first_read(a)=nreads+1
                 call collect()
@@ -131,7 +132,7 @@ contains
             integer :: file,token
             direct_object=obj%root%declaration_token>0.and. &
                 .not.obj%indirect.and.obj%alias==0.and.obj%storage_group==0.and.obj%image==0.and. &
-                obj%locality==0.and.iand(obj%root%attributes,is_target+is_pointer)==0
+                (obj%locality==0.or.obj%locality==locality_shared).and.iand(obj%root%attributes,is_target+is_pointer)==0
             if (.not.direct_object.or.obj%root%object_slot==0) return
             ! Linked locals also carry a project identity. Token numbers
             ! alone cannot distinguish declarations in different files.
@@ -213,6 +214,11 @@ contains
                             cycle
                         end if
                         if (ev%operation==effect_define) then
+                            ! Keep possible scalar conflicts visible. A CFG
+                            ! back edge cannot order concurrent iterations.
+                            if (r%ncontrols>0) then
+                                if (any(r%controls(:r%ncontrols)%kind==concurrent_iteration)) barrier(a)=.true.
+                            end if
                             if ((kind==stmt_assignment.or.kind==stmt_do).and.writer(a)==0) then
                                 writer(a)=t
                                 write_token(a)=obj%token

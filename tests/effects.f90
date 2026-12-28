@@ -240,6 +240,8 @@ program test_effects
     do t=3,5
         call query(t)
         if (iand(r%gaps,gap_control)==0) error stop 'concurrent locality or termination gap'
+        call idx%statement_effects(t,r,w,concurrent_controls=.true.)
+        if (iand(r%gaps,gap_control)/=0) error stop 'supported concurrent control'
     end do
     call file%load_string('alias.f90','program aliases; integer x,y,a(2); associate(u=>x); associate(v=>u); '// &
         'v=3; y=x; end associate; end associate; associate(u=>a(1)); u=0; end associate; end',ok)
@@ -412,6 +414,10 @@ program test_effects
     call query(5)
     j=find(effect_define,'total')
     if (r%subjects(r%events(j)%subject)%locality/=locality_reduce) error stop 'iteration reduction'
+    do t=3,6
+        call idx%statement_effects(t,r,w,concurrent_controls=.true.)
+        if (iand(r%gaps,gap_control)==0) error stop 'unresolved concurrent locality'
+    end do
     call file%load_string('cleanup.f90','module resources; type resource; integer x; contains; '// &
         'final :: cleanup; end type; contains; subroutine assign(a,b); type(resource) a,b; a=b; end subroutine; '// &
         'subroutine cleanup(x); type(resource) x; print *,x%x; end subroutine; end module',ok)

@@ -844,8 +844,21 @@ still returns syntactic access modes.
   and ``locality_reduce`` denote iteration entities, while
   ``locality_shared`` retains the outer storage. Zero leaves locality
   unspecified. The header reports initialization, iteration end and
-  reduction effects on the corresponding subjects. ``gap_control``
-  remains because iteration independence has not been established.
+  reduction effects on the corresponding subjects. A bound concurrent
+  index uses its header token for identity, even without an outer
+  declaration. By default ``gap_control`` remains because iteration
+  independence has not been established.
+
+  Consumers that account for unordered iterations can call
+  ``idx%statement_effects(s,result,work,concurrent_controls=.true.)``.
+  This accepts complete, unlabeled ``DO CONCURRENT`` constructs with
+  no locality clauses or only ``SHARED``. The opening owns the index
+  definitions; the closing statement needs no separate increment.
+  Other gaps still apply. In particular, an index used in a mask belongs
+  to the new iteration, while a name used in a bound refers to the
+  enclosing scope. Reaching definitions and the array dependency pass
+  request this mode. Shared scalar writes remain barriers.
+
   ``masked`` marks evaluation under WHERE control. A nonelemental call
   and its arguments, or an array constructor and its elements, are
   evaluated outside the WHERE masks. Their events retain enclosing

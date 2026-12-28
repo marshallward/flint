@@ -4,6 +4,8 @@ module effect_controls
     use semantic_views, only: semantic_source
     use syntax, only: statement
     use control_syntax, only: control_header, read_control, loop_control, read_loop
+    use concurrent_syntax, only: concurrent_header, read_concurrent
+    use declarations, only: spelling
     use flint_statements, only: stmt_if, stmt_if_stmt, stmt_where, stmt_where_stmt, stmt_branch, stmt_guard, &
         stmt_select, stmt_do, stmt_block, stmt_associate, stmt_end_construct, stmt_declaration, stmt_data, &
         stmt_forall, stmt_forall_stmt
@@ -27,18 +29,22 @@ module effect_controls
         procedure :: masked
     end type
 contains
-    subroutine describe_control(v,st,current,item,work,result,context)
+    subroutine describe_control(v,st,current,item,work,result,context,concurrent_controls)
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: st(0:),item
         integer, intent(in) :: current
         type(effect_workspace), intent(inout) :: work
         type(statement_effects), intent(inout) :: result
         type(control_context), intent(out) :: context
+        logical, optional, intent(in) :: concurrent_controls
+        logical :: structured
         integer :: kind,p
         type(loop_control) :: loop
         type(control_header) :: header
 
-        call enclosing(v,st,current,result,work,context%evaluation)
+        structured=.false.
+        if (present(concurrent_controls)) structured=concurrent_controls
+        call enclosing(v,st,current,result,work,context%evaluation,structured)
         context%action=context%evaluation
         kind=item%kind
         if (item%action/=0) then
@@ -67,7 +73,8 @@ contains
             loop=read_loop(v,st(current)%code,v%stmt(current+1))
             context%concurrent=loop%concurrent/=0
             context%counted=loop%variable/=0
-            if (.not.ordinary(loop).or.st(current)%closing==0) result%gaps=ior(result%gaps,gap_control)
+            if (.not.supported(v,st,current,loop,structured).or.st(current)%closing==0) &
+                result%gaps=ior(result%gaps,gap_control)
         case(stmt_select,stmt_guard)
             header=read_control(v,kind,st(current)%code,v%stmt(current+1))
             if (.not.header%complete.or.(header%rule/=1143.and.header%rule/=1144)) result%gaps=ior(result%gaps,gap_control)
@@ -82,7 +89,8 @@ contains
                 context%skip=.true.
             case(stmt_do)
                 ! The opening owns ordinary loop increments, including CYCLE.
-                context%skip=ordinary(read_loop(v,st(p)%code,v%stmt(p+1)))
+                loop=read_loop(v,st(p)%code,v%stmt(p+1))
+                context%skip=supported(v,st,p,loop,structured)
             end select
         end select
     end subroutine
@@ -90,6 +98,28 @@ contains
     logical function ordinary(loop)
         type(loop_control), intent(in) :: loop
         ordinary=loop%complete.and.loop%label==0.and.loop%concurrent==0
+    end function
+
+    ! Only consumers that distinguish unordered iterations can account
+    ! for concurrent control. Private lifetimes and reductions still need
+    ! separate treatment; do not discard their control gap.
+    logical function supported(v,st,p,loop,structured) result(ok)
+        type(semantic_source), intent(in) :: v
+        type(statement), intent(in) :: st(0:)
+        integer, intent(in) :: p
+        type(loop_control), intent(in) :: loop
+        logical, intent(in) :: structured
+        type(concurrent_header) :: h
+        integer :: k
+        ok=ordinary(loop)
+        if (ok.or..not.structured.or.loop%concurrent==0.or.loop%label/=0) return
+        if (st(p)%closing<=p.or..not.loop%complete) return
+        call read_concurrent(v,p,st(p),h)
+        if (.not.h%complete) return
+        do k=1,size(h%locality)
+            if (spelling(v%text,v%lo,v%hi,h%locality(k)%keyword)/='shared') return
+        end do
+        ok=.true.
     end function
 
     logical function masked(self)
@@ -151,13 +181,14 @@ contains
         work%snapshot=v%snapshot
     end subroutine
 
-    subroutine enclosing(v,st,current,result,work,prefix)
+    subroutine enclosing(v,st,current,result,work,prefix,structured)
         type(semantic_source), intent(in) :: v
         type(statement), intent(in) :: st(0:)
         integer, intent(in) :: current
         type(statement_effects), intent(inout) :: result
         type(effect_workspace), intent(inout) :: work
         type(predicate_prefix), intent(out) :: prefix
+        logical, intent(in) :: structured
         type(effect_control) :: temp
         type(control_header) :: header
         type(loop_control) :: loop
@@ -188,7 +219,7 @@ contains
                 loop=read_loop(v,st(p)%code,v%stmt(p+1))
                 call result%add_control(p,p,merge(concurrent_iteration,loop_iteration,loop%concurrent/=0))
                 if (ordinary(loop)) result%controls(result%ncontrols)%index_token=loop%variable
-                if (.not.ordinary(loop)) result%gaps=ior(result%gaps,gap_control)
+                if (.not.supported(v,st,p,loop,structured)) result%gaps=ior(result%gaps,gap_control)
             case(stmt_select)
                 if (st(child)%kind/=stmt_guard) then
                     call index_arms(v,st,work)

@@ -14,6 +14,7 @@ module data_dependencies
         logical :: barrier=.false., unknown=.false., order_unknown=.false.
         logical :: array_access=.false., array_unknown=.false.
         logical :: element_write=.false.
+        logical :: ieee_gap=.false., alias_gap=.false.
         ! Deepest shared opening affected by an unresolved pair. An
         ! unsupported access affects every enclosing loop.
         integer :: unresolved_through=0, concurrent_conflict=0

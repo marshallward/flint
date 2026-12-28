@@ -217,11 +217,12 @@ module flint_semantics
             type(assignment_operands), intent(in) :: pair
             type(assignment_check) :: answer
         end function
-        module subroutine collect_effects(self,s,result,work)
+        module subroutine collect_effects(self,s,result,work,concurrent_controls)
             class(semantic_index), target, intent(in) :: self
             integer, intent(in) :: s
             type(statement_effects), intent(inout) :: result
             type(effect_workspace), intent(inout) :: work
+            logical, optional, intent(in) :: concurrent_controls
         end subroutine
     end interface
     type, public :: dependency_cursor
