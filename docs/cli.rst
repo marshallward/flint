@@ -777,8 +777,30 @@ vectorized the first loop and missed the second. Results depend on
 the target, options and compiler. Measure performance on representative
 inputs. Flint neither changes the source nor invokes the compiler.
 
+The default text report counts all reachable loops, groups findings
+by the next check to make and shows up to five examples per group.
+For larger unresolved groups it counts one representative issue per
+loop, preferring an array reference when available. Examples follow
+source order; their position gives no indication of execution time.
+Single-line excerpts preserve spacing from the primary file. Continued
+and included statements may use token spacing.
+
+To see more of a group or inspect individual findings::
+
+    flint cfg sweep --vectorize --candidates sweep.f90
+    flint cfg sweep --vectorize --obstacles sweep.f90
+    flint cfg sweep --vectorize --detailed sweep.f90
+    flint cfg sweep --vectorize --obstacles --json sweep.f90
+
+``--candidates`` lists every ``check-compiler`` and ``review-warnings``
+loop. ``--obstacles`` lists every ``dependency``, ``conflict``,
+``review-access`` and ``unresolved`` loop. Choose at most one filter.
+``--detailed`` retains the full text evidence in source order, including
+outer loops and other work when unfiltered. JSON always includes the
+full evidence for the selected loops. Use ``--detailed`` with text only.
+
 The first applicable priority determines the recommendation. All
-dependency evidence remains visible, even when multiple concerns apply:
+dependency evidence remains available in detailed text and JSON:
 
 * ``conflict``: inspect unordered accesses in ``DO CONCURRENT``.
 * ``dependency``: trace a candidate carried dependency. Some recurrences

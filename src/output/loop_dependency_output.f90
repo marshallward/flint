@@ -6,13 +6,15 @@ module loop_dependency_output
     use data_dependencies, only: data_graph
     use loop_dependencies, only: loop_summary, loop_issue
     use vectorization, only: vector_advice
+    use report_options, only: cfg_options
+    use vector_output, only: vector_selection, vector_overview
     use cfg_output, only: tokens, num
     use json_output, only: quoted
     implicit none
     private
     public :: loop_dependency_report
 contains
-    subroutine loop_dependency_report(file,body,g,deps,loops,mode,advice)
+    subroutine loop_dependency_report(file,body,g,deps,loops,mode,advice,request)
         type(procedure_file), target, intent(in) :: file
         type(procedure_body), intent(in) :: body
         type(flow_graph), intent(in) :: g
@@ -20,9 +22,11 @@ contains
         type(loop_summary), allocatable, intent(in) :: loops(:)
         character(*), intent(in) :: mode
         type(vector_advice), allocatable, optional, intent(in) :: advice(:)
+        type(cfg_options), optional, intent(in) :: request
         type(semantic_source), pointer :: v
         character(:), allocatable :: text,path,label,variable,distance
-        integer :: i,j,k,line
+        integer :: i,j,k,line,row
+        integer, allocatable :: selected(:)
         logical :: json
 
         json=mode=='json'
@@ -38,6 +42,14 @@ contains
             return
         end if
         v=>file%view()
+        selected=[(i,i=1,size(loops))]
+        if (present(advice).and.present(request)) then
+            call vector_selection(advice,request,selected)
+            if (.not.json.and..not.request%detailed) then
+                call vector_overview(file,body,g,deps,loops,advice,selected,request)
+                return
+            end if
+        end if
         if (present(advice).and.json) then
             print '(a)', '{"name":'//quoted(body%name)//',"advisory":true,"loops":['
         else if (present(advice)) then
@@ -47,7 +59,8 @@ contains
         else
             print '(a)', body%name//'  (candidate dependencies; independence is not proven)'
         end if
-        do i=1,size(loops)
+        do row=1,size(selected)
+            i=selected(row)
             associate(loop=>loops(i),a=>g%actions(loops(i)%header))
                 text=tokens(v,a%first,a%last)
                 call file%locations%locate(v%source_lo(a%first),path,line)
@@ -103,7 +116,7 @@ contains
                 end do
                 call diagnostics('issues',loop%issues,'')
                 call diagnostics('warnings',loop%warnings,'warning: ')
-                if (json) print '(a)', ']}'//trim(merge(',',' ',i<size(loops)))
+                if (json) print '(a)', ']}'//trim(merge(',',' ',row<size(selected)))
             end associate
         end do
         if (json) print '(a)', ']}'

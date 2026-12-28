@@ -245,6 +245,9 @@ contains
         subroutine validate_options()
             if (cli%json .and. cli%context > 0) call usage(command)
             associate(cfg=>cli%cfg)
+                if (cfg%candidates.and.cfg%obstacles) call usage(command)
+                if ((cfg%candidates.or.cfg%obstacles.or.cfg%detailed).and..not.cfg%vectorize) call usage(command)
+                if (cfg%detailed.and.cli%graph_mode=='json') call usage(command)
                 if (count([cfg%unreachable,cfg%reaching,cfg%data_deps,cfg%loop_deps,cfg%vectorize])>1) call usage(command)
                 if (cfg%unreachable.or.cfg%reaching.or.cfg%data_deps.or.cfg%loop_deps.or.cfg%vectorize) then
                     if (cfg%dominators.or.cfg%loops) call usage(command)
@@ -340,6 +343,15 @@ contains
             case ('--vectorize')
                 if (cli%action/=cmd_cfg.or.cli%cfg%vectorize) call usage(command)
                 cli%cfg%vectorize=.true.
+            case ('--candidates')
+                if (cli%action/=cmd_cfg.or.cli%cfg%candidates) call usage(command)
+                cli%cfg%candidates=.true.
+            case ('--obstacles')
+                if (cli%action/=cmd_cfg.or.cli%cfg%obstacles) call usage(command)
+                cli%cfg%obstacles=.true.
+            case ('--detailed')
+                if (cli%action/=cmd_cfg.or.cli%cfg%detailed) call usage(command)
+                cli%cfg%detailed=.true.
             case ('--data-deps')
                 if (cli%action/=cmd_cfg.or.cli%cfg%data_deps) call usage(command)
                 cli%cfg%data_deps=.true.

@@ -2,7 +2,7 @@
 module procedure_sources
     use preprocessing, only: options
     use frontend, only: source_file, analysis_request, analyze_file
-    use inclusion, only: all_headers, compose_includes, source_locations
+    use inclusion, only: all_headers, compose_includes, source_locations, primary_map
     use semantic_views, only: semantic_source
     use syntax, only: statement, classify
     use flint_statements, only: stmt_program, stmt_function, stmt_subroutine, stmt_procedure, stmt_interface, stmt_contains
@@ -18,6 +18,7 @@ module procedure_sources
         type(source_file) :: source
         type(semantic_source) :: joined
         type(source_locations) :: locations
+        type(primary_map) :: mapping
         type(statement), allocatable :: items(:)
         type(procedure_body), allocatable :: bodies(:)
     contains
@@ -42,7 +43,7 @@ contains
         integer :: i,u,n,s,t,p
         call analyze_file(path,config,analysis_request(semantic=.true.,capture_headers=.true.),self%source,ok)
         if (.not.ok) return
-        call compose_includes(path,self%source,config,all_headers(),self%joined,ok,self%locations)
+        call compose_includes(path,self%source,config,all_headers(),self%joined,ok,self%locations,self%mapping)
         if (.not.ok) return
         v=>self%view()
         call classify(v%text,v%lo,v%hi,v%hash,v%stmt,v%units,self%items)

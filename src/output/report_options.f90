@@ -9,6 +9,7 @@ module report_options
     type cfg_options
         logical :: unreachable=.false., dominators=.false., loops=.false., reaching=.false.
         logical :: data_deps=.false., loop_deps=.false., vectorize=.false.
+        logical :: candidates=.false., obstacles=.false., detailed=.false.
     end type
 
     type tag_options

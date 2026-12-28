@@ -613,8 +613,57 @@ end
         self.assertIn('share storage', alias['recommendation'])
         text = self.cfg('run', '--vectorize')
         self.assertIn('safety and speedup are not proven', text)
-        self.assertIn('RAW b distance [1] (read after write)', text)
-        self.assertIn('IEEE exceptions', text)
+        self.assertIn('b may read a value written by an earlier iteration', text)
+        self.assertIn('b(i)=b(i-1)+c(i)', text)
+        self.assertIn('conflicting concurrent accesses', text)
+        self.assertEqual(text.count('IEEE: check'), 1)
+        detailed = self.cfg('run', '--vectorize', '--detailed')
+        self.assertIn('RAW b distance [1] (read after write)', detailed)
+        self.assertIn('IEEE exceptions', detailed)
+        self.assertEqual(json.loads(self.cfg('run', '--vectorize', '--candidates', '--json'))['loops'], [clean])
+        self.assertEqual(json.loads(self.cfg('run', '--obstacles', '--vectorize', '--json'))['loops'],
+                         [carried, conflict, alias])
+        self.assertNotIn('RAW b', self.cfg('run', '--vectorize', '--candidates', '--detailed'))
+
+    def test_vectorize_overview_source_and_limit(self):
+        (self.root / 'body.inc').write_text('do i=2,12\na(i)=a(i-1)\nend do\n')
+        self.vectorize("subroutine run; integer i,a(12)\ninclude 'body.inc'\n" +
+                       "do i = 1,12; a(i)=i; end do\n" * 7 + "end\n")
+        overview = self.cfg('run', '--vectorize')
+        self.assertIn('body.inc', overview)
+        self.assertIn('SIMD candidates (7)', overview)
+        self.assertIn('... 2 more', overview)
+        self.assertEqual(overview.count('do i = 1,12'), 5)
+        self.assertNotIn('; a(i)', overview)
+        candidates = self.cfg('run', '--vectorize', '--candidates')
+        self.assertEqual(candidates.count('do i = 1,12'), 7)
+        self.assertNotIn('body.inc', candidates)
+        self.assertNotIn('do i = 1,12', self.cfg('run', '--vectorize', '--obstacles'))
+
+    def test_vectorize_overview_scalar_and_access(self):
+        self.vectorize('''subroutine run
+integer k,total,a(3,4,5)
+total=0
+do k=1,5
+  total=total+k
+end do
+do k=1,5
+  a(1,1,k)=k
+end do
+end
+''')
+        text = self.cfg('run', '--vectorize')
+        self.assertIn('Scalar updates: total. Check for reductions.', text)
+        self.assertIn('k varies dimension 3 of a', text)
+        self.assertEqual(json.loads(self.cfg('run', '--vectorize', '--candidates', '--json'))['loops'], [])
+
+    def test_vectorize_overview_unresolved_groups(self):
+        self.vectorize('subroutine run; integer i,a(12); integer,pointer::p(:)\n' +
+                       'do i=1,12; a(i)=p(i); end do\n' * 6 + 'end\n')
+        text = self.cfg('run', '--vectorize')
+        self.assertIn('Unresolved (6, one representative issue per loop)', text)
+        self.assertIn('6  pointer storage', text)
+        self.assertEqual(self.cfg('run', '--vectorize', '--obstacles').count('pointer storage: p'), 6)
 
     def test_vectorize_subscript_positions(self):
         outer, inner, mixed, multi = self.vectorize('''subroutine run()
@@ -670,6 +719,12 @@ end
 
     def test_vectorize_unavailable_and_options(self):
         self.assertEqual(self.vectorize('subroutine run; end'), [])
+        self.assertIn('0 loops', self.cfg('run', '--vectorize'))
+        for flag in ('--candidates', '--obstacles', '--detailed'):
+            self.cfg('run', flag, status=2)
+            self.cfg('run', '--vectorize', flag, flag, status=2)
+        self.cfg('run', '--vectorize', '--candidates', '--obstacles', status=2)
+        self.cfg('run', '--vectorize', '--detailed', '--json', status=2)
         unsupported, = self.vectorize('subroutine run(i); integer i; do while(i>0); i=i-1; end do; end')
         self.assertEqual(unsupported['axes'], [])
         self.assertIn('unsupported-loop', [i['reason'] for i in unsupported['issues']])

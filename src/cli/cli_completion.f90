@@ -140,6 +140,9 @@ contains
                 options=options//' --json'
                 if (argument(4)/='--unreachable') &
                     options=options//' --dot --dominators --loops --reaching --data-deps --loop-deps --vectorize --unreachable'
+                do j=4,n-1
+                    if (argument(j)=='--vectorize') options=options//' --candidates --obstacles --detailed'
+                end do
             case ('complexity')
                 options=options//' --json'
             case ('coupling')

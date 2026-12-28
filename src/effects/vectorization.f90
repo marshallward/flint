@@ -12,7 +12,7 @@ module vectorization
 
     type vector_axis
         integer :: index_token, step, trips
-        integer :: first=0, later=0, later_example=0
+        integer :: first=0, later=0, later_example=0, later_dimension=0
         logical :: indexed_write=.false.
         character(20) :: pattern='untracked'
     end type
@@ -72,7 +72,10 @@ contains
                     axis%first=axis%first+1
                 else
                     axis%later=axis%later+1
-                    if (axis%later_example==0) axis%later_example=a%token
+                    if (axis%later_example==0) then
+                        axis%later_example=a%token
+                        axis%later_dimension=a%dimension
+                    end if
                 end if
             end associate
         end do

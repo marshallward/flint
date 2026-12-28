@@ -69,6 +69,9 @@ subroutine usage(command,unit)
             '  --data-deps    Graph scalar and loop array dependencies (text, DOT or JSON)', &
             '  --loop-deps    Report loop-carried dependencies and uncertainty (text or JSON)', &
             '  --vectorize    Review loops for SIMD opportunities and obstacles (advice only; text or JSON)', &
+            '    --candidates List all compiler checks and candidates with warnings', &
+            '    --obstacles  List all dependencies, access concerns and unresolved loops', &
+            '    --detailed   Show the full evidence for each selected loop (text only)', &
             '  --unreachable  Report unreachable code in NAME or all procedures (only with text or JSON)', &
             '  --dot          Emit Graphviz DOT', '  --json         Emit a graph or an array of findings'
     case ('complexity')
