@@ -1133,6 +1133,9 @@ With the same declarations as above, add::
 
 ``advice(i)`` describes ``loops(i)``. Both arrays are unallocated when
 the analysis is unavailable. Supply ``file_id=`` for a linked view.
+Pass ``strict_ieee=.true.`` to include IEEE warnings in review
+priorities. The default preserves ``advice(i)%ieee`` and the loop's
+warning records while treating these warnings as informational.
 The query requests ``accesses=`` from ``analyze_dependencies`` to extract
 ``indexed_access`` records before the array pass releases its saved
 effects. It matches each subscript to the header's index token, including

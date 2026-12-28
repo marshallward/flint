@@ -23,16 +23,20 @@ module vectorization
         logical :: ieee, incoming, nested
     end type
 contains
-    subroutine analyze_vectorization(idx,g,deps,loops,advice,file_id)
+    subroutine analyze_vectorization(idx,g,deps,loops,advice,file_id,strict_ieee)
         type(semantic_index), intent(inout) :: idx
         type(flow_graph), intent(in) :: g
         type(data_graph), intent(out) :: deps
         type(loop_summary), allocatable, intent(out) :: loops(:)
         type(vector_advice), allocatable, intent(out) :: advice(:)
         integer, optional, intent(in) :: file_id
+        logical, optional, intent(in) :: strict_ieee
         type(indexed_access), allocatable :: accesses(:)
         type(distance_info) :: controls
         integer :: i,j,opening
+        logical :: strict
+        strict=.false.
+        if (present(strict_ieee)) strict=strict_ieee
         call analyze_dependencies(idx,g,deps,loops,file_id,accesses)
         if (.not.allocated(loops)) return
         allocate(advice(size(loops)))
@@ -55,7 +59,7 @@ contains
                 else
                     allocate(item%axes(0))
                 end if
-                call recommend(loops(i),item)
+                call recommend(loops(i),item,strict)
             end associate
         end do
     end subroutine
@@ -93,9 +97,10 @@ contains
         end if
     end subroutine
 
-    subroutine recommend(loop,item)
+    subroutine recommend(loop,item,strict)
         type(loop_summary), intent(in) :: loop
         type(vector_advice), intent(inout) :: item
+        logical, intent(in) :: strict
         associate(issues=>loop%issues,axes=>item%axes)
             if (any(issues%reason=='unordered-conflict')) then
                 item%priority='conflict'
@@ -129,7 +134,9 @@ contains
             else if (.not.any(axes%indexed_write.and.axes%pattern=='first-unit-step'.and.axes%trips/=1)) then
                 item%priority='review-access'
                 item%recommendation='Check stride and layout. Fortran stores the first subscript fastest in contiguous arrays.'
-            else if (size(loop%warnings)>0) then
+            ! Preserve all evidence. Only the broad IEEE warning is
+            ! informational by default, even alongside other warnings.
+            else if (any(strict.or.loop%warnings%reason/='ieee-environment')) then
                 item%priority='review-warnings'
                 item%recommendation='Check the warnings below, then compare with compiler vectorization remarks.'
             else

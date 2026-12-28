@@ -209,7 +209,7 @@ contains
             call idx%build(expanded)
         end if
         if (request%vectorize) then
-            call analyze_vectorization(idx,g,deps,loops,advice,file_id)
+            call analyze_vectorization(idx,g,deps,loops,advice,file_id,strict_ieee=request%strict_ieee)
             call loop_dependency_report(file,body,g,deps,loops,mode,advice,request)
         else if (request%loop_deps) then
             call analyze_dependencies(idx,g,deps,loops,file_id)

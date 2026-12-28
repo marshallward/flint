@@ -246,7 +246,8 @@ contains
             if (cli%json .and. cli%context > 0) call usage(command)
             associate(cfg=>cli%cfg)
                 if (cfg%candidates.and.cfg%obstacles) call usage(command)
-                if ((cfg%candidates.or.cfg%obstacles.or.cfg%detailed).and..not.cfg%vectorize) call usage(command)
+                if ((cfg%candidates.or.cfg%obstacles.or.cfg%detailed.or.cfg%strict_ieee).and..not.cfg%vectorize) &
+                    call usage(command)
                 if (cfg%detailed.and.cli%graph_mode=='json') call usage(command)
                 if (count([cfg%unreachable,cfg%reaching,cfg%data_deps,cfg%loop_deps,cfg%vectorize])>1) call usage(command)
                 if (cfg%unreachable.or.cfg%reaching.or.cfg%data_deps.or.cfg%loop_deps.or.cfg%vectorize) then
@@ -343,6 +344,9 @@ contains
             case ('--vectorize')
                 if (cli%action/=cmd_cfg.or.cli%cfg%vectorize) call usage(command)
                 cli%cfg%vectorize=.true.
+            case ('--strict-ieee')
+                if (cli%action/=cmd_cfg.or.cli%cfg%strict_ieee) call usage(command)
+                cli%cfg%strict_ieee=.true.
             case ('--candidates')
                 if (cli%action/=cmd_cfg.or.cli%cfg%candidates) call usage(command)
                 cli%cfg%candidates=.true.

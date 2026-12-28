@@ -765,17 +765,27 @@ on several elements at once. Consider these loops in ``sweep.f90``::
 Compare the source analysis with a compiler build::
 
     flint cfg sweep --vectorize sweep.f90
+    flint cfg sweep --vectorize --strict-ieee sweep.f90
     gfortran -O3 -fopt-info-vec-all -c sweep.f90
 
 Both loops advance the first subscript by one. The first receives
-``review-warnings`` because floating-point operations may affect the
-IEEE environment. Check the application's exception and rounding
-requirements. The second receives ``dependency``: the read of
+``check-compiler`` by default. With ``--strict-ieee`` it receives
+``review-warnings`` because the addition may affect IEEE exception
+flags. The second receives ``dependency`` in both modes: the read of
 ``b(i-1)`` can consume the preceding iteration's write, reported as
 ``RAW b distance [1]``. In a GNU Fortran 16.2.1 build the compiler
 vectorized the first loop and missed the second. Results depend on
 the target, options and compiler. Measure performance on representative
 inputs. Flint neither changes the source nor invokes the compiler.
+
+Use ``--strict-ieee`` when reviewing floating-point reproducibility.
+It highlights possible IEEE effects in the overview and counts them
+when assigning review priorities. The check is broad: even a real
+``MAX`` can trigger it. A warning does not establish that vectorization
+will change the result. Both modes retain ``ieee-environment`` evidence
+in ``--detailed`` and ``--json``. Incoming scalar warnings and dependency
+findings keep their usual priority. The switch does not change compiler
+options or the separate ``--loop-deps`` report.
 
 The default text report counts all reachable loops, groups findings
 by the next check to make and shows up to five examples per group.
@@ -811,8 +821,8 @@ dependency evidence remains available in detailed text and JSON:
 * ``inspect-work``: no tracked element write uses a loop index.
 * ``review-access``: check layout and stride. No varying write axis
   has exclusively first-subscript uses with a step of 1 or -1.
-* ``review-warnings``: check numerical assumptions or incoming scalar
-  values before interpreting compiler remarks.
+* ``review-warnings``: check incoming scalar values and, with
+  ``--strict-ieee``, numerical assumptions before interpreting compiler remarks.
 * ``check-compiler``: look for generated vectors and benchmark the loop.
   This priority gives no guarantee of safety, vectorization or speedup.
 

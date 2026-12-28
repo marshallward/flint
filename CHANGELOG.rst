@@ -9,7 +9,8 @@ Unreleased
   or JSON, including subscript patterns, steps, trip counts, dependency
   evidence and numerical warnings. The text overview groups examples
   by concern. Use ``--candidates``, ``--obstacles`` or ``--detailed``
-  to inspect the underlying loops.
+  to inspect the underlying loops. ``--strict-ieee`` promotes potential
+  IEEE effects from detailed evidence to overview warnings.
 * Share statement effects and forward CFG indexing in the native
   ``analyze_dependencies`` inquiry used by ``--data-deps`` and
   ``--loop-deps``. Retain only active effect entries for comparison.

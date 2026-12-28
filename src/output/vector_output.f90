@@ -95,7 +95,7 @@ contains
             if (shown>0.and.shown<counts(id)) print '(a)', '       ... '//num(counts(id)-shown)//' more'
         end do
         if (size(selected)==0) return
-        if (any(advice(selected)%ieee)) print '(a)', '', &
+        if (request%strict_ieee.and.any(advice(selected)%ieee)) print '(a)', '', &
             'IEEE: check exception and rounding requirements before changing evaluation order.'
         if (any(advice(selected)%incoming)) print '(a)', 'Incoming scalar: verify its value before the loop.'
         if (.not.filtered.and.any(counts>limit)) print '(a)', '', &
@@ -181,7 +181,7 @@ contains
                         note='no tracked index-dependent write'
                     end select
                 end select
-                if (item%ieee) note=note//'  [IEEE]'
+                if (request%strict_ieee.and.item%ieee) note=note//'  [IEEE]'
                 if (item%incoming) note=note//'  [incoming scalar]'
             end associate
             print '(i6,2x,a)', line,trim(source(h)//'  '//adjustl(note))

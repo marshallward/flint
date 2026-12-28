@@ -603,7 +603,7 @@ do concurrent(i=1:n)
 end do
 end
 ''')
-        self.assertEqual(clean['priority'], 'review-warnings')
+        self.assertEqual(clean['priority'], 'check-compiler')
         self.assertIsNone(clean['axes'][0]['trips'])
         self.assertEqual(clean['axes'][0]['first_subscript'], 3)
         self.assertEqual(carried['priority'], 'dependency')
@@ -616,7 +616,10 @@ end
         self.assertIn('b may read a value written by an earlier iteration', text)
         self.assertIn('b(i)=b(i-1)+c(i)', text)
         self.assertIn('conflicting concurrent accesses', text)
-        self.assertEqual(text.count('IEEE: check'), 1)
+        self.assertNotIn('IEEE', text)
+        strict = self.cfg('run', '--vectorize', '--strict-ieee')
+        self.assertEqual(strict.count('IEEE: check'), 1)
+        self.assertIn('Candidates with warnings (1)', strict)
         detailed = self.cfg('run', '--vectorize', '--detailed')
         self.assertIn('RAW b distance [1] (read after write)', detailed)
         self.assertIn('IEEE exceptions', detailed)
@@ -624,6 +627,31 @@ end
         self.assertEqual(json.loads(self.cfg('run', '--obstacles', '--vectorize', '--json'))['loops'],
                          [carried, conflict, alias])
         self.assertNotIn('RAW b', self.cfg('run', '--vectorize', '--candidates', '--detailed'))
+
+    def test_vectorize_ieee_priorities_preserve_evidence(self):
+        loops = self.vectorize('''subroutine run
+integer i
+real a(12),b(12),x
+do concurrent(i=1:12)
+  a(i)=max(b(i),0.)
+end do
+do i=2,12
+  b(i)=b(i-1)*2.
+end do
+call update(x)
+do concurrent(i=1:12)
+  a(i)=x*2.
+end do
+end
+''')
+        strict = json.loads(self.cfg('run', '--strict-ieee', '--vectorize', '--json'))['loops']
+        self.assertEqual([l['priority'] for l in loops], ['check-compiler', 'dependency', 'review-warnings'])
+        self.assertEqual(strict[0]['priority'], 'review-warnings')
+        self.assertEqual(strict[1:], loops[1:])
+        self.assertEqual([w['reason'] for w in loops[0]['warnings']], ['ieee-environment'])
+        self.assertEqual(strict[0]['warnings'], loops[0]['warnings'])
+        self.assertIn('[incoming scalar]', self.cfg('run', '--vectorize', '--candidates'))
+        self.assertIn('warning: ieee-environment', self.cfg('run', '--vectorize', '--detailed'))
 
     def test_vectorize_overview_source_and_limit(self):
         (self.root / 'body.inc').write_text('do i=2,12\na(i)=a(i-1)\nend do\n')
@@ -720,7 +748,7 @@ end
     def test_vectorize_unavailable_and_options(self):
         self.assertEqual(self.vectorize('subroutine run; end'), [])
         self.assertIn('0 loops', self.cfg('run', '--vectorize'))
-        for flag in ('--candidates', '--obstacles', '--detailed'):
+        for flag in ('--candidates', '--obstacles', '--detailed', '--strict-ieee'):
             self.cfg('run', flag, status=2)
             self.cfg('run', '--vectorize', flag, flag, status=2)
         self.cfg('run', '--vectorize', '--candidates', '--obstacles', status=2)

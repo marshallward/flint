@@ -72,6 +72,7 @@ subroutine usage(command,unit)
             '    --candidates List all compiler checks and candidates with warnings', &
             '    --obstacles  List all dependencies, access concerns and unresolved loops', &
             '    --detailed   Show the full evidence for each selected loop (text only)', &
+            '    --strict-ieee  Flag possible IEEE effects in the overview and review priorities', &
             '  --unreachable  Report unreachable code in NAME or all procedures (only with text or JSON)', &
             '  --dot          Emit Graphviz DOT', '  --json         Emit a graph or an array of findings'
     case ('complexity')
