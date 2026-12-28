@@ -877,6 +877,12 @@ still returns syntactic access modes.
   aliases, concurrent loop control, hidden calls, I/O outcomes, intrinsic
   procedures and environmental effects. Some statements have no
   events and a nonzero gap mask.
+* ``result%storage_gaps(condition)`` gives the mask used for dependency
+  searches. Pass true for the test action of a single-line IF. It excludes
+  ``gap_environment`` when only IEEE effects account for that bit.
+  ``ieee_condition`` and ``ieee_action`` distinguish the test from the
+  action. Other environmental effects retain the gap. ``gaps`` and
+  ``complete()`` still describe all effects.
 * ``condition_gaps`` is the gap mask for the test of a single-line
   ``IF``, or ``-1`` when no separate test was analyzed. It includes
   syntax and enclosing control gaps. For ``if (x<0) return``, missing
@@ -1115,6 +1121,12 @@ examples. The search starts immediately before each read, follows
 predecessors once per action per query and stops each path at a definite
 definition of the requested scalar.
 
+For an uncertain read, ``invariant_opening`` can identify the innermost
+``DO CONCURRENT`` in which the scalar is invariant. Zero means no such
+evidence. The check requires an independent local and excludes definite
+and possible writes anywhere in the reachable construct. The ``unknown``
+flag still describes the original reaching search.
+
 ``info%writes`` records each tracked write's action, token and declaration.
 Its ``definitions`` are previous writer action IDs and ``reads`` are
 indices into ``info%reads`` for intervening reads. ``unknown`` applies to
@@ -1152,7 +1164,9 @@ with ``idx`` and write searches enabled, pass
 ``analyze_loop_dependencies(idx,g,info,graph,loops)`` an allocatable
 array of ``loop_summary``. ``header`` and ``issues(:)%action`` index
 ``g%actions``. ``carried`` contains indices into ``graph%edges``.
-Inspect ``issues`` even when ``status`` is ``carried``. The result is
+Inspect ``issues`` even when ``status`` is ``carried``. ``warnings`` uses
+the same action and reason fields for IEEE effects and uncertain incoming
+scalars. Warnings do not determine the storage status. The result is
 unallocated when analysis is unavailable. The summary covers reachable
 source ``DO`` constructs, including ones without a reachable back edge.
 

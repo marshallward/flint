@@ -19,7 +19,7 @@ module loop_dependencies
         integer :: header=0
         character(16) :: status='none-detected'
         integer, allocatable :: carried(:)
-        type(loop_issue), allocatable :: issues(:)
+        type(loop_issue), allocatable :: issues(:),warnings(:)
     end type
 contains
     subroutine analyze_loop_dependencies(idx,g,info,deps,loops)
@@ -29,9 +29,10 @@ contains
         type(data_graph), intent(in) :: deps
         type(loop_summary), allocatable, intent(out) :: loops(:)
         integer, allocatable :: owner(:),succ(:),link(:),writer(:),node(:),queue(:),edges(:),trips(:)
-        type(loop_issue), allocatable :: issues(:)
+        integer, allocatable :: invariant(:)
+        type(loop_issue), allocatable :: issues(:),warnings(:)
         logical, allocatable :: seen(:),conflict(:)
-        integer :: m,a,b,i,h,n,opening,closing,ne,ni
+        integer :: m,a,b,i,h,n,opening,closing,ne,ni,nw
         type(distance_info), allocatable :: controls(:)
         logical :: repeats
 
@@ -39,6 +40,8 @@ contains
         m=size(g%actions)
         allocate(owner(m),writer(m),node(m),succ(size(g%blocks)),source=0)
         allocate(trips(m),source=-1)
+        allocate(warnings(2*m))
+        allocate(invariant(m),source=0)
         ! At most four action diagnostics and one scalar conflict per
         ! action, plus a diagnostic for the loop header itself.
         allocate(queue(m),seen(m),conflict(m),link(size(g%edges)),edges(size(deps%edges)),issues(5*m+1))
@@ -54,6 +57,16 @@ contains
         end do
         do i=1,size(info%writes)
             writer(info%writes(i)%action)=info%writes(i)%declaration
+        end do
+        ! Every uncertain read at this action must be invariant in the
+        ! same loop. Do not extend the result to enclosing loops.
+        do i=1,size(info%reads)
+            associate(r=>info%reads(i))
+                if (.not.r%unknown) cycle
+                a=r%action
+                if (invariant(a)==0) invariant(a)=r%invariant_opening
+                if (invariant(a)/=r%invariant_opening.or.r%invariant_opening==0) invariant(a)=-1
+            end associate
         end do
         do i=1,size(deps%nodes)
             node(deps%nodes(i)%action)=i
@@ -74,6 +87,7 @@ contains
             h=loops(n)%header
             ne=0
             ni=0
+            nw=0
             conflict=.false.
             opening=g%actions(h)%statement
             closing=idx%items(opening)%closing
@@ -98,6 +112,7 @@ contains
             associate(loop=>loops(n))
                 loop%carried=edges(:ne)
                 loop%issues=issues(:ni)
+                loop%warnings=warnings(:nw)
                 if (ni>0) loop%status='unknown'
                 if (ne>0) loop%status='carried'
             end associate
@@ -118,6 +133,10 @@ contains
             end select
             if (node(k)==0) return
             associate(item=>deps%nodes(node(k)))
+                if (item%ieee_gap) then
+                    nw=nw+1
+                    warnings(nw)=loop_issue(k,'ieee-environment')
+                end if
                 if (item%concurrent_conflict==opening) then
                     call flag(k,'unordered-conflict')
                 else if (item%unresolved_through>=opening) then
@@ -126,16 +145,21 @@ contains
                 ! A tracked element write limits scalar reaching definitions
                 ! but is already considered by the array dependence pass.
                 if (item%barrier.and..not.item%element_write) then
-                    if (item%ieee_gap) then
-                        call flag(k,'ieee-environment')
-                    else if (item%alias_gap) then
+                    if (item%alias_gap) then
                         call flag(k,'alias-unknown')
                     else
                         call flag(k,'incomplete-effects')
                     end if
                 end if
                 ! Incoming bounds are evaluated before this loop starts.
-                if (k/=h.and.(item%unknown.or.item%order_unknown)) call flag(k,'scalar-unknown')
+                if (k/=h.and.(item%unknown.or.item%order_unknown)) then
+                    if (invariant(k)==opening.and..not.item%order_unknown) then
+                        nw=nw+1
+                        warnings(nw)=loop_issue(k,'incoming-scalar')
+                    else
+                        call flag(k,'scalar-unknown')
+                    end if
+                end if
             end associate
         end subroutine
 

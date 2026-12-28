@@ -5,6 +5,10 @@ Changelog
 Unreleased
 ==========
 
+* ``--loop-deps`` separates IEEE environment warnings and uncertain
+  incoming scalars that remain invariant in ``DO CONCURRENT`` from
+  unresolved loop dependencies. Dependency searches also track scalar
+  reads through known intrinsic arguments.
 * Dependency reports recognize ``DO CONCURRENT`` indices and mask reads,
   flag unordered conflicts and distinguish IEEE and alias uncertainty.
 * ``flint cfg NAME --loop-deps`` reports potential loop-carried scalar

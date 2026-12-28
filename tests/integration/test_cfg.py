@@ -616,13 +616,89 @@ do concurrent(i=1:12)
   a(i)=b(i)*2.
 end do
 do concurrent(i=1:12)
-  b(i)=p(i)
+  b(i)=p(i)*2.
 end do
 end
 ''')
-        for loop, reason in zip(loops, ['ieee-environment', 'alias-unknown']):
-            self.assertEqual(loop['status'], 'unknown')
-            self.assertIn(reason, {issue['reason'] for issue in loop['issues']})
+        self.assertEqual([loop['status'] for loop in loops], ['none-detected', 'unknown'])
+        self.assertEqual(loops[0]['issues'], [])
+        self.assertIn('alias-unknown', {i['reason'] for i in loops[1]['issues']})
+        for loop in loops:
+            self.assertEqual([w['reason'] for w in loop['warnings']], ['ieee-environment'])
+        self.assertIn('warning: ieee-environment', self.cfg('run', '--loop-deps'))
+
+    def test_ieee_mask_and_carried_accesses(self):
+        loops = self.loop_deps('''subroutine run()
+integer i
+real a(12),b(12),c(12)
+do concurrent(i=1:12,abs(a(i))>0.)
+  a(i)=1./a(i)
+end do
+do concurrent(i=2:12)
+  b(i)=b(i-1)*2.
+end do
+do i=2,12
+  c(i)=c(i-1)*2.
+end do
+end
+''')
+        self.assertEqual([x['status'] for x in loops], ['none-detected', 'unknown', 'carried'])
+        self.assertEqual([len(x['warnings']) for x in loops], [2, 1, 1])
+        self.assertIn('unordered-conflict', {i['reason'] for i in loops[1]['issues']})
+        self.assertEqual([(e['variable'], e['distance'], e['unknown']) for e in loops[2]['carried']],
+                         [('c', [1], False)])
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        self.assertEqual([n['line'] for n in graph['nodes'] if n.get('ieee_environment')], [4, 5, 8, 11])
+        self.assertIn('[ieee-environment]', self.cfg('run', '--data-deps', '--dot'))
+
+    def test_ieee_scalar_and_split_if(self):
+        loops = self.loop_deps('''subroutine run()
+integer i
+real x,a(12),b(12)
+do concurrent(i=1:12)
+  if (abs(a(i))>0.) b(i)=1.
+  if (i>2) a(i)=b(i)*2.
+end do
+do concurrent(i=1:12)
+  x=abs(x)+1.
+end do
+do concurrent(i=1:12)
+  call update(a(i)*2.)
+end do
+end
+''')
+        self.assertEqual([x['status'] for x in loops], ['none-detected', 'unknown', 'unknown'])
+        self.assertIn('unordered-conflict', {i['reason'] for i in loops[1]['issues']})
+        self.assertIn('incomplete-effects', {i['reason'] for i in loops[2]['issues']})
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        nodes = {n['id']: n for n in graph['nodes']}
+        self.assertEqual([nodes[w['action']]['kind'] for w in loops[0]['warnings']], ['if-stmt', 'assignment'])
+        self.assertTrue(all(len(loop['warnings']) > 0 for loop in loops))
+
+    def test_concurrent_incoming_scalar(self):
+        loops = self.loop_deps('''subroutine run(scale)
+integer i
+real x,scale,a(12),b(12),c(12)
+call update(x)
+do concurrent(i=1:12)
+  a(i)=x*2.
+end do
+do concurrent(i=1:12)
+  b(i)=x+scale
+end do
+do concurrent(i=1:12)
+  c(i)=x
+  if (i==1) call update(x)
+end do
+end
+''')
+        self.assertEqual([x['status'] for x in loops], ['none-detected', 'unknown', 'unknown'])
+        self.assertEqual({w['reason'] for w in loops[0]['warnings']}, {'incoming-scalar', 'ieee-environment'})
+        for loop in loops[1:]:
+            self.assertIn('scalar-unknown', {i['reason'] for i in loop['issues']})
+            self.assertNotIn('incoming-scalar', {w['reason'] for w in loop['warnings']})
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        self.assertTrue(next(n for n in graph['nodes'] if n['line'] == 6)['unknown'])
 
     def test_concurrent_unresolved_effects(self):
         loops = self.loop_deps('''subroutine run()

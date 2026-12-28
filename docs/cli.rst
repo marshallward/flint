@@ -488,7 +488,9 @@ host or module state. An ordinary impure call with the same argument
 intents can change other objects.
 
 The analysis uses statement effects in the expanded source file.
-It tracks direct scalar reads by declaration, ordinary assignments
+Possible IEEE state changes alone do not invalidate scalar definitions.
+It tracks scalar reads by declaration (including known intrinsic
+argument reads), ordinary assignments
 and counted loop variables. Consider a write to an array::
 
     subroutine fill(a, y)
@@ -581,7 +583,8 @@ do not establish that actions can run in parallel.
 
 JSON ``nodes`` have an action ``id``, ``kind``, ``statement``, ``path``,
 ``line``, ``text``, ``barrier``, ``unknown`` (any uncertain read at
-that action) and ``order_unknown``. Entry has ID 1 and statement 0.
+that action) and ``order_unknown``. A possible floating-point environment
+effect adds ``ieee_environment: true``. Entry has ID 1 and statement 0.
 Each edge gives ``from`` and ``to`` action IDs, ``kind`` (``RAW``,
 ``WAR`` or ``WAW``), ``variable``, ``declaration_token`` and ``unknown``.
 RAW and WAR include ``read_token``. WAR and WAW include the destination
@@ -659,12 +662,27 @@ Each loop has one status:
   array selections or transfers remain unresolved. In particular,
   ``unordered-conflict`` flags possible shared storage across
   ``DO CONCURRENT`` iterations without imposing an execution order.
-  ``ieee-environment`` identifies a possible floating-point environment
-  effect, and ``alias-unknown`` identifies unresolved storage association.
-* ``none-detected``: no carried candidate or outstanding issue was
+  ``alias-unknown`` identifies unresolved storage association.
+* ``none-detected``: no carried candidate or unresolved storage issue was
   found within this analysis. This does **not** prove independence,
   safe parallel execution or SIMD eligibility. The limitations of
   ``--data-deps`` still apply, including incomplete alias analysis.
+
+Warnings can accompany any status. For example::
+
+    do concurrent (i=1:n)
+      a(i) = b(i) * factor
+    end do
+
+* ``ieee-environment``: arithmetic or an intrinsic can affect IEEE
+  floating-point state. Review exception flags and trapping behavior
+  before changing execution order. The warning alone does not imply
+  that one iteration reads another's result.
+* ``incoming-scalar``: the source of a value such as ``factor`` is
+  uncertain, but Flint found no possible write to that independent
+  local anywhere in this concurrent loop. ``--reaching`` retains the
+  uncertainty about the incoming value. A possible write inside the
+  loop still requires review.
 
 For ``DO CONCURRENT`` with no locality clauses or only ``SHARED``,
 Flint compares reads in the mask with writes in the body. For example,
@@ -677,10 +695,10 @@ retain a control gap.
 
 ``--loop-deps --json`` returns ``name`` and ``loops`` in source order.
 Each loop has a ``header`` action ID, ``path``, ``line``, ``text``,
-``status``, ``carried`` and ``issues``. Each carried edge gives the
+``status``, ``carried``, ``issues`` and ``warnings``. Each carried edge gives the
 ``from`` and ``to`` action IDs used by ``--data-deps``, source and target
 locations, kind, variable, uncertainty and distance (``null`` for
-scalars). Issues give an action ID, location and reason. A reachable
+scalars). Issues and warnings give an action ID, location and reason. A reachable
 unresolved transfer makes ``loops`` null. Use this report separately
 from ``--loops``, which describes natural cycles in the CFG.
 

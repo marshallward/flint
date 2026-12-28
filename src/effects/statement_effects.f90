@@ -340,6 +340,9 @@ contains
         result%transfer_id=0
         result%gaps=0
         result%condition_gaps=-1
+        result%ieee_condition=.false.
+        result%ieee_action=.false.
+        result%other_environment=.false.
         result%allocation_gap_only=.false.
         result%simple_call=self%items(s)%kind==stmt_call
         result%pure_function_gap_only=.false.
@@ -543,7 +546,7 @@ contains
                     call emit(effect_ieee,.true.)
                     escape_mask=.false.
                 end if
-                call gap(gap_environment)
+                call ieee_gap()
             end if
             do i=1,work%tree%count
                 if (work%tree%nodes(i)%kind/=name_node) cycle
@@ -980,8 +983,19 @@ contains
             subject=0
         end subroutine
 
+        subroutine ieee_gap()
+            if (role==role_condition.and.result%condition_gaps>=0) then
+                result%ieee_condition=.true.
+                result%condition_gaps=ior(result%condition_gaps,gap_environment)
+            else
+                result%ieee_action=.true.
+            end if
+            result%gaps=ior(result%gaps,gap_environment)
+        end subroutine
+
         subroutine gap(flag)
             integer, intent(in) :: flag
+            if (flag==gap_environment) result%other_environment=.true.
             if (flag==gap_body) result%pure_function_gap_only=.false.
             result%gaps=ior(result%gaps,flag)
             if (role==role_condition.and.result%condition_gaps>=0) &
@@ -1409,7 +1423,7 @@ contains
                                 procedures(key)%rule==ieee_predicate)) then
                                 subject=0
                                 call emit(effect_ieee,.true.)
-                                call gap(gap_environment)
+                                call ieee_gap()
                             end if
                         end if
                     else
@@ -1618,7 +1632,7 @@ contains
                     else
                         call emit(op)
                         if (op==effect_read.and.(work%facts(path)%category==floating.or. &
-                            work%facts(path)%category==cmplx_type)) call gap(gap_environment)
+                            work%facts(path)%category==cmplx_type)) call ieee_gap()
                     end if
                     return
                 end if

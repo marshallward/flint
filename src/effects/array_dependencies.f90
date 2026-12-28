@@ -5,10 +5,10 @@ submodule (data_dependencies) array_dependencies
     use flint_semantics, only: statement_effects, effect_workspace
     use flint_effects, only: effect_read, effect_define, evidence_direct, select_index, select_component, &
         select_unknown, loop_iteration, concurrent_iteration, locality_shared
-    use flint_effects, only: evidence_intrinsic, effect_ieee, gap_environment, gap_alias
+    use flint_effects, only: evidence_intrinsic, gap_alias
     use flint_flow, only: iteration_distance, distance_info, distance_candidate, distance_disjoint, &
         iteration_overlap, overlap_shared, overlap_unknown
-    use flint_statements, only: stmt_assignment, stmt_do, stmt_goto
+    use flint_statements, only: stmt_assignment, stmt_do, stmt_goto, stmt_if_stmt
     use flint_roles, only: role_mask
     use declared_types, only: is_pointer, is_target, is_constant
     implicit none
@@ -30,7 +30,8 @@ contains
         type(effect_workspace) :: work
         integer, allocatable :: head(:),block(:),succ(:),link(:),header(:),queue(:)
         logical, allocatable :: seen(:)
-        integer :: m,a,b,e,j,k,s,last,n,used
+        integer :: m,a,b,e,j,k,s,last,n,used,gaps
+        logical :: condition
 
         m=size(g%actions)
         allocate(records(m),sites(m),queue(m),seen(m),link(size(g%edges)))
@@ -53,11 +54,13 @@ contains
                 do j=1,r%count
                     call capture(a,j)
                 end do
-                records(a)%gap=r%gaps/=0.or.nodes(a)%array_unknown
-                nodes(a)%element_write=records(a)%writer/=0.and.r%gaps==0
-                if (r%gaps==gap_environment.and.r%count>0) &
-                    nodes(a)%ieee_gap=any(r%events(:r%count)%operation==effect_ieee)
-                nodes(a)%alias_gap=r%gaps==gap_alias
+                condition=g%actions(a)%kind==stmt_if_stmt
+                gaps=r%storage_gaps(condition)
+                records(a)%gap=gaps/=0.or.nodes(a)%array_unknown
+                nodes(a)%element_write=records(a)%writer/=0.and.gaps==0
+                nodes(a)%ieee_gap=merge(r%ieee_condition,r%ieee_action,condition)
+                if (nodes(a)%ieee_gap) nodes(a)%action=a
+                nodes(a)%alias_gap=gaps==gap_alias
                 if (nodes(a)%array_unknown) nodes(a)%unresolved_through=huge(0)
             end do
         end do

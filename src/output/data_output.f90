@@ -62,6 +62,10 @@ contains
                 if (node%array_unknown) label=label//' [array unknown]'
                 extra=''
                 if (node%array_access) extra=',"array_access":true,"array_unknown":'//boolean(node%array_unknown)
+                if (node%ieee_gap) then
+                    label=label//' [ieee-environment]'
+                    extra=extra//',"ieee_environment":true'
+                end if
                 select case(mode)
                 case('json')
                     print '(a)', '{"id":'//id//',"kind":'//quoted(kind)//',"statement":'//num(s)// &

@@ -7,7 +7,7 @@ module reaching_definitions
     use flint_effects, only: gap_body, evidence_interface
     use declared_types, only: intent_in, intent_out, intent_inout, is_optional, is_procedure, derived, unknown
     use flint_effects, only: effect_subject, effect_read, effect_define, evidence_direct, phase_iteration
-    use flint_effects, only: concurrent_iteration, locality_shared
+    use flint_effects, only: concurrent_iteration, locality_shared, effect_ieee
     use flint_effects, only: effect_allocate, effect_deallocate, effect_undefine
     use flint_effects, only: effect_shape, effect_presence, effect_allocation, effect_association, &
         effect_type, effect_length, effect_invoke, evidence_intrinsic
@@ -22,6 +22,8 @@ module reaching_definitions
 
     type reaching_read
         integer :: action=0, token=0, declaration=0
+        ! An uncertain incoming value can still be invariant in this loop.
+        integer :: invariant_opening=0
         integer, allocatable :: definitions(:)
         logical :: entry=.false., unknown=.false.
     end type
@@ -52,7 +54,7 @@ contains
         type(effect_workspace) :: work
         type(reaching_read), allocatable :: reads(:),more(:)
         integer, allocatable :: pred(:),link(:),block(:),writer(:),stack(:),seen(:),found(:)
-        integer, allocatable :: declaration(:),local_scope(:),write_token(:),first_read(:),last_read(:),used(:)
+        integer, allocatable :: declaration(:),local_scope(:),write_token(:),first_read(:),last_read(:),used(:),concurrent(:)
         type(limited_write), allocatable :: limited(:)
         logical, allocatable :: barrier(:),call_gap(:)
         integer :: n,m,a,b,e,i,j,s,t,nreads,last,top
@@ -64,7 +66,7 @@ contains
         m=size(g%actions)
         allocate(pred(n),link(size(g%edges)),block(m),writer(m),seen(m),found(m),source=0)
         allocate(limited(m))
-        allocate(write_token(m),first_read(m),last_read(m),source=0)
+        allocate(write_token(m),first_read(m),last_read(m),concurrent(m),source=0)
         allocate(declaration(size(idx%context%hash)),source=0)
         allocate(local_scope(size(declaration)),source=-1)
         allocate(stack(m),reads(16))
@@ -97,6 +99,11 @@ contains
                 s=g%actions(a)%statement
                 if (s/=last) call idx%statement_effects(s,r,work,concurrent_controls=.true.)
                 last=s
+                do j=r%ncontrols,1,-1
+                    if (r%controls(j)%kind/=concurrent_iteration) cycle
+                    concurrent(a)=r%controls(j)%opening
+                    exit
+                end do
                 first_read(a)=nreads+1
                 call collect()
                 last_read(a)=nreads
@@ -106,6 +113,9 @@ contains
         do i=1,nreads
             associate(rdr=>reads(i))
                 call trace(rdr%action,rdr%declaration,i,rdr%definitions,rdr%entry,rdr%unknown)
+                if (rdr%unknown.and.concurrent(rdr%action)>0) then
+                    if (invariant(rdr%action,rdr%declaration)) rdr%invariant_opening=concurrent(rdr%action)
+                end if
             end associate
         end do
         info%reads=reads(:nreads)
@@ -150,9 +160,8 @@ contains
             if (r%simple_call.and.r%gaps==gap_body) then
                 if (limit_call()) return
             end if
-            barrier(a)=r%gaps/=0
+            barrier(a)=r%storage_gaps(kind==stmt_if_stmt)/=0
             if (kind/=stmt_if_stmt.and.r%allocation_gap_only) barrier(a)=.false.
-            if (kind==stmt_if_stmt.and.r%condition_gaps>=0) barrier(a)=r%condition_gaps/=0
             if (barrier(a).and.r%pure_function_gap_only.and.r%gaps==gap_body) then
                 call_gap(a)=.true.
                 barrier(a)=.false.
@@ -162,7 +171,7 @@ contains
                     ! A guarded event belongs to the taken action, even
                     ! if it has no token (e.g. an implicit call effect).
                     if (kind==stmt_if_stmt.and.ev%guard==s) cycle
-                    if (any(ev%operation==[effect_shape,effect_presence,effect_allocation,effect_association, &
+                    if (any(ev%operation==[effect_ieee,effect_shape,effect_presence,effect_allocation,effect_association, &
                         effect_type,effect_length])) cycle
                     if (ev%operation==effect_invoke.and.(ev%evidence==evidence_intrinsic.or.call_gap(a))) cycle
                     if (ev%subject==0) then
@@ -195,7 +204,9 @@ contains
                             cycle
                         end if
                         if (iand(obj%root%attributes,is_constant)/=0) cycle
-                        if (.not.direct_object(obj).or.ev%evidence/=evidence_direct.or.ev%possible.or.ev%masked) then
+                        if (.not.direct_object(obj).or.ev%possible.or.ev%masked.or. &
+                            (ev%evidence/=evidence_direct.and. &
+                             .not.(ev%operation==effect_read.and.ev%evidence==evidence_intrinsic))) then
                             if (ev%operation==effect_define) barrier(a)=.true.
                             cycle
                         end if
@@ -323,6 +334,35 @@ contains
             if (unsafe.or.any(limited(k)%roots==token)) return
             if (local_scope(token)<0) local_scope(token)=independent_scope(token)
             answer=local_scope(token)/=limited(k)%scope
+        end function
+
+        ! The reaching search can encounter a barrier before the loop.
+        ! Check the entire innermost concurrent construct separately,
+        ! including writes after this read and on other branches.
+        logical function invariant(action,token) result(ok)
+            integer, intent(in) :: action,token
+            integer :: opening,closing,k
+            ok=.false.
+            if (unsafe) return
+            if (local_scope(token)<0) local_scope(token)=independent_scope(token)
+            if (local_scope(token)==0) return
+            opening=concurrent(action)
+            closing=idx%items(opening)%closing
+            if (closing<=opening) return
+            k=action
+            do while(k>1)
+                if (g%actions(k)%statement<=opening) exit
+                k=k-1
+            end do
+            if (g%actions(k)%statement/=opening.or.block(k)==0) return
+            do while(k<=m)
+                if (g%actions(k)%statement>closing) exit
+                if (block(k)/=0) then
+                    if (writer(k)==token.or.uncertain(k,token)) return
+                end if
+                k=k+1
+            end do
+            ok=.true.
         end function
 
         integer function independent_scope(token) result(scope)

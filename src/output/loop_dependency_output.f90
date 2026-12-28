@@ -4,7 +4,7 @@ module loop_dependency_output
     use semantic_views, only: semantic_source
     use control_flow, only: flow_graph
     use data_dependencies, only: data_graph
-    use loop_dependencies, only: loop_summary
+    use loop_dependencies, only: loop_summary, loop_issue
     use cfg_output, only: tokens, num
     use json_output, only: quoted
     implicit none
@@ -19,8 +19,8 @@ contains
         type(loop_summary), allocatable, intent(in) :: loops(:)
         character(*), intent(in) :: mode
         type(semantic_source), pointer :: v
-        character(:), allocatable :: text,path,label,variable,distance,reason
-        integer :: i,j,k,line,t
+        character(:), allocatable :: text,path,label,variable,distance
+        integer :: i,j,k,line
         logical :: json
 
         json=mode=='json'
@@ -71,22 +71,29 @@ contains
                         end if
                     end associate
                 end do
-                if (json) print '(a)', '],"issues":['
-                do j=1,size(loop%issues)
-                    t=loop%issues(j)%action
-                    reason=trim(loop%issues(j)%reason)
-                    if (json) then
-                        print '(a)', '{"action":'//num(t)//',"reason":'//quoted(reason)//',"location":'// &
-                            quoted(location(t))//'}'//trim(merge(',',' ',j<size(loop%issues)))
-                    else
-                        print '(a)', '  '//reason//'  '//location(t)
-                    end if
-                end do
+                call diagnostics('issues',loop%issues,'')
+                call diagnostics('warnings',loop%warnings,'warning: ')
                 if (json) print '(a)', ']}'//trim(merge(',',' ',i<size(loops)))
             end associate
         end do
         if (json) print '(a)', ']}'
     contains
+        subroutine diagnostics(key,items,prefix)
+            character(*), intent(in) :: key,prefix
+            type(loop_issue), intent(in) :: items(:)
+            integer :: j,t
+            if (json) print '(a)', '],'//quoted(key)//':['
+            do j=1,size(items)
+                t=items(j)%action
+                if (json) then
+                    print '(a)', '{"action":'//num(t)//',"reason":'//quoted(trim(items(j)%reason))//',"location":'// &
+                        quoted(location(t))//'}'//trim(merge(',',' ',j<size(items)))
+                else
+                    print '(a)', '  '//prefix//trim(items(j)%reason)//'  '//location(t)
+                end if
+            end do
+        end subroutine
+
         function location(action) result(place)
             integer, intent(in) :: action
             character(:), allocatable :: place,p

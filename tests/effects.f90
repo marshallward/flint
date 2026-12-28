@@ -149,6 +149,9 @@ program test_effects
     call query(10)
     if (.not.any(r%events(:r%count)%operation==effect_ieee).or.iand(r%gaps,gap_environment)==0) &
         error stop 'floating environment'
+    if (.not.r%ieee_action.or.r%storage_gaps(.false.)/=0.or.r%complete()) error stop 'IEEE versus storage'
+    r%other_environment=.true.
+    if (r%storage_gaps(.false.)/=gap_environment) error stop 'mixed environment'
     call file%load_string('split.f90','subroutine check(x); integer x; if(x<0) return; '// &
         'if (test(x)) call update(x); x=1; end',ok)
     if (.not.ok) error stop 'single-line IF input'

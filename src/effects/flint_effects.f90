@@ -83,6 +83,8 @@ module flint_effects
         integer :: statement=0, count=0, nsubjects=0, gaps=0
         ! Single-line IF test only; -1 when no separate test was analyzed.
         integer :: condition_gaps=-1
+        ! Keep arithmetic separate from other sources of gap_environment.
+        logical :: ieee_condition=.false., ieee_action=.false., other_environment=.false.
         type(effect_event), allocatable :: events(:)
         type(effect_subject), allocatable :: subjects(:)
         type(effect_selection), allocatable :: selections(:)
@@ -97,6 +99,7 @@ module flint_effects
         logical :: pure_function_gap_only=.false.
     contains
         procedure :: complete
+        procedure :: storage_gaps
         procedure :: add_subject
         procedure :: select_part
         procedure :: add_control
@@ -125,6 +128,17 @@ contains
     logical function complete(self)
         class(statement_effects), intent(in) :: self
         complete=self%gaps==0
+    end function
+
+    ! Possible IEEE state changes are relevant to reordering, but do
+    ! not themselves redefine an object. Retain every other gap.
+    pure integer function storage_gaps(self,condition) result(gaps)
+        class(statement_effects), intent(in) :: self
+        logical, intent(in) :: condition
+        gaps=self%gaps
+        if (condition.and.self%condition_gaps>=0) gaps=self%condition_gaps
+        if (self%other_environment) return
+        if (self%ieee_condition.or.self%ieee_action) gaps=iand(gaps,not(gap_environment))
     end function
 
     subroutine add_control(self,opening,statement,kind)
