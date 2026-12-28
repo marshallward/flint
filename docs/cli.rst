@@ -449,6 +449,14 @@ Later iterations can read the value written by line 6 itself. Line 8
 also has three possible sources because the graph allows zero iterations.
 The analysis follows structural paths without solving the conditions.
 
+With multiple source files, ``--reaching`` links declarations before
+analyzing the selected procedure. For example, if ``types.f90`` defines
+the type of ``b`` in ``run.f90``, use
+``flint cfg run --reaching types.f90 run.f90``. Knowing that ``b%items``
+is an array can reveal a read of ``k`` in ``b%items(k)``. A single source
+file is analyzed on its own. Missing modules can leave effects unresolved,
+and a known procedure interface alone does not establish all call effects.
+
 ``entry`` means a path reaches procedure entry without a tracked
 assignment. Arguments, saved values and declaration initializers can
 already supply a value there. This is **not** an uninitialized-variable

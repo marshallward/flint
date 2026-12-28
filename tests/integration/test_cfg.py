@@ -255,6 +255,65 @@ end
         (self.root / 'app.F90').write_text(source)
         return json.loads(self.cfg('run', '--reaching', '--json'))
 
+    def test_reaching_linked_component_and_call(self):
+        (self.root / 'action.inc').write_text('x=3\nb%n=1\n')
+        source = '''subroutine run(b,y)
+use types, only: box, bump
+implicit none
+type(box) :: b
+integer :: x,y
+include 'action.inc'
+y=x
+call bump(y)
+y=x+y
+end
+'''
+        def reads():
+            return [r for r in self.reaching(source)['reads'] if r['variable'] == 'x']
+
+        standalone = reads()
+        self.assertEqual([r['unknown'] for r in standalone], [True, True])
+        provider = self.root / 'types.f90'
+        provider.write_text('module other\nend module\n')
+        self.assertEqual(reads(), standalone)
+        provider.write_text('''module types
+type box
+  integer :: n
+end type
+contains
+subroutine bump(n)
+integer, intent(inout) :: n
+n=n+1
+end subroutine
+end module
+''')
+        linked = reads()
+        self.assertEqual(linked, [dict(standalone[0], unknown=False), standalone[1]])
+        definition, = linked[0]['definitions']
+        self.assertEqual((Path(definition['path']).name, definition['line']), ('action.inc', 1))
+
+    def test_reaching_linked_subscript_and_imported_object(self):
+        (self.root / 'a.f90').write_text('''module types
+integer :: shared
+type box
+  integer :: items(10)
+end type
+end module
+''')
+        result = self.reaching('''subroutine run(b,y)
+use types, only: box, alias => shared
+implicit none
+type(box) :: b
+integer :: k,y
+k=1
+y=b%items(k)
+y=alias
+end
+''')
+        read, = result['reads']
+        self.assertEqual((read['variable'], read['unknown']), ('k', False))
+        self.assertEqual([d['line'] for d in read['definitions']], [6])
+
     def test_reaching_joins_and_overwrites(self):
         result = self.reaching('''subroutine run(n,y)
 integer n,x,y

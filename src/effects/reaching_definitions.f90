@@ -30,18 +30,12 @@ module reaching_definitions
         integer, allocatable :: roots(:)
     end type
 contains
-    logical function direct_object(obj)
-        type(effect_subject), intent(in) :: obj
-        direct_object=obj%root%declaration_token>0.and.obj%root%object_slot==0.and. &
-            .not.obj%indirect.and.obj%alias==0.and.obj%storage_group==0.and.obj%image==0.and. &
-            obj%locality==0.and.iand(obj%root%attributes,is_target+is_pointer)==0
-    end function
-
     ! idx and g must use the same expanded token and statement numbering.
-    subroutine analyze_reaching(idx,g,info)
+    subroutine analyze_reaching(idx,g,info,file_id)
         type(semantic_index), intent(inout) :: idx
         type(flow_graph), intent(in) :: g
         type(reaching_info), intent(out) :: info
+        integer, optional, intent(in) :: file_id
         type(statement_effects) :: r
         type(effect_workspace) :: work
         type(reaching_read), allocatable :: reads(:),more(:)
@@ -99,6 +93,21 @@ contains
         end do
         info%reads=reads(:count)
     contains
+        logical function direct_object(obj)
+            type(effect_subject), intent(in) :: obj
+            integer :: file,token
+            direct_object=obj%root%declaration_token>0.and. &
+                .not.obj%indirect.and.obj%alias==0.and.obj%storage_group==0.and.obj%image==0.and. &
+                obj%locality==0.and.iand(obj%root%attributes,is_target+is_pointer)==0
+            if (.not.direct_object.or.obj%root%object_slot==0) return
+            ! Linked locals also carry a project identity. Token numbers
+            ! alone cannot distinguish declarations in different files.
+            direct_object=.false.
+            if (.not.present(file_id).or..not.associated(idx%lookup)) return
+            call idx%lookup%object_origin(obj%root%object_owner,obj%root%object_slot,file,token)
+            direct_object=file==file_id.and.token==obj%root%declaration_token
+        end function
+
         subroutine collect()
             integer :: j,kind,t,nroots,roots(r%count)
             kind=g%actions(a)%kind

@@ -997,7 +997,12 @@ transfer is pending. Call ``io%reset()`` before switching views.
 For a graph query, import ``reaching_info`` and ``analyze_reaching`` from
 ``reaching_definitions``. Call ``analyze_reaching(idx,g,info)`` with a
 validated graph and a semantic index built on the same primary view
-(including expanded statements). ``info%reads`` records action IDs,
+(including expanded statements). For a linked index, pass ``file_id=`` with
+the same file number used for ``analysis_set%select_file``. Keep the set
+alive and the view selected throughout the query. A project object is
+eligible only when its origin matches both this file and the local
+declaration token. Omitting ``file_id`` excludes objects with project
+identities. ``info%reads`` records action IDs,
 read and declaration tokens, possible defining action IDs and the
 ``entry`` and ``unknown`` flags. ``info%barriers`` contains action IDs
 with incomplete effects. A direct array or component assignment can be

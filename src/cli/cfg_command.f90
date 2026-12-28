@@ -8,6 +8,7 @@ module cfg_command
     use control_flow, only: flow_graph, build_flow, reachable, unreachable
     use flow_dominance, only: dominance_info, analyze_dominance
     use flow_loops, only: loop_info, analyze_loops
+    use flint_analysis, only: analysis_set
     use flint_semantics, only: semantic_index, analysis_file
     use reaching_definitions, only: reaching_info, analyze_reaching
     use flint_statements, only: stmt_end_construct, stmt_guard, stmt_branch, stmt_continue, stmt_entry
@@ -25,20 +26,35 @@ contains
         type(cfg_options), intent(in) :: request
         integer, intent(out) :: status
         type(procedure_file), allocatable, target :: file,selected
+        type(analysis_set), target :: project
         type(flow_graph) :: graph
         character(:), allocatable :: name
         type(finding), allocatable :: findings(:)
-        integer :: i,j,match,found,count
-        logical :: ok
+        integer :: i,j,match,found,count,selected_id
+        logical :: ok,link_reads
 
         status=2
         match=0
+        selected_id=0
+        link_reads=request%reaching.and.size(files)>1
+        if (link_reads) call project%reserve(size(files))
         count=0
         allocate(findings(8))
         do i=1,size(files)
             if (.not.allocated(file)) allocate(file)
             call file%load(files(i)%value,config,ok)
             if (.not.ok) return
+            if (link_reads) then
+                block
+                    type(analysis_file) :: expanded
+                    expanded%source%index%view=file%view()
+                    call project%capture(i,expanded,ok,.true.,.false.)
+                    if (.not.ok) then
+                        write(error_unit,'(a)') 'flint cfg: cannot summarize '//files(i)%value
+                        return
+                    end if
+                end block
+            end if
             found=0
             do j=1,size(file%bodies)
                 if (query=='') then
@@ -62,12 +78,20 @@ contains
             end do
             if (found/=0) then
                 match=found
+                selected_id=i
                 call move_alloc(file,selected)
             end if
         end do
         if (match/=0) then
+            if (link_reads) then
+                call project%link(.true.,ok)
+                if (.not.ok) then
+                    write(error_unit,'(a)') 'flint cfg: cannot link project declarations'
+                    return
+                end if
+            end if
             call inspect(selected,selected%bodies(match))
-            if (allocated(graph%problem)) return
+            if (allocated(graph%problem).or..not.ok) return
         else if (query/='') then
             write(error_unit,'(a)') 'flint cfg: no matching definition: '//query
             status=1
@@ -91,7 +115,7 @@ contains
                 return
             end if
             if (request%reaching) then
-                call inspect_reads(input,body,graph,mode=='json')
+                call inspect_reads(input,body,graph,mode=='json',project,selected_id,ok)
                 return
             end if
             if (.not.request%unreachable) then
@@ -149,11 +173,14 @@ contains
         write(error_unit,'(a,i0)') '  '//body%name//'  '//body%path//':',body%line
     end subroutine
 
-    subroutine inspect_reads(file,body,g,json)
+    subroutine inspect_reads(file,body,g,json,project,file_id,ok)
         type(procedure_file), target, intent(in) :: file
         type(procedure_body), intent(in) :: body
         type(flow_graph), intent(in) :: g
         logical, intent(in) :: json
+        type(analysis_set), target, intent(inout) :: project
+        integer, intent(in) :: file_id
+        logical, intent(out) :: ok
         type(analysis_file), target :: expanded
         type(semantic_index), target :: idx
         type(reaching_info) :: info
@@ -161,8 +188,18 @@ contains
         ! Use the expanded view as primary so included statements are
         ! queryable in exactly the same coordinate system as CFG actions.
         expanded%source%index%view=file%view()
-        call idx%build(expanded)
-        call analyze_reaching(idx,g,info)
+        ok=.true.
+        if (allocated(project%imports)) then
+            call project%select_file(file_id,expanded,ok)
+            if (.not.ok) then
+                write(error_unit,'(a)') 'flint cfg: cannot select linked source for '//body%name
+                return
+            end if
+            call idx%build(expanded,lookup=project%imports)
+        else
+            call idx%build(expanded)
+        end if
+        call analyze_reaching(idx,g,info,file_id)
         call reaching_report(file,body,g,info,json)
     end subroutine
 end module cfg_command
