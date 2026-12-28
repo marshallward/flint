@@ -690,7 +690,23 @@ Flint compares reads in the mask with writes in the body. For example,
 writes the same element within an iteration. Changing the test to
 ``a(i-1)>0`` introduces a possible conflict with another iteration.
 Flint also tracks selected elements read by intrinsics such as ``abs``.
-``LOCAL``, ``LOCAL_INIT``, ``DEFAULT(NONE)`` and ``REDUCE`` still
+
+Flint also recognizes a single ``LOCAL`` integer used as the counter
+of a counted loop that fills the concurrent body. For example::
+
+    do concurrent (j=1:12) local(k)
+      do k=1,12
+        do concurrent (i=1:12)
+          a(i,j) = a(i,j) + b(i,j,k)
+        end do
+      end do
+    end do
+
+Different ``i`` or ``j`` values select different destinations. The
+``k`` loop revisits the same destination, and Flint reports
+``array-unknown`` there because the subscripts give no unique distance
+along ``k``. The private counter leaves the outer ``k`` unchanged.
+Other ``LOCAL`` uses, ``LOCAL_INIT``, ``DEFAULT(NONE)`` and ``REDUCE``
 retain a control gap.
 
 ``--loop-deps --json`` returns ``name`` and ``loops`` in source order.

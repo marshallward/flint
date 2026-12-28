@@ -852,7 +852,11 @@ still returns syntactic access modes.
   Consumers that account for unordered iterations can call
   ``idx%statement_effects(s,result,work,concurrent_controls=.true.)``.
   This accepts complete, unlabeled ``DO CONCURRENT`` constructs with
-  no locality clauses or only ``SHARED``. The opening owns the index
+  no locality clauses or only ``SHARED``. It also accepts a single
+  ``LOCAL(k)`` when a counted ``DO k`` fills the body. Reaching
+  definitions checks for an independent local integer before excluding
+  private counter updates from writes to the outer declaration.
+  The opening owns the index
   definitions; the closing statement needs no separate increment.
   Other gaps still apply. In particular, an index used in a mask belongs
   to the new iteration, while a name used in a bound refers to the
@@ -1037,7 +1041,10 @@ When allocated, each entry of ``d%axes`` identifies its ``opening`` and
 ``index_token``. ``step`` is zero when unavailable and ``trips`` is -1
 when unknown. ``concurrent`` identifies a concurrent axis. A constrained
 axis records ``index_delta`` (right index value minus left); ``known``
-means the conversion to iteration count succeeded. Only use the complete
+means the conversion to iteration count succeeded. ``d%partial`` marks
+an incomplete solution with at least one subscript constraint. A zero
+index delta excludes that axis as the first differing iteration when
+enclosing iterations are fixed. Only use the complete
 vector for ``distance_candidate``. This query does not decide which
 access is a read or write, or establish that a loop is safe to parallelize.
 
@@ -1152,7 +1159,10 @@ Pass ``build_data_graph(g,info,graph,idx,file_id)`` to append loop array
 dependencies. Use the same expanded semantic index as ``analyze_reaching``
 and supply the defining file ID for linked locals. The array pass collects
 its own reads and writes. ``node%array_access`` marks detected array
-accesses and ``node%array_unknown`` flags incomplete analysis. Array edges
+accesses and ``node%array_unknown`` flags incomplete analysis. For
+partial distances, ``node%unresolved_loops`` can list individual loop
+openings in addition to the enclosing loops covered by
+``node%unresolved_through``. Array edges
 have allocated ``edge%axes`` in ``iteration_distance`` order, oriented
 from ``edge%source_token`` to ``edge%target_token``. These edges describe
 possible ordering constraints within a common nest; see the CLI data

@@ -141,6 +141,8 @@ contains
                     call flag(k,'unordered-conflict')
                 else if (item%unresolved_through>=opening) then
                     call flag(k,'array-unknown')
+                else if (allocated(item%unresolved_loops)) then
+                    if (any(item%unresolved_loops==opening)) call flag(k,'array-unknown')
                 end if
                 ! A tracked element write limits scalar reaching definitions
                 ! but is already considered by the array dependence pass.

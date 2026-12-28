@@ -274,7 +274,7 @@ $(OUT)/project_summary.o: $(OUT)/action_syntax.o $(OUT)/array_characteristics.o 
     $(OUT)/project_model.o $(OUT)/project_names.o $(OUT)/statement_forms.o $(OUT)/storage_layouts.o \
     $(OUT)/symbols.o $(OUT)/syntax.o
 $(OUT)/reaching_definitions.o: $(OUT)/control_flow.o $(OUT)/declarations.o $(OUT)/declared_types.o \
-    $(OUT)/flint_effects.o $(OUT)/flint_semantics.o $(OUT)/flint_statements.o
+    $(OUT)/flint_effects.o $(OUT)/flint_roles.o $(OUT)/flint_semantics.o $(OUT)/flint_statements.o
 $(OUT)/reaching_output.o: $(OUT)/cfg_output.o $(OUT)/control_flow.o $(OUT)/json_output.o \
     $(OUT)/procedure_sources.o $(OUT)/reaching_definitions.o $(OUT)/semantic_views.o
 $(OUT)/region_model.o: $(OUT)/array_specs.o $(OUT)/coarrays.o $(OUT)/control_syntax.o \

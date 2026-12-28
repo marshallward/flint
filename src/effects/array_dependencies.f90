@@ -186,6 +186,19 @@ contains
             end associate
             if (d%status==distance_disjoint) return
             if (d%status/=distance_candidate) then
+                if (d%partial) then
+                    ! A matching subscript pins that index even if an
+                    ! enclosing loop changes the inner starting value.
+                    ! For a carried dependency the outer indices are fixed.
+                    do axis=1,size(d%axes)
+                        associate(dim=>d%axes(axis))
+                            if (dim%constrained.and.dim%index_delta==0) cycle
+                            call partial(x,dim%opening)
+                            call partial(y,dim%opening)
+                        end associate
+                    end do
+                    return
+                end if
                 call unresolved(x,y,inner)
                 return
             end if
@@ -226,6 +239,16 @@ contains
                 if (.not.path(header(carry),sites(to)%action,carry,to,uncertain)) return
             end if
             call append_edge(from,to,d,uncertain)
+        end subroutine
+
+        subroutine partial(action,opening)
+            integer, intent(in) :: action,opening
+            nodes(action)%array_unknown=.true.
+            associate(item=>nodes(action))
+                if (.not.allocated(item%unresolved_loops)) allocate(item%unresolved_loops(0))
+                if (any(item%unresolved_loops==opening)) return
+                item%unresolved_loops=[item%unresolved_loops,opening]
+            end associate
         end subroutine
 
         subroutine unresolved(x,y,through)

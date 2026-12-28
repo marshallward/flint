@@ -700,6 +700,74 @@ end
         graph = json.loads(self.cfg('run', '--data-deps', '--json'))
         self.assertTrue(next(n for n in graph['nodes'] if n['line'] == 6)['unknown'])
 
+    def test_concurrent_private_counted_index(self):
+        loops = self.loop_deps('''subroutine run()
+integer i,j,k,n,x
+real a(12,12),b(12,12,12)
+k=7
+n=12
+do concurrent(j=1:12) local(k)
+  do k=1,n
+    do concurrent(i=1:n)
+      a(i,j)=a(i,j)+b(i,j,k)
+    end do
+  end do
+end do
+x=k
+end
+''')
+        self.assertEqual([l['status'] for l in loops], ['none-detected', 'unknown', 'none-detected'])
+        self.assertIn('array-unknown', {i['reason'] for i in loops[1]['issues']})
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        lines = {n['id']: n['line'] for n in graph['nodes']}
+        self.assertEqual([(lines[e['from']], lines[e['to']]) for e in graph['edges']
+                          if e['variable'] == 'k' and e['kind'] == 'RAW'], [(4, 13)])
+
+    def test_concurrent_partial_distance(self):
+        loops = self.loop_deps('''subroutine run()
+integer i,j,k,a(12,12)
+do concurrent(j=1:12) local(k)
+  do k=1,12
+    do concurrent(i=2:12)
+      a(i,j)=a(i-1,j)
+    end do
+  end do
+end do
+end
+''')
+        self.assertEqual([l['status'] for l in loops], ['none-detected', 'unknown', 'unknown'])
+        for loop in loops[1:]:
+            self.assertIn('array-unknown', {i['reason'] for i in loop['issues']})
+
+    def test_concurrent_symbolic_inner_bounds(self):
+        outer, inner = self.loop_deps('''subroutine run()
+integer i,j,k,a(12,12)
+do k=1,12
+  do concurrent(i=k:12,j=1:12)
+    a(i,j)=a(i,j)+k
+  end do
+end do
+end
+''')
+        self.assertEqual(outer['status'], 'unknown')
+        self.assertIn('array-unknown', {i['reason'] for i in outer['issues']})
+        self.assertEqual(inner['status'], 'none-detected')
+
+    def test_concurrent_unsupported_private_indices(self):
+        for clause in ['local(x)', 'local(k,x)', 'local_init(k)', 'local(k) shared(a)']:
+            with self.subTest(clause=clause):
+                loops = self.loop_deps(f'''subroutine run()
+integer j,k,x,a(12,12)
+do concurrent(j=1:12) {clause}
+  do k=1,12
+    a(k,j)=k
+  end do
+end do
+end
+''')
+                self.assertEqual(loops[0]['status'], 'unknown')
+                self.assertIn('incomplete-effects', {i['reason'] for i in loops[0]['issues']})
+
     def test_concurrent_unresolved_effects(self):
         loops = self.loop_deps('''subroutine run()
 integer i,j,x,a(12),b(12)

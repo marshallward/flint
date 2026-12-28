@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* Narrow unresolved array dependencies to the affected loops in a nest
+  and recognize a private counted loop index in ``DO CONCURRENT``.
 * ``--loop-deps`` separates IEEE environment warnings and uncertain
   incoming scalars that remain invariant in ``DO CONCURRENT`` from
   unresolved loop dependencies. Dependency searches also track scalar

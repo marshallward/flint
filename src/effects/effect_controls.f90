@@ -5,7 +5,7 @@ module effect_controls
     use syntax, only: statement
     use control_syntax, only: control_header, read_control, loop_control, read_loop
     use concurrent_syntax, only: concurrent_header, read_concurrent
-    use declarations, only: spelling
+    use declarations, only: spelling, same_name
     use flint_statements, only: stmt_if, stmt_if_stmt, stmt_where, stmt_where_stmt, stmt_branch, stmt_guard, &
         stmt_select, stmt_do, stmt_block, stmt_associate, stmt_end_construct, stmt_declaration, stmt_data, &
         stmt_forall, stmt_forall_stmt
@@ -110,14 +110,29 @@ contains
         type(loop_control), intent(in) :: loop
         logical, intent(in) :: structured
         type(concurrent_header) :: h
-        integer :: k
+        type(loop_control) :: inner
+        integer :: k,t
         ok=ordinary(loop)
         if (ok.or..not.structured.or.loop%concurrent==0.or.loop%label/=0) return
         if (st(p)%closing<=p.or..not.loop%complete) return
         call read_concurrent(v,p,st(p),h)
         if (.not.h%complete) return
         do k=1,size(h%locality)
-            if (spelling(v%text,v%lo,v%hi,h%locality(k)%keyword)/='shared') return
+            select case(spelling(v%text,v%lo,v%hi,h%locality(k)%keyword))
+            case('shared')
+                cycle
+            case('local')
+                ! Only a private induction variable whose counted loop
+                ! occupies the entire concurrent body.
+                t=h%locality(k)%names%first
+                if (size(h%locality)/=1.or.t==0.or.t/=h%locality(k)%names%last) return
+                if (st(p+1)%kind/=stmt_do.or.st(p+1)%closing/=st(p)%closing-1) return
+                inner=read_loop(v,st(p+1)%code,v%stmt(p+2))
+                if (.not.ordinary(inner).or.inner%variable==0) return
+                if (.not.same_name(v%text,v%lo,v%hi,v%hash,t,inner%variable)) return
+            case default
+                return
+            end select
         end do
         ok=.true.
     end function

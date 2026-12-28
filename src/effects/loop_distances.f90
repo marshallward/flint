@@ -25,6 +25,7 @@ module loop_distances
         integer :: status=distance_unknown
         logical :: concurrent=.false.
         type(distance_axis), allocatable :: axes(:)
+        logical :: partial=.false.
     end type
 contains
     ! Keep axes in outer-to-inner order, and concurrent controls in
@@ -164,5 +165,6 @@ contains
             end associate
         end do
         if (all(info%axes%known)) info%status=distance_candidate
+        info%partial=info%status==distance_unknown.and.any(info%axes%constrained)
     end subroutine
 end module loop_distances

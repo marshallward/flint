@@ -18,6 +18,8 @@ module data_dependencies
         ! Deepest shared opening affected by an unresolved pair. An
         ! unsupported access affects every enclosing loop.
         integer :: unresolved_through=0, concurrent_conflict=0
+        ! Partial distances can leave individual loops unresolved.
+        integer, allocatable :: unresolved_loops(:)
     end type
     type data_edge
         integer :: source,target,token,declaration

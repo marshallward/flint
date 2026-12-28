@@ -959,6 +959,11 @@ contains
                         cycle
                     end if
                     obj=effect_subject(root=work%refs(work%tree%root),tokens=span(t,t),token=t,role=role_association)
+                    if (mode==locality_local) then
+                        associate(f=>work%facts(work%tree%root))
+                            if (f%category/=whole.or.f%rank/=0) call gap(gap_control)
+                        end associate
+                    end if
                     if (obj%root%declaration_token==0.and.obj%root%object_slot==0) call gap(gap_identity)
                     if (mode==locality_init.or.mode==locality_reduce) then
                         call result%add_subject(obj)

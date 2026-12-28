@@ -8,6 +8,8 @@ module reaching_definitions
     use declared_types, only: intent_in, intent_out, intent_inout, is_optional, is_procedure, derived, unknown
     use flint_effects, only: effect_subject, effect_read, effect_define, evidence_direct, phase_iteration
     use flint_effects, only: concurrent_iteration, locality_shared, effect_ieee
+    use flint_effects, only: locality_local, phase_iteration_end, effect_event
+    use flint_roles, only: role_loop_variable
     use flint_effects, only: effect_allocate, effect_deallocate, effect_undefine
     use flint_effects, only: effect_shape, effect_presence, effect_allocation, effect_association, &
         effect_type, effect_length, effect_invoke, evidence_intrinsic
@@ -139,17 +141,36 @@ contains
     contains
         logical function direct_object(obj)
             type(effect_subject), intent(in) :: obj
+            direct_object=any(obj%locality==[0,locality_shared]).and.direct_root(obj)
+        end function
+
+        logical function direct_root(obj)
+            type(effect_subject), intent(in) :: obj
             integer :: file,token
-            direct_object=obj%root%declaration_token>0.and. &
+            direct_root=obj%root%declaration_token>0.and. &
                 .not.obj%indirect.and.obj%alias==0.and.obj%storage_group==0.and.obj%image==0.and. &
-                (obj%locality==0.or.obj%locality==locality_shared).and.iand(obj%root%attributes,is_target+is_pointer)==0
-            if (.not.direct_object.or.obj%root%object_slot==0) return
+                iand(obj%root%attributes,is_target+is_pointer)==0
+            if (.not.direct_root.or.obj%root%object_slot==0) return
             ! Linked locals also carry a project identity. Token numbers
             ! alone cannot distinguish declarations in different files.
-            direct_object=.false.
+            direct_root=.false.
             if (.not.present(file_id).or..not.associated(idx%lookup)) return
             call idx%lookup%object_origin(obj%root%object_owner,obj%root%object_slot,file,token)
-            direct_object=file==file_id.and.token==obj%root%declaration_token
+            direct_root=file==file_id.and.token==obj%root%declaration_token
+        end function
+
+        ! A LOCAL counted index has no write to the outer declaration
+        ! at initialization or iteration end. Unsupported locality
+        ! clauses retain a control barrier.
+        logical function private_counter(obj,ev) result(ok)
+            type(effect_subject), intent(in) :: obj
+            type(effect_event), intent(in) :: ev
+            ok=.false.
+            if (obj%locality/=locality_local.or.unsafe.or.barrier(a)) return
+            if (.not.direct_root(obj)) return
+            if (independent_scope(obj%root%declaration_token)/=idx%items(s)%scope) return
+            ok=(ev%operation==effect_undefine.and.ev%phase==phase_iteration_end).or. &
+               (ev%operation==effect_define.and.obj%role==role_loop_variable.and.s==obj%construct+1)
         end function
 
         subroutine collect()
@@ -186,6 +207,9 @@ contains
                         ! The DO header represents both initialization and increment.
                         if (kind==stmt_do.and.ev%phase==phase_iteration) cycle
                         t=obj%root%declaration_token
+                        if (kind==stmt_do) then
+                            if (private_counter(obj,ev)) cycle
+                        end if
                         if (obj%intrinsic_allocatable.and.any(ev%operation==[effect_allocate,effect_deallocate, &
                             effect_define,effect_undefine])) then
                             ! A single statement can allocate several objects.
