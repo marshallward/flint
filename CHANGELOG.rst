@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* ``flint cfg NAME --data-deps`` graphs possible scalar read-after-write
+  dependencies within a procedure in text, Graphviz DOT or JSON.
 * ``flint cfg NAME --reaching`` uses declarations from other input files
   to resolve imported types, array subscripts and procedure interfaces.
 * ``flint cfg NAME --reaching`` preserves independent scalar definitions

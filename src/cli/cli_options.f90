@@ -245,9 +245,10 @@ contains
         subroutine validate_options()
             if (cli%json .and. cli%context > 0) call usage(command)
             associate(cfg=>cli%cfg)
-                if (cfg%unreachable.and.cfg%reaching) call usage(command)
-                if (cfg%unreachable.or.cfg%reaching) then
-                    if (cli%graph_mode=='dot'.or.cfg%dominators.or.cfg%loops) call usage(command)
+                if (count([cfg%unreachable,cfg%reaching,cfg%data_deps])>1) call usage(command)
+                if (cfg%unreachable.or.cfg%reaching.or.cfg%data_deps) then
+                    if (cfg%dominators.or.cfg%loops) call usage(command)
+                    if (cli%graph_mode=='dot'.and..not.cfg%data_deps) call usage(command)
                 end if
             end associate
             if (len(cli%build_dir)>0.and.cli%graph_mode/='make') call usage(command)
@@ -333,6 +334,9 @@ contains
         logical function graph_option() result(handled)
             handled=.true.
             select case(arg)
+            case ('--data-deps')
+                if (cli%action/=cmd_cfg.or.cli%cfg%data_deps) call usage(command)
+                cli%cfg%data_deps=.true.
             case ('--reaching')
                 if (cli%action/=cmd_cfg.or.cli%cfg%reaching) call usage(command)
                 cli%cfg%reaching=.true.

@@ -255,6 +255,69 @@ end
         (self.root / 'app.F90').write_text(source)
         return json.loads(self.cfg('run', '--reaching', '--json'))
 
+    def test_data_dependencies(self):
+        (self.root / 'app.F90').write_text('''subroutine run(n,y)
+integer n,x,y,i
+x=1
+if (n>0) x=2
+do i=1,n
+  x=x+1
+end do
+y=x+x
+return
+y=x
+end
+''')
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        nodes = {n['id']: n for n in graph['nodes']}
+        self.assertEqual(len(nodes), len(graph['nodes']))
+        self.assertNotIn(10, [n['line'] for n in nodes.values()])
+        self.assertEqual([n['kind'] for n in nodes.values() if n['line'] == 4],
+                         ['if-stmt', 'assignment'])
+        edges = graph['edges']
+        self.assertFalse(any(e['unknown'] for e in edges))
+        self.assertEqual([(nodes[e['from']]['kind'], nodes[e['to']]['kind'])
+                          for e in edges if e['variable'] == 'n'], [('entry', 'if-stmt'), ('entry', 'do')])
+        x = [e for e in edges if e['variable'] == 'x']
+        self.assertEqual(len({e['declaration_token'] for e in x}), 1)
+        self.assertEqual(sum(e['from'] == e['to'] for e in x), 1)
+        self.assertEqual(len({e['read_token'] for e in x}), 3)
+        for token in {e['read_token'] for e in x}:
+            self.assertEqual([nodes[e['from']]['line'] for e in x if e['read_token'] == token], [3, 4, 6])
+        self.assertEqual([nodes[e['to']]['line'] for e in x], [6] * 3 + [8] * 6)
+        for option in ('--reaching', '--unreachable', '--dominators', '--loops', '--data-deps'):
+            self.cfg('run', '--data-deps', option, status=2)
+
+    def test_data_dependencies_incomplete_effects(self):
+        (self.root / 'init.inc').write_text('x=1\n')
+        (self.root / 'app.F90').write_text('''subroutine run(y)
+integer x,y
+include 'init.inc'
+call update(x)
+y=x
+end
+''')
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        source, call, target = graph['nodes']
+        self.assertEqual(Path(source['path']).name, 'init.inc')
+        self.assertTrue(call['barrier'])
+        self.assertTrue(target['unknown'])
+        edge, = graph['edges']
+        self.assertTrue(edge['unknown'])
+        self.assertEqual((edge['from'], edge['to']), (source['id'], target['id']))
+        self.assertIn('  x [unknown]', self.cfg('run', '--data-deps'))
+        dot = self.cfg('run', '--data-deps', '--dot')
+        self.assertIn('style=dashed,label="x"', dot)
+        if shutil.which('dot'):
+            subprocess.run(['dot', '-Tsvg'], input=dot, text=True, capture_output=True, check=True)
+
+    def test_data_dependencies_empty_and_unavailable(self):
+        path = self.root / 'app.F90'
+        for body, expected in [('', []), ('go to 99\n', None)]:
+            path.write_text(f'subroutine run\n{body}end\n')
+            graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+            self.assertEqual((graph['nodes'], graph['edges']), (expected, expected))
+
     def test_reaching_linked_component_and_call(self):
         (self.root / 'action.inc').write_text('x=3\nb%n=1\n')
         source = '''subroutine run(b,y)
@@ -313,6 +376,10 @@ end
         read, = result['reads']
         self.assertEqual((read['variable'], read['unknown']), ('k', False))
         self.assertEqual([d['line'] for d in read['definitions']], [6])
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        edge, = graph['edges']
+        self.assertEqual((edge['variable'], edge['unknown']), ('k', False))
+        self.assertEqual(edge['declaration_token'], read['declaration_token'])
 
     def test_reaching_joins_and_overwrites(self):
         result = self.reaching('''subroutine run(n,y)

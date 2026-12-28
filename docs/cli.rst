@@ -522,6 +522,40 @@ flags. Locations include ``path``, ``line`` and ``statement``. A reachable
 unresolved transfer makes both arrays ``null``. Use this report separately
 from ``--dot``, ``--loops``, ``--dominators`` and ``--unreachable``.
 
+Scalar data dependencies
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``flint cfg NAME --data-deps`` shows how values can flow between actions
+in one procedure. Each arrow points from a possible source to a read of
+the named scalar (a read-after-write dependency). Try the ``sum.f90``
+example above::
+
+    flint cfg run --data-deps sum.f90
+    flint cfg run --data-deps --dot sum.f90 | dot -Tsvg -o sum.svg
+    flint cfg run --data-deps --json sum.f90
+
+The assignment ``x = x + i`` has an arrow back to itself: a previous
+iteration can supply the value of ``x``. The initial assignments can also
+supply it. The test and assignment of a single-line ``IF`` have separate
+action IDs even though they share a line. ``entry`` means a path reaches
+the start of the procedure without a tracked definition.
+
+The graph includes tracked reads, their possible sources and actions with
+incomplete effects. A dashed arrow in DOT or ``[unknown]`` in text means
+the read may have other sources. An action marked ``[incomplete effects]``
+can affect some reads while leaving others alone. The graph uses the same
+project linking and restrictions as ``--reaching``. It omits dependencies
+due to write ordering, control flow and untracked storage. Missing arrows
+do not establish that actions can run in parallel.
+
+JSON ``nodes`` have an action ``id``, ``kind``, ``statement``, ``path``,
+``line``, ``text``, ``barrier`` and ``unknown`` (any uncertain read at
+that action). Entry has ID 1 and statement 0. Each of ``edges`` gives
+``from`` and ``to`` action IDs, ``variable``, ``declaration_token``,
+``read_token`` and the read's ``unknown`` flag. Tokens use the expanded
+source. Repeated operands such as ``x + x`` produce separate edges.
+A reachable unresolved transfer makes both arrays ``null``.
+
 Finding unreachable code
 ~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -15,6 +15,8 @@ module cfg_command
     use report_options, only: cfg_options
     use cfg_output, only: finding, report_findings, render, tokens, num
     use reaching_output, only: reaching_report
+    use data_dependencies, only: data_graph, build_data_graph
+    use data_output, only: data_report
     implicit none
     private
     public :: report_cfg
@@ -36,7 +38,7 @@ contains
         status=2
         match=0
         selected_id=0
-        link_reads=request%reaching.and.size(files)>1
+        link_reads=(request%reaching.or.request%data_deps).and.size(files)>1
         if (link_reads) call project%reserve(size(files))
         count=0
         allocate(findings(8))
@@ -114,8 +116,8 @@ contains
                 write(error_unit,'(a)') body%path//':'//num(body%line)//': invalid CFG for '//body%name//': '//graph%problem
                 return
             end if
-            if (request%reaching) then
-                call inspect_reads(input,body,graph,mode=='json',project,selected_id,ok)
+            if (request%reaching.or.request%data_deps) then
+                call inspect_reads(input,body,graph,mode,request%data_deps,project,selected_id,ok)
                 return
             end if
             if (.not.request%unreachable) then
@@ -173,17 +175,19 @@ contains
         write(error_unit,'(a,i0)') '  '//body%name//'  '//body%path//':',body%line
     end subroutine
 
-    subroutine inspect_reads(file,body,g,json,project,file_id,ok)
+    subroutine inspect_reads(file,body,g,mode,data_deps,project,file_id,ok)
         type(procedure_file), target, intent(in) :: file
         type(procedure_body), intent(in) :: body
         type(flow_graph), intent(in) :: g
-        logical, intent(in) :: json
+        character(*), intent(in) :: mode
+        logical, intent(in) :: data_deps
         type(analysis_set), target, intent(inout) :: project
         integer, intent(in) :: file_id
         logical, intent(out) :: ok
         type(analysis_file), target :: expanded
         type(semantic_index), target :: idx
         type(reaching_info) :: info
+        type(data_graph) :: deps
 
         ! Use the expanded view as primary so included statements are
         ! queryable in exactly the same coordinate system as CFG actions.
@@ -200,6 +204,11 @@ contains
             call idx%build(expanded)
         end if
         call analyze_reaching(idx,g,info,file_id)
-        call reaching_report(file,body,g,info,json)
+        if (data_deps) then
+            call build_data_graph(g,info,deps)
+            call data_report(file,body,g,deps,mode)
+        else
+            call reaching_report(file,body,g,info,mode=='json')
+        end if
     end subroutine
 end module cfg_command

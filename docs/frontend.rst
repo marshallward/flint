@@ -1015,6 +1015,16 @@ examples. The search starts immediately before each read, follows
 predecessors once per action per query and stops each path at a definite
 definition of the requested scalar.
 
+Use ``data_graph`` and ``build_data_graph`` from ``data_dependencies``
+to convert these results into scalar read-after-write edges. Pass the
+same flow graph and its reaching results to
+``build_data_graph(g,info,graph)``. ``graph%nodes`` is a compact list:
+``node%action``, ``edge%source`` and ``edge%target`` index ``g%actions``,
+not the compact list. Action 1 represents entry. Each edge carries the
+read token, declaration token and uncertainty flag. Unallocated arrays
+mean analysis was unavailable; allocated empty arrays mean the graph
+has no tracked reads or barriers.
+
 For a ``type(flow_cursor) :: cursor``, call ``cursor%advance(idx,result)``
 after each inquiry in source order. ``cursor%previous(i)`` gives a
 primary statement number for a tracked read event or zero when unknown.

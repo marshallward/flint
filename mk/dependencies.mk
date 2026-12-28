@@ -38,10 +38,10 @@ $(OUT)/build_dependencies.o: $(OUT)/association_syntax.o $(OUT)/bulk.o $(OUT)/fl
     $(OUT)/project_names.o $(OUT)/semantic_views.o $(OUT)/syntax.o
 $(OUT)/bulk.o: src/lexical/states.inc
 $(OUT)/cfg_command.o: $(OUT)/bulk.o $(OUT)/cfg_output.o $(OUT)/control_flow.o \
-    $(OUT)/flint_analysis.o $(OUT)/flint_semantics.o $(OUT)/flint_statements.o \
-    $(OUT)/flow_dominance.o $(OUT)/flow_loops.o $(OUT)/preprocess.o $(OUT)/procedure_sources.o \
-    $(OUT)/reaching_definitions.o $(OUT)/reaching_output.o $(OUT)/report_options.o \
-    $(OUT)/semantic_views.o
+    $(OUT)/data_dependencies.o $(OUT)/data_output.o $(OUT)/flint_analysis.o $(OUT)/flint_semantics.o \
+    $(OUT)/flint_statements.o $(OUT)/flow_dominance.o $(OUT)/flow_loops.o $(OUT)/preprocess.o \
+    $(OUT)/procedure_sources.o $(OUT)/reaching_definitions.o $(OUT)/reaching_output.o \
+    $(OUT)/report_options.o $(OUT)/semantic_views.o
 $(OUT)/cfg_output.o: $(OUT)/control_flow.o $(OUT)/flint_statements.o $(OUT)/flow_dominance.o \
     $(OUT)/flow_loops.o $(OUT)/json_output.o $(OUT)/procedure_sources.o $(OUT)/semantic_views.o
 $(OUT)/cli.o: $(OUT)/build_dependencies.o $(OUT)/bulk.o $(OUT)/cfg_command.o $(OUT)/cli_options.o \
@@ -70,6 +70,10 @@ $(OUT)/control_flow.o: $(OUT)/action_syntax.o $(OUT)/control_syntax.o $(OUT)/fli
     $(OUT)/token_syntax.o
 $(OUT)/control_syntax.o: $(OUT)/declarations.o $(OUT)/flint_statements.o $(OUT)/semantic_views.o \
     $(OUT)/token_syntax.o
+$(OUT)/data_dependencies.o: $(OUT)/control_flow.o $(OUT)/reaching_definitions.o
+$(OUT)/data_output.o: $(OUT)/cfg_output.o $(OUT)/control_flow.o $(OUT)/data_dependencies.o \
+    $(OUT)/flint_statements.o $(OUT)/json_output.o $(OUT)/procedure_sources.o \
+    $(OUT)/semantic_views.o
 $(OUT)/declaration_regions.o: $(OUT)/declarations.o $(OUT)/flint_roles.o $(OUT)/procedure_headers.o \
     $(OUT)/region_model.o $(OUT)/semantic_views.o $(OUT)/syntax.o $(OUT)/token_syntax.o \
     $(OUT)/type_selectors.o
