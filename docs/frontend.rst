@@ -979,6 +979,49 @@ It does not establish that both statements execute, that storage remains
 allocated between them, or that one write reaches a particular read.
 Unrelated loops and incompatible snapshots give ``overlap_unknown``.
 
+To vary the loop iteration, import ``iteration_distance``, ``distance_info``
+and the ``distance_*`` status constants from ``flint_flow``. Supply the
+same subject indices and composed opening statement as above::
+
+    type(distance_info) :: d
+
+    d = iteration_distance(idx,r,left,s,right,opening)
+    if (d%status == distance_candidate) print *, d%axes%distance
+
+For the write to ``a(i,j)`` on the left and the read of ``a(i-1,j)``
+on the right, varying the inner loop gives distance +1. The right access
+can touch the written element one iteration later. Reversing the arguments
+gives -1. Zero means the same iteration. Distances count iterations in
+loop order: for ``do i = 10, 2, -2``, a write to ``a(i)`` and a read
+of ``a(i+4)`` give +2. A read of ``a(i+1)`` cannot match that write.
+
+By default, enclosing iterations stay fixed. To vary a nest, use
+``iteration_distance(idx,r,left,s,right,inner,outermost=outer)``.
+For the two-dimensional example the result is ``[0,1]`` in outer-to-inner
+order (``j``, then ``i``). A ``DO CONCURRENT`` contributes one axis per
+index in header order. For these axes the sign describes coordinates
+only; Fortran imposes no sequential order on the iterations.
+
+Check ``d%status`` before using the vector:
+
+* ``distance_candidate``: all selected axes have a consistent signed
+  distance. Masks, branches, symbolic bounds and other effects can still
+  prevent the pair from executing or a value from reaching a read.
+* ``distance_disjoint``: no pair matches under the selected assumptions.
+  This includes incompatible strides, conflicting offsets on the same
+  index and distances outside a known trip count.
+* ``distance_unknown``: no unique vector was established. Examples
+  include missing axes, unrelated indices and nonliteral steps. When
+  an outer iteration changes, a symbolic inner start can also change.
+
+When allocated, each entry of ``d%axes`` identifies its ``opening`` and
+``index_token``. ``step`` is zero when unavailable and ``trips`` is -1
+when unknown. ``concurrent`` identifies a concurrent axis. A constrained
+axis records ``index_delta`` (right index value minus left); ``known``
+means the conversion to iteration count succeeded. Only use the complete
+vector for ``distance_candidate``. This query does not decide which
+access is a read or write, or establish that a loop is safe to parallelize.
+
 ``storage_group`` identifies a shared starting position for base objects.
 Subjects with the same nonzero ``storage_sequence`` can be compared
 by ``storage_offset`` and ``storage_units`` when both are nonnegative.

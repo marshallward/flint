@@ -3,6 +3,7 @@ program test_effects
     use flint_analysis, only: analysis_set
     use flint_flow, only: flow_cursor, transfer_cursor, procedure_summary, summarize, propagate
     use flint_flow, only: overlap, iteration_overlap, overlap_shared, overlap_disjoint, overlap_unknown
+    use flint_flow, only: iteration_distance, distance_info, distance_candidate, distance_disjoint, distance_unknown
     use flint_effects, only: select_index, select_range, select_component, effect_ieee, gap_environment
     use flint_effects, only: locality_init, locality_local, locality_reduce, locality_shared, locality_index, &
         phase_termination, phase_iteration_end, effect_type, effect_length, effect_finalize, effect_pending, &
@@ -364,6 +365,7 @@ program test_effects
         if (iteration_overlap(idx,header,reads(3),r,body,3)/=overlap_disjoint) error stop 'shifted mask and body'
     end block
     call check_iteration_overlap()
+    call check_distances()
     call file%load_string('join.f90','program join; integer x,y,z; logical flag; x=1; y=2; if(flag)then; '// &
         'y=x; z=y; else; z=y; end if; z=x+y; end',ok)
     if (.not.ok) error stop 'join input'
@@ -636,8 +638,107 @@ contains
         call idx%statement_effects(s,r,w)
     end subroutine
 
+    subroutine check_distances()
+        type(statement_effects) :: first
+        type(distance_info) :: d
+        integer :: left,right
+        call distance_case('2,n','i','i-1',distance_candidate,1)
+        call distance_case('2,n','i','i+1',distance_candidate,-1)
+        call distance_case('2,n','i','i',distance_candidate,0)
+        call distance_case('10,2,-2','i','i+4',distance_candidate,2)
+        call distance_case('2,10,2','i+2','i-2',distance_candidate,2)
+        call distance_case('2,10,2','i','i-1',distance_disjoint)
+        call distance_case('2,6,2','i','i+6',distance_disjoint)
+        call distance_case('2,6,2','i','i+4',distance_candidate,-2)
+        call distance_case('6,2','i','i',distance_disjoint)
+        call distance_case('2,10,0','i','i+1',distance_unknown)
+        call distance_case('2,n,k','i','i+1',distance_unknown)
+        call distance_case('2,n','1','1',distance_unknown)
+        call distance_case('2,n','i','k',distance_unknown)
+        call distance_case('2,n','i,i','i-1,i+1',distance_disjoint)
+        call distance_case('2,n','i,i','i-1,i-1',distance_candidate,1)
+        call file%load_string('vector.f90','program vector; integer a(20,20),x,i,j; '// &
+            'do concurrent(j=10:2:-2,i=3:12); a(i,j)=1; x=a(i+2,j+2); x=a(i,j+1); x=a(i,1); end do; end',ok)
+        if (.not.ok) error stop 'vector input'
+        call idx%build(file)
+        call query(4)
+        left=r%events(find(effect_define,'a'))%subject
+        first=r
+        call query(5)
+        right=r%events(find(effect_read,'a'))%subject
+        d=iteration_distance(idx,first,left,r,right,3)
+        if (d%status/=distance_candidate.or..not.d%concurrent) error stop 'concurrent candidate'
+        if (size(d%axes)/=2) error stop 'concurrent axes'
+        if (any(d%axes%distance/=[1,-2]).or.any(d%axes%step/=[-2,1])) error stop 'concurrent distance'
+        if (idx%spelling(d%axes(1)%index_token)/='j') error stop 'header order'
+        call query(6)
+        right=r%events(find(effect_read,'a'))%subject
+        d=iteration_distance(idx,first,left,r,right,3)
+        if (d%status/=distance_disjoint) error stop 'concurrent stride'
+        call query(7)
+        right=r%events(find(effect_read,'a'))%subject
+        d=iteration_distance(idx,first,left,r,right,3)
+        if (d%status/=distance_unknown) error stop 'unmatched dimension'
+        call file%load_string('triangular.f90','program triangular; integer i,j,a(30,30); '// &
+            'do j=2,9; do i=j,20,2; a(i,j)=a(i-1,j-1); a(i,j)=a(i-2,j); end do; end do; end',ok)
+        if (.not.ok) error stop 'triangular input'
+        call idx%build(file)
+        call query(5)
+        left=r%events(find(effect_define,'a'))%subject
+        right=r%events(find(effect_read,'a'))%subject
+        d=iteration_distance(idx,r,left,r,right,4,outermost=3)
+        if (d%status/=distance_unknown) error stop 'varying inner start'
+        if (any(d%axes%index_delta/=[1,1]).or.d%axes(2)%known) error stop 'index delta versus distance'
+        call query(6)
+        left=r%events(find(effect_define,'a'))%subject
+        right=r%events(find(effect_read,'a'))%subject
+        d=iteration_distance(idx,r,left,r,right,4,outermost=3)
+        if (d%status/=distance_candidate.or.any(d%axes%distance/=[0,1])) error stop 'same outer iteration'
+        d=iteration_distance(idx,r,left,r,right,4,outermost=2)
+        if (d%status/=distance_unknown) error stop 'invalid outer loop'
+        call file%load_string('accumulate.f90','program accumulation; integer i,k,a(10); '// &
+            'do k=1,5; do i=1,10; a(i)=a(i)+k; end do; end do; end',ok)
+        if (.not.ok) error stop 'accumulation input'
+        call idx%build(file)
+        call query(5)
+        left=r%events(find(effect_define,'a'))%subject
+        right=r%events(find(effect_read,'a'))%subject
+        d=iteration_distance(idx,r,left,r,right,4)
+        if (d%status/=distance_candidate.or.d%axes(1)%distance/=0) error stop 'same inner iteration'
+        d=iteration_distance(idx,r,left,r,right,4,outermost=3)
+        if (d%status/=distance_unknown.or.d%axes(1)%constrained) error stop 'unconstrained outer loop'
+    end subroutine
+
+    subroutine distance_case(limits,lhs,rhs,status,expected)
+        character(*), intent(in) :: limits,lhs,rhs
+        integer, intent(in) :: status
+        integer, optional, intent(in) :: expected
+        type(distance_info) :: d,reverse
+        integer :: left,right
+        character(:), allocatable :: shape
+        shape='40'
+        if (index(lhs,',')/=0) shape='40,40'
+        call file%load_string('distance.f90','program demo; integer a('//shape//'),i,k,n; do i='//limits// &
+            '; a('//lhs//')=a('//rhs//'); end do; end',ok)
+        if (.not.ok) error stop 'distance input'
+        call idx%build(file)
+        call query(4)
+        left=r%events(find(effect_define,'a'))%subject
+        right=r%events(find(effect_read,'a'))%subject
+        d=iteration_distance(idx,r,left,r,right,3)
+        reverse=iteration_distance(idx,r,right,r,left,3)
+        if (d%status/=status.or.reverse%status/=status) then
+            print *,limits,' ',lhs,' ',rhs,d%status,reverse%status
+            error stop 'distance status'
+        end if
+        if (.not.present(expected)) return
+        if (d%concurrent.or.size(d%axes)/=1) error stop 'counted distance'
+        if (d%axes(1)%distance/=expected.or.reverse%axes(1)%distance/=-expected) error stop 'signed distance'
+    end subroutine
+
     subroutine check_iteration_overlap()
         type(statement_effects) :: write_site
+        type(distance_info) :: d
         integer :: left,right,k,expected
         call file%load_string('pairs.f90','program pairs; integer a(10,10),i,j,x; '// &
             'do j=2,9; do i=2,9; a(i,j)=1; x=a(i,j); x=a(i-1,j); x=a(i,j+1); '// &
@@ -661,6 +762,18 @@ contains
             end select
             if (iteration_overlap(idx,write_site,left,r,right,4)/=expected) error stop 'inner iteration'
             if (iteration_overlap(idx,r,right,write_site,left,4)/=expected) error stop 'reversed pair'
+            d=iteration_distance(idx,write_site,left,r,right,4,outermost=3)
+            if (k==9) then
+                if (d%status/=distance_unknown) error stop 'permuted axes'
+            else
+                if (d%status/=distance_candidate) error stop 'nest candidate'
+                if (any(d%axes%opening/=[3,4])) error stop 'nest order'
+                if (any(d%axes%distance/=[merge(-1,0,k==8),merge(1,0,k==7)])) error stop 'nest distance'
+            end if
+            if (k==8) then
+                d=iteration_distance(idx,write_site,left,r,right,4)
+                if (d%status/=distance_disjoint) error stop 'fixed outer index'
+            end if
             expected=merge(overlap_disjoint,overlap_unknown,k==8)
             if (iteration_overlap(idx,write_site,left,r,right,3)/=expected) error stop 'outer iteration'
         end do

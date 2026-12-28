@@ -5,6 +5,8 @@ Changelog
 Unreleased
 ==========
 
+* ``iteration_distance`` in ``flint_flow`` computes candidate signed
+  distances between array accesses in counted and concurrent loop nests.
 * ``iteration_overlap`` in ``flint_flow`` compares array accesses in separate
   statements for a specified loop iteration, allowing inner indices to vary.
 * Statement effects bind simple array subscripts to counted ``DO`` and

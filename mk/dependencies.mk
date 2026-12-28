@@ -125,7 +125,7 @@ $(OUT)/flint_analysis.o: $(OUT)/binding_maps.o $(OUT)/diagnostics.o $(OUT)/docum
 $(OUT)/flint_effects.o: $(OUT)/declarations.o $(OUT)/expressions.o $(OUT)/local_lifetimes.o \
     $(OUT)/macro_records.o $(OUT)/region_model.o $(OUT)/storage_layouts.o $(OUT)/type_facts.o
 $(OUT)/flint_flow.o: $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/flint_effects.o \
-    $(OUT)/flint_roles.o $(OUT)/flint_semantics.o $(OUT)/flint_statements.o
+    $(OUT)/flint_roles.o $(OUT)/flint_semantics.o $(OUT)/flint_statements.o $(OUT)/loop_distances.o
 $(OUT)/flint_lexical.o: $(OUT)/bulk.o $(OUT)/declarations.o
 $(OUT)/flint_macros.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/preprocess.o $(OUT)/project_names.o
 $(OUT)/flint_processor.o: $(OUT)/intrinsic_modules.o
@@ -205,6 +205,9 @@ $(OUT)/local_lifetimes.o: $(OUT)/array_characteristics.o $(OUT)/array_values.o \
     $(OUT)/attribute_inquiries.o $(OUT)/declarations.o $(OUT)/declared_types.o \
     $(OUT)/macro_records.o $(OUT)/procedure_interfaces.o $(OUT)/semantic_views.o $(OUT)/syntax.o \
     $(OUT)/type_facts.o
+$(OUT)/loop_distances.o: $(OUT)/array_characteristics.o $(OUT)/array_specs.o $(OUT)/concurrent.o \
+    $(OUT)/control_syntax.o $(OUT)/flint_statements.o $(OUT)/semantic_views.o $(OUT)/syntax.o \
+    $(OUT)/token_syntax.o
 $(OUT)/macro_definitions.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/macro_records.o \
     $(OUT)/semantic_views.o
 $(OUT)/macro_records.o: $(OUT)/conditions.o

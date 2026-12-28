@@ -4,10 +4,12 @@ module flint_flow
     use flint_semantics, only: semantic_index, effect_workspace, statement_effects
     use flint_effects, only: effect_read, effect_define, effect_associate, effect_target, effect_invoke, gap_alias, &
         evidence_direct, evidence_interface, phase_body,phase_initial
-    use flint_effects, only: subscript_range, select_component, select_index, select_range
+    use flint_effects, only: subscript_range, effect_selection, select_component, select_index, select_range
     use flint_effects, only: locality_shared, condition_true, condition_false
     use flint_effects, only: loop_iteration, concurrent_iteration
     use flint_roles, only: role_mask
+    use loop_distances, only: distance_info, distance_axis, distance_unknown, distance_disjoint, &
+        distance_candidate, read_axes, constrain, solve_distances
     use flint_effects, only: effect_pending, effect_wait, effect_undefine, gap_io
     use flint_statements, only: stmt_read, stmt_write, stmt_wait
     use flint_statements, only: stmt_if, stmt_branch, stmt_end_construct, stmt_do
@@ -20,6 +22,7 @@ module flint_flow
     private
     public :: procedure_summary, dummy_effects, storage_effects, summarize, propagate, flow_cursor
     public :: overlap, iteration_overlap
+    public :: iteration_distance, distance_info, distance_axis, distance_unknown, distance_disjoint, distance_candidate
     public :: transfer_cursor
     integer, parameter, public :: overlap_unknown=0, overlap_disjoint=1, overlap_shared=2
     type dummy_effects
@@ -212,12 +215,49 @@ contains
         type(semantic_index), intent(in) :: idx
         type(statement_effects), intent(in) :: r,s
         integer, intent(in) :: left,right,opening
+        answer=iteration_relation(idx,r,left,s,right,opening,opening)
+    end function
+
+    ! Vary the selected loop, holding enclosing iterations fixed. The
+    ! resulting distance is a necessary condition, not an execution proof.
+    function iteration_distance(idx,r,left,s,right,opening,outermost) result(info)
+        type(semantic_index), intent(in) :: idx
+        type(statement_effects), intent(in) :: r,s
+        integer, intent(in) :: left,right,opening
+        integer, optional, intent(in) :: outermost
+        type(distance_info) :: info
+        integer :: relation,first
+        first=opening
+        if (present(outermost)) first=outermost
+        relation=iteration_relation(idx,r,left,s,right,opening,first,info)
+        if (relation==overlap_disjoint) info%status=distance_disjoint
+        if (info%status==distance_disjoint) return
+        if (relation/=overlap_shared.or..not.allocated(info%axes)) return
+        call solve_distances(info)
+    end function
+
+    integer function iteration_relation(idx,r,left,s,right,opening,first,distances) result(answer)
+        type(semantic_index), intent(in) :: idx
+        type(statement_effects), intent(in) :: r,s
+        integer, intent(in) :: left,right,opening
+        type(distance_info), optional, intent(out) :: distances
+        integer, intent(in) :: first
         answer=overlap_unknown
+        if (.not.associated(idx%scopes)) return
         if (opening<1.or.opening>ubound(idx%scopes,1)) return
         if (idx%scopes(opening)%kind/=stmt_do.or.idx%scopes(opening)%closing<=opening) return
         if (.not.inside(r,left)) return
         if (.not.inside(s,right)) return
-        answer=compare_paths(idx,r,left,s,right,opening)
+        if (present(distances)) then
+            call read_axes(idx%context,idx%scopes,opening,first,distances)
+            if (.not.allocated(distances%axes)) return
+            if (any(distances%axes%step==0)) return
+            if (any(distances%axes%trips==0)) then
+                answer=overlap_disjoint
+                return
+            end if
+        end if
+        answer=compare_paths(idx,r,left,s,right,opening,distances)
     contains
         logical function inside(e,k)
             type(statement_effects), intent(in) :: e
@@ -230,6 +270,9 @@ contains
                 ! An alias can freeze a selector at a different time.
                 if (obj%alias/=0) return
                 if (obj%construct>opening.and.obj%locality/=locality_shared) return
+                if (present(distances)) then
+                    if (obj%construct>=first.and.obj%locality/=locality_shared) return
+                end if
                 do j=1,e%ncontrols
                     if (e%controls(j)%opening/=opening) cycle
                     inside=any(e%controls(j)%kind==[loop_iteration,concurrent_iteration])
@@ -244,10 +287,11 @@ contains
         end function
     end function
 
-    integer function compare_paths(idx,r,left,s,right,fixed_through) result(answer)
+    integer function compare_paths(idx,r,left,s,right,fixed_through,distances) result(answer)
         type(semantic_index), intent(in) :: idx
         type(statement_effects), intent(in) :: r,s
         integer, intent(in) :: left,right,fixed_through
+        type(distance_info), optional, intent(inout) :: distances
         integer :: i,j,k,relation
         logical :: uncertain
         answer=overlap_unknown
@@ -294,16 +338,7 @@ contains
                             end if
                         end associate
                     else
-                        relation=overlap_unknown
-                        if (x%index_token/=0.or.y%index_token/=0) then
-                            ! Enclosing headers precede the fixed loop in
-                            ! the composed view. Inner indices may vary.
-                            if (x%index_token==y%index_token.and.x%loop_opening==y%loop_opening.and. &
-                                x%loop_opening<=fixed_through) &
-                                relation=merge(overlap_shared,overlap_disjoint,x%offset==y%offset)
-                        else if (x%origin==y%origin) then
-                            relation=intersection(x%bounds,y%bounds)
-                        end if
+                        relation=compare_dimension(x,y,fixed_through,distances)
                         if (relation==overlap_disjoint) then
                             answer=relation
                             return
@@ -326,6 +361,29 @@ contains
             if (a%rank/=0.and.b%rank/=0.and.a%last<a%first.and.b%last<b%first) return
             answer=overlap_shared
         end associate
+    end function
+
+    integer function compare_dimension(x,y,opening,distances) result(relation)
+        type(effect_selection), intent(in) :: x,y
+        integer, intent(in) :: opening
+        type(distance_info), optional, intent(inout) :: distances
+        relation=overlap_unknown
+        if (x%index_token/=y%index_token.or.x%loop_opening/=y%loop_opening) return
+        if (x%index_token==0) then
+            if (x%origin==y%origin) relation=intersection(x%bounds,y%bounds)
+            return
+        end if
+        ! Loops inside the selected nest can vary independently. Outside
+        ! it, enclosing iterations are fixed. Within it, solve for a shift.
+        if (x%loop_opening>opening) return
+        if (present(distances)) then
+            if (x%loop_opening>=distances%axes(1)%opening) then
+                call constrain(distances,x%index_token,x%offset-y%offset)
+                relation=merge(overlap_disjoint,overlap_shared,distances%status==distance_disjoint)
+                return
+            end if
+        end if
+        relation=merge(overlap_shared,overlap_disjoint,x%offset==y%offset)
     end function
 
     ! A zero stride here denotes a whole object. Unknown selections
