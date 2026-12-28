@@ -7,19 +7,22 @@ module data_dependencies
     use flint_flow, only: distance_axis
     implicit none
     private
-    public :: data_graph, data_edge, data_node, build_data_graph
+    public :: data_graph, data_edge, data_node, array_issue, build_data_graph
 
+    ! Filter against enclosing DO openings only. A single opening
+    ! identifies an individual axis group in a partial distance.
+    type array_issue
+        integer :: token
+        character(24) :: cause
+        integer :: first=1,last=huge(0)
+    end type
     type data_node
         integer :: action=0
         logical :: barrier=.false., unknown=.false., order_unknown=.false.
         logical :: array_access=.false., array_unknown=.false.
         logical :: element_write=.false.
         logical :: ieee_gap=.false., alias_gap=.false.
-        ! Deepest shared opening affected by an unresolved pair. An
-        ! unsupported access affects every enclosing loop.
-        integer :: unresolved_through=0, concurrent_conflict=0
-        ! Partial distances can leave individual loops unresolved.
-        integer, allocatable :: unresolved_loops(:)
+        type(array_issue), allocatable :: array_issues(:)
     end type
     type data_edge
         integer :: source,target,token,declaration

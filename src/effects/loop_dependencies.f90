@@ -14,6 +14,8 @@ module loop_dependencies
     type loop_issue
         integer :: action
         character(24) :: reason
+        integer :: token=0
+        character(24) :: cause=''
     end type
     type loop_summary
         integer :: header=0
@@ -42,9 +44,7 @@ contains
         allocate(trips(m),source=-1)
         allocate(warnings(2*m))
         allocate(invariant(m),source=0)
-        ! At most four action diagnostics and one scalar conflict per
-        ! action, plus a diagnostic for the loop header itself.
-        allocate(queue(m),seen(m),conflict(m),link(size(g%edges)),edges(size(deps%edges)),issues(5*m+1))
+        allocate(queue(m),seen(m),conflict(m),link(size(g%edges)),edges(size(deps%edges)),issues(m+1))
         do b=2,size(g%blocks)
             associate(bb=>g%blocks(b))
                 if (bb%reach==reachable.and.bb%first>0) owner(bb%first:bb%last)=b
@@ -121,12 +121,19 @@ contains
         subroutine flag(action,reason)
             integer, intent(in) :: action
             character(*), intent(in) :: reason
+            type(loop_issue), allocatable :: more(:)
+            if (ni==size(issues)) then
+                allocate(more(2*ni))
+                more(:ni)=issues
+                call move_alloc(more,issues)
+            end if
             ni=ni+1
             issues(ni)=loop_issue(action,reason)
         end subroutine
 
         subroutine check_action(k)
             integer, intent(in) :: k
+            integer :: j
             select case(g%actions(k)%kind)
             case(stmt_goto,stmt_arithmetic_if,stmt_exit,stmt_return,stmt_stop,stmt_error_stop,stmt_fail_image,stmt_cycle)
                 call flag(k,'control-transfer')
@@ -137,12 +144,19 @@ contains
                     nw=nw+1
                     warnings(nw)=loop_issue(k,'ieee-environment')
                 end if
-                if (item%concurrent_conflict==opening) then
-                    call flag(k,'unordered-conflict')
-                else if (item%unresolved_through>=opening) then
-                    call flag(k,'array-unknown')
-                else if (allocated(item%unresolved_loops)) then
-                    if (any(item%unresolved_loops==opening)) call flag(k,'array-unknown')
+                if (allocated(item%array_issues)) then
+                    do j=1,size(item%array_issues)
+                        associate(detail=>item%array_issues(j))
+                            if (opening<detail%first.or.opening>detail%last) cycle
+                            if (detail%cause=='unordered-conflict') then
+                                call flag(k,'unordered-conflict')
+                            else
+                                call flag(k,'array-unknown')
+                                issues(ni)%cause=detail%cause
+                            end if
+                            issues(ni)%token=detail%token
+                        end associate
+                    end do
                 end if
                 ! A tracked element write limits scalar reaching definitions
                 ! but is already considered by the array dependence pass.

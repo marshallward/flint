@@ -81,15 +81,28 @@ contains
         subroutine diagnostics(key,items,prefix)
             character(*), intent(in) :: key,prefix
             type(loop_issue), intent(in) :: items(:)
-            integer :: j,t
+            integer :: j,t,token
+            character(:), allocatable :: detail,name
             if (json) print '(a)', '],'//quoted(key)//':['
             do j=1,size(items)
                 t=items(j)%action
+                token=items(j)%token
+                detail=''
+                if (token>0) then
+                    name=tokens(v,token,token)
+                    if (json) then
+                        detail=',"variable":'//quoted(name)//',"token":'//num(token)
+                        if (items(j)%cause/='') detail=detail//',"cause":'//quoted(trim(items(j)%cause))
+                    else
+                        if (items(j)%cause/='') detail=' '//trim(items(j)%cause)
+                        detail=detail//' '//name//'@#'//num(token)
+                    end if
+                end if
                 if (json) then
                     print '(a)', '{"action":'//num(t)//',"reason":'//quoted(trim(items(j)%reason))//',"location":'// &
-                        quoted(location(t))//'}'//trim(merge(',',' ',j<size(items)))
+                        quoted(location(t))//detail//'}'//trim(merge(',',' ',j<size(items)))
                 else
-                    print '(a)', '  '//prefix//trim(items(j)%reason)//'  '//location(t)
+                    print '(a)', '  '//prefix//trim(items(j)%reason)//detail//'  '//location(t)
                 end if
             end do
         end subroutine

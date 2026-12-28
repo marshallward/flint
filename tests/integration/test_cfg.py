@@ -383,6 +383,78 @@ end
         self.assertEqual({n['line'] for n in nodes.values() if n.get('array_unknown')}, {6, 8})
         self.assertEqual([(e['variable'], e['kind'], e['unknown']) for e in edges], [('a', 'RAW', True)])
 
+    def test_array_issue_causes(self):
+        loop, = self.loop_deps('''subroutine run(k)
+integer k,i,a(12),b(12)
+integer,target::t(12)
+integer,pointer::p(:)
+p=>t
+do concurrent(i=2:12)
+  a(i)=p(i-1)+t(i)+b(k)
+end do
+end
+''')
+        self.assertEqual(loop['status'], 'unknown')
+        details = [i for i in loop['issues'] if i['reason'] == 'array-unknown']
+        self.assertCountEqual([(i['variable'], i['cause']) for i in details],
+                              [('p', 'array-pointer'), ('t', 'array-target'), ('b', 'array-subscript-unknown')])
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        node = next(n for n in graph['nodes'] if n['line'] == 7)
+        self.assertTrue(node['array_unknown'])
+        self.assertEqual(node['array_issues'], [{k: i[k] for k in ('cause', 'variable', 'token')} for i in details])
+        self.assertIn('array-target t', self.cfg('run', '--loop-deps'))
+        self.assertIn('array-pointer p', self.cfg('run', '--data-deps', '--dot'))
+
+    def test_array_call_arguments(self):
+        loop, = self.loop_deps('''subroutine run()
+integer i,a(12),b(12)
+do concurrent(i=1:12)
+  call copy(a(i), b(i))
+end do
+contains
+pure subroutine copy(x,y)
+integer,intent(in)::x
+integer,intent(out)::y
+y=x
+end subroutine
+end
+''')
+        self.assertEqual(loop['status'], 'unknown')
+        self.assertEqual({i['variable'] for i in loop['issues'] if i.get('cause') == 'array-call-argument'}, {'a', 'b'})
+
+    def test_target_actual_and_ordinary_dummy(self):
+        loop, = self.loop_deps('''program caller
+integer,target::t(12)
+call run(t)
+contains
+subroutine run(x)
+integer,intent(inout)::x(12)
+integer i
+do concurrent(i=1:12)
+  x(i)=x(i)+1
+end do
+end subroutine
+end program
+''')
+        self.assertEqual(loop['status'], 'none-detected')
+
+    def test_nested_concurrent_conflicts(self):
+        for rhs, expected in [('a(i-1,j)', [False, True]), ('a(i-1,j)+a(i,j-1)', [True, True])]:
+            with self.subTest(rhs=rhs):
+                loops = self.loop_deps(f'''subroutine run()
+integer i,j,a(12,12)
+do concurrent(j=2:12)
+  do concurrent(i=2:12)
+    a(i,j)={rhs}
+  end do
+end do
+end
+''')
+                self.assertEqual([l['status'] for l in loops], ['unknown' if c else 'none-detected' for c in expected])
+                for loop, conflict in zip(loops, expected):
+                    self.assertEqual({(i['reason'], i['variable']) for i in loop['issues']},
+                                     {('unordered-conflict', 'a')} if conflict else set())
+
     def test_array_carried_paths(self):
         nodes, edges = self.array_graph('''subroutine run()
 integer i,a(12),b(12),c(12)
@@ -718,6 +790,7 @@ end
 ''')
         self.assertEqual([l['status'] for l in loops], ['none-detected', 'unknown', 'none-detected'])
         self.assertIn('array-unknown', {i['reason'] for i in loops[1]['issues']})
+        self.assertIn('array-distance-unknown', {i.get('cause') for i in loops[1]['issues']})
         graph = json.loads(self.cfg('run', '--data-deps', '--json'))
         lines = {n['id']: n['line'] for n in graph['nodes']}
         self.assertEqual([(lines[e['from']], lines[e['to']]) for e in graph['edges']

@@ -62,6 +62,19 @@ contains
                 if (node%array_unknown) label=label//' [array unknown]'
                 extra=''
                 if (node%array_access) extra=',"array_access":true,"array_unknown":'//boolean(node%array_unknown)
+                if (allocated(node%array_issues)) then
+                    extra=extra//',"array_issues":['
+                    do j=1,size(node%array_issues)
+                        associate(issue=>node%array_issues(j))
+                            variable=tokens(v,issue%token,issue%token)
+                            if (j>1) extra=extra//','
+                            extra=extra//'{"cause":'//quoted(trim(issue%cause))//',"variable":'//quoted(variable)// &
+                                ',"token":'//num(issue%token)//'}'
+                            label=label//' ['//trim(issue%cause)//' '//variable//'@#'//num(issue%token)//']'
+                        end associate
+                    end do
+                    extra=extra//']'
+                end if
                 if (node%ieee_gap) then
                     label=label//' [ieee-environment]'
                     extra=extra//',"ieee_environment":true'

@@ -625,6 +625,30 @@ distance. Flint leaves conflicts between unordered ``DO CONCURRENT``
 iterations unresolved. It does not infer independence between different
 array names or track array values from procedure entry.
 
+For an unresolved node, ``array_issues`` records the ``variable``,
+occurrence ``token`` and ``cause``. Text and DOT show the occurrence
+as ``name@#token``. For example, ``array-target eta@#42`` means Flint
+stopped at the ``TARGET`` attribute on the declaration used by that
+reference. It has not established that a pointer actually reaches
+``eta``. Possible causes include:
+
+* ``array-pointer``, ``array-target``, ``array-storage``: pointer
+  indirection, a target, or unsupported storage identity or locality.
+* ``array-call-argument``, ``array-effect``: effects inferred through a
+  procedure interface, or other unsupported or conditional effects.
+* ``array-rank``, ``array-subscript-unknown``: an access without a known
+  scalar result, or a selector outside the supported element model.
+* ``array-bound``, ``array-outside-loop``, ``array-different-nests``:
+  a loop control expression, no enclosing loop, or incompatible nests.
+* ``array-distance-unknown``, ``array-path``, ``unordered-conflict``:
+  no unique distance, missing control-flow evidence or a possible
+  conflict across unordered iterations.
+
+An unsupported reference gives the first reason it was excluded.
+Pair comparisons can add findings for both references. The same action
+can therefore have several findings. Use ``--loop-deps`` to see which
+ones affect a particular loop.
+
 Array edges add ``distance`` and the corresponding ``indices`` in
 outer-to-inner order (header order for concurrent indices), plus
 ``source_token`` and ``target_token`` for the two occurrences.
@@ -714,7 +738,9 @@ Each loop has a ``header`` action ID, ``path``, ``line``, ``text``,
 ``status``, ``carried``, ``issues`` and ``warnings``. Each carried edge gives the
 ``from`` and ``to`` action IDs used by ``--data-deps``, source and target
 locations, kind, variable, uncertainty and distance (``null`` for
-scalars). Issues and warnings give an action ID, location and reason. A reachable
+scalars). Issues and warnings give an action ID, location and reason.
+Array issues add ``variable`` and ``token``. For ``array-unknown``,
+``cause`` gives the specific reason from the list above. A reachable
 unresolved transfer makes ``loops`` null. Use this report separately
 from ``--loops``, which describes natural cycles in the CFG.
 

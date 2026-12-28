@@ -5,6 +5,9 @@ Changelog
 Unreleased
 ==========
 
+* Identify the reference and cause of array uncertainty in dependency
+  reports. Keep separate conflicts in nested concurrent loops. Native
+  ``data_node%array_issues`` replaces the previous loop scope fields.
 * Narrow unresolved array dependencies to the affected loops in a nest
   and recognize a private counted loop index in ``DO CONCURRENT``.
 * ``--loop-deps`` separates IEEE environment warnings and uncertain

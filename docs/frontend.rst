@@ -1159,10 +1159,13 @@ Pass ``build_data_graph(g,info,graph,idx,file_id)`` to append loop array
 dependencies. Use the same expanded semantic index as ``analyze_reaching``
 and supply the defining file ID for linked locals. The array pass collects
 its own reads and writes. ``node%array_access`` marks detected array
-accesses and ``node%array_unknown`` flags incomplete analysis. For
-partial distances, ``node%unresolved_loops`` can list individual loop
-openings in addition to the enclosing loops covered by
-``node%unresolved_through``. Array edges
+accesses and ``node%array_unknown`` flags incomplete analysis.
+When allocated, ``node%array_issues`` records a ``token`` and ``cause``
+per finding. For each enclosing loop, include findings whose inclusive
+``first:last`` range contains its opening statement number. A range
+with ``last=0`` affects the graph only. These records replace
+``unresolved_through``, ``unresolved_loops`` and ``concurrent_conflict``
+in the experimental native API. Array edges
 have allocated ``edge%axes`` in ``iteration_distance`` order, oriented
 from ``edge%source_token`` to ``edge%target_token``. These edges describe
 possible ordering constraints within a common nest; see the CLI data
@@ -1174,7 +1177,9 @@ with ``idx`` and write searches enabled, pass
 ``analyze_loop_dependencies(idx,g,info,graph,loops)`` an allocatable
 array of ``loop_summary``. ``header`` and ``issues(:)%action`` index
 ``g%actions``. ``carried`` contains indices into ``graph%edges``.
-Inspect ``issues`` even when ``status`` is ``carried``. ``warnings`` uses
+Inspect ``issues`` even when ``status`` is ``carried``. An array issue
+has a positive ``token``; ``cause`` qualifies ``array-unknown``.
+``warnings`` uses
 the same action and reason fields for IEEE effects and uncertain incoming
 scalars. Warnings do not determine the storage status. The result is
 unallocated when analysis is unavailable. The summary covers reachable
