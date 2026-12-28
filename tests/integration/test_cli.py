@@ -83,6 +83,7 @@ class CLITests(unittest.TestCase):
         self.assertEqual(candidates('cfg', '--un'), ['--unreachable'])
         self.assertEqual(candidates('cfg', 'work', '--un'), ['--unreachable'])
         self.assertEqual(candidates('cfg', 'work', '--lo'), ['--loops', '--loop-deps'])
+        self.assertEqual(candidates('cfg', 'work', '--vec'), ['--vectorize'])
         self.assertEqual(candidates('cfg', 'work', '--rea'), ['--reaching'])
         self.assertEqual(candidates('coupling', '--j'), ['--json'])
         self.assertCountEqual(candidates('coupling', '--strict'), ['--strict-includes', '--strict'])

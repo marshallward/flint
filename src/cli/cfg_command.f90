@@ -18,6 +18,7 @@ module cfg_command
     use data_dependencies, only: data_graph
     use data_output, only: data_report
     use loop_dependencies, only: loop_summary, analyze_dependencies
+    use vectorization, only: vector_advice, analyze_vectorization
     use loop_dependency_output, only: loop_dependency_report
     implicit none
     private
@@ -40,7 +41,7 @@ contains
         status=2
         match=0
         selected_id=0
-        link_reads=(request%reaching.or.request%data_deps.or.request%loop_deps).and.size(files)>1
+        link_reads=(request%reaching.or.request%data_deps.or.request%loop_deps.or.request%vectorize).and.size(files)>1
         if (link_reads) call project%reserve(size(files))
         count=0
         allocate(findings(8))
@@ -118,7 +119,7 @@ contains
                 write(error_unit,'(a)') body%path//':'//num(body%line)//': invalid CFG for '//body%name//': '//graph%problem
                 return
             end if
-            if (request%reaching.or.request%data_deps.or.request%loop_deps) then
+            if (request%reaching.or.request%data_deps.or.request%loop_deps.or.request%vectorize) then
                 call inspect_reads(input,body,graph,mode,request,project,selected_id,ok)
                 return
             end if
@@ -191,6 +192,7 @@ contains
         type(reaching_info) :: info
         type(data_graph) :: deps
         type(loop_summary), allocatable :: loops(:)
+        type(vector_advice), allocatable :: advice(:)
 
         ! Use the expanded view as primary so included statements are
         ! queryable in exactly the same coordinate system as CFG actions.
@@ -206,7 +208,10 @@ contains
         else
             call idx%build(expanded)
         end if
-        if (request%loop_deps) then
+        if (request%vectorize) then
+            call analyze_vectorization(idx,g,deps,loops,advice,file_id)
+            call loop_dependency_report(file,body,g,deps,loops,mode,advice)
+        else if (request%loop_deps) then
             call analyze_dependencies(idx,g,deps,loops,file_id)
             call loop_dependency_report(file,body,g,deps,loops,mode)
         else if (request%data_deps) then

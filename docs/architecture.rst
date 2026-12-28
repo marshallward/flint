@@ -106,7 +106,7 @@ independently of analysis. The existing ``declared_types``, ``flint_standards``,
 The argument parser and report writers share settings in ``report_options``.
 ``cfg_command`` selects procedures and runs the requested analyses.
 Structural queries use the expanded syntax and control-flow graph.
-``--reaching``, ``--data-deps`` and ``--loop-deps`` also build a
+``--reaching``, ``--data-deps``, ``--loop-deps`` and ``--vectorize`` also build a
 semantic index and use project lookup for multi-file input.
 ``cfg_output`` renders structural graphs and diagnostics. Separate
 writers render reaching definitions, data graphs and loop summaries.

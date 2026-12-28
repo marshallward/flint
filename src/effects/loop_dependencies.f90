@@ -5,7 +5,7 @@ module loop_dependencies
     use flint_semantics, only: semantic_index
     use flint_statements, only: stmt_do, stmt_goto, stmt_exit, stmt_return, stmt_stop, stmt_error_stop, &
         stmt_arithmetic_if, stmt_fail_image, stmt_cycle
-    use data_dependencies, only: data_graph, data_edge, analyze_data_dependencies
+    use data_dependencies, only: data_graph, data_edge, analyze_data_dependencies, indexed_access
     use reaching_definitions, only: reaching_info
     implicit none
     private
@@ -26,15 +26,16 @@ module loop_dependencies
 contains
     ! One selected view, one stream of statement effects. The graph
     ! owns the edges referenced by the optional loop summaries.
-    subroutine analyze_dependencies(idx,g,deps,loops,file_id)
+    subroutine analyze_dependencies(idx,g,deps,loops,file_id,accesses)
         type(semantic_index), intent(inout) :: idx
         type(flow_graph), intent(in) :: g
         type(data_graph), intent(out) :: deps
         type(loop_summary), allocatable, optional, intent(out) :: loops(:)
         integer, optional, intent(in) :: file_id
+        type(indexed_access), allocatable, optional, intent(out) :: accesses(:)
         type(reaching_info) :: info
         type(flow_successors) :: forward
-        call analyze_data_dependencies(idx,g,info,deps,file_id,forward)
+        call analyze_data_dependencies(idx,g,info,deps,file_id,forward,accesses)
         if (.not.present(loops).or..not.deps%loop_ready) return
         call summarize_loops(idx,g,info,deps,forward,loops)
     end subroutine

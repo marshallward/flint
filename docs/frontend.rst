@@ -1124,6 +1124,22 @@ before using the results. For separate reaching results and a data
 graph in one pass, use ``analyze_data_dependencies(idx,g,info,deps)``
 from ``data_dependencies``.
 
+For `vectorization advice <cli.rst#vectorization-advice>`_, import
+``analyze_vectorization`` and ``vector_advice`` from ``vectorization``.
+With the same declarations as above, add::
+
+    type(vector_advice), allocatable :: advice(:)
+    call analyze_vectorization(idx,g,deps,loops,advice)
+
+``advice(i)`` describes ``loops(i)``. Both arrays are unallocated when
+the analysis is unavailable. Supply ``file_id=`` for a linked view.
+The query requests ``accesses=`` from ``analyze_dependencies`` to extract
+``indexed_access`` records before the array pass releases its saved
+effects. It matches each subscript to the header's index token, including
+separate axes of a concurrent loop. Ordinary dependency queries skip
+this extraction. ``axes(:)%trips`` uses -1 for unknown counts and
+``axes(:)%step`` uses zero for an unavailable step.
+
 For a scalar query, import ``reaching_info`` and ``analyze_reaching`` from
 ``reaching_definitions``. Call ``analyze_reaching(idx,g,info)`` with a
 validated graph from ``control_flow::build_flow`` and a semantic index built on the same primary view

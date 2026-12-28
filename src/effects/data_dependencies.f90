@@ -8,6 +8,12 @@ module data_dependencies
     implicit none
     private
     public :: data_graph, data_edge, data_node, array_issue, build_data_graph, analyze_data_dependencies
+    ! One loop-relative subscript of a tracked, non-component element.
+    ! Dimension is a source position, not a physical memory stride.
+    type, public :: indexed_access
+        integer :: index_token,token,dimension
+        logical :: write
+    end type
 
     ! Filter against enclosing DO openings only. A single opening
     ! identifies an individual axis group in a partial distance.
@@ -39,13 +45,14 @@ module data_dependencies
         logical :: loop_ready=.false.
     end type
     interface
-        module subroutine analyze_data_dependencies(idx,g,info,graph,file_id,forward)
+        module subroutine analyze_data_dependencies(idx,g,info,graph,file_id,forward,accesses)
             type(semantic_index), intent(inout) :: idx
             type(flow_graph), intent(in) :: g
             type(reaching_info), intent(out) :: info
             type(data_graph), intent(out) :: graph
             integer, optional, intent(in) :: file_id
             type(flow_successors), optional, intent(out) :: forward
+            type(indexed_access), allocatable, optional, intent(out) :: accesses(:)
         end subroutine
         module subroutine graph_with_arrays(idx,g,info,graph,file_id)
             type(semantic_index), intent(inout) :: idx

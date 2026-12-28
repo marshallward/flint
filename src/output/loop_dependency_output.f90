@@ -5,19 +5,21 @@ module loop_dependency_output
     use control_flow, only: flow_graph
     use data_dependencies, only: data_graph
     use loop_dependencies, only: loop_summary, loop_issue
+    use vectorization, only: vector_advice
     use cfg_output, only: tokens, num
     use json_output, only: quoted
     implicit none
     private
     public :: loop_dependency_report
 contains
-    subroutine loop_dependency_report(file,body,g,deps,loops,mode)
+    subroutine loop_dependency_report(file,body,g,deps,loops,mode,advice)
         type(procedure_file), target, intent(in) :: file
         type(procedure_body), intent(in) :: body
         type(flow_graph), intent(in) :: g
         type(data_graph), intent(in) :: deps
         type(loop_summary), allocatable, intent(in) :: loops(:)
         character(*), intent(in) :: mode
+        type(vector_advice), allocatable, optional, intent(in) :: advice(:)
         type(semantic_source), pointer :: v
         character(:), allocatable :: text,path,label,variable,distance
         integer :: i,j,k,line
@@ -26,11 +28,21 @@ contains
         json=mode=='json'
         if (.not.allocated(loops)) then
             write(error_unit,'(a)') 'flint cfg: reachable unresolved transfer; loop dependencies unavailable'
-            if (json) print '(a)', '{"name":'//quoted(body%name)//',"loops":null}'
+            if (json) then
+                if (present(advice)) then
+                    print '(a)', '{"name":'//quoted(body%name)//',"advisory":true,"loops":null}'
+                else
+                    print '(a)', '{"name":'//quoted(body%name)//',"loops":null}'
+                end if
+            end if
             return
         end if
         v=>file%view()
-        if (json) then
+        if (present(advice).and.json) then
+            print '(a)', '{"name":'//quoted(body%name)//',"advisory":true,"loops":['
+        else if (present(advice)) then
+            print '(a)', body%name//'  (SIMD advice; safety and speedup are not proven)'
+        else if (json) then
             print '(a)', '{"name":'//quoted(body%name)//',"loops":['
         else
             print '(a)', body%name//'  (candidate dependencies; independence is not proven)'
@@ -39,7 +51,15 @@ contains
             associate(loop=>loops(i),a=>g%actions(loops(i)%header))
                 text=tokens(v,a%first,a%last)
                 call file%locations%locate(v%source_lo(a%first),path,line)
-                if (json) then
+                if (present(advice)) then
+                    if (json) then
+                        print '(a)', '{"header":'//num(loop%header)//',"path":'//quoted(path)//',"line":'//num(line)// &
+                            ',"text":'//quoted(text)//',"status":'//quoted(trim(loop%status))//','
+                    else
+                        print '(a)', path//':'//num(line)//'  '//text//'  ['//trim(advice(i)%priority)//']'
+                    end if
+                    call show_advice(v,advice(i),json)
+                else if (json) then
                     print '(a)', '{"header":'//num(loop%header)//',"path":'//quoted(path)//',"line":'//num(line)// &
                         ',"text":'//quoted(text)//',"status":'//quoted(trim(loop%status))//',"carried":['
                 else
@@ -67,6 +87,16 @@ contains
                                 trim(merge('true ','false',e%unknown))//'}'//trim(merge(',',' ',j<size(loop%carried)))
                         else
                             if (e%unknown) label=label//' [unknown]'
+                            if (present(advice)) then
+                                select case(e%kind)
+                                case('RAW')
+                                    label=label//' (read after write)'
+                                case('WAR')
+                                    label=label//' (write after read)'
+                                case('WAW')
+                                    label=label//' (write after write)'
+                                end select
+                            end if
                             print '(a)', '  '//label//'  '//location(e%source)//' -> '//location(e%target)
                         end if
                     end associate
@@ -114,5 +144,51 @@ contains
             call file%locations%locate(v%source_lo(g%actions(action)%first),p,l)
             place=p//':'//num(l)
         end function
+    end subroutine
+
+    subroutine show_advice(v,item,json)
+        type(semantic_source), intent(in) :: v
+        type(vector_advice), intent(in) :: item
+        logical, intent(in) :: json
+        integer :: j
+        character(:), allocatable :: name,step,trips,example,detail
+        if (json) then
+            print '(a)', '"priority":'//quoted(trim(item%priority))//',"recommendation":'//quoted(item%recommendation)// &
+                ',"contains_loop":'//trim(merge('true ','false',item%nested))//',"axes":['
+        else
+            print '(a)', '  '//item%recommendation
+            if (item%ieee) print '(a)', '  Check IEEE exceptions and rounding requirements before changing evaluation order.'
+            if (item%incoming) print '(a)', '  Verify the incoming scalar values before the concurrent loop.'
+        end if
+        do j=1,size(item%axes)
+            associate(axis=>item%axes(j))
+                name=tokens(v,axis%index_token,axis%index_token)
+                step=num(axis%step)
+                trips=num(axis%trips)
+                if (axis%step==0) step='null'
+                if (axis%trips<0) trips='null'
+                example=''
+                if (axis%later_example/=0) example=tokens(v,axis%later_example,axis%later_example)
+                if (json) then
+                    detail=''
+                    if (example/='') detail=',"later_example":'//quoted(example)
+                    print '(a)', '{"index":'//quoted(name)//',"step":'//step//',"trips":'//trips// &
+                        ',"pattern":'//quoted(trim(axis%pattern))// &
+                        ',"first_subscript":'//num(axis%first)//',"later_subscript":'//num(axis%later)// &
+                        ',"indexed_write":'//trim(merge('true ','false',axis%indexed_write))//detail//'}'// &
+                        trim(merge(',',' ',j<size(item%axes)))
+                else
+                    if (step=='null') step='unknown'
+                    if (trips=='null') trips='unknown'
+                    detail='  '//name//': step '//step//', trips '//trips//'; first subscript '//num(axis%first)// &
+                        ', later subscripts '//num(axis%later)
+                    if (example/='') detail=detail//' (e.g. '//example//')'
+                    if (axis%indexed_write.and.axis%pattern=='first-unit-step'.and.axis%trips/=1.and.axis%trips/=0) &
+                        detail=detail//'; favorable first-index pattern'
+                    print '(a)', detail
+                end if
+            end associate
+        end do
+        if (json) print '(a)', '],"carried":['
     end subroutine
 end module loop_dependency_output

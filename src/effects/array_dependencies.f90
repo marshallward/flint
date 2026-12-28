@@ -40,12 +40,42 @@ contains
         call initialize(scan,idx,g)
         call analyze_reaching(idx,g,info,file_id,include_writes=.true.,visitor=scan)
         if (.not.allocated(info%reads)) return
+        if (present(accesses)) call collect_indices(scan,accesses)
         if (present(forward)) then
             call finish(scan,idx,g,info,graph,forward)
         else
             call finish(scan,idx,g,info,graph,local)
         end if
     end procedure
+
+    subroutine collect_indices(scan,accesses)
+        type(array_scan), intent(in) :: scan
+        type(indexed_access), allocatable, intent(out) :: accesses(:)
+        type(indexed_access), allocatable :: more(:)
+        integer :: i,j,n
+        n=0
+        allocate(accesses(scan%count))
+        do i=1,scan%count
+            associate(site=>scan%sites(i))
+                associate(r=>scan%records(site%action)%effects)
+                    associate(o=>r%subjects(site%subject))
+                        if (any(r%selections(o%first:o%last)%kind/=select_index)) cycle
+                        do j=o%first,o%last
+                            if (r%selections(j)%index_token==0) cycle
+                            if (n==size(accesses)) then
+                                allocate(more(2*n))
+                                more(:n)=accesses
+                                call move_alloc(more,accesses)
+                            end if
+                            n=n+1
+                            accesses(n)=indexed_access(r%selections(j)%index_token,o%token,j-o%first+1,site%write)
+                        end do
+                    end associate
+                end associate
+            end associate
+        end do
+        if (n<size(accesses)) accesses=accesses(:n)
+    end subroutine
 
     ! Standalone graph construction already has scalar results.
     module procedure graph_with_arrays

@@ -5,6 +5,9 @@ Changelog
 Unreleased
 ==========
 
+* Add ``flint cfg NAME --vectorize`` for per-loop SIMD advice in text
+  or JSON, including subscript patterns, steps, trip counts, dependency
+  evidence and numerical warnings.
 * Share statement effects and forward CFG indexing in the native
   ``analyze_dependencies`` inquiry used by ``--data-deps`` and
   ``--loop-deps``. Retain only active effect entries for comparison.

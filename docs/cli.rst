@@ -744,6 +744,73 @@ Array issues add ``variable`` and ``token``. For ``array-unknown``,
 unresolved transfer makes ``loops`` null. Use this report separately
 from ``--loops``, which describes natural cycles in the CFG.
 
+Vectorization advice
+~~~~~~~~~~~~~~~~~~~~
+
+Use ``flint cfg NAME --vectorize`` to decide what to check in a
+compiler's SIMD report. SIMD instructions can perform the same operation
+on several elements at once. Consider these loops in ``sweep.f90``::
+
+    subroutine sweep(a,b,c,n)
+      integer n,i
+      real a(n),b(n),c(n)
+      do i=1,n
+        a(i)=b(i)+c(i)
+      end do
+      do i=2,n
+        b(i)=b(i-1)+c(i)
+      end do
+    end
+
+Compare the source analysis with a compiler build::
+
+    flint cfg sweep --vectorize sweep.f90
+    gfortran -O3 -fopt-info-vec-all -c sweep.f90
+
+Both loops advance the first subscript by one. The first receives
+``review-warnings`` because floating-point operations may affect the
+IEEE environment. Check the application's exception and rounding
+requirements. The second receives ``dependency``: the read of
+``b(i-1)`` can consume the preceding iteration's write, reported as
+``RAW b distance [1]``. In a GNU Fortran 16.2.1 build the compiler
+vectorized the first loop and missed the second. Results depend on
+the target, options and compiler. Measure performance on representative
+inputs. Flint neither changes the source nor invokes the compiler.
+
+The first applicable priority determines the recommendation. All
+dependency evidence remains visible, even when multiple concerns apply:
+
+* ``conflict``: inspect unordered accesses in ``DO CONCURRENT``.
+* ``dependency``: trace a candidate carried dependency. Some recurrences
+  may be reductions; Flint does not establish this.
+* ``unresolved``: inspect unknown effects, aliases, bounds or control flow.
+* ``no-repetition``: known bounds allow at most one iteration.
+* ``outer-loop``: inspect the reachable inner loops first.
+* ``inspect-work``: no tracked element write uses a loop index.
+* ``review-access``: check layout and stride. No varying write axis
+  has exclusively first-subscript uses with a step of 1 or -1.
+* ``review-warnings``: check numerical assumptions or incoming scalar
+  values before interpreting compiler remarks.
+* ``check-compiler``: look for generated vectors and benchmark the loop.
+  This priority gives no guarantee of safety, vectorization or speedup.
+
+``--vectorize --json`` adds ``advisory: true`` to the loop dependency
+report and ``priority``, ``recommendation``, ``contains_loop`` and
+``axes`` to each loop. Each axis gives its ``index``, signed ``step``
+and ``trips`` before masking (``null`` when unknown). ``first_subscript``
+and ``later_subscript`` count tracked subscript occurrences using the
+index, including simple offsets. ``later_example`` names one such
+array when available. ``indexed_write`` records any tracked write
+using the index. For ``a(i,j)``, ``i`` varies the fastest dimension
+of a contiguous Fortran array. ``j`` varies a later dimension.
+
+The ``pattern`` is ``first-unit-step``, ``first-nonunit-step``,
+``unknown-step``, ``later-dimension``, ``mixed-dimensions`` or
+``untracked``. The counts cover direct non-component element accesses
+accepted by dependency analysis. They cannot determine physical stride
+for a noncontiguous actual argument. Alignment, vector width, run-time
+alias checks and profitability remain compiler and measurement questions.
+
 Finding unreachable code
 ~~~~~~~~~~~~~~~~~~~~~~~~
 

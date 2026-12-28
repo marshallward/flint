@@ -570,6 +570,129 @@ end
         (self.root / 'app.F90').write_text(source)
         return json.loads(self.cfg('run', '--loop-deps', '--json'))['loops']
 
+    def vectorize(self, source):
+        baseline = self.loop_deps(source)
+        report = json.loads(self.cfg('run', '--vectorize', '--json'))
+        self.assertTrue(report['advisory'])
+        loops = report['loops']
+        if baseline is None:
+            self.assertIsNone(loops)
+        else:
+            self.assertEqual(len(loops), len(baseline))
+            for loop, original in zip(loops, baseline):
+                self.assertEqual({k: loop[k] for k in original}, original)
+                self.assertTrue(loop['recommendation'])
+        return loops
+
+    def test_vectorize_dependencies_and_warnings(self):
+        clean, carried, conflict, alias = self.vectorize('''subroutine run(a,b,c,n,p)
+integer n,i
+real a(n),b(n),c(n)
+real,pointer::p(:)
+do i=1,n
+  a(i)=b(i)+c(i)
+end do
+do i=2,n
+  b(i)=b(i-1)+c(i)
+end do
+do concurrent(i=2:n)
+  c(i)=c(i-1)
+end do
+do concurrent(i=1:n)
+  a(i)=p(i)
+end do
+end
+''')
+        self.assertEqual(clean['priority'], 'review-warnings')
+        self.assertIsNone(clean['axes'][0]['trips'])
+        self.assertEqual(clean['axes'][0]['first_subscript'], 3)
+        self.assertEqual(carried['priority'], 'dependency')
+        self.assertEqual(carried['carried'][0]['distance'], [1])
+        self.assertEqual(conflict['priority'], 'conflict')
+        self.assertEqual(alias['priority'], 'unresolved')
+        self.assertIn('share storage', alias['recommendation'])
+        text = self.cfg('run', '--vectorize')
+        self.assertIn('safety and speedup are not proven', text)
+        self.assertIn('RAW b distance [1] (read after write)', text)
+        self.assertIn('IEEE exceptions', text)
+
+    def test_vectorize_subscript_positions(self):
+        outer, inner, mixed, multi = self.vectorize('''subroutine run()
+integer i,j,a(12,12),b(12,12)
+do i=1,12
+  do j=1,12
+    a(i,j)=b(i,j)
+  end do
+end do
+do i=1,12
+  a(i,1)=b(1,i)
+end do
+do concurrent(j=1:12,i=1:12)
+  a(i,j)=b(i,j)
+end do
+end
+''')
+        self.assertEqual(outer['priority'], 'outer-loop')
+        self.assertTrue(outer['contains_loop'])
+        self.assertEqual(inner['priority'], 'review-access')
+        self.assertEqual(inner['axes'][0]['later_subscript'], 2)
+        self.assertIn(inner['axes'][0]['later_example'], ['a', 'b'])
+        self.assertEqual(mixed['axes'][0]['pattern'], 'mixed-dimensions')
+        self.assertEqual(multi['priority'], 'check-compiler')
+        self.assertEqual([(a['index'], a['pattern']) for a in multi['axes']],
+                         [('j', 'later-dimension'), ('i', 'first-unit-step')])
+
+    def test_vectorize_steps_and_trip_counts(self):
+        loops = self.vectorize('''subroutine run(k)
+integer i,k,a(20)
+do i=20,1,-1
+  a(i)=i
+end do
+do i=1,20,2
+  a(i)=i
+end do
+do i=1,1
+  a(i)=i
+end do
+do i=1,0
+  a(i)=i
+end do
+do i=1,20,k
+  a(i)=i
+end do
+end
+''')
+        self.assertEqual([l['priority'] for l in loops],
+                         ['check-compiler', 'review-access', 'no-repetition', 'no-repetition', 'unresolved'])
+        self.assertEqual([l['axes'][0]['trips'] for l in loops], [20, 10, 1, 0, None])
+        self.assertEqual(loops[1]['axes'][0]['pattern'], 'first-nonunit-step')
+        self.assertIsNone(loops[-1]['axes'][0]['step'])
+
+    def test_vectorize_unavailable_and_options(self):
+        self.assertEqual(self.vectorize('subroutine run; end'), [])
+        unsupported, = self.vectorize('subroutine run(i); integer i; do while(i>0); i=i-1; end do; end')
+        self.assertEqual(unsupported['axes'], [])
+        self.assertIn('unsupported-loop', [i['reason'] for i in unsupported['issues']])
+        self.vectorize('subroutine run(i); if(i>0) go to 99; end')
+        for option in ('--reaching', '--unreachable', '--dominators', '--loops', '--data-deps',
+                       '--loop-deps', '--dot', '--vectorize'):
+            self.cfg('run', '--vectorize', option, status=2)
+
+    def test_vectorize_linked_component(self):
+        (self.root / 'types.f90').write_text('module types; type box; integer a(10); end type; end module')
+        loop, = self.vectorize('''subroutine run(b)
+use types
+type(box) b
+integer i
+do i=1,10
+  b%a(i)=i
+end do
+end
+''')
+        self.assertEqual(loop['axes'][0]['pattern'], 'untracked')
+        self.assertFalse(loop['axes'][0]['indexed_write'])
+        self.assertNotEqual(loop['priority'], 'check-compiler')
+
     def test_loop_dependency_vectors(self):
         outer, inner = self.loop_deps('''subroutine run()
 integer i,j,a(20,20),b(20,20),c(20,20)
