@@ -1,7 +1,7 @@
 Dependency analysis review
 ==========================
 
-Scope: native intraprocedural analysis through ``4ac862b``. Flint can
+Scope: native intraprocedural analysis through ``c722a21``. Flint can
 identify candidate storage dependencies and point to evidence it could
 not resolve. Use the results to choose loops for manual review. A
 compiler may still reject vectorization for numerical, control-flow,
@@ -142,7 +142,7 @@ From the Flint repository, set ``MOM6`` to the checkout root and run::
 Of 240 reachable loops, five had 23 carried candidates, 93 reported
 ``none-detected`` and 142 remained ``unknown``. All 5,174 edges
 (5,065 scalar and 109 array) and all carried candidates matched the
-baseline at ``4a21157``. The reporting and input checks preserved
+baseline at ``5a05574``. The reporting and input checks preserved
 the classifications on this procedure.
 
 Of 92 concurrent loops, 61 reported ``none-detected``; 41 of those
@@ -188,6 +188,9 @@ Three maintenance concerns remain:
    can require quadratically many pairs, plus path searches. Loop summaries
    also scan edges per header. Profile large procedures before adding
    more expensive comparisons or retaining additional graph state.
+
+The `architecture measurements <architecture.rst#dependency-analysis-at-81f4863>`_
+quantify these costs and give an order for addressing them.
 
 This phase ends at candidate dependencies and review diagnostics.
 General pointer association, interprocedural storage tracking, stronger

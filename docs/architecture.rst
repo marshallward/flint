@@ -211,8 +211,9 @@ of direct or indirect consumers of ``preprocessing`` from 62 to 38.
 Growth in shared dependencies
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Running the same Flint scanner on five native source snapshots gives
-these counts. A direct edge counts once per consumer/provider file pair,
+The first five native source snapshots were measured with the same
+Flint scanner. The last row uses ``make source-graph`` at that revision.
+A direct edge counts once per consumer/provider file pair,
 even if several statements import the same module.
 
 ===========  =====  ======  ==============  =======
@@ -223,6 +224,7 @@ Revision     Files  Direct  Mean per file   Reduced
 ``80a030b``    104     617            5.93      196
 ``91dfa45``    110     690            6.27      208
 ``231fe38``    121     808            6.68      232
+``81f4863``    151     973            6.44      300
 ===========  =====  ======  ==============  =======
 
 Of the 191 additional edges between ``80a030b`` and ``231fe38``, 123
@@ -343,3 +345,127 @@ defined again on each entry. The large statement Effects implementation
 still shares mutable context across internal procedures. Further splits
 should first pin down phase, evidence and certainty for each event.
 An empty coverage gap mask cannot establish transformation safety.
+
+Dependency analysis at 81f4863
+------------------------------
+
+Start with the lifetime of statement effects. The array pass keeps
+copies of temporary buffers long after it has extracted the accesses.
+This is the best localized change to make before adding another
+consumer. The `dependency review <dependency-review.rst>`_ describes
+the analysis contract and the MOM6 input used below.
+
+Where the work goes
+~~~~~~~~~~~~~~~~~~~
+
+The native source tree grew by 1,940 lines from ``bec5af8`` through
+``81f4863`` (tracked ``.f90`` and ``.inc`` files under ``src``).
+Of those, 1,563 were in ``src/effects``. The file graph still separates
+the structural inquiry from semantic analysis: ``control_flow`` reaches
+17 other source files, compared with 94 for ``reaching_definitions``
+and 98 for ``loop_dependencies``. Keep structural CFG queries usable
+without project linking.
+
+For ``MOM_barotropic::btstep``, the scalar and array passes each
+requested statement effects 1,460 times. Each pass reuses one result
+and workspace. Each also avoids repeating the query when a single-line
+IF supplies two consecutive CFG actions. The duplicate work occurs
+**between** the passes.
+
+I timed the three calls in ``cfg_command`` with a temporary instrumented
+GNU Fortran build (``-O3``, 64-bit ``system_clock``). These medians
+cover four runs per build, alternating which build ran first. Source
+loading, project linking, semantic index construction and report output
+are outside the intervals.
+
+==============================  ===========  ==============
+Pass                            Current ms   Prototype ms
+==============================  ===========  ==============
+Reaching definitions                  19.69           20.38
+Data graph including arrays           17.04           13.10
+Loop attribution                       1.59            1.58
+==============================  ===========  ==============
+
+The prototype changed only the data graph's retained copies. The
+other timings illustrate run-to-run variation. Each pass that collected
+effects spent about 11 ms inside ``statement_effects``. Timing one
+procedure does not establish a whole-project speedup.
+
+1. Separate scratch capacity from retained evidence
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``flint_effects`` grows arrays as needed. Resetting the counts lets
+the next statement reuse that space. In ``array_dependencies``,
+``capture`` uses ``allocate(rec%effects,source=r)`` for each action
+that needs later comparisons. This copies every allocated slot,
+including those left over from a larger statement. A large expression
+early in a procedure can therefore increase the cost of many later
+assignments.
+
+For 295 retained actions, summing ``size`` times element
+``storage_size`` in bytes for events, subjects, selections and controls
+gave 15,266,624 bytes. The active prefixes occupied 632,968 bytes.
+The prototype kept the snapshot, statement number and active subjects,
+selections and controls. The three arrays occupied 526,192 bytes.
+These are array payloads only; descriptors, allocation overhead and
+the rest of the process are excluded. Both ``--data-deps --json`` and
+``--loop-deps --json`` matched the original reports byte for byte.
+
+For production, start with a compact copy of **all** active entries
+and metadata. That preserves a complete ``statement_effects`` value
+and costs about 107 KB more than the prototype here. Dropping the
+events is appropriate only if the receiving type or interface makes
+clear that the result is solely for comparing accesses. Test a large
+statement followed by many small assignments and check that earlier
+copies survive workspace reuse.
+
+2. Give the combined query one owner
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``cfg_command`` currently coordinates the semantic index, selected
+file, reaching results, graph and loop summaries. A future advisory
+report should call a native procedure that owns this sequence. Keep
+the existing individual inquiries for clients that need only one stage.
+``flow_origin`` checks the snapshot and procedure range; it cannot detect
+different project providers selected for the same source. Scope any
+reuse to one query on the selected view.
+
+After compacting copies, try feeding both collectors in a single
+reachable-action walk. Keep scalar and array eligibility separate.
+The scalar pass needs guarded and implicit events, including events
+without a token. The array pass needs the selected element and the
+action's token span. Check split IF tests and actions, masks, aliases,
+and warnings against the separate passes. A ``--reaching`` request
+must still skip array comparisons and write searches.
+
+3. Keep traversal policy local
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The array and loop passes independently build block ownership and
+successor lists. Share that indexing if a combined query needs it.
+The array path search stops at a definite overwrite of the element;
+the scalar route search must also account for required execution of
+inner loops. A shared search would need to preserve both policies.
+At 1.59 ms for the complete loop pass, this is a lower priority.
+
+The array pass considered 2,937 pairs on ``btstep``. Only 526 reached
+the distance solver after checking nest compatibility. A synthetic
+``do i=1,20`` containing 100, 200 and 400 copies of ``a(i)=a(i)+1``
+required 15,050, 60,100 and 240,200 distance queries respectively.
+These counts include each writer paired with itself. For routines with
+many accesses to one declaration, measure repeated header parsing and
+path searches before choosing an index. Pruning pairs across nests
+must preserve uncertainty on their shared enclosing loops.
+
+4. Keep numerical and storage decisions visible
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The effects collector and its internal ``occurrence`` procedure rank
+third and ninth in the native complexity report. Extracting branches
+without changing their shared mutable state would leave an important
+coupling in place: ``emit`` reads the current subject, phase, evidence,
+dummy slot and conditional flags. Pin down those fields in tests before
+moving individual event producers. An advisory report should consume
+the existing loop issues, warnings and carried edges together. In
+particular, 41 of the 61 concurrent loops with ``none-detected`` in
+the measured procedure still have warnings.
