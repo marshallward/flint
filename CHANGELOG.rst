@@ -5,6 +5,10 @@ Changelog
 Unreleased
 ==========
 
+* Distinguish invariant incoming scalars from loop dependencies in
+  counted loops. Recognize inner counters reinitialized before use
+  in perfectly nested counted loops. ``--reaching`` and ``--data-deps``
+  retain the original uncertainty.
 * Add ``flint cfg NAME --vectorize`` for per-loop SIMD advice in text
   or JSON, including subscript patterns, steps, trip counts, dependency
   evidence and numerical warnings. The text overview groups examples

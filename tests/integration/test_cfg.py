@@ -979,6 +979,49 @@ end
         self.assertEqual([nodes[w['action']]['kind'] for w in loops[0]['warnings']], ['if-stmt', 'assignment'])
         self.assertTrue(all(len(loop['warnings']) > 0 for loop in loops))
 
+    def test_counted_incoming_scalar(self):
+        source = '''subroutine run(scale)
+integer i,x,scale,a(12)
+call update(x)
+do i=1,12
+  a(i)=x
+end do
+end
+'''
+        loop, = self.vectorize(source)
+        self.assertEqual(loop['priority'], 'review-warnings')
+        self.assertEqual([w['reason'] for w in loop['warnings']], ['incoming-scalar'])
+        reads = json.loads(self.cfg('run', '--reaching', '--json'))['reads']
+        self.assertTrue(next(r for r in reads if r['variable'] == 'x' and r['read']['line'] == 5)['unknown'])
+        for rhs in ('x+scale', 'x\n  if (i==1) x=2', 'x\n  call update(x)'):
+            with self.subTest(rhs=rhs):
+                loop, = self.loop_deps(source.replace('a(i)=x', 'a(i)='+rhs))
+                self.assertIn('scalar-unknown', {i['reason'] for i in loop['issues']})
+
+    def test_nested_counted_incoming_bounds(self):
+        source = '''subroutine run()
+integer i,j,n,x,a(12,12)
+call setup(n,x,i)
+do j=1,12
+  do i=1,n
+    a(i,j)=x
+  end do
+end do
+end
+'''
+        outer, inner = self.vectorize(source)
+        self.assertEqual(outer['priority'], 'outer-loop')
+        self.assertEqual(inner['priority'], 'review-warnings')
+        self.assertEqual([w['reason'] for w in outer['warnings']], ['incoming-scalar'] * 2)
+        graph = json.loads(self.cfg('run', '--data-deps', '--json'))
+        self.assertTrue(next(n for n in graph['nodes'] if n['line'] == 5)['order_unknown'])
+        for bounds in ('i,n', '1,n+i'):
+            outer, _ = self.loop_deps(source.replace('1,n', bounds))
+            self.assertIn('scalar-unknown', {i['reason'] for i in outer['issues']})
+        outer, inner = self.loop_deps(source.replace('end do\nend\n', 'x=2\nend do\nend\n'))
+        self.assertIn('scalar-unknown', {i['reason'] for i in outer['issues']})
+        self.assertEqual([w['reason'] for w in inner['warnings']], ['incoming-scalar'])
+
     def test_concurrent_incoming_scalar(self):
         loops = self.loop_deps('''subroutine run(scale)
 integer i

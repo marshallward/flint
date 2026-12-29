@@ -1174,13 +1174,18 @@ leaving result arrays unallocated. Keep using the same graph and linked
 context; the origin does not track edits to the graph or a change of
 providers with unchanged primary source.
 
-For an uncertain read, ``invariant_opening`` can identify the innermost
-``DO CONCURRENT`` in which the scalar is invariant. Zero means no such
+For an uncertain read, ``invariant_opening`` identifies the outermost
+enclosing loop verified to leave the scalar unchanged. Zero means no such
 evidence. The check requires an independent local and excludes definite
 and possible writes anywhere in the reachable construct. The ``unknown``
 flag still describes the original reaching search.
 
 ``info%writes`` records each tracked write's action, token and declaration.
+For an inner counted loop that fills an outer counted loop's body,
+``reset_opening`` can identify the outer loop where the independent
+inner counter is initialized before use. Zero means no such evidence.
+This applies only to the loop summary; write ordering in the procedure
+graph retains its original uncertainty.
 Its ``definitions`` are previous writer action IDs and ``reads`` are
 indices into ``info%reads`` for intervening reads. ``unknown`` applies to
 previous writes and ``reads_unknown`` to intervening reads. For example,

@@ -63,7 +63,7 @@ contains
         type(data_graph), intent(in) :: deps
         type(flow_successors), intent(in) :: forward
         type(loop_summary), allocatable, intent(out) :: loops(:)
-        integer, allocatable :: writer(:),node(:),queue(:),edges(:),trips(:),invariant(:)
+        integer, allocatable :: writer(:),node(:),queue(:),edges(:),trips(:),invariant(:),reset(:)
         type(loop_issue), allocatable :: issues(:),warnings(:)
         logical, allocatable :: seen(:),conflict(:)
         integer :: m,a,i,h,n,opening,closing,ne,ni,nw
@@ -73,19 +73,19 @@ contains
         allocate(writer(m),node(m),source=0)
         allocate(trips(m),source=-1)
         allocate(warnings(2*m))
-        allocate(invariant(m),source=0)
+        allocate(invariant(m),reset(m),source=0)
         allocate(queue(m),seen(m),conflict(m),edges(size(deps%edges)),issues(m+1))
         do i=1,size(info%writes)
             writer(info%writes(i)%action)=info%writes(i)%declaration
+            reset(info%writes(i)%action)=info%writes(i)%reset_opening
         end do
-        ! Every uncertain read at this action must be invariant in the
-        ! same loop. Do not extend the result to enclosing loops.
+        ! Intersect the enclosing loops proved safe for every uncertain read.
         do i=1,size(info%reads)
             associate(r=>info%reads(i))
                 if (.not.r%unknown) cycle
                 a=r%action
-                if (invariant(a)==0) invariant(a)=r%invariant_opening
-                if (invariant(a)/=r%invariant_opening.or.r%invariant_opening==0) invariant(a)=-1
+                invariant(a)=max(invariant(a),r%invariant_opening)
+                if (r%invariant_opening==0) invariant(a)=huge(0)
             end associate
         end do
         do i=1,size(deps%nodes)
@@ -189,11 +189,12 @@ contains
                 end if
                 ! Incoming bounds are evaluated before this loop starts.
                 if (k/=h.and.(item%unknown.or.item%order_unknown)) then
-                    if (invariant(k)==opening.and..not.item%order_unknown) then
+                    if ((item%unknown.and.(invariant(k)==0.or.invariant(k)>opening)).or. &
+                        (item%order_unknown.and.reset(k)/=opening)) then
+                        call flag(k,'scalar-unknown')
+                    else if (item%unknown) then
                         nw=nw+1
                         warnings(nw)=loop_issue(k,'incoming-scalar')
-                    else
-                        call flag(k,'scalar-unknown')
                     end if
                 end if
             end associate

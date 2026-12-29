@@ -17,7 +17,7 @@ module reaching_definitions
     use flint_statements, only: stmt_assignment, stmt_do, stmt_continue, stmt_entry, stmt_if_stmt, &
         stmt_equivalence, stmt_common, stmt_volatile, stmt_asynchronous, stmt_function, stmt_subroutine, stmt_program
     use declarations, only: attr_volatile, attr_asynchronous, attr_pointer, attr_target, attr_allocatable, &
-        attr_codimension, attr_bind, attr_dimension
+        attr_codimension, attr_bind, attr_dimension, same_name
     implicit none
     private
     public :: reaching_info, reaching_read, reaching_write, analyze_reaching
@@ -42,13 +42,14 @@ module reaching_definitions
 
     type reaching_read
         integer :: action=0, token=0, declaration=0
-        ! An uncertain incoming value can still be invariant in this loop.
+        ! Outermost enclosing loop verified free of writes to this local.
         integer :: invariant_opening=0
         integer, allocatable :: definitions(:)
         logical :: entry=.false., unknown=.false.
     end type
     type reaching_write
         integer :: action=0, token=0, declaration=0
+        integer :: reset_opening=0
         ! Earlier writer action IDs and indices into reaching_info%reads.
         integer, allocatable :: definitions(:), reads(:)
         logical :: unknown=.false., reads_unknown=.false.
@@ -76,7 +77,8 @@ contains
         type(effect_workspace) :: work
         type(reaching_read), allocatable :: reads(:),more(:)
         integer, allocatable :: pred(:),link(:),block(:),writer(:),stack(:),seen(:),found(:)
-        integer, allocatable :: declaration(:),local_scope(:),write_token(:),first_read(:),last_read(:),used(:),concurrent(:)
+        integer, allocatable :: declaration(:),local_scope(:),write_token(:),first_read(:),last_read(:),used(:)
+        integer, allocatable :: header(:)
         type(limited_write), allocatable :: limited(:)
         logical, allocatable :: barrier(:),call_gap(:)
         integer :: n,m,a,b,e,i,j,s,t,nreads,last,top
@@ -90,7 +92,8 @@ contains
         m=size(g%actions)
         allocate(pred(n),link(size(g%edges)),block(m),writer(m),seen(m),found(m),source=0)
         allocate(limited(m))
-        allocate(write_token(m),first_read(m),last_read(m),concurrent(m),source=0)
+        allocate(write_token(m),first_read(m),last_read(m),source=0)
+        allocate(header(ubound(idx%items,1)),source=0)
         allocate(declaration(size(idx%context%hash)),source=0)
         allocate(local_scope(size(declaration)),source=-1)
         allocate(stack(m),reads(16))
@@ -123,11 +126,7 @@ contains
                 s=g%actions(a)%statement
                 if (s/=last) call idx%statement_effects(s,r,work,concurrent_controls=.true.)
                 last=s
-                do j=r%ncontrols,1,-1
-                    if (r%controls(j)%kind/=concurrent_iteration) cycle
-                    concurrent(a)=r%controls(j)%opening
-                    exit
-                end do
+                if (g%actions(a)%kind==stmt_do) header(s)=a
                 first_read(a)=nreads+1
                 call collect()
                 last_read(a)=nreads
@@ -138,8 +137,13 @@ contains
         do i=1,nreads
             associate(rdr=>reads(i))
                 call trace(rdr%action,rdr%declaration,i,rdr%definitions,rdr%entry,rdr%unknown)
-                if (rdr%unknown.and.concurrent(rdr%action)>0) then
-                    if (invariant(rdr%action,rdr%declaration)) rdr%invariant_opening=concurrent(rdr%action)
+                if (rdr%unknown) then
+                    s=enclosing(g%actions(rdr%action)%statement)
+                    do while(s>0)
+                        if (.not.invariant(s,rdr%declaration,0)) exit
+                        rdr%invariant_opening=s
+                        s=enclosing(s)
+                    end do
                 end if
             end associate
         end do
@@ -159,6 +163,12 @@ contains
                 w%declaration=writer(a)
                 ! Negative visit IDs keep write searches separate from reads.
                 call trace(a,writer(a),-j,w%definitions,entry,w%unknown,w%reads,w%reads_unknown)
+                if (g%actions(a)%kind==stmt_do.and.w%reads_unknown) then
+                    s=enclosing(g%actions(a)%statement)
+                    if (s>0) then
+                        if (reset_counter(a,s)) w%reset_opening=s
+                    end if
+                end if
             end associate
         end do
     contains
@@ -375,29 +385,63 @@ contains
             answer=local_scope(token)/=limited(k)%scope
         end function
 
-        ! The reaching search can encounter a barrier before the loop.
-        ! Check the entire innermost concurrent construct separately,
-        ! including writes after this read and on other branches.
-        logical function invariant(action,token) result(ok)
-            integer, intent(in) :: action,token
-            integer :: opening,closing,k
+        ! Walk parents in the CFG's source numbering, even when the
+        ! semantic context includes statements from other files.
+        integer function enclosing(statement) result(p)
+            integer, intent(in) :: statement
+            integer :: child
+            child=statement
+            do
+                p=idx%items(child)%parent
+                if (p==0) return
+                if (p>=child.or.idx%items(p)%closing<statement) then
+                    p=0
+                    return
+                end if
+                if (idx%items(p)%kind==stmt_do) return
+                child=p
+            end do
+        end function
+
+        ! A perfect nest reinitializes its inner counter before any use.
+        ! Reject references in either header (including the inner bounds)
+        ! and calls that could observe the counter through host association.
+        logical function reset_counter(action,outer) result(ok)
+            integer, intent(in) :: action,outer
+            integer :: inner,k
+            ok=.false.
+            inner=g%actions(action)%statement
+            if (inner/=outer+1.or.idx%items(inner)%closing/=idx%items(outer)%closing-1) return
+            if (header(outer)==0) return
+            if (writer(header(outer))==0) return
+            associate(v=>idx%context)
+                do k=g%actions(header(outer))%first,g%actions(action)%last
+                    if (k==write_token(action)) cycle
+                    if (same_name(v%text,v%lo,v%hi,v%hash,k,write_token(action))) return
+                end do
+            end associate
+            ok=invariant(outer,writer(action),action)
+        end function
+
+        ! Check all branches, including writes after the read. For an
+        ! induction variable allow only the designated initialization.
+        logical function invariant(opening,token,reset) result(ok)
+            integer, intent(in) :: opening,token,reset
+            integer :: closing,k
             ok=.false.
             if (unsafe) return
             if (local_scope(token)<0) local_scope(token)=independent_scope(token)
             if (local_scope(token)==0) return
-            opening=concurrent(action)
             closing=idx%items(opening)%closing
             if (closing<=opening) return
-            k=action
-            do while(k>1)
-                if (g%actions(k)%statement<=opening) exit
-                k=k-1
-            end do
-            if (g%actions(k)%statement/=opening.or.block(k)==0) return
+            k=header(opening)
+            if (k==0) return
             do while(k<=m)
                 if (g%actions(k)%statement>closing) exit
                 if (block(k)/=0) then
-                    if (writer(k)==token.or.uncertain(k,token)) return
+                    if (writer(k)==token.and.k/=reset) return
+                    if (reset/=0.and.call_gap(k)) return
+                    if (uncertain(k,token)) return
                 end if
                 k=k+1
             end do

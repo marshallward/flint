@@ -171,7 +171,7 @@ contains
         else
             print '(a)', '  '//item%recommendation
             if (item%ieee) print '(a)', '  Check IEEE exceptions and rounding requirements before changing evaluation order.'
-            if (item%incoming) print '(a)', '  Verify the incoming scalar values before the concurrent loop.'
+            if (item%incoming) print '(a)', '  Verify the incoming scalar values before the loop.'
         end if
         do j=1,size(item%axes)
             associate(axis=>item%axes(j))

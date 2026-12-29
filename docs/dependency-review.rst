@@ -106,7 +106,7 @@ Conservative boundaries
   A carried accumulation still needs a separate reduction review.
 * **Warnings.** Possible IEEE state changes remain visible even with
   a clear storage result. ``incoming-scalar`` means that an independent
-  local's source is uncertain but the concurrent construct contains no
+  local's source is uncertain but the enclosing loop contains no
   identified possible write to it. The reaching query keeps its original
   uncertainty. Check warnings and issues even when a carried edge exists.
 
@@ -163,6 +163,28 @@ Other issues can coexist with each group. For example, line 1299
 reads the pointer ``uh0``, line 1369 passes elements to ``find_uhbt``,
 and line 2095 reads the target ``eta``. The table counts loop headers.
 One access can affect several enclosing loops.
+
+Counted loop precision on MOM6
+------------------------------
+
+For a separate comparison on MOM6 ``a90e165cf``, run::
+
+    build/flint cfg MOM_barotropic::btstep --vectorize --json \
+        "$MOM6/src" "$MOM6/config_src/memory/dynamic_symmetric"
+
+Against Flint ``35189bc``, unresolved loops fell from 207 to 102
+out of 308. Of the 105 reclassified loops, 84 were outer loops and
+21 were candidates requiring warning review. All carried dependencies
+were unchanged. Of the 102 remaining unresolved loops, 90 had array
+issues and 12 had only scalar uncertainty.
+
+For example, at line 877 the inner loop reads ``isvf`` and ``ievf``.
+Their definitions are uncertain, but the outer loop cannot change
+those independent locals through any modeled write. The inner loop
+also initializes its own counter before the body can observe it.
+The latter check requires the inner loop to fill the outer body,
+excludes references to the counter in either header's expressions
+and rejects uncertain calls or competing writes.
 
 Architecture and complexity
 ---------------------------

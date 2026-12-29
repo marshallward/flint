@@ -704,7 +704,8 @@ Warnings can accompany any status. For example::
   that one iteration reads another's result.
 * ``incoming-scalar``: the source of a value such as ``factor`` is
   uncertain, but Flint found no possible write to that independent
-  local anywhere in this concurrent loop. ``--reaching`` retains the
+  local anywhere in this loop. This includes bounds of nested counted
+  loops evaluated on each outer iteration. ``--reaching`` retains the
   uncertainty about the incoming value. A possible write inside the
   loop still requires review.
 
