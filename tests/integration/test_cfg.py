@@ -1061,6 +1061,55 @@ end
         self.assertCountEqual([(lines[e['from']], lines[e['to']]) for e in graph['edges']
                                if e['kind'] == 'RAW' and e['variable'] == 'i'], [(3, 4), (3, 7)])
 
+    def test_isolated_pointer_destination(self):
+        source = '''subroutine run(p)
+integer i,j,a(12,12)
+integer,pointer::p(:,:)
+a=0
+do j=1,12
+  do i=1,12
+    p(i,j)=a(i,j)
+  end do
+end do
+end
+'''
+        outer, inner = self.vectorize(source)
+        self.assertEqual([outer['priority'], inner['priority']], ['outer-loop', 'review-warnings'])
+        for loop in (outer, inner):
+            self.assertEqual(loop['issues'], [])
+            self.assertEqual([(w['reason'], w['variable']) for w in loop['warnings']], [('pointer-destination', 'p')])
+            self.assertTrue(loop['axes'][0]['indexed_write'])
+        self.assertIn('array-pointer p', self.cfg('run', '--data-deps'))
+        self.assertIn('[pointer destination]', self.cfg('run', '--vectorize', '--candidates'))
+        for changed in (source.replace('run(p)', 'run(p,a)'),
+                        source.replace('a=0', 'target a\na=0'),
+                        source.replace('p(i,j)=a(i,j)', 'p(i,j)=p(i,j)'),
+                        source.replace('p(i,j)=a(i,j)', 'p(j,j)=a(i,j)'),
+                        source.replace('p(i,j)=a(i,j)', 'p(i,j)=a(i,j); p(i,j)=0'),
+                        source.replace('p(i,j)=a(i,j)', 'p(i,j)=a(i,j); call touch(p)')):
+            with self.subTest(source=changed):
+                _, inner = self.loop_deps(changed)
+                self.assertIn('array-pointer', {i.get('cause') for i in inner['issues']})
+                self.assertNotIn('pointer-destination', {w['reason'] for w in inner['warnings']})
+
+    def test_pointer_component_destination(self):
+        outer, inner = self.vectorize('''subroutine run(d)
+type diag
+  integer,pointer::field(:,:)
+end type
+type(diag),pointer::d
+integer i,j,a(12,12)
+a=1
+do j=1,12
+  do i=1,12
+    d%field(i,j)=a(i,j)
+  end do
+end do
+end
+''')
+        self.assertEqual(inner['priority'], 'review-warnings')
+        self.assertEqual(outer['warnings'][0]['variable'], 'field')
+
     def test_read_only_alias_inputs(self):
         source = '''subroutine run(p,t)
 integer i,a(12)
@@ -1237,6 +1286,48 @@ end
         outer, inner = self.loop_deps(source.replace('end do\nend\n', 'x=2\nend do\nend\n'))
         self.assertIn('scalar-unknown', {i['reason'] for i in outer['issues']})
         self.assertEqual([w['reason'] for w in inner['warnings']], ['incoming-scalar'])
+
+    def test_three_counted_counters(self):
+        source = '''subroutine run()
+integer i,j,k,n,a(12,12,12)
+call setup(n,i,j,k)
+do k=1,n
+  do j=1,n
+    do i=1,n
+      a(i,j,k)=i+j+k
+    end do
+  end do
+end do
+end
+'''
+        loops = self.loop_deps(source)
+        self.assertTrue(all(not l['issues'] for l in loops))
+        for changed in (source.replace('j=1,n', 'j=i,n'), source.replace('do j', 'n=i\n  do j')):
+            outer, _, _ = self.loop_deps(changed)
+            self.assertIn('scalar-unknown', {i['reason'] for i in outer['issues']})
+
+    def test_nested_private_temporary(self):
+        source = '''subroutine run()
+integer i,j,t,a(12,12)
+do j=1,12
+  do i=1,12
+    t=i+j
+    a(i,j)=t
+  end do
+end do
+end
+'''
+        for loop in self.vectorize(source):
+            self.assertEqual([w['variable'] for w in loop['warnings'] if w['reason']=='private-temporary'], ['t'])
+            self.assertIn('WAW', {e['kind'] for e in loop['carried']})
+        self.assertIn('t: consider a private copy', self.cfg('run', '--vectorize'))
+        for changed in (source.replace('run()', 'run(t)'), source.replace('t=i+j', 't=t+i'),
+                        source.replace('t=i+j', 'if(i>2) t=i+j'),
+                        source.replace('  do i', '  a(1,j)=t\n  do i'),
+                        source.replace('end do\nend\n', 'end do\nprint *,t\nend\n')):
+            with self.subTest(source=changed):
+                for loop in self.loop_deps(changed):
+                    self.assertNotIn('private-temporary', {w['reason'] for w in loop['warnings']})
 
     def test_concurrent_incoming_scalar(self):
         loops = self.loop_deps('''subroutine run(scale)

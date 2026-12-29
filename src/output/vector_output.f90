@@ -119,6 +119,8 @@ contains
         if (any(advice(selected)%incoming)) print '(a)', 'Incoming scalar: verify its value before the loop.'
         if (any(advice(selected)%read_only_alias)) print '(a)', &
             'Read-only alias: check pointer association and input strides.'
+        if (any(advice(selected)%pointer_destination)) print '(a)', &
+            'Pointer destination: verify association and actual storage strides.'
         if (.not.filtered.and.any(counts>limit)) print '(a)', '', &
             'Overview limited to five examples per group. Use --candidates or --obstacles for full lists.'
         print '(a)', 'Use --detailed for all evidence. Confirm SIMD with compiler remarks and timings.'
@@ -207,6 +209,7 @@ contains
                 if (request%strict_ieee.and.item%ieee) note=note//'  [IEEE]'
                 if (item%incoming) note=note//'  [incoming scalar]'
                 if (item%read_only_alias) note=note//'  [read-only alias]'
+                if (item%pointer_destination) note=note//'  [pointer destination]'
             end associate
             print '(i6,2x,a)', line,trim(source(h)//'  '//adjustl(note))
             if (section==dependencies) call explain_edges(n)
@@ -218,6 +221,12 @@ contains
             character(:), allocatable :: name,updates,reason
             updates=''
             example=0
+            do j=1,size(loops(n)%warnings)
+                associate(w=>loops(n)%warnings(j))
+                    if (w%reason/='private-temporary') cycle
+                    print '(a)', '        '//tokens(v,w%token,w%token)//': consider a private copy per iteration.'
+                end associate
+            end do
             do j=1,size(loops(n)%carried)
                 associate(e=>deps%edges(loops(n)%carried(j)))
                     name=tokens(v,e%token,e%token)

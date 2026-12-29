@@ -173,6 +173,7 @@ contains
             if (item%ieee) print '(a)', '  Check IEEE exceptions and rounding requirements before changing evaluation order.'
             if (item%incoming) print '(a)', '  Verify the incoming scalar values before the loop.'
             if (item%read_only_alias) print '(a)', '  Check pointer association and input strides.'
+            if (item%pointer_destination) print '(a)', '  Verify destination pointer association and actual storage strides.'
         end if
         do j=1,size(item%axes)
             associate(axis=>item%axes(j))

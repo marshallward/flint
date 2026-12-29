@@ -13,7 +13,7 @@ version and your Git remote. You will need the `native build tools
 
 .. code:: sh
 
-    version=0.1.0
+    version=0.2.0
     tag="v$version"
     remote=marshall
     repo=marshallward/flint

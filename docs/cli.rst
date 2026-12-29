@@ -734,6 +734,19 @@ Warnings can accompany any status. For example::
   Flint does not infer the pointer's layout. ``--data-deps`` keeps the
   original ``array-pointer`` or ``array-target`` issue. A pointer write,
   a dummy destination or an unknown call prevents this refinement.
+* ``pointer-destination``: a single assignment such as
+  ``d%field(i,j)=a(i,j)`` writes through a pointer. Each qualifying
+  counted loop varies a subscript of the destination array. The
+  nest has no other work and its inputs are constants or independent
+  locals. Check the pointer's association and actual strides even
+  when the first subscript varies by one. ``--data-deps`` still
+  reports ``array-pointer``.
+* ``private-temporary``: consider giving each iteration its own copy
+  of a local scalar. For example, ``t=i+j`` followed by ``a(i,j)=t``
+  resets ``t`` before reading it. Flint checks for later references
+  in the procedure and retains the carried storage dependencies.
+  Verify that no other code observes the final value before making
+  the change.
 
 For ``DO CONCURRENT`` with no locality clauses or only ``SHARED``,
 Flint compares reads in the mask with writes in the body. For example,

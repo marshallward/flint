@@ -42,7 +42,7 @@ contains
         call initialize(scan,idx,g)
         call analyze_reaching(idx,g,info,file_id,include_writes=.true.,visitor=scan)
         if (.not.allocated(info%reads)) return
-        if (present(accesses)) call collect_indices(scan,accesses)
+        if (present(accesses)) call collect_indices(scan,info,accesses)
         if (present(forward)) then
             call finish(scan,idx,g,info,graph,forward)
         else
@@ -50,13 +50,14 @@ contains
         end if
     end procedure
 
-    subroutine collect_indices(scan,accesses)
+    subroutine collect_indices(scan,info,accesses)
         type(array_scan), intent(in) :: scan
+        type(reaching_info), intent(in) :: info
         type(indexed_access), allocatable, intent(out) :: accesses(:)
         type(indexed_access), allocatable :: more(:)
         integer :: i,j,n
         n=0
-        allocate(accesses(scan%count))
+        allocate(accesses(max(1,scan%count)))
         do i=1,scan%count
             associate(site=>scan%sites(i))
                 associate(r=>scan%records(site%action)%effects)
@@ -64,19 +65,32 @@ contains
                         if (any(r%selections(o%first:o%last)%kind/=select_index)) cycle
                         do j=o%first,o%last
                             if (r%selections(j)%index_token==0) cycle
-                            if (n==size(accesses)) then
-                                allocate(more(2*n))
-                                more(:n)=accesses
-                                call move_alloc(more,accesses)
-                            end if
-                            n=n+1
-                            accesses(n)=indexed_access(r%selections(j)%index_token,o%token,j-o%first+1,site%write)
+                            call append(indexed_access(r%selections(j)%index_token,o%token,j-o%first+1,site%write))
                         end do
                     end associate
                 end associate
             end associate
         end do
+        do i=1,size(info%stores)
+            associate(store=>info%stores(i))
+                if (store%opening==0) cycle
+                do j=1,size(store%indices)
+                    call append(indexed_access(store%indices(j),store%token,j,.true.))
+                end do
+            end associate
+        end do
         if (n<size(accesses)) accesses=accesses(:n)
+    contains
+        subroutine append(access)
+            type(indexed_access), intent(in) :: access
+            if (n==size(accesses)) then
+                allocate(more(2*n))
+                more(:n)=accesses
+                call move_alloc(more,accesses)
+            end if
+            n=n+1
+            accesses(n)=access
+        end subroutine
     end subroutine
 
     ! Standalone graph construction already has scalar results.

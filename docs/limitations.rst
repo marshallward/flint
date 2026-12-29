@@ -9,7 +9,8 @@ Its APIs may change as the source model develops.
 Source analysis
 ===============
 
-Directory discovery selects ``.f90`` and ``.F90`` files. The parser models
+The native CLI discovers both fixed-form and free-form files (see
+`source selection <cli.rst#source-selection>`_). The parser models
 program units, declarations, interfaces, and supported executable constructs,
 while retaining source spelling, whitespace, and comments.
 
@@ -23,6 +24,16 @@ Documentation references resolve supported local, host, and imported names.
 Unknown or ambiguous targets are diagnosed rather than linked to guessed
 definitions. Call graphs therefore describe the calls Flint can resolve, not
 necessarily every runtime call.
+
+Loop analysis
+=============
+
+The native `SIMD report <cli.rst#vectorization-advice>`_ examines one
+procedure at a time. Calls, pointer association, storage overlap and
+subscripts outside the supported patterns can leave dependencies
+unresolved. A favorable subscript pattern cannot establish actual
+memory strides. Check compiler diagnostics, final scalar values and
+floating-point requirements before changing a loop.
 
 Continued character literals
 ============================

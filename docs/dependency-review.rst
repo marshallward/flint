@@ -1,7 +1,7 @@
 Dependency analysis review
 ==========================
 
-Scope: native intraprocedural analysis through ``c722a21``. Flint can
+Scope: native intraprocedural analysis through 0.2.0. Flint can
 identify candidate storage dependencies and point to evidence it could
 not resolve. Use the results to choose loops for manual review. A
 compiler may still reject vectorization for numerical, control-flow,
@@ -239,14 +239,52 @@ remain separate dependencies. All 308 loop priorities and 218 carried
 edges matched Flint ``d88b520``. These counts describe patterns in
 the source; reassociation still requires numerical review.
 
+0.2.0 feature freeze
+--------------------
+
+Compared with ``e83ad66``, unresolved loops in ``btstep`` fell from
+68 to 46. Of the 22 reclassified loops, 18 are outer loops and four
+are inner loops with pointer destination warnings. Eight loops in all
+have this warning. For example, ``ADp%bt_cor_u(I,j) = Coru_avg(I,j)``
+reads an independent local array. Writes with potentially aliased
+inputs still require review. Flint suggests private copies of
+``visc_rem`` at three levels of the nest at line 1096. All 218
+carried dependencies and 28 reduction candidates remain.
+
+The following measurements used GNU Fortran 16.2.1 and four OpenMP
+threads. Times are median wall milliseconds for three runs after one
+warm-up of ``cfg NAME --vectorize --json``, including project loading.
+The procedure counts come from ``complexity --json`` on the same
+source selections. All four complexity reports and every loop's
+carried dependencies matched the baseline.
+
+===========  ==========  =====  =========  =====
+Project      Procedures  Loops  e83ad66    0.2.0
+===========  ==========  =====  =========  =====
+MOM6               2625    308        374    389
+FMS                2787    121        355    348
+LAPACK             2139    124        651    630
+stdlib             6763    124        652    674
+===========  ==========  =====  =========  =====
+
+* MOM6 ``a90e165cf``: ``MOM_barotropic::btstep`` with ``src`` and
+  ``config_src/memory/dynamic_symmetric``.
+* FMS ``370bbf66``: ``diag_manager_mod::diag_send_data`` with
+  ``test_fms`` excluded because its include names are ambiguous.
+* LAPACK 3.12.0: ``CLANHF`` in ``SRC``.
+* stdlib ``7aee5222``: ``stdlib_lapack_blas_like_mnorm::stdlib_clanhf``
+  in generated ``src`` with ``-Iinclude`` and Fypp maximum rank four.
+
+These timings sample one procedure per project. The two CLANHF
+implementations exercise closely related code.
+
 Architecture and complexity
 ---------------------------
 
-``build/flint complexity --openmp -I build src/effects/`` measured
-cyclomatic complexity 78 for ``collect_effects``, 63 for its internal
-``occurrence``, 32 for scalar ``collect`` and 30 for
-``analyze_loop_dependencies``. Separating eligibility from array
-collection reduced ``capture`` from 29 to 15; ``exclusion`` measures 13.
+At the feature freeze, ``build/flint complexity --openmp -I build src/effects/``
+measured cyclomatic complexity 64 for ``collect_effects``, 58 for its
+internal ``occurrence``, 37 for ``analyze_reaching``, 32 for scalar
+``collect`` and 29 for ``summarize_loops``.
 These counts measure decisions in source code.
 
 The first phase identified three maintenance concerns:

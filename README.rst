@@ -131,8 +131,9 @@ Use `--data-deps <docs/cli.rst#data-dependencies>`_ to inspect candidate
 scalar and array dependencies and
 `--loop-deps <docs/cli.rst#loop-carried-dependencies>`_ to find which
 loops may carry them. Use `--vectorize <docs/cli.rst#vectorization-advice>`_
-to review SIMD opportunities, array subscript patterns and obstacles
-alongside compiler remarks. These experimental reports cannot certify
+to review SIMD opportunities, reduction candidates, possible private
+temporaries and array access patterns alongside compiler remarks.
+These experimental reports cannot certify
 parallel safety.
 Use ``flint cfg --unreachable src/`` to find code with no path from a
 procedure entry point.

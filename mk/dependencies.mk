@@ -215,7 +215,7 @@ $(OUT)/local_lifetimes.o: $(OUT)/array_characteristics.o $(OUT)/array_values.o \
     $(OUT)/attribute_inquiries.o $(OUT)/declarations.o $(OUT)/declared_types.o \
     $(OUT)/macro_records.o $(OUT)/procedure_interfaces.o $(OUT)/semantic_views.o $(OUT)/syntax.o \
     $(OUT)/type_facts.o
-$(OUT)/loop_dependencies.o: $(OUT)/control_flow.o $(OUT)/data_dependencies.o \
+$(OUT)/loop_dependencies.o: $(OUT)/control_flow.o $(OUT)/data_dependencies.o $(OUT)/declarations.o \
     $(OUT)/flint_semantics.o $(OUT)/flint_statements.o $(OUT)/loop_distances.o \
     $(OUT)/reaching_definitions.o
 $(OUT)/loop_dependency_output.o: $(OUT)/cfg_output.o $(OUT)/control_flow.o \

@@ -1197,8 +1197,8 @@ and possible writes anywhere in the reachable construct. The ``unknown``
 flag still describes the original reaching search.
 
 ``info%writes`` records each tracked write's action, token and declaration.
-For an inner counted loop that fills an outer counted loop's body,
-``reset_opening`` can identify the outer loop where the independent
+For perfectly nested counted loops, ``reset_opening`` can identify
+the outermost verified loop where the independent
 inner counter is initialized before use. Zero means no such evidence.
 This applies only to the loop summary; write ordering in the procedure
 graph retains its original uncertainty.
@@ -1208,6 +1208,12 @@ previous writes and ``reads_unknown`` to intervening reads. For example,
 pure calls can have unknown reads even when writes are ruled out.
 Pass ``include_writes=.false.`` to skip write searches and leave
 ``info%writes`` unallocated, as the ``--reaching`` report does.
+
+``independent_local`` identifies writes eligible for further checks
+for private temporaries. ``info%stores`` is indexed by action. A
+nonzero ``opening`` marks the outermost counted loop with an isolated
+pointer destination. ``token`` identifies the destination and
+``indices`` gives its loop index tokens in subscript order.
 
 Use ``data_graph`` and ``build_data_graph`` from ``data_dependencies``
 to convert these results into scalar dependencies. Pass the

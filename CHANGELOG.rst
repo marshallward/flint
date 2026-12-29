@@ -2,9 +2,20 @@
 Changelog
 =========
 
-Unreleased
-==========
+0.2.0 (2026-12-29)
+==================
 
+The native ``flint`` command can now trace control flow and data
+dependencies within a procedure. Use ``flint cfg NAME --vectorize``
+to find loops worth checking against compiler remarks. The report
+preserves unresolved effects and does not certify parallel safety.
+
+Loop analysis and SIMD advice
+-----------------------------
+
+* Report isolated pointer array destinations with an association and
+  stride warning. Suggest private copies for selected local temporaries
+  in counted nests while retaining their storage dependencies.
 * Identify candidate scalar and array-element sums, products, minima
   and maxima in ``cfg --vectorize``. Report numerical cautions and
   preserve the underlying loop-carried dependencies.
@@ -64,6 +75,10 @@ Unreleased
   local scalars across direct writes to arrays and components.
 * ``flint cfg NAME --reaching`` traces direct scalar reads to possible
   assignments and reports uncertainty in text or JSON.
+
+Control flow and project analysis
+---------------------------------
+
 * ``flint cfg NAME --loops`` finds natural loops and reports their
   nesting, member blocks, back edges and exits in text, JSON and DOT.
 * ``flint cfg NAME --dominators`` reports immediate dominators and

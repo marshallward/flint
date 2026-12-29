@@ -5,7 +5,7 @@
 """
 from flint.project import Project
 
-__version__ = '0.1.0'
+__version__ = '0.2.0'
 
 
 def parse(*paths, includes=None, excludes=None, followlinks=False, standard=True):

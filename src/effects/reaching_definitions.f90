@@ -4,7 +4,7 @@ module reaching_definitions
     use control_flow, only: flow_graph, flow_origin, reachable
     use flint_semantics, only: semantic_index, statement_effects, effect_workspace, attribute_info
     use flint_semantics, only: procedure_interface, arguments_valid
-    use flint_effects, only: gap_body, gap_alias, evidence_interface, select_index
+    use flint_effects, only: gap_body, gap_alias, evidence_interface, select_index, select_component, select_indirect
     use declared_types, only: intent_in, intent_out, intent_inout, is_optional, is_procedure, derived, unknown
     use flint_effects, only: effect_subject, effect_read, effect_define, evidence_direct, phase_iteration
     use flint_effects, only: concurrent_iteration, locality_shared, effect_ieee
@@ -53,6 +53,11 @@ module reaching_definitions
         ! Earlier writer action IDs and indices into reaching_info%reads.
         integer, allocatable :: definitions(:), reads(:)
         logical :: unknown=.false., reads_unknown=.false.
+        logical :: independent_local=.false.
+    end type
+    type, public :: pointer_store
+        integer :: opening=0, token=0
+        integer, allocatable :: indices(:)
     end type
     type reaching_info
         type(reaching_read), allocatable :: reads(:)
@@ -61,6 +66,7 @@ module reaching_definitions
         ! Every definition at this action is an independent local element
         ! or a counted DO index. Unreachable actions are neutral.
         logical, allocatable :: local_writes(:)
+        type(pointer_store), allocatable :: stores(:)
         type(flow_origin) :: origin
     end type
     type limited_write
@@ -83,7 +89,7 @@ contains
         integer, allocatable :: declaration(:),local_scope(:),write_token(:),first_read(:),last_read(:),used(:)
         integer, allocatable :: header(:),array_scope(:)
         type(limited_write), allocatable :: limited(:)
-        logical, allocatable :: barrier(:),call_gap(:)
+        logical, allocatable :: barrier(:),call_gap(:),local_header(:)
         integer :: n,m,a,b,e,i,j,s,t,nreads,last,top
         logical :: unsafe,entry
 
@@ -100,7 +106,8 @@ contains
         allocate(declaration(size(idx%context%hash)),source=0)
         allocate(local_scope(size(declaration)),array_scope(size(declaration)),source=-1)
         allocate(stack(m),reads(16))
-        allocate(barrier(m),call_gap(m),source=.false.)
+        allocate(barrier(m),call_gap(m),local_header(m),source=.false.)
+        allocate(info%stores(m))
         allocate(info%local_writes(m),source=.true.)
         do e=1,size(g%edges)
             if (g%blocks(g%edges(e)%source)%reach/=reachable) cycle
@@ -134,8 +141,16 @@ contains
                 first_read(a)=nreads+1
                 call collect()
                 info%local_writes(a)=only_local_writes()
-                if (info%local_writes(a).and.barrier(a).and.r%storage_gaps(.false.)==gap_alias) then
-                    ! An indirect read cannot redefine an independent scalar.
+                if (.not.unsafe.and.g%actions(a)%kind==stmt_do.and.info%local_writes(a)) then
+                    local_header(a)=independent_inputs(0)
+                end if
+                if (barrier(a).and.r%storage_gaps(.false.)==gap_alias) then
+                    if (idx%items(s)%kind==stmt_assignment.and..not.unsafe) call check_store(info%stores(a))
+                end if
+                if ((info%local_writes(a).or.info%stores(a)%opening>0).and.barrier(a).and. &
+                    r%storage_gaps(.false.)==gap_alias) then
+                    ! Neither an indirect read nor an isolated pointer store
+                    ! can redefine an independent local scalar.
                     ! Retain a barrier for potentially associated storage.
                     limited(a)%scope=idx%items(s)%scope
                     if (limited(a)%scope/=0) then
@@ -177,13 +192,23 @@ contains
                 w%action=a
                 w%token=write_token(a)
                 w%declaration=writer(a)
+                if (g%actions(a)%kind==stmt_assignment.and..not.unsafe) then
+                    t=writer(a)
+                    if (local_scope(t)<0) local_scope(t)=independent_scope(t)
+                    w%independent_local=local_scope(t)>0.and.local_scope(t)==idx%items(g%actions(a)%statement)%scope
+                end if
                 ! Negative visit IDs keep write searches separate from reads.
                 call trace(a,writer(a),-j,w%definitions,entry,w%unknown,w%reads,w%reads_unknown)
                 if (g%actions(a)%kind==stmt_do.and.w%reads_unknown) then
-                    s=enclosing(g%actions(a)%statement)
-                    if (s>0) then
-                        if (reset_counter(a,s)) w%reset_opening=s
-                    end if
+                    s=g%actions(a)%statement
+                    do
+                        i=enclosing(s)
+                        if (i==0) exit
+                        if (s/=i+1.or.idx%items(s)%closing/=idx%items(i)%closing-1) exit
+                        if (.not.reset_counter(a,i)) exit
+                        w%reset_opening=i
+                        s=i
+                    end do
                 end if
             end associate
         end do
@@ -370,6 +395,88 @@ contains
             ok=gaps==0.or.indirect_read
         end function
 
+        ! A pointer destination can alias other pointers, TARGET objects
+        ! and actual arguments. Accept only independent local inputs.
+        logical function independent_inputs(destination) result(ok)
+            integer, intent(in) :: destination
+            integer :: j,t,scope
+            ok=.false.
+            do j=1,r%count
+                associate(ev=>r%events(j))
+                    if (ev%operation==effect_ieee) cycle
+                    if (ev%operation==effect_define) then
+                        if (destination==0.or.ev%subject==destination) cycle
+                        return
+                    end if
+                    if (ev%operation/=effect_read.or.ev%subject==0) return
+                    associate(o=>r%subjects(ev%subject))
+                        if (.not.direct_object(o).or.o%rank/=0) return
+                        if (iand(o%root%attributes,is_constant)/=0) cycle
+                        t=o%root%declaration_token
+                        if (o%first<=o%last) then
+                            if (any(r%selections(o%first:o%last)%kind/=select_index)) return
+                            if (array_scope(t)<0) array_scope(t)=independent_scope(t,array=.true.)
+                            scope=array_scope(t)
+                        else
+                            if (local_scope(t)<0) local_scope(t)=independent_scope(t)
+                            scope=local_scope(t)
+                        end if
+                        if (scope==0.or.scope/=idx%items(s)%scope) return
+                    end associate
+                end associate
+            end do
+            ok=.true.
+        end function
+
+        ! A single assignment in a perfect counted nest. Each loop
+        ! admitted here must vary a subscript of the same pointer array,
+        ! never the object containing the pointer descriptor.
+        subroutine check_store(store)
+            type(pointer_store), intent(out) :: store
+            integer :: j,id,first,child,p,h
+            if (count(r%events(:r%count)%operation==effect_define)/=1) return
+            j=findloc(r%events(:r%count)%operation,effect_define,dim=1)
+            associate(ev=>r%events(j))
+                if (ev%possible.or.ev%masked.or.ev%evidence/=evidence_direct) return
+                id=ev%subject
+            end associate
+            if (id==0) return
+            associate(o=>r%subjects(id))
+                if (.not.o%indirect.or.o%rank/=0.or.o%alias/=0.or.o%storage_group/=0.or.o%image/=0) return
+                if (.not.any(o%locality==[0,locality_shared])) return
+                first=o%first
+                do while(first<=o%last)
+                    if (r%selections(first)%kind==select_index) exit
+                    if (.not.any(r%selections(first)%kind==[select_indirect,select_component])) return
+                    first=first+1
+                end do
+                if (first>o%last.or.first==o%first) return
+                if (r%selections(first-1)%kind/=select_indirect) return
+                associate(parts=>r%selections(first:o%last))
+                    if (any(parts%kind/=select_index).or.any(parts%index_token==0)) return
+                    if (.not.independent_inputs(id)) return
+                    child=s
+                    do
+                        p=enclosing(child)
+                        if (p==0.or.child/=p+1) exit
+                        if (child==s) then
+                            if (idx%items(p)%closing/=s+1) exit
+                        else if (idx%items(child)%closing/=idx%items(p)%closing-1) then
+                            exit
+                        end if
+                        h=header(p)
+                        if (h==0) exit
+                        if (.not.local_header(h).or..not.any(parts%index_token==write_token(h))) exit
+                        store%opening=p
+                        child=p
+                    end do
+                    if (store%opening==0) return
+                    store%indices=parts%index_token
+                    store%token=o%token
+                end associate
+            end associate
+        end subroutine
+
         ! A pure subroutine can read host state, but cannot redefine it.
         ! Bound possible writes by the actuals of its writable dummies.
         ! Never turn INTENT(OUT) or INOUT into a definite assignment.
@@ -476,10 +583,8 @@ contains
         ! and calls that could observe the counter through host association.
         logical function reset_counter(action,outer) result(ok)
             integer, intent(in) :: action,outer
-            integer :: inner,k
+            integer :: k
             ok=.false.
-            inner=g%actions(action)%statement
-            if (inner/=outer+1.or.idx%items(inner)%closing/=idx%items(outer)%closing-1) return
             if (header(outer)==0) return
             if (writer(header(outer))==0) return
             associate(v=>idx%context)

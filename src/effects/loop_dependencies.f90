@@ -1,10 +1,11 @@
 ! Attribute candidate dependencies to reachable structured DO headers.
 module loop_dependencies
     use control_flow, only: flow_graph, flow_successors
+    use declarations, only: same_name
     use loop_distances, only: distance_info, read_axes
     use flint_semantics, only: semantic_index
     use flint_statements, only: stmt_do, stmt_goto, stmt_exit, stmt_return, stmt_stop, stmt_error_stop, &
-        stmt_arithmetic_if, stmt_fail_image, stmt_cycle
+        stmt_arithmetic_if, stmt_fail_image, stmt_cycle, stmt_assignment
     use data_dependencies, only: data_graph, data_edge, analyze_data_dependencies, indexed_access
     use reaching_definitions, only: reaching_info
     implicit none
@@ -65,23 +66,25 @@ contains
         type(loop_summary), allocatable, intent(out) :: loops(:)
         integer, allocatable :: writer(:),node(:),queue(:),edges(:),trips(:),invariant(:),reset(:)
         type(loop_issue), allocatable :: issues(:),warnings(:)
-        logical, allocatable :: seen(:),conflict(:)
+        logical, allocatable :: seen(:),conflict(:),local(:)
         integer :: m,a,i,h,n,opening,closing,ne,ni,nw
         type(distance_info), allocatable :: controls(:)
         logical :: repeats,local_writes
         m=size(g%actions)
         allocate(writer(m),node(m),source=0)
         allocate(trips(m),source=-1)
-        nw=2*m
+        nw=3*m
         do i=1,size(deps%nodes)
             if (allocated(deps%nodes(i)%array_issues)) nw=nw+size(deps%nodes(i)%array_issues)
         end do
         allocate(warnings(nw))
         allocate(invariant(m),reset(m),source=0)
+        allocate(local(m),source=.false.)
         allocate(queue(m),seen(m),conflict(m),edges(size(deps%edges)),issues(m+1))
         do i=1,size(info%writes)
             writer(info%writes(i)%action)=info%writes(i)%declaration
             reset(info%writes(i)%action)=info%writes(i)%reset_opening
+            local(info%writes(i)%action)=info%writes(i)%independent_local
         end do
         ! Intersect the enclosing loops proved safe for every uncertain read.
         do i=1,size(info%reads)
@@ -144,6 +147,7 @@ contains
                 ne=ne+1
                 edges(ne)=i
             end do
+            if (ne>0.and.all(issues(:ni)%reason=='scalar-unknown')) call private_temporaries()
             associate(loop=>loops(n))
                 loop%carried=edges(:ne)
                 loop%issues=issues(:ni)
@@ -153,6 +157,70 @@ contains
             end associate
         end do
     contains
+        ! Keep WAR/WAW edges: the storage is still shared until the user
+        ! makes a private copy. Only suggest an unconditional local reset
+        ! with no carried input or later use of the final value.
+        subroutine private_temporaries()
+            integer :: j,k,t,first,child,p,finish,start
+            logical :: candidate
+            if (controls(n)%concurrent.or.closing<=opening) return
+            finish=g%origin%closing
+            if (finish<=closing.or.finish>ubound(idx%items,1)) return
+            ! A use before this loop can observe its final value on
+            ! the next trip around an enclosing loop.
+            start=opening
+            p=idx%items(opening)%parent
+            do while(p>=max(1,g%origin%first))
+                if (idx%items(p)%kind==stmt_do) start=p
+                if (idx%items(p)%parent>=p) return
+                p=idx%items(p)%parent
+            end do
+            do j=1,ne
+                associate(e=>deps%edges(edges(j)))
+                    if (allocated(e%axes).or.e%kind/='WAW') cycle
+                    k=e%target
+                    if (.not.local(k).or.conflict(k)) cycle
+                    conflict(k)=.true.
+                    associate(others=>deps%edges(edges(:ne)))
+                        if (any(others%kind=='RAW'.and.others%declaration==e%declaration)) cycle
+                    end associate
+                    child=g%actions(k)%statement
+                    if (idx%items(child)%kind/=stmt_assignment) cycle
+                    p=idx%items(child)%parent
+                    do while(p>opening)
+                        if (idx%items(p)%kind/=stmt_do) exit
+                        child=p
+                        p=idx%items(child)%parent
+                        if (p<opening) exit
+                        if (child/=p+1.or.idx%items(child)%closing/=idx%items(p)%closing-1) then
+                            p=0
+                            exit
+                        end if
+                    end do
+                    if (p/=opening) cycle
+                    first=e%write_token
+                    if (first==0) cycle
+                    candidate=.true.
+                    associate(v=>idx%context)
+                        do t=v%stmt(start)+1,g%actions(k)%last
+                            if (t==first) cycle
+                            if (same_name(v%text,v%lo,v%hi,v%hash,first,t)) candidate=.false.
+                        end do
+                        if (.not.candidate) cycle
+                        do t=v%stmt(closing+1)+1,v%stmt(finish)
+                            if (same_name(v%text,v%lo,v%hi,v%hash,first,t)) then
+                                candidate=.false.
+                                exit
+                            end if
+                        end do
+                    end associate
+                    if (.not.candidate) cycle
+                    nw=nw+1
+                    warnings(nw)=loop_issue(k,'private-temporary',first)
+                end associate
+            end do
+        end subroutine
+
         subroutine flag(action,reason)
             integer, intent(in) :: action
             character(*), intent(in) :: reason
@@ -169,11 +237,14 @@ contains
         subroutine check_action(k)
             integer, intent(in) :: k
             integer :: j
+            logical :: isolated_store
             select case(g%actions(k)%kind)
             case(stmt_goto,stmt_arithmetic_if,stmt_exit,stmt_return,stmt_stop,stmt_error_stop,stmt_fail_image,stmt_cycle)
                 call flag(k,'control-transfer')
             end select
             if (node(k)==0) return
+            isolated_store=.false.
+            if (allocated(info%stores)) isolated_store=info%stores(k)%opening>0.and.info%stores(k)%opening<=opening
             associate(item=>deps%nodes(node(k)))
                 if (item%ieee_gap) then
                     nw=nw+1
@@ -183,6 +254,11 @@ contains
                     do j=1,size(item%array_issues)
                         associate(detail=>item%array_issues(j))
                             if (opening<detail%first.or.opening>detail%last) cycle
+                            if (isolated_store.and.detail%cause=='array-pointer') then
+                                nw=nw+1
+                                warnings(nw)=loop_issue(k,'pointer-destination',detail%token,detail%cause)
+                                cycle
+                            end if
                             if (local_writes.and.(detail%cause=='array-pointer'.or.detail%cause=='array-target')) then
                                 nw=nw+1
                                 warnings(nw)=loop_issue(k,'read-only-alias',detail%token,detail%cause)
@@ -200,7 +276,7 @@ contains
                 end if
                 ! A tracked element write limits scalar reaching definitions
                 ! but is already considered by the array dependence pass.
-                if (item%barrier.and..not.item%element_write.and..not.(item%alias_gap.and.local_writes)) then
+                if (item%barrier.and..not.item%element_write.and..not.(item%alias_gap.and.(local_writes.or.isolated_store))) then
                     if (item%alias_gap) then
                         call flag(k,'alias-unknown')
                     else
@@ -210,7 +286,7 @@ contains
                 ! Incoming bounds are evaluated before this loop starts.
                 if (k/=h.and.(item%unknown.or.item%order_unknown)) then
                     if ((item%unknown.and.(invariant(k)==0.or.invariant(k)>opening)).or. &
-                        (item%order_unknown.and.reset(k)/=opening)) then
+                        (item%order_unknown.and.(reset(k)==0.or.reset(k)>opening))) then
                         call flag(k,'scalar-unknown')
                     else if (item%unknown) then
                         nw=nw+1
