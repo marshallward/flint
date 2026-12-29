@@ -393,7 +393,9 @@ end
         self.assertIn('reductions', middle['recommendation'])
         self.assertCountEqual([(e['kind'], e['variable'], e['distance'], e['unknown']) for e in middle['carried']],
                               [('RAW', 'a', [0, 1, 0], True), ('WAW', 'a', [0, 1, 0], True)])
-        self.assertIn('a updates the same array element. Check for a reduction.', self.cfg('run', '--vectorize'))
+        self.assertIn('a: candidate sum reduction (integer, array element)', self.cfg('run', '--vectorize'))
+        self.assertEqual([r['operation'] for r in middle['reductions']], ['sum'])
+        self.assertFalse(outer['reductions'] or inner['reductions'])
         self.assertIn('RAW a distance [0,1,0]', self.cfg('run', '--data-deps', '--dot'))
         _, store, _ = self.vectorize(source.replace('a(i+1,j)+', ''))
         self.assertEqual([e['kind'] for e in store['carried']], ['WAW'])
@@ -754,9 +756,84 @@ end do
 end
 ''')
         text = self.cfg('run', '--vectorize')
-        self.assertIn('Scalar updates: total. Check for reductions.', text)
+        self.assertIn('total: candidate sum reduction (integer)', text)
+        self.assertIn('intermediate integer overflow', text)
         self.assertIn('k varies dimension 3 of a', text)
         self.assertEqual(json.loads(self.cfg('run', '--vectorize', '--candidates', '--json'))['loops'], [])
+
+    def test_scalar_reduction_operations(self):
+        loop, = self.vectorize('''subroutine run(a)
+integer i,m
+real a(10),s,p,lo,hi
+complex z
+s=0.; p=1.; lo=a(1); hi=a(1); m=1; z=(1.,0.)
+do i=1,10
+  s=((s)+a(i)*2.)
+  p=a(i)*p
+  lo=min(lo,a(i))
+  hi=MAX(a(i),hi)
+  m=max(m,i)
+  z=z*cmplx(a(i),1.)
+end do
+end
+''')
+        self.assertEqual(loop['priority'], 'dependency')
+        results = {r['variable']: r for r in loop['reductions']}
+        self.assertEqual({k: r['operation'] for k, r in results.items()},
+                         dict(s='sum', p='product', lo='minimum', hi='maximum', m='maximum', z='product'))
+        for name, r in results.items():
+            self.assertFalse(r['array_element'])
+            self.assertTrue(any(e['kind'] == 'RAW' and e['from'] == e['to'] == r['action'] and
+                                e['variable'] == name for e in loop['carried']))
+        self.assertEqual(results['z']['type'], 'complex')
+        self.assertEqual(results['m']['caution'], '')
+        for name in ('s', 'p', 'z'):
+            self.assertIn('rounding', results[name]['caution'])
+        for name in ('lo', 'hi'):
+            self.assertIn('NaNs and signed zeros', results[name]['caution'])
+        self.assertIn('Reduction candidates: 6', self.cfg('run', '--vectorize'))
+        strict = json.loads(self.cfg('run', '--vectorize', '--obstacles', '--strict-ieee', '--json'))
+        self.assertEqual(strict['loops'][0]['reductions'], loop['reductions'])
+        self.assertIn('hi: candidate maximum reduction (real)', self.cfg('run', '--vectorize', '--detailed'))
+        self.assertEqual(json.loads(self.cfg('run', '--vectorize', '--candidates', '--json'))['loops'], [])
+
+    def test_array_reduction_operations(self):
+        outer, inner = self.vectorize('''subroutine run(a,b,c,d,x)
+integer i,k
+real a(10),b(10),c(10),d(10),x(10,10)
+do k=1,10
+  do i=1,10
+    a(i)=min(a(i),x(i,k))
+    b(i)=max(x(i,k),b(i))
+    c(i)=x(i,k)*c(i)
+    d(i)=d(i)*2+x(i,k)
+  enddo
+enddo
+end
+''')
+        self.assertEqual({r['variable']: r['operation'] for r in outer['reductions']},
+                         dict(a='minimum', b='maximum', c='product'))
+        self.assertTrue(all(r['array_element'] for r in outer['reductions']))
+        self.assertFalse(inner['reductions'])
+        self.assertIn('d has a recurrence', self.cfg('run', '--vectorize'))
+
+    def test_general_recurrences_are_not_reductions(self):
+        source = '''subroutine run(a)
+integer i
+real a(10),s
+s=0.
+do i=1,10
+  UPDATE
+end do
+end
+'''
+        for update in ('s=s-a(i)', 's=a(i)/s', 's=s+s', 's=s*2+a(i)', 's=abs(s)+a(i)',
+                       's=s+a(i); a(i)=s', 's=s+a(i); if (i>4) s=0.', 's=s+1.0d0'):
+            with self.subTest(update=update):
+                loop, = self.vectorize(source.replace('UPDATE', update))
+                self.assertFalse(loop['reductions'])
+        loop, = self.vectorize(source.replace('UPDATE', 's=max(s,a(i))').replace('s=0.', 'real,external::max\ns=0.'))
+        self.assertFalse(loop['reductions'])
 
     def test_vectorize_overview_unresolved_groups(self):
         self.vectorize('subroutine run(a); integer i,a(12); integer,pointer::p(:)\n' +

@@ -5,6 +5,9 @@ Changelog
 Unreleased
 ==========
 
+* Identify candidate scalar and array-element sums, products, minima
+  and maxima in ``cfg --vectorize``. Report numerical cautions and
+  preserve the underlying loop-carried dependencies.
 * Report candidate distances for repeated element updates in counted
   loop nests. Use invariant inner starts to resolve shifted accesses.
   ``--vectorize`` flags repeated reads and writes for reduction review.

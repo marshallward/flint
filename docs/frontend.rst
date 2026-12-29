@@ -1143,6 +1143,13 @@ separate axes of a concurrent loop. Ordinary dependency queries skip
 this extraction. ``axes(:)%trips`` uses -1 for unknown counts and
 ``axes(:)%step`` uses zero for an unavailable step.
 
+``advice(i)%reductions`` contains one ``reduction_candidate`` per
+recognized accumulator. ``action`` identifies the assignment and
+``token`` the carried read. ``operation``, ``value_type`` and
+``element`` describe the pattern. ``caution()`` returns a numerical
+review note. The inquiry inspects the typed right-hand side of a
+carried self-dependency without changing the graph or loop summary.
+
 For a scalar query, import ``reaching_info`` and ``analyze_reaching`` from
 ``reaching_definitions``. Call ``analyze_reaching(idx,g,info)`` with a
 validated graph from ``control_flow::build_flow`` and a semantic index built on the same primary view

@@ -5,16 +5,25 @@ module vector_output
     use control_flow, only: flow_graph
     use data_dependencies, only: data_graph
     use loop_dependencies, only: loop_summary
-    use vectorization, only: vector_advice, element_update
+    use vectorization, only: vector_advice, element_update, reduction_candidate
     use report_options, only: cfg_options
     use cfg_output, only: tokens, num
     implicit none
     private
-    public :: vector_selection, vector_overview
+    public :: vector_selection, vector_overview, reduction_label
     integer, parameter :: dependencies=1, access=2, candidates=3, warnings=4, unresolved=5, other=6
     character(28), parameter :: titles(*)=[character(28) :: 'Dependencies and conflicts','Memory access', &
         'SIMD candidates','Candidates with warnings','Unresolved','Other loops']
 contains
+    function reduction_label(v,r) result(text)
+        type(semantic_source), intent(in) :: v
+        type(reduction_candidate), intent(in) :: r
+        character(:), allocatable :: text
+        text=tokens(v,r%token,r%token)//': candidate '//trim(r%operation)//' reduction ('//trim(r%value_type)
+        if (r%element) text=text//', array element'
+        text=trim(text//'). '//r%caution())
+    end function
+
     elemental integer function group(priority) result(id)
         character(*), intent(in) :: priority
         select case(priority)
@@ -53,7 +62,7 @@ contains
         integer, intent(in) :: selected(:)
         type(cfg_options), intent(in) :: request
         type(semantic_source), pointer :: v
-        integer :: counts(size(titles)),id,row,i,shown,limit
+        integer :: counts(size(titles)),id,row,i,shown,limit,reductions,reduction_loops
         logical :: filtered
         character(:), allocatable :: last_path
 
@@ -62,6 +71,14 @@ contains
         limit=merge(size(selected),5,filtered)
         do id=1,size(titles)
             counts(id)=count(group(advice%priority)==id)
+        end do
+        reductions=0
+        reduction_loops=0
+        do row=1,size(selected)
+            i=selected(row)
+            if (size(advice(i)%reductions)==0) cycle
+            reductions=reductions+size(advice(i)%reductions)
+            reduction_loops=reduction_loops+1
         end do
         print '(a)', body%name//'  |  '//num(size(loops))//' loops  |  '//body%path
         print '(a)', 'SIMD advice only: safety and speedup are not proven.'
@@ -73,6 +90,8 @@ contains
                 print '(i6,2x,a)', counts(id),trim(titles(id))
             end do
         end if
+        if (reductions>0) print '(a)', '', 'Reduction candidates: '//num(reductions)// &
+            '  |  Loops with candidates: '//num(reduction_loops)
         last_path=body%path
         do id=1,size(titles)
             if (id==unresolved.and..not.filtered.and.counts(id)>limit) then
@@ -195,14 +214,26 @@ contains
 
         subroutine explain_edges(n)
             integer, intent(in) :: n
-            integer :: j,example
+            integer :: j,example,k
             character(:), allocatable :: name,updates,reason
             updates=''
             example=0
             do j=1,size(loops(n)%carried)
                 associate(e=>deps%edges(loops(n)%carried(j)))
                     name=tokens(v,e%token,e%token)
+                    if (e%kind=='RAW') then
+                        k=findloc(advice(n)%reductions%token,e%token,dim=1)
+                        if (k>0) then
+                            print '(a)', '        '//reduction_label(v,advice(n)%reductions(k))
+                            print '(a)', '          '//source(e%target)
+                            cycle
+                        end if
+                    end if
                     if (e%source==e%target.and..not.allocated(e%axes).and.e%kind=='RAW') then
+                        associate(previous=>deps%edges(loops(n)%carried(:j-1)))
+                            if (any(previous%kind=='RAW'.and.previous%source==e%source.and. &
+                                previous%target==e%target.and.previous%declaration==e%declaration)) cycle
+                        end associate
                         if (updates/='') updates=updates//', '
                         updates=updates//name
                         if (example==0) example=e%source
@@ -218,7 +249,7 @@ contains
                     select case(e%kind)
                     case('RAW')
                         reason='may read a value written by an earlier iteration'
-                        if (element_update(e)) reason='updates the same array element. Check for a reduction.'
+                        if (element_update(e)) reason='has a recurrence on the same array element'
                     case('WAR')
                         reason='may overwrite a value read by an earlier iteration'
                     case default
@@ -229,7 +260,7 @@ contains
                 end associate
             end do
             if (example/=0) then
-                print '(a)', '        Scalar updates: '//updates//'. Check for reductions.'
+                print '(a)', '        Scalar recurrences: '//updates
                 print '(a)', '          '//source(example)
             end if
         end subroutine

@@ -7,7 +7,7 @@ module loop_dependency_output
     use loop_dependencies, only: loop_summary, loop_issue
     use vectorization, only: vector_advice
     use report_options, only: cfg_options
-    use vector_output, only: vector_selection, vector_overview
+    use vector_output, only: vector_selection, vector_overview, reduction_label
     use cfg_output, only: tokens, num
     use json_output, only: quoted
     implicit none
@@ -200,6 +200,20 @@ contains
                     if (axis%indexed_write.and.axis%pattern=='first-unit-step'.and.axis%trips/=1.and.axis%trips/=0) &
                         detail=detail//'; favorable first-index pattern'
                     print '(a)', detail
+                end if
+            end associate
+        end do
+        if (json) print '(a)', '],"reductions":['
+        do j=1,size(item%reductions)
+            associate(r=>item%reductions(j))
+                if (json) then
+                    name=tokens(v,r%token,r%token)
+                    print '(a)', '{"variable":'//quoted(name)//',"action":'//num(r%action)// &
+                        ',"operation":'//quoted(trim(r%operation))//',"type":'//quoted(trim(r%value_type))// &
+                        ',"array_element":'//trim(merge('true ','false',r%element))//',"caution":'//quoted(r%caution())// &
+                        '}'//trim(merge(',',' ',j<size(item%reductions)))
+                else
+                    print '(a)', '  '//reduction_label(v,r)
                 end if
             end associate
         end do

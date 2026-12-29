@@ -282,6 +282,10 @@ $(OUT)/reaching_definitions.o: $(OUT)/control_flow.o $(OUT)/declarations.o $(OUT
     $(OUT)/flint_effects.o $(OUT)/flint_roles.o $(OUT)/flint_semantics.o $(OUT)/flint_statements.o
 $(OUT)/reaching_output.o: $(OUT)/cfg_output.o $(OUT)/control_flow.o $(OUT)/json_output.o \
     $(OUT)/procedure_sources.o $(OUT)/reaching_definitions.o $(OUT)/semantic_views.o
+$(OUT)/reductions.o: $(OUT)/binding_maps.o $(OUT)/control_flow.o $(OUT)/data_dependencies.o \
+    $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/expressions.o $(OUT)/flint_roles.o \
+    $(OUT)/flint_semantics.o $(OUT)/flint_statements.o $(OUT)/loop_dependencies.o \
+    $(OUT)/type_facts.o
 $(OUT)/region_model.o: $(OUT)/array_specs.o $(OUT)/coarrays.o $(OUT)/control_syntax.o \
     $(OUT)/declarations.o $(OUT)/flint_roles.o $(OUT)/semantic_views.o
 $(OUT)/regions.o: $(OUT)/action_syntax.o $(OUT)/attribute_objects.o $(OUT)/concurrent.o \
@@ -354,4 +358,4 @@ $(OUT)/vector_output.o: $(OUT)/cfg_output.o $(OUT)/control_flow.o $(OUT)/data_de
     $(OUT)/loop_dependencies.o $(OUT)/procedure_sources.o $(OUT)/report_options.o \
     $(OUT)/semantic_views.o $(OUT)/vectorization.o
 $(OUT)/vectorization.o: $(OUT)/control_flow.o $(OUT)/data_dependencies.o $(OUT)/flint_semantics.o \
-    $(OUT)/loop_dependencies.o $(OUT)/loop_distances.o
+    $(OUT)/loop_dependencies.o $(OUT)/loop_distances.o $(OUT)/reductions.o

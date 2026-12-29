@@ -227,6 +227,18 @@ This refinement applies to counted nests. It leaves mixed concurrent
 nests such as ``layers`` above, multiple omitted axes, variable steps
 and unverified changes in inner starts for further analysis.
 
+Reduction candidates on MOM6
+----------------------------
+
+On the same ``btstep`` input, ``--vectorize`` identified 28 real
+sum candidates in 17 loops: 20 array elements in the 14 repeated
+update loops and eight scalars in three other loops. For example,
+the loop at line 1839 accumulates ``sum_wt_accel`` and
+``sum_wt_trans``. Its shifted updates to ``wt_accel`` and ``wt_trans``
+remain separate dependencies. All 308 loop priorities and 218 carried
+edges matched Flint ``d88b520``. These counts describe patterns in
+the source; reassociation still requires numerical review.
+
 Architecture and complexity
 ---------------------------
 
@@ -258,7 +270,7 @@ forward indexing. Pair comparison remains a scaling concern.
 
 This phase ends at candidate dependencies and review diagnostics.
 General pointer association, interprocedural storage tracking, stronger
-affine solving, reduction detection and automatic privatization require
+affine solving, proving reduction safety and automatic privatization require
 separate designs. Preserve the distinction between absent evidence,
 an unresolved effect and a known conflict in any future vectorization
 or task report.

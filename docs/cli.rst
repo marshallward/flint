@@ -814,8 +814,35 @@ in ``--detailed`` and ``--json``. Incoming scalar warnings and dependency
 findings keep their usual priority. The switch does not change compiler
 options or the separate ``--loop-deps`` report.
 
+Flint checks carried updates for four reduction patterns. For example::
+
+    do i=1,n
+      total = total + x(i)*w(i)
+      scale = factor(i) * scale
+      lowest = min(lowest, x(i))
+      highest = max(x(i), highest)
+    end do
+
+Each accumulator must be a direct operand of ``+``, ``*``, intrinsic
+``MIN`` or intrinsic ``MAX``. Flint checks the expression tree and
+the type and kind of the result. The same test applies to a repeated
+array element such as ``a(i,j)`` inside a ``k`` loop. The accumulator
+name must appear only in that update, once on each side. This excludes
+running totals used to produce intermediate results and can also skip
+unrelated names with the same spelling. ``total = total*w(i) + x(i)``
+remains a general recurrence.
+
+Check the initial value, other dependencies, calls and aliases before
+parallelizing. A candidate retains its dependency priority. Real and
+complex sums and products can change rounding and IEEE exceptions
+when regrouped. For real extrema, check NaNs and signed zeros. Integer
+sums and products can overflow in a different intermediate order.
+These cautions appear even without ``--strict-ieee``.
+
 The default text report counts all reachable loops, groups findings
 by the next check to make and shows up to five examples per group.
+Reduction counts include all selected loops, even those beyond the
+five examples. Use ``--obstacles`` to see each candidate.
 For larger unresolved groups it counts one representative issue per
 loop, preferring an array reference when available. Examples follow
 source order; their position gives no indication of execution time.
@@ -840,8 +867,8 @@ The first applicable priority determines the recommendation. All
 dependency evidence remains available in detailed text and JSON:
 
 * ``conflict``: inspect unordered accesses in ``DO CONCURRENT``.
-* ``dependency``: trace a candidate carried dependency. Some recurrences
-  may be reductions; Flint does not establish this.
+* ``dependency``: trace carried dependencies and review any candidate
+  reductions before reordering iterations.
 * ``unresolved``: inspect unknown effects, aliases, bounds or control flow.
 * ``no-repetition``: known bounds allow at most one iteration.
 * ``outer-loop``: inspect the reachable inner loops first.
@@ -854,8 +881,12 @@ dependency evidence remains available in detailed text and JSON:
   This priority gives no guarantee of safety, vectorization or speedup.
 
 ``--vectorize --json`` adds ``advisory: true`` to the loop dependency
-report and ``priority``, ``recommendation``, ``contains_loop`` and
-``axes`` to each loop. Each axis gives its ``index``, signed ``step``
+report and ``priority``, ``recommendation``, ``contains_loop``,
+``reductions`` and ``axes`` to each loop. Each reduction gives the
+``variable``, ``action`` ID, ``operation`` (``sum``, ``product``,
+``minimum`` or ``maximum``), ``type``, ``array_element`` flag and
+``caution`` (empty for integer extrema).
+Each axis gives its ``index``, signed ``step``
 and ``trips`` before masking (``null`` when unknown). ``first_subscript``
 and ``later_subscript`` count tracked subscript occurrences using the
 index, including simple offsets. ``later_example`` names one such
