@@ -151,7 +151,9 @@ contains
         do i=1,nreads
             associate(rdr=>reads(i))
                 call trace(rdr%action,rdr%declaration,i,rdr%definitions,rdr%entry,rdr%unknown)
-                if (rdr%unknown) then
+                ! A known definition can still change between successive
+                ! evaluations of an inner loop's lower bound.
+                if (rdr%unknown.or.g%actions(rdr%action)%kind==stmt_do) then
                     s=enclosing(g%actions(rdr%action)%statement)
                     do while(s>0)
                         if (.not.invariant(s,rdr%declaration,0)) exit

@@ -1183,7 +1183,7 @@ leaving result arrays unallocated. Keep using the same graph and linked
 context; the origin does not track edits to the graph or a change of
 providers with unchanged primary source.
 
-For an uncertain read, ``invariant_opening`` identifies the outermost
+For an uncertain read or a loop header input, ``invariant_opening`` identifies the outermost
 enclosing loop verified to leave the scalar unchanged. Zero means no such
 evidence. The check requires an independent local and excludes definite
 and possible writes anywhere in the reachable construct. The ``unknown``
@@ -1230,6 +1230,17 @@ have allocated ``edge%axes`` in ``iteration_distance`` order, oriented
 from ``edge%source_token`` to ``edge%target_token``. These edges describe
 possible ordering constraints within a common nest; see the CLI data
 dependencies section for limitations.
+
+The graph can refine a partial ``iteration_distance`` result in a
+counted nest. ``start_token`` identifies a possible lower-bound input
+in a simple name or a name with a literal offset. ``invariant_start``
+requires matching reaching evidence for the affected loop. When a
+statement revisits an element along one omitted axis, the graph can
+select a representative distance of one there. That axis retains
+``constrained=.false.`` and the edge has ``unknown=.true.``. A WAW
+edge between successive executions of one store uses the same source
+and target token. The standalone distance inquiry still requires a
+unique solution for ``distance_candidate``.
 
 Use ``loop_summary`` and ``analyze_loop_dependencies`` from
 ``loop_dependencies`` for a per-loop view. After building the graph

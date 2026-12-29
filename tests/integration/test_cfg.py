@@ -300,7 +300,11 @@ end
         for e in edges:
             for end in ('from', 'to'):
                 self.assertTrue(nodes[e[end]]['array_access'])
-            self.assertNotEqual(e['source_token'], e['target_token'])
+            if e['kind'] == 'WAW' and e['from'] == e['to']:
+                self.assertEqual(e['source_token'], e['target_token'])
+                self.assertIn(1, e['distance'])
+            else:
+                self.assertNotEqual(e['source_token'], e['target_token'])
         return nodes, edges
 
     def test_array_dependencies(self):
@@ -365,9 +369,78 @@ do i=2,10,2
 end do
 end
 ''')
-        self.assertCountEqual([(e['variable'], e['indices'], e['distance']) for e in edges],
-                              [('a', ['j', 'i'], [0, 1]), ('d', ['i'], [0])])
-        self.assertEqual({n['line'] for n in nodes.values() if n.get('array_unknown')}, {6, 10})
+        self.assertCountEqual([(e['kind'], e['variable'], e['indices'], e['distance']) for e in edges],
+                              [('RAW', 'a', ['j', 'i'], [0, 1]), ('RAW', 'd', ['i'], [0]),
+                               ('RAW', 'b', ['j', 'i'], [1, 0]), ('WAW', 'b', ['j', 'i'], [1, 0])])
+        self.assertEqual({n['line'] for n in nodes.values() if n.get('array_unknown')}, {10})
+
+    def test_repeated_element_distance(self):
+        source = '''subroutine run()
+integer i,j,k,lo,a(12,12),b(12,12,12)
+lo=2
+do j=1,12
+  do k=12,2,-2
+    do i=lo-1,11
+      a(i+1,j)=a(i+1,j)+b(i,j,k)
+    end do
+  end do
+end do
+end
+'''
+        outer, middle, inner = self.vectorize(source)
+        self.assertFalse(outer['carried'] or inner['carried'])
+        self.assertEqual(middle['priority'], 'dependency')
+        self.assertIn('reductions', middle['recommendation'])
+        self.assertCountEqual([(e['kind'], e['variable'], e['distance'], e['unknown']) for e in middle['carried']],
+                              [('RAW', 'a', [0, 1, 0], True), ('WAW', 'a', [0, 1, 0], True)])
+        self.assertIn('a updates the same array element. Check for a reduction.', self.cfg('run', '--vectorize'))
+        self.assertIn('RAW a distance [0,1,0]', self.cfg('run', '--data-deps', '--dot'))
+        _, store, _ = self.vectorize(source.replace('a(i+1,j)+', ''))
+        self.assertEqual([e['kind'] for e in store['carried']], ['WAW'])
+        self.assertNotIn('reduction', store['recommendation'])
+        for bounds in ('2,2', '3,2'):
+            _, once, _ = self.loop_deps(source.replace('12,2,-2', bounds))
+            self.assertFalse(once['carried'])
+            self.assertNotIn('array-distance-unknown', {i.get('cause') for i in once['issues']})
+
+    def test_repeated_element_limits(self):
+        source = '''subroutine run()
+integer i,j,k,n,a(12,12)
+n=1
+do j=1,12
+  do k=1,12
+    do i=n,12
+      a(i,j)=a(i,j)+k
+    end do
+  end do
+end do
+end
+'''
+        for changed in (source.replace('i=n', 'i=k'), source.replace('i=n', 'i=n+k'),
+                        source.replace('do i=n', 'n=k\n    do i=n'),
+                        source.replace('a(i,j)', 'a(i,1)'), source.replace('k=1,12', 'k=1,12,n')):
+            with self.subTest(source=changed):
+                _, middle, _ = self.loop_deps(changed)
+                self.assertFalse([e for e in middle['carried'] if e['variable'] == 'a'])
+                self.assertIn('array-distance-unknown', {i.get('cause') for i in middle['issues']})
+
+    def test_shift_with_invariant_inner_start(self):
+        source = '''subroutine run()
+integer i,j,lo,a(12,12)
+lo=1
+do j=2,12
+  do i=lo,12
+    a(i,j)=a(i,j-1)
+  end do
+end do
+end
+'''
+        outer, inner = self.vectorize(source)
+        self.assertEqual([(e['kind'], e['distance']) for e in outer['carried']], [('RAW', [1, 0])])
+        self.assertNotIn('reduction', outer['recommendation'])
+        self.assertFalse(inner['carried'])
+        outer, _ = self.loop_deps(source.replace('i=lo', 'i=j'))
+        self.assertIn('array-distance-unknown', {i.get('cause') for i in outer['issues']})
 
     def test_unresolved_array_writes(self):
         nodes, edges = self.array_graph('''subroutine run(a,b,k)

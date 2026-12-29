@@ -5,6 +5,9 @@ Changelog
 Unreleased
 ==========
 
+* Report candidate distances for repeated element updates in counted
+  loop nests. Use invariant inner starts to resolve shifted accesses.
+  ``--vectorize`` flags repeated reads and writes for reduction review.
 * Report read-only pointer and TARGET array inputs as warnings when
   a counted loop writes only independent local elements and counters.
   Keep the original reference and alias cause in loop and SIMD reports.

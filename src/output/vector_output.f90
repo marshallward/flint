@@ -5,7 +5,7 @@ module vector_output
     use control_flow, only: flow_graph
     use data_dependencies, only: data_graph
     use loop_dependencies, only: loop_summary
-    use vectorization, only: vector_advice
+    use vectorization, only: vector_advice, element_update
     use report_options, only: cfg_options
     use cfg_output, only: tokens, num
     implicit none
@@ -208,15 +208,17 @@ contains
                         if (example==0) example=e%source
                         cycle
                     end if
-                    if (e%kind=='WAW'.and.e%source==e%target.and..not.allocated(e%axes)) then
+                    if (e%kind=='WAW'.and.e%source==e%target) then
                         associate(edges=>deps%edges(loops(n)%carried))
                             if (any(edges%kind=='RAW'.and.edges%source==e%source.and.edges%target==e%target.and. &
-                                edges%declaration==e%declaration)) cycle
+                                edges%declaration==e%declaration.and. &
+                                (.not.allocated(e%axes).or.element_update(edges)))) cycle
                         end associate
                     end if
                     select case(e%kind)
                     case('RAW')
                         reason='may read a value written by an earlier iteration'
+                        if (element_update(e)) reason='updates the same array element. Check for a reduction.'
                     case('WAR')
                         reason='may overwrite a value read by an earlier iteration'
                     case default

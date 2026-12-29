@@ -2,6 +2,7 @@
 ! the iterations; CFG paths constrain the ordering within an iteration.
 submodule (data_dependencies) array_dependencies
     use control_flow, only: reachable
+    use loop_distances, only: solve_distances
     use reaching_definitions, only: analyze_reaching, action_visitor
     use flint_semantics, only: statement_effects, effect_workspace
     use flint_effects, only: effect_read, effect_define, evidence_direct, select_index, select_component, &
@@ -21,6 +22,7 @@ submodule (data_dependencies) array_dependencies
         type(statement_effects), allocatable :: effects
         integer, allocatable :: loops(:)
         integer :: writer=0
+        integer :: first_input=0,invariant_opening=0
         logical :: gap=.false.
     end type
     type, extends(action_visitor) :: array_scan
@@ -254,9 +256,22 @@ contains
         type(reaching_info), intent(in) :: info
         type(data_graph), intent(out) :: graph
         type(flow_successors), intent(out) :: forward
+        integer :: j
         call forward%build(g)
         graph%origin=g%origin
         call scalar_edges(info,scan%nodes,graph%edges)
+        ! The lower bound can use the first scalar input to a DO header.
+        ! Require an exact token match before using its invariant scope.
+        do j=1,size(info%reads)
+            associate(r=>info%reads(j))
+                if (g%actions(r%action)%kind/=stmt_do) cycle
+                associate(rec=>scan%records(r%action))
+                    if (rec%first_input/=0.and.rec%first_input<=r%token) cycle
+                    rec%first_input=r%token
+                    rec%invariant_opening=r%invariant_opening
+                end associate
+            end associate
+        end do
         call array_edges(idx,g,forward,scan%nodes,scan%records,scan%sites(:scan%count),scan%header,graph%edges)
         graph%loop_ready=allocated(info%writes)
         graph%nodes=pack(scan%nodes,scan%nodes%action/=0)
@@ -278,7 +293,7 @@ contains
         used=size(edges)
         do j=1,size(sites)
             ! A single write may revisit the same element, e.g. a(i)
-            ! inside an outer k loop. Flag an unconstrained self pair.
+            ! inside an outer k loop. Check the write against itself.
             if (sites(j)%write) call compare(j,j)
             k=sites(j)%previous
             do while(k/=0)
@@ -292,7 +307,7 @@ contains
             integer, intent(in) :: i,j
             type(distance_info) :: d
             integer :: x,y,inner,axis,from,to,carry,common
-            logical :: uncertain
+            logical :: uncertain,revisit
             x=sites(i)%action
             y=sites(j)%action
             associate(p=>records(x),q=>records(y))
@@ -310,8 +325,13 @@ contains
                 inner=p%loops(size(p%loops))
                 d=iteration_distance(idx,p%effects,sites(i)%subject,q%effects,sites(j)%subject,inner,p%loops(1))
             end associate
+            revisit=.false.
+            if (d%partial.and..not.d%concurrent) call refine_distance(d,x==y,revisit)
             if (d%status==distance_disjoint) return
-            if (d%status/=distance_candidate) then
+            if (revisit) then
+                if (any(d%axes%trips==0)) return
+                if (any(.not.d%axes%constrained.and.d%axes%trips==1)) return
+            else if (d%status/=distance_candidate) then
                 if (d%partial) then
                     ! A matching subscript pins that index even if an
                     ! enclosing loop changes the inner starting value.
@@ -329,6 +349,12 @@ contains
             end if
             from=i
             to=j
+            ! A same-statement read precedes its definition. The next
+            ! execution reads the previous write, never the reverse.
+            if (revisit.and..not.sites(i)%write) then
+                from=j
+                to=i
+            end if
             carry=0
             do axis=1,size(d%axes)
                 if (d%axes(axis)%distance==0) cycle
@@ -346,7 +372,7 @@ contains
                 end if
                 exit
             end do
-            uncertain=records(x)%gap.or.records(y)%gap
+            uncertain=revisit.or.records(x)%gap.or.records(y)%gap
             if (carry==0) then
                 if (x==y) return
                 if (.not.path(x,y,inner,i,uncertain)) return
@@ -362,6 +388,44 @@ contains
                 if (.not.path(header(carry),sites(to)%action,carry,to,uncertain)) return
             end if
             call append_edge(from,to,d,uncertain)
+        end subroutine
+
+        ! Once an outer coordinate changes, matching inner subscripts
+        ! imply equal iteration numbers only with an unchanged start.
+        subroutine refine_distance(d,same_action,revisit)
+            type(distance_info), intent(inout) :: d
+            logical, intent(in) :: same_action
+            logical, intent(out) :: revisit
+            integer :: k,first,h
+            revisit=.false.
+            select case(count(.not.d%axes%constrained))
+            case(0)
+                first=findloc(d%axes%index_delta/=0,.true.,dim=1)
+                if (first==0) return
+            case(1)
+                if (.not.same_action.or.any(d%axes%index_delta/=0)) return
+                first=findloc(d%axes%constrained,.false.,dim=1)
+            case default
+                return
+            end select
+            do k=first+1,size(d%axes)
+                if (d%axes(k)%literal_start) cycle
+                h=header(d%axes(k)%opening)
+                if (h==0.or.d%axes(k)%start_token==0) return
+                if (records(h)%first_input/=d%axes(k)%start_token) return
+                if (records(h)%invariant_opening==0.or.records(h)%invariant_opening>d%axes(first)%opening) return
+                d%axes(k)%invariant_start=.true.
+            end do
+            if (d%axes(first)%constrained) then
+                call solve_distances(d)
+            else
+                ! An omitted index permits many distances. Pick adjacent
+                ! iterations as a candidate, not a unique solution.
+                d%axes(first)%distance=1
+                d%axes(first)%index_delta=d%axes(first)%step
+                d%axes%known=.true.
+                revisit=.true.
+            end if
         end subroutine
 
         subroutine unresolved(i,j,cause,first,last_opening)

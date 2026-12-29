@@ -14,7 +14,8 @@ $(OUT)/argument_usage.o: $(OUT)/attribute_objects.o $(OUT)/declarations.o $(OUT)
     $(OUT)/flint_semantics.o $(OUT)/flint_statements.o
 $(OUT)/array_dependencies.o: $(OUT)/control_flow.o $(OUT)/data_dependencies.o \
     $(OUT)/declared_types.o $(OUT)/flint_effects.o $(OUT)/flint_flow.o $(OUT)/flint_roles.o \
-    $(OUT)/flint_semantics.o $(OUT)/flint_statements.o $(OUT)/reaching_definitions.o
+    $(OUT)/flint_semantics.o $(OUT)/flint_statements.o $(OUT)/loop_distances.o \
+    $(OUT)/reaching_definitions.o
 $(OUT)/array_specs.o: $(OUT)/declarations.o $(OUT)/expressions.o $(OUT)/flint_lexical.o \
     $(OUT)/semantic_views.o
 $(OUT)/array_values.o: $(OUT)/array_characteristics.o $(OUT)/array_specs.o \
@@ -222,8 +223,8 @@ $(OUT)/loop_dependency_output.o: $(OUT)/cfg_output.o $(OUT)/control_flow.o \
     $(OUT)/procedure_sources.o $(OUT)/report_options.o $(OUT)/semantic_views.o \
     $(OUT)/vector_output.o $(OUT)/vectorization.o
 $(OUT)/loop_distances.o: $(OUT)/array_characteristics.o $(OUT)/array_specs.o $(OUT)/concurrent.o \
-    $(OUT)/control_syntax.o $(OUT)/flint_statements.o $(OUT)/semantic_views.o $(OUT)/syntax.o \
-    $(OUT)/token_syntax.o
+    $(OUT)/control_syntax.o $(OUT)/declarations.o $(OUT)/flint_statements.o $(OUT)/semantic_views.o \
+    $(OUT)/syntax.o $(OUT)/token_syntax.o
 $(OUT)/macro_definitions.o: $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/macro_records.o \
     $(OUT)/semantic_views.o
 $(OUT)/macro_records.o: $(OUT)/conditions.o

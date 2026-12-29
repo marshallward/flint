@@ -611,6 +611,24 @@ written in the same iteration (``RAW a distance [0]``). In a nest,
 ``[0,1]`` means the same outer iteration and one inner iteration later.
 Distances count iterations, including for descending loops.
 
+Consider a counted nest with one index absent from the destination::
+
+    do j=1,ny
+      do k=1,nz
+        do i=lo-1,hi
+          a(i,j) = a(i,j) + b(i,j,k)
+        end do
+      end do
+    end do
+
+If ``lo`` is an independent local unchanged throughout the ``k`` loop,
+successive ``k`` iterations can revisit the same ``a(i,j)``. Flint
+reports candidate RAW and WAW edges at ``[0,1,0]``. These are marked
+uncertain: one iteration is a possible separation, and other distances
+can occur. A store without a matching read gives only the WAW edge.
+``--vectorize`` suggests reviewing the update for a reduction. Check
+the operation and numerical requirements before changing evaluation order.
+
 Flint checks for a control-flow path between accesses. A definite write
 to the same element blocks that path. For a carried dependency it checks
 paths to and from the loop header. Longer distances and shifts across
@@ -620,7 +638,7 @@ can overwrite the element. A path may still be infeasible at run time.
 JSON nodes with detected array accesses add ``array_access`` and
 ``array_unknown``. The latter (``[array unknown]`` in text and DOT)
 flags incomplete analysis, including unsupported selectors, accesses
-outside loops, different nests, and comparisons without a unique
+outside loops, different nests, and comparisons without a supported
 distance. Flint leaves conflicts between unordered ``DO CONCURRENT``
 iterations unresolved. It does not infer independence between different
 array names or track array values from procedure entry.

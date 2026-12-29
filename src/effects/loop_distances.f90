@@ -1,6 +1,7 @@
 ! Match element offsets against the integer progressions of a DO header.
 module loop_distances
     use semantic_views, only: semantic_source
+    use declarations, only: span
     use syntax, only: statement
     use flint_statements, only: stmt_do
     use control_syntax, only: loop_control, read_loop
@@ -20,6 +21,8 @@ module loop_distances
         integer :: index_delta=0
         integer :: distance=0
         logical :: known=.false.
+        integer :: start_token=0
+        logical :: invariant_start=.false.
     end type
     type distance_info
         integer :: status=distance_unknown
@@ -103,7 +106,17 @@ contains
                 if (.not.literal_bound(v,c%step,step)) return
             end if
             axis%step=step
-            if (.not.literal_bound(v,c%lower,lower)) return
+            if (.not.literal_bound(v,c%lower,lower)) then
+                ! A reaching read at this token can establish a stable
+                ! start for a name or a name plus a signed literal.
+                associate(lo=>c%lower)
+                    if (lo%first==lo%last) axis%start_token=lo%first
+                    if (lo%last==lo%first+2) then
+                        if (literal_bound(v,span(lo%first+1,lo%last),lower)) axis%start_token=lo%first
+                    end if
+                end associate
+                return
+            end if
             axis%literal_start=.true.
             if (.not.literal_bound(v,c%upper,upper)) return
             axis%trips=trip_count(lower,upper,step)
@@ -146,7 +159,7 @@ contains
                     same_header=.true.
                     opening=axis%opening
                 end if
-                if (.not.axis%constrained.or.(.not.same_outer.and..not.axis%literal_start)) then
+                if (.not.axis%constrained.or.(.not.same_outer.and..not.axis%literal_start.and..not.axis%invariant_start)) then
                     same_header=.false.
                     cycle
                 end if

@@ -3,12 +3,12 @@
 module vectorization
     use control_flow, only: flow_graph
     use flint_semantics, only: semantic_index
-    use data_dependencies, only: data_graph, indexed_access
+    use data_dependencies, only: data_graph, data_edge, indexed_access
     use loop_dependencies, only: analyze_dependencies, loop_summary
     use loop_distances, only: distance_info, read_axes
     implicit none
     private
-    public :: analyze_vectorization, vector_advice, vector_axis
+    public :: analyze_vectorization, vector_advice, vector_axis, element_update
 
     type vector_axis
         integer :: index_token, step, trips
@@ -60,7 +60,7 @@ contains
                 else
                     allocate(item%axes(0))
                 end if
-                call recommend(loops(i),item,strict)
+                call recommend(loops(i),deps,item,strict)
             end associate
         end do
     end subroutine
@@ -98,8 +98,17 @@ contains
         end if
     end subroutine
 
-    subroutine recommend(loop,item,strict)
+    ! A shifted stencil can also have a RAW edge to the same statement.
+    ! Only a repeated element has an omitted iteration coordinate.
+    elemental logical function element_update(edge)
+        type(data_edge), intent(in) :: edge
+        element_update=edge%kind=='RAW'.and.edge%source==edge%target.and.allocated(edge%axes)
+        if (element_update) element_update=any(.not.edge%axes%constrained)
+    end function
+
+    subroutine recommend(loop,deps,item,strict)
         type(loop_summary), intent(in) :: loop
+        type(data_graph), intent(in) :: deps
         type(vector_advice), intent(inout) :: item
         logical, intent(in) :: strict
         associate(issues=>loop%issues,axes=>item%axes)
@@ -109,6 +118,8 @@ contains
             else if (size(loop%carried)>0) then
                 item%priority='dependency'
                 item%recommendation='Trace the carried values below before reordering iterations.'
+                if (any(element_update(deps%edges(loop%carried)))) &
+                    item%recommendation='Check repeated array updates for reductions before reordering iterations.'
             else if (size(issues)>0) then
                 item%priority='unresolved'
                 if (any(issues%reason=='alias-unknown').or.any(issues%cause=='array-pointer').or. &

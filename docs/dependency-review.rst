@@ -98,8 +98,8 @@ Conservative boundaries
 * **Iteration space.** The element solver handles literal subscripts
   and recognized loop indices with constant offsets. Sections, indirect
   indexing, incompatible nests, symbolic steps and missing coordinates
-  can prevent a result. A distance vector is a necessary condition for
-  the modeled pair. An omitted edge cannot establish independence.
+  can prevent a result. Repeated element updates can have several
+  possible distances. An omitted edge cannot establish independence.
 * **Private state.** Support covers a single local integer counter
   whose counted loop fills the concurrent body. General private
   temporaries, initialization and reduction lifetimes remain open.
@@ -204,6 +204,28 @@ updates to the same element. At line 2099, the write through ``ADp``
 remains unresolved. The check requires independent local destinations
 throughout each counted loop, including all reachable branches. It
 does not identify a pointer's target or compare two indirect writes.
+
+Repeated element updates on MOM6
+--------------------------------
+
+Using the same MOM6 checkout and ``--vectorize --json`` command,
+all 16 loops with ``array-distance-unknown`` at Flint ``978e57b``
+moved to dependency review. Unresolved loops fell from 84 to 68
+and loops with dependencies or conflicts rose from 27 to 43. All
+173 earlier carried edges were preserved; 45 candidates were added.
+The loops at lines 1106 and 1117 still have separate scalar issues.
+
+Fourteen loops revisit elements across ``k``. At line 1230 the
+``j,k,I`` nest updates ``uhbt(I,j)`` and ``ubt(I,j)``. The candidate
+distance ``[0,1,0]`` leaves the inner ``I`` loop free of those edges.
+The remaining two loops, at lines 1171 and 1914, shift an array
+subscript across ``J``. Their inner starts are invariant, so equal
+inner indices correspond to equal iteration numbers. These shifted
+accesses have distance ``[1,0]`` and receive no reduction suggestion.
+
+This refinement applies to counted nests. It leaves mixed concurrent
+nests such as ``layers`` above, multiple omitted axes, variable steps
+and unverified changes in inner starts for further analysis.
 
 Architecture and complexity
 ---------------------------
