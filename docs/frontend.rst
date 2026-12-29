@@ -1167,6 +1167,15 @@ examples. The search starts immediately before each read, follows
 predecessors once per action per query and stops each path at a definite
 definition of the requested scalar.
 
+``info%local_writes`` records whether each reachable action confines its
+definitions to independent local array elements and counted loop indices.
+The loop summary checks the entire construct before treating indirect
+array reads as warnings. The declaration inquiry's
+``association_incomplete`` flag separates missing storage or attribute
+evidence from uncertainty about automatic lifetime. A bound such as
+``g%n`` can leave lifetime unresolved while the destination's local
+identity and absence of ``TARGET`` are known.
+
 The graph and its results carry a ``flow_origin``: the source snapshot
 and the first, last and closing statements passed to ``build_flow``.
 Dependency queries reject mismatched origins or source snapshots by

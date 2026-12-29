@@ -708,6 +708,14 @@ Warnings can accompany any status. For example::
   loops evaluated on each outer iteration. ``--reaching`` retains the
   uncertainty about the incoming value. A possible write inside the
   loop still requires review.
+* ``read-only-alias``: a counted loop reads a pointer or ``TARGET``
+  element and writes only independent local array elements and loop
+  counters. For example, in ``a(i)=p(i-1)`` a pointer ``p`` cannot
+  designate the ordinary local array ``a`` without ``TARGET`` or
+  another means of association. Check association and input strides;
+  Flint does not infer the pointer's layout. ``--data-deps`` keeps the
+  original ``array-pointer`` or ``array-target`` issue. A pointer write,
+  a dummy destination or an unknown call prevents this refinement.
 
 For ``DO CONCURRENT`` with no locality clauses or only ``SHARED``,
 Flint compares reads in the mask with writes in the body. For example,
@@ -822,7 +830,7 @@ dependency evidence remains available in detailed text and JSON:
 * ``inspect-work``: no tracked element write uses a loop index.
 * ``review-access``: check layout and stride. No varying write axis
   has exclusively first-subscript uses with a step of 1 or -1.
-* ``review-warnings``: check incoming scalar values and, with
+* ``review-warnings``: check incoming scalar values, read-only aliases and, with
   ``--strict-ieee``, numerical assumptions before interpreting compiler remarks.
 * ``check-compiler``: look for generated vectors and benchmark the loop.
   This priority gives no guarantee of safety, vectorization or speedup.

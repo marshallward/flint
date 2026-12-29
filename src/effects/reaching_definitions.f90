@@ -4,7 +4,7 @@ module reaching_definitions
     use control_flow, only: flow_graph, flow_origin, reachable
     use flint_semantics, only: semantic_index, statement_effects, effect_workspace, attribute_info
     use flint_semantics, only: procedure_interface, arguments_valid
-    use flint_effects, only: gap_body, evidence_interface
+    use flint_effects, only: gap_body, gap_alias, evidence_interface, select_index
     use declared_types, only: intent_in, intent_out, intent_inout, is_optional, is_procedure, derived, unknown
     use flint_effects, only: effect_subject, effect_read, effect_define, evidence_direct, phase_iteration
     use flint_effects, only: concurrent_iteration, locality_shared, effect_ieee
@@ -58,6 +58,9 @@ module reaching_definitions
         type(reaching_read), allocatable :: reads(:)
         type(reaching_write), allocatable :: writes(:)
         integer, allocatable :: barriers(:)
+        ! Every definition at this action is an independent local element
+        ! or a counted DO index. Unreachable actions are neutral.
+        logical, allocatable :: local_writes(:)
         type(flow_origin) :: origin
     end type
     type limited_write
@@ -78,7 +81,7 @@ contains
         type(reaching_read), allocatable :: reads(:),more(:)
         integer, allocatable :: pred(:),link(:),block(:),writer(:),stack(:),seen(:),found(:)
         integer, allocatable :: declaration(:),local_scope(:),write_token(:),first_read(:),last_read(:),used(:)
-        integer, allocatable :: header(:)
+        integer, allocatable :: header(:),array_scope(:)
         type(limited_write), allocatable :: limited(:)
         logical, allocatable :: barrier(:),call_gap(:)
         integer :: n,m,a,b,e,i,j,s,t,nreads,last,top
@@ -95,9 +98,10 @@ contains
         allocate(write_token(m),first_read(m),last_read(m),source=0)
         allocate(header(ubound(idx%items,1)),source=0)
         allocate(declaration(size(idx%context%hash)),source=0)
-        allocate(local_scope(size(declaration)),source=-1)
+        allocate(local_scope(size(declaration)),array_scope(size(declaration)),source=-1)
         allocate(stack(m),reads(16))
         allocate(barrier(m),call_gap(m),source=.false.)
+        allocate(info%local_writes(m),source=.true.)
         do e=1,size(g%edges)
             if (g%blocks(g%edges(e)%source)%reach/=reachable) cycle
             b=g%edges(e)%target
@@ -129,6 +133,16 @@ contains
                 if (g%actions(a)%kind==stmt_do) header(s)=a
                 first_read(a)=nreads+1
                 call collect()
+                info%local_writes(a)=only_local_writes()
+                if (info%local_writes(a).and.barrier(a).and.r%storage_gaps(.false.)==gap_alias) then
+                    ! An indirect read cannot redefine an independent scalar.
+                    ! Retain a barrier for potentially associated storage.
+                    limited(a)%scope=idx%items(s)%scope
+                    if (limited(a)%scope/=0) then
+                        allocate(limited(a)%roots(0))
+                        barrier(a)=.false.
+                    end if
+                end if
                 last_read(a)=nreads
                 if (present(visitor)) call visitor%visit(idx,g,a,r,file_id)
             end do
@@ -302,6 +316,58 @@ contains
             if (kind/=stmt_if_stmt.and..not.barrier(a)) call limit_writes(roots(:nroots))
         end subroutine
 
+        ! Prove separation from read-only pointer and TARGET inputs.
+        ! Check every event, including definitions not tracked by the
+        ! scalar search. No calls, component writes or association changes.
+        logical function only_local_writes() result(ok)
+            integer :: j,k,t,kind,gaps
+            logical :: indirect_read
+            ok=.false.
+            if (unsafe.or.call_gap(a)) return
+            kind=g%actions(a)%kind
+            gaps=r%storage_gaps(kind==stmt_if_stmt)
+            if (gaps/=0.and.gaps/=gap_alias) return
+            if (kind==stmt_do.and.writer(a)==0) return
+            indirect_read=.false.
+            do j=1,r%count
+                associate(ev=>r%events(j))
+                    if (ev%operation==effect_ieee) cycle
+                    if (ev%operation==effect_invoke.and.ev%evidence==evidence_intrinsic) cycle
+                    if (ev%subject==0) return
+                    associate(o=>r%subjects(ev%subject))
+                        if (o%image/=0.or.o%alias/=0.or.o%storage_group/=0.or.o%callee/=0) return
+                        if (ev%operation==effect_read) then
+                            if (o%indirect.or.iand(o%root%attributes,is_pointer+is_target)/=0) then
+                                if (o%rank/=0.or.o%first>o%last) return
+                                if (.not.any(r%selections(o%first:o%last)%kind==select_index)) return
+                                if (.not.any(ev%evidence==[evidence_direct,evidence_intrinsic])) return
+                                indirect_read=indirect_read.or.o%indirect
+                            end if
+                            cycle
+                        end if
+                        if (ev%operation/=effect_define) return
+                        if (ev%evidence/=evidence_direct.and. &
+                            .not.(kind==stmt_do.and.ev%phase==phase_iteration.and.o%role==role_loop_variable)) return
+                        if (.not.direct_object(o).or.o%rank/=0.or.ev%masked.or.ev%possible) return
+                        t=o%root%declaration_token
+                        if (t<=0) return
+                        if (kind==stmt_do) then
+                            if (writer(a)/=t) return
+                            if (local_scope(t)<0) local_scope(t)=independent_scope(t)
+                            k=local_scope(t)
+                        else
+                            if (kind/=stmt_assignment.or.o%first>o%last) return
+                            if (any(r%selections(o%first:o%last)%kind/=select_index)) return
+                            if (array_scope(t)<0) array_scope(t)=independent_scope(t,array=.true.)
+                            k=array_scope(t)
+                        end if
+                        if (k==0.or.k/=idx%items(s)%scope) return
+                    end associate
+                end associate
+            end do
+            ok=gaps==0.or.indirect_read
+        end function
+
         ! A pure subroutine can read host state, but cannot redefine it.
         ! Bound possible writes by the actuals of its writable dummies.
         ! Never turn INTENT(OUT) or INOUT into a definite assignment.
@@ -448,10 +514,14 @@ contains
             ok=.true.
         end function
 
-        integer function independent_scope(token) result(scope)
+        integer function independent_scope(token,array) result(scope)
             integer, intent(in) :: token
+            logical, optional, intent(in) :: array
             type(attribute_info) :: attrs
             integer :: d,owner,k
+            logical :: element
+            element=.false.
+            if (present(array)) element=array
             scope=0
             d=declaration(token)
             if (d==0) return
@@ -460,11 +530,13 @@ contains
             do k=1,size(idx%items(d)%decl%entities)
                 if (idx%items(d)%decl%entities(k)%tokens%first/=token) cycle
                 attrs=idx%attributes(d,k)
-                if (attrs%name/=token.or.attrs%incomplete.or.attrs%dummy/=0.or.attrs%result_name/=0) return
+                if (attrs%name/=token.or.attrs%dummy/=0.or.attrs%result_name/=0) return
+                if (merge(attrs%association_incomplete,attrs%incomplete,element)) return
                 if (attrs%common_object/=0.or.attrs%blank_common) return
                 if (attrs%saved.and..not.attrs%scope_save) return
                 if (any(attrs%first([attr_pointer,attr_target,attr_allocatable,attr_codimension, &
-                    attr_bind,attr_dimension])/=0)) return
+                    attr_bind])/=0)) return
+                if (element.neqv.(attrs%first(attr_dimension)/=0)) return
                 scope=owner
                 return
             end do

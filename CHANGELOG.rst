@@ -5,6 +5,9 @@ Changelog
 Unreleased
 ==========
 
+* Report read-only pointer and TARGET array inputs as warnings when
+  a counted loop writes only independent local elements and counters.
+  Keep the original reference and alias cause in loop and SIMD reports.
 * Distinguish invariant incoming scalars from loop dependencies in
   counted loops. Recognize inner counters reinitialized before use
   in perfectly nested counted loops. ``--reaching`` and ``--data-deps``

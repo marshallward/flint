@@ -68,11 +68,15 @@ contains
         logical, allocatable :: seen(:),conflict(:)
         integer :: m,a,i,h,n,opening,closing,ne,ni,nw
         type(distance_info), allocatable :: controls(:)
-        logical :: repeats
+        logical :: repeats,local_writes
         m=size(g%actions)
         allocate(writer(m),node(m),source=0)
         allocate(trips(m),source=-1)
-        allocate(warnings(2*m))
+        nw=2*m
+        do i=1,size(deps%nodes)
+            if (allocated(deps%nodes(i)%array_issues)) nw=nw+size(deps%nodes(i)%array_issues)
+        end do
+        allocate(warnings(nw))
         allocate(invariant(m),reset(m),source=0)
         allocate(queue(m),seen(m),conflict(m),edges(size(deps%edges)),issues(m+1))
         do i=1,size(info%writes)
@@ -117,6 +121,17 @@ contains
             else
                 if (any(controls(n)%axes%step==0)) call flag(h,'unknown-step')
                 if (any(controls(n)%axes%trips==0).or.all(controls(n)%axes%trips==1)) repeats=.false.
+            end if
+            ! A write after the read, even on another branch, can make
+            ! pointer association relevant to the enclosing loop.
+            local_writes=closing>opening.and.allocated(info%local_writes)
+            if (local_writes) then
+                do a=h,m
+                    if (g%actions(a)%statement>closing) exit
+                    if (info%local_writes(a)) cycle
+                    local_writes=.false.
+                    exit
+                end do
             end if
             do a=h,m
                 if (a>h.and.g%actions(a)%statement>closing) exit
@@ -168,6 +183,11 @@ contains
                     do j=1,size(item%array_issues)
                         associate(detail=>item%array_issues(j))
                             if (opening<detail%first.or.opening>detail%last) cycle
+                            if (local_writes.and.(detail%cause=='array-pointer'.or.detail%cause=='array-target')) then
+                                nw=nw+1
+                                warnings(nw)=loop_issue(k,'read-only-alias',detail%token,detail%cause)
+                                cycle
+                            end if
                             if (detail%cause=='unordered-conflict') then
                                 call flag(k,'unordered-conflict')
                             else
@@ -180,7 +200,7 @@ contains
                 end if
                 ! A tracked element write limits scalar reaching definitions
                 ! but is already considered by the array dependence pass.
-                if (item%barrier.and..not.item%element_write) then
+                if (item%barrier.and..not.item%element_write.and..not.(item%alias_gap.and.local_writes)) then
                     if (item%alias_gap) then
                         call flag(k,'alias-unknown')
                     else

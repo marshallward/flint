@@ -20,7 +20,7 @@ module vectorization
         character(24) :: priority
         character(:), allocatable :: recommendation
         type(vector_axis), allocatable :: axes(:)
-        logical :: ieee, incoming, nested
+        logical :: ieee, incoming, nested, read_only_alias
     end type
 contains
     subroutine analyze_vectorization(idx,g,deps,loops,advice,file_id,strict_ieee)
@@ -48,6 +48,7 @@ contains
                 if (i<size(loops)) item%nested=g%actions(loops(i+1)%header)%statement<idx%items(opening)%closing
                 item%ieee=any(loops(i)%warnings%reason=='ieee-environment')
                 item%incoming=any(loops(i)%warnings%reason=='incoming-scalar')
+                item%read_only_alias=any(loops(i)%warnings%reason=='read-only-alias')
                 if (allocated(controls%axes)) then
                     allocate(item%axes(size(controls%axes)))
                     do j=1,size(item%axes)

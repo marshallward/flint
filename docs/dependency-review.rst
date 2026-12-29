@@ -186,6 +186,25 @@ The latter check requires the inner loop to fill the outer body,
 excludes references to the counter in either header's expressions
 and rejects uncertain calls or competing writes.
 
+Read-only pointer and TARGET inputs
+-----------------------------------
+
+On the same ``a90e165cf`` checkout and command, compared with Flint
+``fac3a61``, 102 unresolved loops fell to 84. Fourteen reclassified
+loops read pointer elements and four read ``TARGET`` elements. Eleven
+became SIMD candidates with warnings and seven were outer loops. All
+308 loops retained their carried dependency lists. The number of
+unresolved loops reporting ``array-pointer`` fell from 56 to 34;
+eight lost that issue but still had other unresolved effects.
+
+At line 1231, the indirect read of ``uh0(I,j,k)`` cannot overlap the
+local destination ``uhbt(I,j)``. This leaves the inner ``I`` loop with
+a warning. The ``k`` loop still needs a separate review of repeated
+updates to the same element. At line 2099, the write through ``ADp``
+remains unresolved. The check requires independent local destinations
+throughout each counted loop, including all reachable branches. It
+does not identify a pointer's target or compare two indirect writes.
+
 Architecture and complexity
 ---------------------------
 

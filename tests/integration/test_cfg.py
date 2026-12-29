@@ -686,7 +686,7 @@ end
         self.assertEqual(json.loads(self.cfg('run', '--vectorize', '--candidates', '--json'))['loops'], [])
 
     def test_vectorize_overview_unresolved_groups(self):
-        self.vectorize('subroutine run; integer i,a(12); integer,pointer::p(:)\n' +
+        self.vectorize('subroutine run(a); integer i,a(12); integer,pointer::p(:)\n' +
                        'do i=1,12; a(i)=p(i); end do\n' * 6 + 'end\n')
         text = self.cfg('run', '--vectorize')
         self.assertIn('Unresolved (6, one representative issue per loop)', text)
@@ -910,6 +910,72 @@ end
         lines = {n['id']: n['line'] for n in graph['nodes']}
         self.assertCountEqual([(lines[e['from']], lines[e['to']]) for e in graph['edges']
                                if e['kind'] == 'RAW' and e['variable'] == 'i'], [(3, 4), (3, 7)])
+
+    def test_read_only_alias_inputs(self):
+        source = '''subroutine run(p,t)
+integer i,a(12)
+integer,pointer::p(:)
+integer,target::t(12)
+do i=2,12
+  a(i)=p(i-1)+t(i)
+end do
+end
+'''
+        loop, = self.vectorize(source)
+        self.assertEqual(loop['priority'], 'review-warnings')
+        self.assertEqual(loop['issues'], [])
+        self.assertCountEqual([(w['variable'], w['reason'], w['cause']) for w in loop['warnings']],
+                              [('p', 'read-only-alias', 'array-pointer'), ('t', 'read-only-alias', 'array-target')])
+        self.assertIn('array-pointer p', self.cfg('run', '--data-deps'))
+        self.assertIn('read-only-alias', self.cfg('run', '--loop-deps'))
+        self.assertIn('[read-only alias]', self.cfg('run', '--vectorize', '--candidates'))
+        carried, = self.vectorize(source.replace('p(i-1)+t(i)', 'a(i-1)+p(i)+t(i)'))
+        self.assertEqual(carried['priority'], 'dependency')
+        self.assertIn('a', {e['variable'] for e in carried['carried']})
+        for changed in (source.replace('run(p,t)', 'run(p,t,a)'),
+                        source.replace('integer i,a(12)', 'integer i,a(12)\ntarget a'),
+                        source.replace('integer i,a(12)', 'integer,target::i\ninteger a(12)'),
+                        source.replace('end do', '  if (i==3) t(i)=0\nend do'),
+                        source.replace('end do', '  p(i)=0\nend do'),
+                        source.replace('end do', '  call change(p)\nend do'),
+                        source.replace('end do', '  p=>t\nend do')):
+            with self.subTest(source=changed):
+                loop, = self.loop_deps(changed)
+                self.assertIn('array-pointer', {i.get('cause') for i in loop['issues']})
+
+    def test_read_only_alias_runtime_shape(self):
+        loop, = self.loop_deps('''subroutine run(p,g)
+type grid
+  integer n
+end type
+type(grid) g
+integer i
+integer,dimension(g%n)::a
+integer,pointer::p(:)
+do i=1,g%n
+  a(i)=p(i)
+end do
+end
+''')
+        self.assertEqual(loop['issues'], [])
+        self.assertEqual([w['reason'] for w in loop['warnings']], ['read-only-alias'])
+
+    def test_read_only_alias_is_loop_specific(self):
+        outer, inner = self.loop_deps('''subroutine run(p,t)
+integer i,j,a(12,12)
+integer,pointer::p(:)
+integer,target::t(12)
+do j=1,12
+  do i=1,12
+    a(i,j)=p(i)
+  end do
+  t(j)=0
+end do
+end
+''')
+        self.assertIn('array-pointer', {i.get('cause') for i in outer['issues']})
+        self.assertEqual(inner['issues'], [])
+        self.assertIn('read-only-alias', {w['reason'] for w in inner['warnings']})
 
     def test_concurrent_alias_and_environment(self):
         loops = self.loop_deps('''subroutine run()

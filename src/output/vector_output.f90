@@ -98,6 +98,8 @@ contains
         if (request%strict_ieee.and.any(advice(selected)%ieee)) print '(a)', '', &
             'IEEE: check exception and rounding requirements before changing evaluation order.'
         if (any(advice(selected)%incoming)) print '(a)', 'Incoming scalar: verify its value before the loop.'
+        if (any(advice(selected)%read_only_alias)) print '(a)', &
+            'Read-only alias: check pointer association and input strides.'
         if (.not.filtered.and.any(counts>limit)) print '(a)', '', &
             'Overview limited to five examples per group. Use --candidates or --obstacles for full lists.'
         print '(a)', 'Use --detailed for all evidence. Confirm SIMD with compiler remarks and timings.'
@@ -185,6 +187,7 @@ contains
                 end select
                 if (request%strict_ieee.and.item%ieee) note=note//'  [IEEE]'
                 if (item%incoming) note=note//'  [incoming scalar]'
+                if (item%read_only_alias) note=note//'  [read-only alias]'
             end associate
             print '(i6,2x,a)', line,trim(source(h)//'  '//adjustl(note))
             if (section==dependencies) call explain_edges(n)

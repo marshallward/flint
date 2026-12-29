@@ -34,6 +34,7 @@ module attribute_inquiries
         logical :: blank_common=.false.
         integer :: first(attr_codimension)=0,repeated(attr_codimension)=0
         logical :: scope_save=.false.,saved=.false.,incomplete=.false.
+        logical :: association_incomplete=.true.
         logical :: automatic_known=.false.,automatic=.false.
         logical, private :: conflict(801:893)=.false.
         logical, private :: storage_conflict(8110:8125)=.false.
@@ -590,6 +591,9 @@ contains
                 a%conflict(808)=a%dummy/=0.or.a%result_name/=0.or.f(attr_allocatable)/=0
                 a%conflict(811)=pointer.neqv.(spelling(v%text,v%lo,v%hi,a%initializer)=='=>')
             end if
+            ! Unknown automatic lifetime does not hide a dummy, TARGET,
+            ! pointer or storage association recorded above.
+            a%association_incomplete=a%incomplete
             if (variable) call classify_automatic(v,items,names,s,k,a)
             excluded=restricted.or.a%automatic.or.any(f([attr_allocatable,attr_bind,attr_codimension])/=0)
             a%storage_conflict(8110)=equivalenced.and.(excluded.or.pointer.or.constant.or.a%common_bind/=0)
