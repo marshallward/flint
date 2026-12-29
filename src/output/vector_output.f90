@@ -103,10 +103,12 @@ contains
         print '(a)', 'Use --detailed for all evidence. Confirm SIMD with compiler remarks and timings.'
     contains
         subroutine summarize_unknowns()
-            character(48), allocatable :: causes(:)
+            ! Use matching lengths: GNU Fortran 11 and 12 can miss a
+            ! shorter FINDLOC search value in a blank-padded array.
+            character(48) :: cause
+            character(len(cause)), allocatable :: causes(:)
             integer, allocatable :: totals(:)
             integer :: n,k,j,best
-            character(:), allocatable :: cause
             allocate(causes(counts(unresolved)),totals(counts(unresolved)))
             totals=0
             n=0

@@ -295,6 +295,7 @@ $(OUT)/requirements.o: $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/flin
 $(OUT)/rst.o: src/documentation/markup.inc $(OUT)/call_graph.o $(OUT)/documentation.o \
     $(OUT)/flint_statements.o $(OUT)/graphs.o $(OUT)/paths.o $(OUT)/project.o \
     $(OUT)/report_options.o $(OUT)/termination.o
+$(OUT)/scalar_dependencies.o: $(OUT)/data_dependencies.o
 $(OUT)/scope_syntax.o: $(OUT)/attribute_objects.o $(OUT)/control_syntax.o $(OUT)/declarations.o \
     $(OUT)/flint_statements.o $(OUT)/semantic_views.o $(OUT)/syntax.o
 $(OUT)/semantic_reports.o: $(OUT)/association_syntax.o $(OUT)/effect_output.o \
