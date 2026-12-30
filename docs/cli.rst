@@ -2508,6 +2508,14 @@ with a line break, preserving the line's leading spaces. Combine with
 Semicolons in strings and comments are preserved. Preprocessed files
 and files with CPP directives are skipped.
 
+``sort-use`` alphabetizes runs of plain ``use name`` statements.
+Blank lines, comments and qualified imports end a run. ``sort-only``
+alphabetizes single-line ``use name, only:`` lists of simple names.
+Both compare names case insensitively and preserve original spelling.
+Renames, generic imports and files with CPP directives are skipped.
+``declaration-blank-line`` separates declarations from ordinary
+executable statements without reordering declarations.
+
 Formatter configuration
 ~~~~~~~~~~~~~~~~~~~~~~~
 

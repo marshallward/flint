@@ -160,6 +160,13 @@ class LayoutTests(unittest.TestCase):
         self.check('align-initializers', 'integer :: x=1\ninteger :: long=2\n',
                    'integer :: x    =1\ninteger :: long =2\n')
 
+    def test_organization(self):
+        self.check('sort-use', 'use zoo\r\nuse Alpha\r\nuse beta\r\n! gap\r\nuse A\r\n',
+                   'use Alpha\r\nuse beta\r\nuse zoo\r\n! gap\r\nuse A\r\n')
+        self.check('sort-only', 'use m, only: zoo, A,cd ! order\nuse n, only: z, a=>b\n',
+                   'use m, only: A, cd,zoo ! order\nuse n, only: z, a=>b\n')
+        self.check('declaration-blank-line', 'integer :: a\nreal :: b\na=1\n', 'integer :: a\nreal :: b\n\na=1\n')
+
     def test_symbolic_relations(self):
         self.check('symbolic-relations', "if(a.EQ.b.and.c.ne.d) print *,'.gt.' ! .lt.\n",
                    "if(a==b.and.c/=d) print *,'.gt.' ! .lt.\n")

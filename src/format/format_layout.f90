@@ -4,7 +4,8 @@ module format_layout
     use format_rules, only: policy, align_declarations, align_assignments, align_comments
     use format_rules, only: split_calls, indentation, split_statements
     use format_rules, only: split_declarations, split_expressions, split_arguments, align_attributes, align_initializers
-    use bulk_scanner, only: directive
+    use bulk_scanner, only: directive, lower
+    use format_rules, only: sort_only, sort_use
     use frontend, only: source_index, token_view
     use source_edits, only: edit_batch
     use syntax, only: classify_head, statement_head
@@ -15,6 +16,7 @@ module format_layout
     type row
         integer :: start=0, finish=0, code=0, comment=0, mark=0, rule=0
         logical :: call_stmt=.false.
+        logical :: use_stmt=.false.
         integer :: prefix=0
         integer :: attribute=0,initializer=0
         logical :: separated=.false.,break_after=.false.
@@ -31,7 +33,7 @@ contains
         integer :: s,t,a,b,left,right,first,last,depth,next,kept,k
         character(16) :: word
         if (.not.any(opts%enabled(align_declarations:align_comments)).and..not.opts%enabled(split_calls) &
-            .and..not.any(opts%enabled(split_declarations:align_initializers))) return
+            .and..not.any(opts%enabled(split_declarations:sort_only))) return
         allocate(rows(size(v%stmt)-1))
         ! A semicolon scheduled for removal is already a row boundary for
         ! alignment. Its replacement supplies the new row's indentation.
@@ -93,6 +95,7 @@ contains
             rows(s)%finish=b
             rows(s)%code=right
             rows(s)%call_stmt=head%keyword=='call'
+            rows(s)%use_stmt=head%keyword=='use'
             depth=0
             do t=first,last
                 word=spelling(v%text,v%lo,v%hi,t)
@@ -117,6 +120,8 @@ contains
                 end select
             end do
         end do
+        if (any(opts%enabled(sort_use:sort_only)).and..not.idx%view%configured.and. &
+            .not.any(idx%kinds(:idx%lexemes)==directive)) call order_imports()
         if ((opts%enabled(split_calls).or.any(opts%enabled(split_declarations:split_arguments))) &
             .and..not.idx%view%configured.and..not.any(idx%kinds(:idx%lexemes)==directive)) call wrap_lines()
         if (opts%enabled(align_attributes)) call align(align_attributes)
@@ -138,6 +143,90 @@ contains
         end do
         changes%count=kept
     contains
+        ! Sort only plain names. Move the spelling, leaving comments,
+        ! separators and line endings at their original byte coordinates.
+        subroutine order_imports()
+            type(edit_batch) :: extra
+            integer :: i,j,p,q,k,m,span,delta
+            integer, allocatable :: names(:)
+            logical :: plain
+            allocate(names(size(v%lo)))
+            k=1
+            m=0
+            do i=1,size(rows)
+                p=v%stmt(i)+1
+                q=v%stmt(i+1)
+                associate(r=>rows(i))
+                    plain=opts%enabled(sort_use).and.r%use_stmt.and.q==p+1.and.r%comment==0 &
+                        .and..not.r%separated.and..not.r%break_after
+                    if (plain) then
+                        ! A permutation must be applied in full. Reserve room
+                        ! for any legal 63-character module name on each line.
+                        span=r%finish-r%start+1-(v%hi(q)-v%lo(q))
+                        do while(k<=changes%count)
+                            associate(e=>changes%items(k))
+                                if (e%first>=r%finish) exit
+                                delta=len(e%replacement)-(e%last-e%first)
+                                if (e%first>=r%start-1) span=span+max(0,delta)
+                            end associate
+                            k=k+1
+                        end do
+                        plain=span<=69.and.v%hash(q)/=0.and.v%hi(q)-v%lo(q)<=63
+                    end if
+                    if (m>0) then
+                        if (.not.plain.or.r%start-rows(i-1)%finish>3.or. &
+                            count(text(rows(i-1)%finish+1:max(rows(i-1)%finish,r%start-1))==achar(10))>1) then
+                            call sort_names(names(:m),sort_use,extra)
+                            m=0
+                        end if
+                    end if
+                    if (plain) then
+                        m=m+1
+                        names(m)=q
+                    else if (r%use_stmt.and.opts%enabled(sort_only).and.q>=p+7) then
+                        if (spelling(v%text,v%lo,v%hi,p+2)/=',') cycle
+                        if (spelling(v%text,v%lo,v%hi,p+3)/='only') cycle
+                        if (spelling(v%text,v%lo,v%hi,p+4)/=':') cycle
+                        if (mod(q-p,2)==0) cycle
+                        do j=p+5,q,2
+                            if (v%hash(j)==0) exit
+                            if (j<q) then
+                                if (spelling(v%text,v%lo,v%hi,j+1)/=',') exit
+                            end if
+                        end do
+                        if (j>q) call sort_names([(j,j=p+5,q,2)],sort_only,extra)
+                    end if
+                end associate
+            end do
+            if (m>1) call sort_names(names(:m),sort_use,extra)
+            call changes%combine(extra)
+        end subroutine
+
+        subroutine sort_names(tokens,rule,extra)
+            integer, intent(in) :: tokens(:),rule
+            type(edit_batch), intent(inout) :: extra
+            integer :: i,j,t
+            character(63) :: names(size(tokens)),name
+            if (size(tokens)<2) return
+            do i=1,size(tokens)
+                t=tokens(i)
+                if (v%hi(t)-v%lo(t)>63) return
+                name=transfer(text(v%lo(t)+1:v%hi(t)),repeat(' ',v%hi(t)-v%lo(t)))
+                j=i
+                do while(j>1)
+                    if (lower(names(j-1))<=lower(name)) exit
+                    names(j)=names(j-1)
+                    j=j-1
+                end do
+                names(j)=name
+            end do
+            do i=1,size(tokens)
+                t=tokens(i)
+                name=transfer(text(v%lo(t)+1:v%hi(t)),repeat(' ',v%hi(t)-v%lo(t)))
+                if (names(i)/=name) call extra%append(v%lo(t),v%hi(t),trim(names(i)),rule)
+            end do
+        end subroutine
+
         ! Replace only gaps after outer argument separators. Measure the
         ! planned spelling so spacing and indentation need no second pass.
         subroutine wrap_lines()

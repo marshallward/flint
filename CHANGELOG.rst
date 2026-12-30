@@ -5,6 +5,11 @@ Changelog
 Unreleased
 ==========
 
+* Protect source regions with ``! flint: off`` and ``! flint: on``.
+  Add native policies for tab expansion, comment and directive layout,
+  blank lines, delimiter spacing, case, declaration and expression
+  wrapping, explicit unit endings and import ordering.
+
 * Add native block and continuation indentation fixes, column alignment,
   independent spacing controls and keyword case. Opt in to call wrapping,
   symbolic comparisons and splitting semicolon-separated statements with

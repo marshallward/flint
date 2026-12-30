@@ -5,6 +5,7 @@ module physical_layout
     use format_rules, only: policy, expand_tabs, comment_indent, cpp_indent, amp_gap, procedure_blanks, &
         block_blanks, indentation, blank_lines, trailing
     use source_edits, only: edit_batch
+    use format_rules, only: declaration_blank
     use frontend, only: source_index, token_view
     use declarations, only: spelling
     implicit none
@@ -23,7 +24,7 @@ contains
         integer, allocatable :: starts(:),marks(:)
         logical :: owned
         character(:), allocatable :: word,eol
-        if (.not.any(opts%enabled(expand_tabs:block_blanks))) return
+        if (.not.any(opts%enabled(expand_tabs:block_blanks)).and..not.opts%enabled(declaration_blank)) return
         allocate(starts(size(protected)),marks(size(protected)))
         pending=0
         row=1
@@ -122,7 +123,7 @@ contains
             a=b
         end do
         call changes%combine(extra)
-        if (.not.any(opts%enabled(procedure_blanks:block_blanks))) return
+        if (.not.any(opts%enabled(procedure_blanks:block_blanks)).and..not.opts%enabled(declaration_blank)) return
         if (opts%enabled(blank_lines).and.opts%max_blank_lines==0) return
         do s=1,size(v%stmt)-2
             t=v%stmt(s)+1
@@ -136,13 +137,23 @@ contains
             case('endif','enddo','endselect','endblock','endassociate','endwhere')
                 rule=block_blanks
             case default
-                cycle
+                if (.not.opts%enabled(declaration_blank).or.v%candidate(s)==0.or.v%candidate(s+1)/=0) cycle
+                if (.not.any(text(v%lo(t)+1:v%source_hi(u))==':')) cycle
+                rule=declaration_blank
             end select
             if (.not.opts%enabled(rule)) cycle
             if (t<u) then
                 if (spelling(v%text,v%lo,v%hi,t+1)=='=') cycle
             end if
             word=spelling(v%text,v%lo,v%hi,u+1)
+            if (rule==declaration_blank) then
+                select case(word)
+                case('if','do','select','call','print','read','write','allocate','deallocate','return','where','block')
+                case default
+                    if (u+2>v%stmt(s+2)) cycle
+                    if (spelling(v%text,v%lo,v%hi,u+2)/='=') cycle
+                end select
+            end if
             if (index(word,'end')==1.or.index(word,'else')==1.or.word=='case') cycle
             a=v%source_hi(u)
             b=v%lo(u+1)

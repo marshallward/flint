@@ -458,6 +458,7 @@ contains
                 end if
             end if
             if (.not.any(enabled(intrinsic_case:identifier_case))) return
+            if (head%keyword=='use') return
             answer=names%lookup(v%text,v%lo,v%hi,v%hash,j+position-first,scope,.true.,linked)
             if (answer%kind==data_binding) then
                 if (enabled(identifier_case)) call recase(j,identifier_case)

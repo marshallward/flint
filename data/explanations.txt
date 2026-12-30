@@ -319,3 +319,14 @@ Align the first attribute comma of consecutive declarations.
 
 # align-initializers
 Align the first top-level initializer of consecutive declarations.
+
+# sort-use
+Alphabetize consecutive plain USE statements by module name. Leave
+renames, comments, qualifiers and ONLY lists in place.
+
+# sort-only
+Alphabetize a single-line USE ONLY list of plain names. Preserve gaps.
+Skip lists with renames or generic specifications.
+
+# declaration-blank-line
+Separate a declaration group from following executable code with a blank.

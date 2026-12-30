@@ -26,6 +26,7 @@ module format_rules
     integer, parameter, public :: compound_keywords=42, explicit_end=43, declaration_separator=44
     integer, parameter, public :: split_declarations=45, split_expressions=46, split_arguments=47, &
         align_attributes=48, align_initializers=49
+    integer, parameter, public :: sort_use=50, sort_only=51, declaration_blank=52
     character(25), parameter :: rules(*) = [character(25) :: &
         'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses', &
         'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs', &
@@ -37,7 +38,7 @@ module format_rules
         'procedure-blank-line','block-blank-line','parenthesis-spacing','array-spacing','slice-spacing', &
         'logical-spacing','named-argument-spacing','logical-case','intrinsic-case','identifier-case', &
         'compound-keywords','explicit-end','declaration-separator','split-declarations','split-expressions', &
-        'split-arguments','align-attributes','align-initializers']
+        'split-arguments','align-attributes','align-initializers','sort-use','sort-only','declaration-blank-line']
 
     type policy
         logical :: uppercase(size(rules))=.false.
