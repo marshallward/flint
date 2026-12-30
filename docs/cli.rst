@@ -2318,7 +2318,7 @@ By default all branches are checked. Use ``--cpp`` or ``-D``, ``-U``,
 ``-I`` to restrict semantic checks and spacing edits to active code.
 With preprocessing enabled, comma spacing uses expanded declarations
 and scopes even when run alone. For example, if ``GRID(a)`` expands to
-``real :: a(2,2)``, ``a(1,2)`` is an array reference. Edits target only
+``real :: a(2,2)``, ``a(1,2)`` is an array reference. Spacing edits target only
 gaps between tokens in the original source. Spacing skips invocations
 whose expansion uses quoted macro bodies or stringification, including
 forwarded arguments. ``tag --cpp --json`` marks these expansions with
@@ -2329,7 +2329,7 @@ with unread includes. The formatter preserves comments, line
 endings and unrelated bytes. ``--write`` replaces changed files individually
 and requires owned, writable regular files without symbolic or hard links.
 Exit status is 1 for diagnostic findings (even with ``--write``) or unapplied
-spacing changes, 0 for success, or 2 for errors.
+changes, 0 for success, or 2 for errors.
 
 With ``--diff``, stdout contains only patches. Diagnostics go to stderr,
 including when there are no edits.

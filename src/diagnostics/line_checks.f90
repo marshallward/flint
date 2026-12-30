@@ -2,7 +2,7 @@ module line_checks
     use iso_fortran_env, only: int8
     use bulk_scanner, only: blank, comment, newline, space_gap, signature, inactive_bit
     use formatting, only: policy, rules, trailing, statement_length, line_length, mixed_indent, statement_tabs
-    use format_rules, only: blank_lines, final_newline, split_calls
+    use format_rules, only: blank_lines, final_newline, split_calls, split_statements, align_comments
     use source_edits, only: edit, edit_batch
     implicit none
     private
@@ -158,33 +158,48 @@ contains
             end if
         end subroutine
 
-        ! A spacing edit only changes ASCII gaps between tokens, never the
-        ! comment suffix or newline. Its byte delta is also its column delta.
-        ! Validate the combined change before exposing it to diff or write.
+        ! Count code and comment columns separately. A planned line break
+        ! starts a fresh column count at the replacement's indentation.
         subroutine validate_spacing(last,code)
             integer, intent(in) :: last,code
-            integer :: start,delta,j
-            logical :: wrapped
-            wrapped=.false.
+            integer :: start,delta,j,comment_delta,origin,width,growth
+            logical :: too_wide
+            too_wide=.false.
+            origin=first
+            comment_delta=0
             start=next
             delta=0
             do while(next<=n)
                 associate(e=>changes(next))
                     if (e%first>=last) exit
-                    if (e%tag==split_calls.and.opts%fix(split_calls)) wrapped=.true.
-                    if (opts%fix(e%tag)) delta=delta+len(e%replacement)-(e%last-e%first)
+                    if (opts%fix(e%tag)) then
+                        growth=len(e%replacement)-(e%last-e%first)
+                        select case(e%tag)
+                        case(align_comments)
+                            comment_delta=comment_delta+growth
+                        case(split_calls,split_statements)
+                            width=e%first-origin+1+delta
+                            width=width-count(iand(iachar(text(origin:e%first)),192)==128)
+                            if (e%tag==split_calls) width=width+2
+                            if (width>code_limit) too_wide=.true.
+                            origin=e%last+1
+                            delta=len(e%replacement)-len_trim(e%replacement)
+                        case default
+                            delta=delta+growth
+                        end select
+                    end if
                 end associate
                 next=next+1
             end do
-            if (delta>0.and..not.wrapped) then
-                if (overflow(code,code_limit-delta)<=code) then
-                    call blocked(statement_length,'code would exceed 132 characters')
-                    return
-                end if
-                if (opts%enabled(line_length).and.overflow(last,line_limit-delta)<=last) then
-                    call blocked(line_length,'line would exceed 512 characters')
-                    return
-                end if
+            if (origin/=first) delta=delta-(origin-first)+count(iand(iachar(text(first:origin-1)),192)==128)
+            if (too_wide.or.(delta>0.and.overflow(code,code_limit-delta)<=code)) then
+                call blocked(statement_length,'code would exceed 132 characters')
+                return
+            end if
+            delta=delta+comment_delta
+            if (opts%enabled(line_length).and.delta>0.and.overflow(last,line_limit-delta)<=last) then
+                call blocked(line_length,'line would exceed 512 characters')
+                return
             end if
             do j=start,next-1
                 if (.not.opts%fix(changes(j)%tag)) then

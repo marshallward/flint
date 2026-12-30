@@ -2,7 +2,7 @@
 ! line, directive, continuation or second statement always ends a group.
 module format_layout
     use format_rules, only: policy, align_declarations, align_assignments, align_comments
-    use format_rules, only: split_calls, indentation
+    use format_rules, only: split_calls, indentation, split_statements
     use bulk_scanner, only: directive
     use frontend, only: source_index, token_view
     use source_edits, only: edit_batch
@@ -14,6 +14,8 @@ module format_layout
     type row
         integer :: start=0, finish=0, code=0, comment=0, mark=0, rule=0
         logical :: call_stmt=.false.
+        integer :: prefix=0
+        logical :: separated=.false.,break_after=.false.
     end type
 contains
     subroutine propose_layout(opts,text,v,idx,changes)
@@ -24,10 +26,28 @@ contains
         type(edit_batch), intent(inout) :: changes
         type(row), allocatable :: rows(:)
         type(statement_head) :: head
-        integer :: s,t,a,b,left,right,first,last,depth,next,kept
+        integer :: s,t,a,b,left,right,first,last,depth,next,kept,k
         character(16) :: word
         if (.not.any(opts%enabled(align_declarations:align_comments)).and..not.opts%enabled(split_calls)) return
         allocate(rows(size(v%stmt)-1))
+        ! A semicolon scheduled for removal is already a row boundary for
+        ! alignment. Its replacement supplies the new row's indentation.
+        if (opts%fix(split_statements)) then
+            k=1
+            do s=2,size(rows)
+                do while(k<=changes%count)
+                    associate(e=>changes%items(k))
+                        if (e%first>=v%lo(v%stmt(s)+1)) exit
+                        if (e%tag==split_statements.and.e%last==v%lo(v%stmt(s)+1)) then
+                            rows(s-1)%break_after=.true.
+                            rows(s)%separated=.true.
+                            rows(s)%prefix=len(e%replacement)-len_trim(e%replacement)
+                        end if
+                    end associate
+                    k=k+1
+                end do
+            end do
+        end if
         next=1
         do s=1,size(rows)
             first=v%stmt(s)+1
@@ -42,22 +62,24 @@ contains
                 if (text(a)/=' ') exit
                 a=a-1
             end do
-            if (a>0) then
+            if (rows(s)%separated) then
+                a=left
+            else if (a>0) then
                 if (text(a)/=achar(10).and.text(a)/=achar(13)) cycle
             end if
             b=right
-            do while(b<size(text))
+            do while(b<size(text).and..not.rows(s)%break_after)
                 if (text(b+1)/=' ') exit
                 b=b+1
             end do
-            if (b<size(text)) then
+            if (b<size(text).and..not.rows(s)%break_after) then
                 if (text(b+1)=='!') then
                     rows(s)%comment=b
                 else if (text(b+1)/=achar(10).and.text(b+1)/=achar(13)) then
                     cycle
                 end if
             end if
-            do while(b<size(text))
+            do while(b<size(text).and..not.rows(s)%break_after)
                 if (text(b+1)==achar(10).or.text(b+1)==achar(13)) exit
                 b=b+1
             end do
@@ -116,8 +138,8 @@ contains
                 associate(r=>rows(i))
                     p=v%stmt(i)+1
                     q=v%stmt(i+1)
-                    base=v%lo(p)-r%start+1
-                    width=r%code-r%start+1
+                    base=v%lo(p)-r%start+1+r%prefix
+                    width=r%code-r%start+1+r%prefix
                     do while(k<=changes%count)
                         if (changes%items(k)%first>=r%start-1) exit
                         k=k+1
@@ -219,13 +241,13 @@ contains
                         p=p-1
                     end do
                     ends(i)=p
-                    columns(i)=p-r%start+1
-                    lengths(i)=r%finish-r%start+1
-                    codes(i)=r%code-r%start+1
+                    columns(i)=p-r%start+1+r%prefix
+                    lengths(i)=r%finish-r%start+1+r%prefix
+                    codes(i)=r%code-r%start+1+r%prefix
                     do while(k<=changes%count)
                         associate(e=>changes%items(k))
                             if (e%first>=r%finish) exit
-                            if (e%first>=r%start-1.and.opts%fix(e%tag)) then
+                            if (e%first>=r%start-1.and.(opts%fix(e%tag).or..not.(opts%diff.or.opts%write_file))) then
                                 delta=len(e%replacement)-(e%last-e%first)
                                 if (e%first==p.and.e%last==marks(i)) then
                                     prior(i)=k
@@ -249,9 +271,11 @@ contains
                 j=i
                 do while(j<m)
                     if (.not.eligible(j+1,rule)) exit
-                    q=rows(j)%finish+1
-                    if (text(q)==achar(13).and.text(q+1)==achar(10)) q=q+1
-                    if (q+1/=rows(j+1)%start) exit
+                    if (.not.rows(j)%break_after) then
+                        q=rows(j)%finish+1
+                        if (text(q)==achar(13).and.text(q+1)==achar(10)) q=q+1
+                        if (q+1/=rows(j+1)%start) exit
+                    end if
                     j=j+1
                 end do
                 goal=maxval(columns(i:j))+1
@@ -264,7 +288,7 @@ contains
                 if (fits) then
                     do p=i,j
                         gap=goal-columns(p)
-                        if (prior(p)>0.and.opts%fix(rule)) then
+                        if (prior(p)>0.and.(opts%fix(rule).or..not.(opts%diff.or.opts%write_file))) then
                             if (len(changes%items(prior(p))%replacement)/=gap) changes%items(prior(p))%tag=rule
                             changes%items(prior(p))%replacement=repeat(' ',gap)
                         else if (gap/=marks(p)-ends(p)) then

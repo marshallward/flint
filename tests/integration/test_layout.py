@@ -1,5 +1,6 @@
 """Opt-in native formatting: report, preview, apply, check the second pass."""
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -26,13 +27,29 @@ class LayoutTests(unittest.TestCase):
         args = ['--only', rules]
         self.file.write_bytes(before.encode())
         self.assertIn(rules.split(',')[0].encode(), self.invoke(*args, status=1).stdout)
-        self.assertIn(b'@@', self.invoke(*args, '--diff', status=1).stdout)
+        patch = self.invoke(*args, '--diff', status=1).stdout
+        self.assertIn(b'@@', patch)
         self.assertEqual(self.file.read_bytes(), before.encode())
+        self.invoke(*args, '--skip', rules, '--write')
+        self.assertEqual(self.file.read_bytes(), before.encode())
+        if shutil.which('patch'):
+            subprocess.run(['patch', '--batch', '--binary', '--fuzz=0', '-p0'], cwd=self.root,
+                           input=patch, capture_output=True, check=True)
+            self.assertEqual(self.file.read_bytes(), after.encode())
+            self.file.write_bytes(before.encode())
         self.invoke(*args, '--write')
         self.assertEqual(self.file.read_bytes(), after.encode())
         self.assertEqual(self.invoke(*args, '--diff').stdout, b'')
-        self.invoke(*args, '--skip', rules, '--write')
-        self.assertEqual(self.file.read_bytes(), after.encode())
+
+    def test_fix_veto(self):
+        for rule, source in [('align-assignments', 'x=1\nlong=2\n'), ('comma-spacing', 'call f(x,y)\n'),
+                             ('keyword-case', 'CALL Foo()\n'), ('split-statements', 'a=1;b=2\n'),
+                             ('symbolic-relations', 'x=a.eq.b\n'), ('continuation-indent', 'x=a+ &\nb\n')]:
+            with self.subTest(rule=rule):
+                self.config.write_text(f'[format]\nrules=["{rule}"]\n[format.{rule}]\nfix=false\n')
+                self.file.write_text(source)
+                self.assertIn(rule.encode(), self.invoke('--write', status=1).stdout)
+                self.assertEqual(self.file.read_text(), source)
 
     def test_indent(self):
         self.config.write_text('[format.indentation]\nwidth=2\n')
@@ -98,6 +115,10 @@ class LayoutTests(unittest.TestCase):
         self.invoke('--only', 'symbolic-relations', '--diff')
 
     def test_split_statements(self):
+        self.check('split-statements', 'x='+'1'*70+';y='+'2'*70+'\n',
+                   'x='+'1'*70+'\ny='+'2'*70+'\n')
+        self.check('split-statements,align-assignments', '  a=1; b=2\n  long=3\n',
+                   '  a    =1\n  b    =2\n  long =3\n')
         self.check('split-statements', "  x=';'; y=1;z=3 ! ;\r\n", "  x=';'\r\n  y=1\r\n  z=3 ! ;\r\n")
         self.check('split-statements,indentation', 'subroutine s\nif (a) then;x=2;endif\nend',
                    'subroutine s\n    if (a) then\n        x=2\n    endif\nend')
