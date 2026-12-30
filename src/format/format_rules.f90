@@ -22,6 +22,7 @@ module format_rules
     integer, parameter, public :: expand_tabs=28, comment_indent=29, cpp_indent=30, amp_gap=31, &
         procedure_blanks=32, block_blanks=33
     integer, parameter, public :: paren_gap=34, array_gap=35, slice_gap=36, logical_gap=37, named_gap=38
+    integer, parameter, public :: logical_case=39, intrinsic_case=40, identifier_case=41
     character(25), parameter :: rules(*) = [character(25) :: &
         'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses', &
         'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs', &
@@ -31,10 +32,10 @@ module format_rules
         'component-spacing','power-spacing','concat-spacing','keyword-case','split-calls','symbolic-relations', &
         'split-statements','expand-tabs','comment-indent','cpp-indent','ampersand-spacing', &
         'procedure-blank-line','block-blank-line','parenthesis-spacing','array-spacing','slice-spacing', &
-        'logical-spacing','named-argument-spacing']
+        'logical-spacing','named-argument-spacing','logical-case','intrinsic-case','identifier-case']
 
     type policy
-        logical :: uppercase=.false.
+        logical :: uppercase(size(rules))=.false.
         integer :: call_width=132
         integer :: tab_width=4
         logical :: indent_cases=.true.,flush_labels=.false.,align_open=.false.

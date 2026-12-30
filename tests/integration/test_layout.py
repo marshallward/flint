@@ -127,6 +127,11 @@ class LayoutTests(unittest.TestCase):
         self.check('power-spacing', 'a=b**  3', 'a=b ** 3')
 
     def test_keyword_case(self):
+        self.check('keyword-case', 'IF (Foo) THEN\nEND IF\n', 'if (Foo) then\nend if\n')
+        self.check('intrinsic-case', 'x=SQRT(ABS(x))\n', 'x=sqrt(abs(x))\n')
+        self.check('logical-case', 'x=.TRUE..or..False.\n', 'x=.true..or..false.\n')
+        self.check('identifier-case', 'subroutine s\nreal :: VaL\nVaL=1\nend\n',
+                   'subroutine s\nreal :: val\nval=1\nend\n')
         self.check('keyword-case', "CALL Foo('CALL') ! CALL\nIF(i)=1\nEND\n",
                    "call Foo('CALL') ! CALL\nIF(i)=1\nend\n")
         self.config.write_text('[format.keyword-case]\nuppercase=true\n')

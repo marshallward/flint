@@ -2459,11 +2459,14 @@ Alignment takes precedence over exact spacing before the aligned token.
 Keyword case
 ~~~~~~~~~~~~
 
-``keyword-case`` lowercases common statement-leading keywords. Set
-``uppercase = true`` under ``[format.keyword-case]`` for uppercase.
-Only the first keyword changes (``END IF`` becomes ``end IF``).
-Flint skips this rule under preprocessing and when it detects macro
-definitions or preprocessor includes.
+``keyword-case`` lowercases recognized statement keywords, including
+common pairs such as ``END IF``. ``logical-case`` handles logical
+constants, ``intrinsic-case`` handles intrinsic calls and
+``identifier-case`` handles bound data names outside component selectors.
+Each accepts ``uppercase = true`` in its own table. Include defining
+modules to distinguish user functions from intrinsic calls. Flint skips
+these rules under preprocessing and when it detects macro definitions
+or preprocessor includes.
 
 Call wrapping
 ~~~~~~~~~~~~~

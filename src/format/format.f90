@@ -4,11 +4,15 @@ module formatting
     use format_rules, only: declaration_gap, pointer_gap, comma_gap, control_gap, component_gap, power_gap, concat_gap
     use format_rules, only: keyword_case, symbolic_relations
     use format_rules, only: paren_gap, array_gap, slice_gap, logical_gap, named_gap
+    use format_rules, only: logical_case, intrinsic_case, identifier_case
     use declarations, only: spelling
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
     use symbols, only: local_names
     use binding_maps, only: binding_result, binding_map, unbound, opaque_binding, projected
+    use binding_maps, only: intrinsic_binding, data_binding
+    use statement_heads, only: keyword_kind
+    use flint_statements, only: stmt_other
     use semantic_views, only: occurrence_set
     use syntax, only: intrinsic_name, unit_cursor, statement_head, classify_head
     use frontend, only: source_index, token_view, analysis_tokens
@@ -35,7 +39,7 @@ contains
         logical :: enabled(size(rules)),loop,call_stmt,prefix,unary,arithmetic,op,argument,compact,callable
         type(group), allocatable :: stack(:)
         type(edit_batch), intent(out) :: changes
-        type(edit_batch) :: relations
+        type(edit_batch) :: relations,casing
         character(:), allocatable, target :: window(:)
         character(:), pointer :: word,prior,before
         integer :: s,first,last,j,depth,code,scope,nt,extra,position,finish,next
@@ -43,14 +47,14 @@ contains
         type(local_names) :: names
         type(statement_head) :: head,semantic
         type(unit_cursor) :: cursor
-        logical :: header,decl_candidate,expanded,unknown_macros
+        logical :: header,decl_candidate,expanded,unknown_macros,bind
         type(environment) :: raw_macros
 
         ok=linked%valid_for(idx%view)
         if (.not.ok) return
         enabled = opts%enabled
         if (.not.any(enabled(:commas)).and..not.any(enabled(declaration_gap:keyword_case)) &
-            .and..not.enabled(symbolic_relations).and..not.any(enabled(paren_gap:named_gap))) return
+            .and..not.enabled(symbolic_relations).and..not.any(enabled(paren_gap:identifier_case))) return
         if (size(tokens%stmt)<=1) return
         text=>tokens%text
         lo=>tokens%lo
@@ -62,8 +66,12 @@ contains
         unknown_macros=.false.
         if (.not.idx%view%configured) call raw_definitions()
         ! Changing case can introduce a case-sensitive macro reference.
-        if (idx%view%configured.or.unknown_macros.or.raw_macros%used>0) enabled(keyword_case)=.false.
-        if (idx%view%configured.or.unknown_macros.or.raw_macros%used>0) enabled(symbolic_relations)=.false.
+        if (idx%view%configured.or.unknown_macros.or.raw_macros%used>0) then
+            enabled(keyword_case)=.false.
+            enabled(symbolic_relations)=.false.
+            enabled(logical_case:identifier_case)=.false.
+        end if
+        bind=enabled(commas).or.any(enabled(intrinsic_case:identifier_case))
         next=1
         allocate(stack(0:maxval(stmt(2:)-stmt(:size(stmt)-1))))
         nt=stmt(size(stmt))
@@ -72,7 +80,7 @@ contains
         allocate(character(maxval(hi(:nt)-lo(:nt))) :: window(3))
         extra=size(stmt)-1
         scope=0
-        if (enabled(commas)) then
+        if (bind) then
             call names%init(extra+count(v%units%keyword==0))
             allocate(scratch(maxval(v%stmt(2:)-v%stmt(:extra))))
         end if
@@ -92,7 +100,7 @@ contains
             call cursor%advance(v%units,s)
             header=.false.
             if (cursor%opening>0) header=v%units(cursor%opening)%keyword/=0
-            if (enabled(commas)) then
+            if (bind) then
                 if (header) then
                     call names%enter(scope,s)
                 else if (cursor%opening>0) then
@@ -113,7 +121,7 @@ contains
             loop = head%keyword == 'do'
             decl_candidate = v%candidate(s) /= 0 .and. .not.semantic%assignment
             prefix = tokens%candidate(s)/=0.and..not.head%assignment
-            if (decl_candidate.and..not.header.and.semantic%scope_delta==0.and.enabled(commas)) then
+            if (decl_candidate.and..not.header.and.semantic%scope_delta==0.and.bind) then
                 call names%declare(v%text,v%lo,v%hi,v%hash,semantic%code,finish,scope,s,scratch)
             end if
             call_stmt = head%keyword=='call'
@@ -125,6 +133,7 @@ contains
             do j = code,last
                 word => window(mod(j,3)+1)(:hi(j)-lo(j))
                 call fold_span(text,lo(j),hi(j),word)
+                if (any(enabled(logical_case:identifier_case)).or.enabled(keyword_case)) call token_case()
                 if (enabled(symbolic_relations).and..not.stack(depth)%generic) call normalize_relation()
                 op = .false.
                 if (j==head%first_group_end+1.and.head%keyword=='if'.and.word=='call') call_stmt=.true.
@@ -288,6 +297,7 @@ contains
             end do
         end do
         call changes%combine(relations)
+        call changes%combine(casing)
     contains
         subroutine side(t,rule)
             integer, intent(in) :: t,rule
@@ -332,27 +342,77 @@ contains
         end subroutine
 
         subroutine capitalize()
-            character(:), allocatable :: replacement
-            integer :: k
             select case(head%keyword)
             case('program','module','submodule','subroutine','function','contains','use','implicit', &
                  'integer','real','complex','logical','character','type','class','interface','procedure', &
                  'call','return','stop','do','if','elseif','else','where','forall','select','case', &
                  'block','associate','allocate','deallocate','cycle','exit','print','read','write', &
                  'end','endif','enddo','endselect','endtype','endfunction','endsubroutine','endmodule','endprogram')
-                replacement=trim(head%keyword)
+                call recase(code,keyword_case)
             case default
-                return
+                if (keyword_kind(head%keyword)/=stmt_other) call recase(code,keyword_case)
             end select
-            if (source_hi(code)-lo(code)/=len(replacement)) return
-            if (opts%uppercase) then
+        end subroutine
+
+        subroutine token_case()
+            type(binding_result) :: answer
+            logical :: keyword
+            if (word=='.true.'.or.word=='.false.') then
+                if (enabled(logical_case)) call recase(j,logical_case)
+                return
+            end if
+            if (hash(j)==0.or.prior=='%') return
+            if (.not.head%assignment) then
+                if (j==code) return
+                keyword=.false.
+                if (j==code+1) then
+                    select case(head%keyword)
+                    case('end')
+                        keyword=keyword_kind(word)/=stmt_other.or.word=='if'.or.word=='do'.or.word=='select'
+                    case('implicit')
+                        keyword=word=='none'
+                    case('else')
+                        keyword=word=='if'.or.word=='where'
+                    case('select')
+                        keyword=word=='case'.or.word=='type'.or.word=='rank'
+                    case('do')
+                        keyword=word=='while'.or.word=='concurrent'
+                    case('double')
+                        keyword=word=='precision'.or.word=='complex'
+                    end select
+                end if
+                if (word=='then'.and.j==last.and.prior==')') keyword=head%keyword=='if'.or.head%keyword=='elseif'
+                if (header) keyword=keyword.or.j==v%units(cursor%opening)%keyword
+                if (keyword) then
+                    if (enabled(keyword_case)) call recase(j,keyword_case)
+                    return
+                end if
+            end if
+            if (.not.any(enabled(intrinsic_case:identifier_case))) return
+            answer=names%lookup(v%text,v%lo,v%hi,v%hash,j+position-first,scope,.true.,linked)
+            if (answer%kind==data_binding) then
+                if (enabled(identifier_case)) call recase(j,identifier_case)
+            else if (enabled(intrinsic_case).and.j<last.and..not.header) then
+                if (answer%kind/=intrinsic_binding.and.answer%kind/=unbound) return
+                if (prior=='call'.or..not.intrinsic_name(word)) return
+                if (spelling(text,lo,hi,j+1)=='(') call recase(j,intrinsic_case)
+            end if
+        end subroutine
+
+        subroutine recase(t,rule)
+            integer, intent(in) :: t,rule
+            character(:), allocatable :: replacement
+            integer :: k
+            if (source_hi(t)/=hi(t)) return
+            replacement=lower(transfer(text(lo(t)+1:hi(t)),repeat(' ',hi(t)-lo(t))))
+            if (opts%uppercase(rule)) then
                 do k=1,len(replacement)
-                    replacement(k:k)=achar(iachar(replacement(k:k))-32)
+                    if (replacement(k:k)>='a'.and.replacement(k:k)<='z') replacement(k:k)=achar(iachar(replacement(k:k))-32)
                 end do
             end if
             do k=1,len(replacement)
-                if (text(lo(code)+k)==replacement(k:k)) cycle
-                call changes%append(lo(code),source_hi(code),replacement,keyword_case)
+                if (text(lo(t)+k)==replacement(k:k)) cycle
+                call casing%append(lo(t),source_hi(t),replacement,rule)
                 exit
             end do
         end subroutine

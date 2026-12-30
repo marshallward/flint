@@ -222,7 +222,7 @@ Remove spaces around **. Set compact = false to request spaces.
 Remove spaces around //. Set compact = false to request spaces.
 
 # keyword-case
-Lowercase common statement-leading keywords. Set uppercase = true
+Lowercase recognized keywords. Set uppercase = true
 under [format.keyword-case] to capitalize them instead. Skip CPP mode
 and files with macro definitions or includes.
 
@@ -279,3 +279,14 @@ Set compact = true for compact spelling.
 # named-argument-spacing
 Compact keyword assignments in argument lists. Set compact = false
 for spaces around the equals sign.
+
+# logical-case
+Lowercase .TRUE. and .FALSE. Set uppercase = true to uppercase them.
+
+# intrinsic-case
+Lowercase intrinsic call names, excluding known user bindings.
+Set uppercase = true to uppercase them.
+
+# identifier-case
+Lowercase bound data names, excluding component selectors. Set
+uppercase = true for uppercase. Unresolved names are left alone.

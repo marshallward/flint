@@ -11,7 +11,7 @@ module flint_analysis
     use syntax, only: statement
     use binding_maps, only: binding_map
     use formatting, only: policy, propose_spacing, commas, indentation, addition
-    use format_rules, only: continuation_indent, split_statements
+    use format_rules, only: continuation_indent, split_statements, intrinsic_case, identifier_case
     use format_layout, only: propose_layout
     use physical_layout, only: physical_edits
     use format_diagnostics, only: diagnose, diagnostic_batch
@@ -244,7 +244,8 @@ contains
         type(policy), intent(in) :: style
         type(options), intent(in) :: config
         type(analysis_request) :: req
-        req%capture_headers = style%enabled(commas) .or. style%enabled(addition)
+        req%capture_headers = style%enabled(commas) .or. style%enabled(addition).or. &
+            any(style%enabled(intrinsic_case:identifier_case))
         req%semantic = req%capture_headers .or. any(style%enabled(indentation:addition)) .or. &
             style%enabled(continuation_indent).or.style%enabled(split_statements).or. &
             (config%enabled .and. (any(style%enabled(1:commas)).or.any(style%enabled(continuation_indent:))))
@@ -284,7 +285,7 @@ contains
             if (present(project)) then
                 if (.not. present(i)) error stop 'flint_analysis: missing project file index'
                 if (project%bindings_linked) call file_bindings(project%units, i, idx%view, linked, ok)
-            else if (style%enabled(commas) .or. style%enabled(addition)) then
+            else if (style%enabled(commas).or.style%enabled(addition).or.any(style%enabled(intrinsic_case:identifier_case))) then
                 call local%reserve(1)
                 call local%capture(1, self, ok, .false., style%enabled(addition))
                 if (ok) call local%link(.false., ok)

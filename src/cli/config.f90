@@ -11,6 +11,7 @@ module format_config
     use format_rules, only: declaration_gap, concat_gap, keyword_case, split_calls
     use format_rules, only: expand_tabs, continuation_indent
     use format_rules, only: paren_gap, named_gap
+    use format_rules, only: logical_case, identifier_case
     implicit none
     private
     public :: configure, format_option
@@ -247,7 +248,8 @@ contains
                   'indent-cases','flush-labels','align-open')
                 if ((name=='indent-cases'.or.name=='flush-labels').and.r/=indentation) call fail('invalid option: '//key)
                 if (name=='align-open'.and.r/=continuation_indent) call fail('invalid option: '//key)
-                if (name=='uppercase'.and.r/=keyword_case) call fail('invalid option: '//key)
+                if (name=='uppercase'.and.r/=keyword_case.and.(r<logical_case.or.r>identifier_case)) &
+                    call fail('invalid option: '//key)
                 if (name=='strict'.and.(r<assignment.or.r>indentation).and. &
                     (r<declaration_gap.or.r>concat_gap).and.(r<paren_gap.or.r>named_gap)) call fail('invalid option: '//key)
                 if (name=='compact'.and.(r<declaration_gap.or.r>concat_gap).and.(r<paren_gap.or.r>named_gap)) &
@@ -264,7 +266,7 @@ contains
                 if (name=='module-contents') opts%module_contents=flag
                 if (name=='fix') opts%fix(r)=flag
                 if (name=='compact') opts%compact(r)=flag
-                if (name=='uppercase') opts%uppercase=flag
+                if (name=='uppercase') opts%uppercase(r)=flag
                 if (name=='indent-cases') opts%indent_cases=flag
                 if (name=='flush-labels') opts%flush_labels=flag
                 if (name=='align-open') opts%align_open=flag

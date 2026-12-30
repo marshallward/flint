@@ -162,8 +162,8 @@ $(OUT)/flow_loops.o: $(OUT)/control_flow.o $(OUT)/flow_dominance.o
 $(OUT)/form_model.o: $(OUT)/control_syntax.o $(OUT)/declarations.o $(OUT)/scope_syntax.o \
     $(OUT)/semantic_views.o $(OUT)/token_syntax.o
 $(OUT)/format.o: $(OUT)/binding_maps.o $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/declarations.o \
-    $(OUT)/edits.o $(OUT)/format_rules.o $(OUT)/frontend.o $(OUT)/semantic_views.o $(OUT)/symbols.o \
-    $(OUT)/syntax.o
+    $(OUT)/edits.o $(OUT)/flint_statements.o $(OUT)/format_rules.o $(OUT)/frontend.o \
+    $(OUT)/semantic_views.o $(OUT)/statement_heads.o $(OUT)/symbols.o $(OUT)/syntax.o
 $(OUT)/format_layout.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/edits.o $(OUT)/format_rules.o \
     $(OUT)/frontend.o $(OUT)/syntax.o
 $(OUT)/format_output.o: $(OUT)/diff.o $(OUT)/edits.o $(OUT)/format.o
