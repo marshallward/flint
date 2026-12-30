@@ -58,3 +58,18 @@ class LayoutTests(unittest.TestCase):
         self.check('align-assignments,assignment-spacing', 'a=1\nlonger=22\n', 'a      = 1\nlonger = 22\n')
         self.file.write_text("x=1; y=2\nz=1\n\nx=1\n! gap\nlongname=2\n")
         self.invoke('--only', 'align-assignments', '--diff')
+
+    def test_spacing(self):
+        for rule, old, new in [
+            ('declaration', 'integer::i\nx=a(::2)', 'integer :: i\nx=a(::2)'),
+            ('pointer', 'p=>q', 'p => q'),
+            ('comma', 'x=f(a ,b,"c,d")', 'x=f(a, b, "c,d")'),
+            ('control', 'if(x) call f(x)', 'if (x) call f(x)'),
+            ('component', 'x=a % b', 'x=a%b'),
+            ('power', 'x=a ** 2', 'x=a**2'),
+            ('concat', 'x="a" // b', 'x="a"//b'),
+        ]:
+            with self.subTest(rule=rule):
+                self.check(rule + '-spacing', old + '\n', new + '\n')
+        self.config.write_text('[format.power-spacing]\ncompact=false\nstrict=true\n')
+        self.check('power-spacing', 'a=b**  3', 'a=b ** 3')

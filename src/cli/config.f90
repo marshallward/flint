@@ -8,6 +8,7 @@ module format_config
     use cli_help, only: usage
     use conditions, only: identifier
     use format_rules, only: policy, rules, commas, assignment, indentation, trailing, blank_lines
+    use format_rules, only: declaration_gap, concat_gap
     implicit none
     private
     public :: configure, format_option
@@ -240,8 +241,10 @@ contains
             case ('rules','exclude','excluded-functions')
                 if (r/=merge(commas,0,name=='excluded-functions')) call fail('invalid option: '//key)
                 call list(name)
-            case ('strict','do-controls','module-contents','fix')
-                if (name=='strict'.and.(r<assignment.or.r>indentation)) call fail('invalid option: '//key)
+            case ('strict','do-controls','module-contents','fix','compact')
+                if (name=='strict'.and.(r<assignment.or.r>indentation).and. &
+                    (r<declaration_gap.or.r>concat_gap)) call fail('invalid option: '//key)
+                if (name=='compact'.and.(r<declaration_gap.or.r>concat_gap)) call fail('invalid option: '//key)
                 if (name=='do-controls'.and.r/=assignment) call fail('invalid option: '//key)
                 if (name=='module-contents'.and.r/=indentation) call fail('invalid option: '//key)
                 if (name=='fix'.and.r<blank_lines.and.r/=indentation.and.r/=trailing.and.(r<1.or.r>commas)) &
@@ -253,6 +256,7 @@ contains
                 if (name=='do-controls'.and..not.opts%controls_set) opts%controls=flag
                 if (name=='module-contents') opts%module_contents=flag
                 if (name=='fix') opts%fix(r)=flag
+                if (name=='compact') opts%compact(r)=flag
             case ('max')
                 if (r/=blank_lines) call fail('invalid option: '//key)
                 if (src(p:p)=='0'.and.index('box',src(p+1:p+1))==0) then

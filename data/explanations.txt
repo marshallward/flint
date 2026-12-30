@@ -197,3 +197,26 @@ Native flint only; opt in with --only or format.rules
 
 Align trailing comments on consecutive single-statement lines.
 Blank lines, directives and standalone comments separate groups.
+
+# declaration-spacing
+Space both sides of top-level ::. Set compact = true to remove spaces.
+
+# pointer-spacing
+Space both sides of =>. Set compact = true to remove spaces.
+
+# comma-spacing
+Remove space before commas and space after them, including subscripts.
+Set compact = true to remove spaces on both sides.
+
+# control-spacing
+Space before the opening parenthesis in control statements such as IF.
+Set compact = true to omit the space.
+
+# component-spacing
+Remove spaces around %. Set compact = false to request spaces.
+
+# power-spacing
+Remove spaces around **. Set compact = false to request spaces.
+
+# concat-spacing
+Remove spaces around //. Set compact = false to request spaces.

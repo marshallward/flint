@@ -13,11 +13,15 @@ module format_rules
     integer, parameter :: blank_lines=11, final_newline=12
     integer, parameter, public :: continuation_indent=13
     integer, parameter, public :: align_declarations=14, align_assignments=15, align_comments=16
+    integer, parameter, public :: declaration_gap=17, pointer_gap=18, comma_gap=19, control_gap=20, &
+        component_gap=21, power_gap=22, concat_gap=23
     character(25), parameter :: rules(*) = [character(25) :: &
         'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses', &
         'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs', &
         'blank-lines','final-newline','continuation-indent', &
-        'align-declarations','align-assignments','align-comments']
+        'align-declarations','align-assignments','align-comments', &
+        'declaration-spacing','pointer-spacing','comma-spacing','control-spacing', &
+        'component-spacing','power-spacing','concat-spacing']
 
     type policy
         logical :: strict(size(rules))=.false., controls=.false., diff=.false., write_file=.false.
@@ -26,6 +30,7 @@ module format_rules
         logical :: enabled(size(rules))=[rules(:statement_tabs)/='',rules(blank_lines:)=='']
         integer :: max_blank_lines=1
         logical :: fix(size(rules))=rules/=rules(trailing).and.rules/=rules(indentation)
+        logical :: compact(size(rules))=rules==rules(component_gap).or.rules==rules(power_gap).or.rules==rules(concat_gap)
         logical :: only(size(rules))=.false., skip(size(rules))=.false.
         character(:), allocatable :: excluded
     contains

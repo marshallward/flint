@@ -2403,6 +2403,19 @@ and limit blank lines while only reporting missing final newlines::
     [format.final-newline]
     fix = false
 
+Additional spacing rules
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Select ``declaration-spacing`` for top-level ``::``, ``pointer-spacing``
+for ``=>``, ``control-spacing`` for the gap in ``if (`` and similar
+controls, or ``comma-spacing`` for commas including array subscripts.
+Set ``compact = true`` in the corresponding rule table to omit spaces.
+``component-spacing`` (``%``), ``power-spacing`` (``**``) and
+``concat-spacing`` (``//``) default to compact. Set ``compact = false``
+to request spaces and ``strict = true`` for exactly one space.
+The dedicated comma and pointer rules take precedence over the older
+callable and operator rules. Each accepts ``fix = false`` for reports.
+
 Column alignment
 ~~~~~~~~~~~~~~~~
 

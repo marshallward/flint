@@ -1,6 +1,7 @@
 module formatting
     use format_rules, only: policy, rules, assignment, operators, commas, indentation, addition
     use format_rules, only: trailing, statement_length, line_length, mixed_indent, statement_tabs
+    use format_rules, only: declaration_gap, pointer_gap, comma_gap, control_gap, component_gap, power_gap, concat_gap
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
     use symbols, only: local_names
@@ -44,7 +45,8 @@ contains
         ok=linked%valid_for(idx%view)
         if (.not.ok) return
         enabled = opts%enabled
-        if (.not. any(enabled(:commas)) .or. size(tokens%stmt) <= 1) return
+        if (.not.any(enabled(:commas)).and..not.any(enabled(declaration_gap:concat_gap))) return
+        if (size(tokens%stmt)<=1) return
         text=>tokens%text
         lo=>tokens%lo
         hi=>tokens%hi
@@ -118,8 +120,34 @@ contains
                 if (j==head%first_group_end+1.and.head%keyword=='if'.and.word=='call') call_stmt=.true.
                 select case(word)
                 case ('::')
+                    if (depth==0) call boundary(declaration_gap)
                     prefix = .false.
+                case ('%')
+                    call boundary(component_gap)
+                case ('**')
+                    if (.not.stack(depth)%generic) call boundary(power_gap)
+                case ('//')
+                    if (.not.stack(depth)%generic) call boundary(concat_gap)
+                case ('=>')
+                    op=.true.
+                    if (enabled(pointer_gap)) then
+                        call boundary(pointer_gap)
+                    else if (.not.prefix.and..not.stack(depth)%generic) then
+                        call around(operators,' ')
+                    end if
                 case ('(','[','(/','{')
+                    if (word=='('.and..not.head%assignment.and.enabled(control_gap)) then
+                        if (j==code+1) then
+                            select case(prior)
+                            case('if','where','forall','elseif','associate','selectcase','selecttype','selectrank')
+                                call boundary(control_gap,before_only=.true.)
+                            end select
+                        else if (j==code+2) then
+                            if ((loop.and.(prior=='while'.or.prior=='concurrent')).or. &
+                                (head%keyword=='select'.and.(prior=='case'.or.prior=='type'.or.prior=='rank')).or. &
+                                (head%keyword=='else'.and.prior=='if')) call boundary(control_gap,before_only=.true.)
+                        end if
+                    end if
                     argument = .false.
                     callable = .false.
                     if (j > code .and. word == '(') then
@@ -165,7 +193,14 @@ contains
                         call around(assignment,' ')
                     end if
                 case (',')
-                    if (loop .and. opts%controls .and. depth == 0) then
+                    if (enabled(comma_gap)) then
+                        call gap(j-1,comma_gap,'')
+                        if (opts%compact(comma_gap)) then
+                            call gap(j,comma_gap,'')
+                        else
+                            call gap(j,comma_gap,' ')
+                        end if
+                    else if (loop .and. opts%controls .and. depth == 0) then
                         call gap(j,assignment,'')
                     else if (stack(depth)%callable) then
                         call gap(j,commas,' ')
@@ -176,7 +211,7 @@ contains
                     case ('+','-','*','/')
                         arithmetic = .true.
                         op = .true.
-                    case ('=>','<','>','<=','>=','==','/=')
+                    case ('<','>','<=','>=','==','/=')
                         op = .true.
                     case ('.true.','.false.')
                     case default
@@ -284,6 +319,16 @@ contains
             answer=names%lookup(v%text,v%lo,v%hi,v%hash,k,scope,.true.,linked)
             if (answer%kind/=unbound.and.answer%kind/=opaque_binding) found=answer%callable()
         end function
+
+        subroutine boundary(rule,before_only)
+            integer, intent(in) :: rule
+            logical, optional, intent(in) :: before_only
+            integer :: width
+            if (.not.enabled(rule)) return
+            width=merge(0,1,opts%compact(rule))
+            call gap(j-1,rule,repeat(' ',width))
+            if (.not.present(before_only)) call gap(j,rule,repeat(' ',width))
+        end subroutine
 
         subroutine around(rule,replacement)
             integer, intent(in) :: rule

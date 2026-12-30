@@ -11,7 +11,7 @@ module flint_analysis
     use syntax, only: statement
     use binding_maps, only: binding_map
     use formatting, only: policy, propose_spacing, commas, indentation, addition
-    use format_rules, only: continuation_indent
+    use format_rules, only: continuation_indent, declaration_gap, concat_gap
     use format_layout, only: propose_layout
     use format_diagnostics, only: diagnose, diagnostic_batch
     use source_edits, only: edit_batch
@@ -245,7 +245,7 @@ contains
         req%capture_headers = style%enabled(commas) .or. style%enabled(addition)
         req%semantic = req%capture_headers .or. any(style%enabled(indentation:addition)) .or. &
             style%enabled(continuation_indent).or. &
-            (config%enabled .and. any(style%enabled(1:commas)))
+            (config%enabled .and. (any(style%enabled(1:commas)).or.any(style%enabled(declaration_gap:concat_gap))))
         req%physical_units = .not. req%semantic
     end function format_request
 
