@@ -2452,6 +2452,15 @@ symbolic operators such as ``/=``. It preserves generic operator names
 and follows the same macro restrictions as ``keyword-case``.
 Use ``operator-spacing`` separately to change surrounding whitespace.
 
+Statement organization
+~~~~~~~~~~~~~~~~~~~~~~
+
+``split-statements`` replaces a single semicolon between statements
+with a line break, preserving the line's leading spaces. Combine with
+``indentation`` to indent each statement according to its block.
+Semicolons in strings and comments are preserved. Preprocessed files
+and files with CPP directives are skipped.
+
 Formatter configuration
 ~~~~~~~~~~~~~~~~~~~~~~~
 

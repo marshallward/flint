@@ -234,3 +234,7 @@ if a resulting line would still be too long.
 # symbolic-relations
 Replace .eq., .ne., .lt., .le., .gt. and .ge. in expressions with
 ==, /=, <, <=, > and >=. Select operator-spacing separately for spaces.
+
+# split-statements
+Place semicolon-separated statements on separate lines. Keep the
+original indentation or select indentation to use block depth.

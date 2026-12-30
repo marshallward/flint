@@ -2,10 +2,10 @@
 ! structure; indentation and all reported locations refer to physical bytes.
 module format_diagnostics
     use iso_fortran_env, only: int64,int8
-    use bulk_scanner, only: code_token, signature
+    use bulk_scanner, only: code_token, signature, directive
     use source_edits, only: edit_batch
     use formatting, only: policy, indentation, addition
-    use format_rules, only: continuation_indent
+    use format_rules, only: continuation_indent, split_statements
     use semantic_views, only: semantic_source
     use expression_bindings, only: association_at
     use expression_types, only: association_table, collect_associations
@@ -95,7 +95,8 @@ contains
             i=i+1
         end do
         finish(line)=size(text)
-        if (opts%enabled(indentation).or.opts%enabled(continuation_indent)) call check_indent()
+        if (opts%enabled(indentation).or.opts%enabled(continuation_indent).or.opts%enabled(split_statements)) &
+            call check_indent()
         if (opts%enabled(addition)) call check_additions()
     contains
         function word(t) result(key)
@@ -109,6 +110,8 @@ contains
             type(indentation_levels), allocatable :: layout(:)
             integer :: parent,step,action,base,t,row,checked,first,prior,left
             integer(int64) :: expected,shared
+            logical :: separate
+            separate=opts%enabled(split_statements).and.present(edits).and..not.v%configured.and..not.any(kinds==directive)
             allocate(layout(0:ubound(st,1)))
             row=1
             prior=0
@@ -130,13 +133,14 @@ contains
                 end do
                 first=row
                 if (first/=prior) shared=expected
-                if (first==prior.and.st(s)%opens) expected=shared
+                if (first==prior.and.st(s)%opens.and..not.(separate.and.opts%fix(split_statements))) expected=shared
                 prior=first
                 base=0
                 do while(start(row)+base<=finish(row))
                     if (text(start(row)+base)/=' ') exit
                     base=base+1
                 end do
+                if (separate.and.s>1) call separate_statement(row,base,expected)
                 action=0
                 if (st(s)%action>0) action=v%source_lo(st(s)%action)+1
                 step=opts%continuation
@@ -154,7 +158,8 @@ contains
                     end do
                     if (row==checked) cycle
                     checked=row
-                    call check_line(row,first,expected,base,step,left+1==action)
+                    if (opts%enabled(indentation).or.opts%enabled(continuation_indent)) &
+                        call check_line(row,first,expected,base,step,left+1==action)
                 end do
                 if (st(s)%opens) then
                     step=opts%width
@@ -165,6 +170,32 @@ contains
                     layout(s)=indentation_levels(expected,expected+step)
                 end if
             end do
+        end subroutine
+
+        subroutine separate_statement(row,base,expected)
+            integer, intent(in) :: row,base
+            integer(int64), intent(in) :: expected
+            integer :: a,b,p,width
+            character(:), allocatable :: eol
+            a=hi(stmt(s))
+            b=lo(stmt(s)+1)
+            if (a<start(row).or.b<=a) return
+            if (count(text(a+1:b)==';')/=1) return
+            if (any(text(a+1:b)/=';'.and.text(a+1:b)/=' '.and.text(a+1:b)/=achar(9))) return
+            width=base
+            if (opts%enabled(indentation).and.opts%fix(indentation)) then
+                if (expected>132) return
+                width=int(expected)
+            end if
+            p=finish(row)+1
+            eol=achar(10)
+            if (p<=size(text)) then
+                eol=transfer(text(p:start(row+1)-1),repeat(' ',start(row+1)-p))
+            else if (row>1) then
+                p=finish(row-1)+1
+                eol=transfer(text(p:start(row)-1),repeat(' ',start(row)-p))
+            end if
+            call edits%append(a,b,eol//repeat(' ',width),split_statements)
         end subroutine
 
         subroutine check_line(row,first,expected,base,step,action)

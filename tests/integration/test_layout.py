@@ -96,3 +96,8 @@ class LayoutTests(unittest.TestCase):
         self.check('symbolic-relations,operator-spacing', 'ok=a.le.b\n', 'ok=a <= b\n')
         self.file.write_text('interface operator(.eq.)\nend interface\n')
         self.invoke('--only', 'symbolic-relations', '--diff')
+
+    def test_split_statements(self):
+        self.check('split-statements', "  x=';'; y=1;z=3 ! ;\r\n", "  x=';'\r\n  y=1\r\n  z=3 ! ;\r\n")
+        self.check('split-statements,indentation', 'subroutine s\nif (a) then;x=2;endif\nend',
+                   'subroutine s\n    if (a) then\n        x=2\n    endif\nend')

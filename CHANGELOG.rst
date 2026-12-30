@@ -5,6 +5,11 @@ Changelog
 Unreleased
 ==========
 
+* Add native block and continuation indentation fixes, column alignment,
+  independent spacing controls and keyword case. Opt in to call wrapping,
+  symbolic comparisons and splitting semicolon-separated statements with
+  ``--only`` or ``format.rules``. Use per-rule ``fix = false`` for reports.
+
 * Native ``flint format`` can trim trailing whitespace, limit consecutive
   blank lines and add a missing final newline. Select cleanup rules with
   ``--only`` and preview changes with ``--diff``. Existing configurations

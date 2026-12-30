@@ -11,7 +11,7 @@ module flint_analysis
     use syntax, only: statement
     use binding_maps, only: binding_map
     use formatting, only: policy, propose_spacing, commas, indentation, addition
-    use format_rules, only: continuation_indent
+    use format_rules, only: continuation_indent, split_statements
     use format_layout, only: propose_layout
     use format_diagnostics, only: diagnose, diagnostic_batch
     use source_edits, only: edit_batch
@@ -244,7 +244,7 @@ contains
         type(analysis_request) :: req
         req%capture_headers = style%enabled(commas) .or. style%enabled(addition)
         req%semantic = req%capture_headers .or. any(style%enabled(indentation:addition)) .or. &
-            style%enabled(continuation_indent).or. &
+            style%enabled(continuation_indent).or.style%enabled(split_statements).or. &
             (config%enabled .and. (any(style%enabled(1:commas)).or.any(style%enabled(continuation_indent:))))
         req%physical_units = .not. req%semantic
     end function format_request
@@ -292,7 +292,8 @@ contains
                     ok = .true. ! Incomplete scopes still allow conservative physical edits.
                 end if
             end if
-            if (ok .and. (any(style%enabled(indentation:addition)).or.style%enabled(continuation_indent))) &
+            if (ok .and. (any(style%enabled(indentation:addition)).or.style%enabled(continuation_indent) &
+                .or.style%enabled(split_statements))) &
                 call diagnose(style, self%source%text, v%lo, v%source_hi, v%stmt, idx%ends(:idx%lexemes), &
                               idx%kinds(:idx%lexemes), idx%view, linked, plan%report, ok, layout)
             if (.not. ok) then
