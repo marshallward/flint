@@ -2435,6 +2435,15 @@ Only the first keyword changes (``END IF`` becomes ``end IF``).
 Flint skips this rule under preprocessing and when it detects macro
 definitions or preprocessor includes.
 
+Call wrapping
+~~~~~~~~~~~~~
+
+``split-calls`` breaks single-line ``call`` statements after each outer
+argument comma when code exceeds ``[format.split-calls]`` ``width``
+(default and maximum 132). It uses the continuation indentation setting.
+Already continued calls, files with CPP directives, calls with tabs or
+non-ASCII code and calls that cannot fit this way are left alone.
+
 Formatter configuration
 ~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -225,3 +225,8 @@ Remove spaces around //. Set compact = false to request spaces.
 Lowercase common statement-leading keywords. Set uppercase = true
 under [format.keyword-case] to capitalize them instead. Skip CPP mode
 and files with macro definitions or includes.
+
+# split-calls
+Wrap long single-line CALL statements after outer argument commas.
+Set width under [format.split-calls] (default 132). Leave calls alone
+if a resulting line would still be too long.

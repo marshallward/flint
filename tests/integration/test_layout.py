@@ -82,3 +82,10 @@ class LayoutTests(unittest.TestCase):
                    'SUBROUTINE s\n    CALL Foo()\nEND\n')
         self.file.write_text('#define CALL X\ncall Foo()\n')
         self.invoke('--only', 'keyword-case', '--diff')
+
+    def test_split_calls(self):
+        self.config.write_text('[format.split-calls]\nwidth=22\n')
+        self.check('split-calls,comma-spacing', "call run(alpha,f(a,b),'x,y') ! note\r\n",
+                   "call run(alpha, &\r\n        f(a, b), &\r\n        'x,y') ! note\r\n")
+        self.file.write_text("call f('one very long literal', x)\n")
+        self.invoke('--only', 'split-calls', '--diff')

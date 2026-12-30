@@ -2,7 +2,7 @@ module line_checks
     use iso_fortran_env, only: int8
     use bulk_scanner, only: blank, comment, newline, space_gap, signature, inactive_bit
     use formatting, only: policy, rules, trailing, statement_length, line_length, mixed_indent, statement_tabs
-    use format_rules, only: blank_lines, final_newline
+    use format_rules, only: blank_lines, final_newline, split_calls
     use source_edits, only: edit, edit_batch
     implicit none
     private
@@ -164,16 +164,19 @@ contains
         subroutine validate_spacing(last,code)
             integer, intent(in) :: last,code
             integer :: start,delta,j
+            logical :: wrapped
+            wrapped=.false.
             start=next
             delta=0
             do while(next<=n)
                 associate(e=>changes(next))
                     if (e%first>=last) exit
+                    if (e%tag==split_calls.and.opts%fix(split_calls)) wrapped=.true.
                     if (opts%fix(e%tag)) delta=delta+len(e%replacement)-(e%last-e%first)
                 end associate
                 next=next+1
             end do
-            if (delta>0) then
+            if (delta>0.and..not.wrapped) then
                 if (overflow(code,code_limit-delta)<=code) then
                     call blocked(statement_length,'code would exceed 132 characters')
                     return

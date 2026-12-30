@@ -2,6 +2,8 @@
 ! line, directive, continuation or second statement always ends a group.
 module format_layout
     use format_rules, only: policy, align_declarations, align_assignments, align_comments
+    use format_rules, only: split_calls, indentation
+    use bulk_scanner, only: directive
     use frontend, only: source_index, token_view
     use source_edits, only: edit_batch
     use syntax, only: classify_head, statement_head
@@ -11,6 +13,7 @@ module format_layout
     public :: propose_layout
     type row
         integer :: start=0, finish=0, code=0, comment=0, mark=0, rule=0
+        logical :: call_stmt=.false.
     end type
 contains
     subroutine propose_layout(opts,text,v,idx,changes)
@@ -23,7 +26,7 @@ contains
         type(statement_head) :: head
         integer :: s,t,a,b,left,right,first,last,depth,next,kept
         character(16) :: word
-        if (.not.any(opts%enabled(align_declarations:align_comments))) return
+        if (.not.any(opts%enabled(align_declarations:align_comments)).and..not.opts%enabled(split_calls)) return
         allocate(rows(size(v%stmt)-1))
         next=1
         do s=1,size(rows)
@@ -64,6 +67,7 @@ contains
             rows(s)%start=a+1
             rows(s)%finish=b
             rows(s)%code=right
+            rows(s)%call_stmt=head%keyword=='call'
             depth=0
             do t=first,last
                 word=spelling(v%text,v%lo,v%hi,t)
@@ -81,6 +85,8 @@ contains
                 end select
             end do
         end do
+        if (opts%enabled(split_calls).and..not.idx%view%configured.and. &
+            .not.any(idx%kinds(:idx%lexemes)==directive)) call wrap_calls()
         do t=align_declarations,align_comments
             if (opts%enabled(t)) call align(t)
         end do
@@ -98,6 +104,97 @@ contains
         end do
         changes%count=kept
     contains
+        ! Replace only gaps after outer argument separators. Measure the
+        ! planned spelling so spacing and indentation need no second pass.
+        subroutine wrap_calls()
+            type(edit_batch) :: extra
+            integer :: i,j,k,p,q,d,n,base,width,part,offset,at,prior(255),cuts(255)
+            character(:), allocatable :: eol,replacement
+            k=1
+            calls: do i=1,size(rows)
+                if (.not.rows(i)%call_stmt) cycle
+                associate(r=>rows(i))
+                    p=v%stmt(i)+1
+                    q=v%stmt(i+1)
+                    base=v%lo(p)-r%start+1
+                    width=r%code-r%start+1
+                    do while(k<=changes%count)
+                        if (changes%items(k)%first>=r%start-1) exit
+                        k=k+1
+                    end do
+                    do j=k,changes%count
+                        associate(e=>changes%items(j))
+                            if (e%first>=r%code) exit
+                            if (.not.opts%fix(e%tag)) cycle
+                            width=width+len(e%replacement)-(e%last-e%first)
+                            if (e%tag==indentation) base=len(e%replacement)
+                        end associate
+                    end do
+                    if (width<=opts%call_width.or.base>132-opts%continuation) cycle
+                    n=0
+                    d=0
+                    do j=p,q
+                        select case(spelling(v%text,v%lo,v%hi,j))
+                        case('(','[','(/')
+                            d=d+1
+                        case(')',']','/)')
+                            d=d-1
+                        case(',')
+                            if (d/=1) cycle
+                            if (n==size(cuts).or.j==q) cycle calls
+                            n=n+1
+                            cuts(n)=j
+                        end select
+                    end do
+                    if (n==0.or.d/=0) cycle
+                    prior=0
+                    offset=r%start-1
+                    part=0
+                    do j=1,n+1
+                        at=r%code
+                        if (j<=n) at=v%source_hi(cuts(j))
+                        part=part+at-offset
+                        do while(k<=changes%count)
+                            associate(e=>changes%items(k))
+                                if (e%first>at) exit
+                                if (e%first==at) then
+                                    if (j<=n) prior(j)=k
+                                else if (opts%fix(e%tag)) then
+                                    part=part+len(e%replacement)-(e%last-e%first)
+                                end if
+                            end associate
+                            k=k+1
+                        end do
+                        if (part+merge(2,0,j<=n)>opts%call_width) cycle calls
+                        if (j<=n) offset=v%lo(cuts(j)+1)
+                        part=base+opts%continuation
+                    end do
+                    eol=achar(10)
+                    if (r%finish<size(text)) then
+                        if (text(r%finish+1)==achar(13)) then
+                            eol=achar(13)
+                            if (r%finish+1<size(text)) then
+                                if (text(r%finish+2)==achar(10)) eol=eol//achar(10)
+                            end if
+                        end if
+                    else if (r%start>2) then
+                        if (text(r%start-2)==achar(13)) eol=achar(13)//achar(10)
+                    end if
+                    replacement=' &'//eol//repeat(' ',base+opts%continuation)
+                    do j=1,n
+                        if (prior(j)>0.and.(opts%fix(split_calls).or..not.(opts%diff.or.opts%write_file))) then
+                            changes%items(prior(j))%replacement=replacement
+                            changes%items(prior(j))%tag=split_calls
+                        else
+                            call extra%append(v%source_hi(cuts(j)),v%lo(cuts(j)+1),replacement,split_calls)
+                        end if
+                    end do
+                    if (opts%fix(split_calls)) r%start=0
+                end associate
+            end do calls
+            call changes%combine(extra)
+        end subroutine
+
         logical function eligible(i,rule)
             integer, intent(in) :: i,rule
             eligible=rows(i)%start>0.and.merge(rows(i)%comment>0,rows(i)%rule==rule,rule==align_comments)

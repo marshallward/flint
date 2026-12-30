@@ -163,8 +163,8 @@ $(OUT)/form_model.o: $(OUT)/control_syntax.o $(OUT)/declarations.o $(OUT)/scope_
     $(OUT)/semantic_views.o $(OUT)/token_syntax.o
 $(OUT)/format.o: $(OUT)/binding_maps.o $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/edits.o \
     $(OUT)/format_rules.o $(OUT)/frontend.o $(OUT)/semantic_views.o $(OUT)/symbols.o $(OUT)/syntax.o
-$(OUT)/format_layout.o: $(OUT)/declarations.o $(OUT)/edits.o $(OUT)/format_rules.o $(OUT)/frontend.o \
-    $(OUT)/syntax.o
+$(OUT)/format_layout.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/edits.o $(OUT)/format_rules.o \
+    $(OUT)/frontend.o $(OUT)/syntax.o
 $(OUT)/format_output.o: $(OUT)/diff.o $(OUT)/edits.o $(OUT)/format.o
 $(OUT)/formats.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/semantic_views.o
 $(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/continuations.o $(OUT)/expansion.o $(OUT)/fixed.o \

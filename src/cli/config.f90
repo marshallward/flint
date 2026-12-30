@@ -8,7 +8,7 @@ module format_config
     use cli_help, only: usage
     use conditions, only: identifier
     use format_rules, only: policy, rules, commas, assignment, indentation, trailing, blank_lines
-    use format_rules, only: declaration_gap, concat_gap, keyword_case
+    use format_rules, only: declaration_gap, concat_gap, keyword_case, split_calls
     implicit none
     private
     public :: configure, format_option
@@ -268,6 +268,11 @@ contains
                     opts%max_blank_lines=positive_integer()
                 end if
             case ('width','continuation-width','declaration-continuation-width')
+                if (r==split_calls.and.name=='width') then
+                    opts%call_width=positive_integer()
+                    if (opts%call_width>132) call fail('call width exceeds 132')
+                    return
+                end if
                 if (r/=indentation) call fail('invalid option: '//key)
                 num=positive_integer()
                 if (name=='width') opts%width=num
