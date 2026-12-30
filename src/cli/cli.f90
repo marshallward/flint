@@ -13,7 +13,7 @@ module flint_cli
     use flint_source, only: input_file => source_file, source_fragment, name_match, index_file, metrics
     use preprocessing, only: header_cache
     use flint_analysis, only: analysis_file, analysis_set, analysis_request, format_plan, format_request, document
-    use paths, only: files, nfiles, selection, filter, open_output, discover_headers, add_dependencies
+    use paths, only: files, nfiles, selection, filter, open_output, discover_headers, add_dependencies, canonical
     use tagging, only: tag_source, list_features, tag_expanded
     use source_output, only: show_match, show_outline
     use doc_checks, only: check_docs
@@ -241,7 +241,7 @@ contains
             type(format_plan) :: plan
             logical :: analyzed
             call file%load(results(i)%path,analyzed,cli%config,request,results(i)%snapshot)
-            if (analyzed) call file%prepare_format(cli%style,plan,project,i)
+            if (analyzed) call file%prepare_format(cli%style,plan,project,i,format_path_key(results(i)%path))
             !$omp ordered
             results(i)%failed=.not.analyzed
             if (analyzed) call emit_format(results(i),file,plan)
@@ -278,6 +278,13 @@ contains
             ! above must supply a usable summary because that is their only role.
             call file%take_snapshot(results(i)%snapshot)
         end subroutine
+
+        function format_path_key(path) result(key)
+            character(*), intent(in) :: path
+            character(:), allocatable :: key
+            key=''
+            if (allocated(cli%style%protect)) key=canonical(path)
+        end function
 
         subroutine emit_format(info,file,plan)
             type(result), intent(inout) :: info
@@ -361,7 +368,7 @@ contains
                 info%failed=.not.ok
                 if (.not.ok) write(error_unit,'(a)') info%path//': incomplete documentation scope'
             else if (cli%action==cmd_format) then
-                call file%prepare_format(cli%style,plan)
+                call file%prepare_format(cli%style,plan,path=format_path_key(info%path))
                 call emit_format(info,file,plan)
             else if (cli%tags%expanded) then
                 call tag_expanded(cli%json,cli%tags,info%path,file,cli%config,ok)

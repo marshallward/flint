@@ -52,15 +52,44 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual(self.file.read_text(), source)
 
     def test_protected(self):
-        section = ('! FLINT: off  \r\nif(a)then\r\nx=1  \r\n!flint: off\r\n\r\n\r\n'
-                   '! flint: on\r\np=3\r\n! flint: format on\t\r\n')
+        self.check('assignment-spacing', '! flint: off\nx=1\n! flint: on\n', '! flint: off\nx = 1\n! flint: on\n')
+        self.config.write_text('[format]\nprotect=["input.f90:STEP", "input.f90:other"]\n')
+        section = ('SUBROUTINE Step  \r\nif(a)then\r\nx=1  \r\n\r\n\r\nendif\r\nend subroutine  \r\n'
+                   'subroutine other\r\np=3\r\nend\r\n')
         self.check('assignment-spacing,indentation,blank-lines,trailing-whitespace,keyword-case',
-                   section + "y='! flint: off'\r\nendif\r\n",
-                   section + "    y = '! flint: off'\r\nendif\r\n")
-        source = '#if 0\n! flint: off\nx=1  \n#endif\na=4'
+                   section + 'subroutine work\r\ny=2\r\nend\r\n',
+                   section + 'subroutine work\r\n    y = 2\r\nend\r\n')
+        self.file.write_bytes(section.encode())
+        self.invoke('--only', 'assignment-spacing,trailing-whitespace', '--write')
+        self.assertEqual(self.file.read_bytes(), section.encode())
+
+    def test_protected_paths(self):
+        src = self.root / 'src'
+        src.mkdir()
+        self.config.write_text('[format]\nprotect=["src/input.f90:step"]\n')
+        source = 'subroutine step\n#if 0\nx=1  \n#endif\na=4\nend\n'
+        protected = src / self.file.name
+        protected.write_text(source)
         self.file.write_text(source)
-        self.invoke('--cpp', '--only', 'assignment-spacing,trailing-whitespace,final-newline', '--write')
-        self.assertEqual(self.file.read_text(), source)
+        cmd = [os.environ['FLINT_NATIVE'], 'format', '--cpp', '--write', '--only',
+               'assignment-spacing,trailing-whitespace,callable-comma-spacing', 'input.f90', '../input.f90']
+        subprocess.run(cmd, cwd=src, capture_output=True, check=True)
+        self.assertEqual(protected.read_text(), source)
+        self.assertEqual(self.file.read_text(), source.replace('a=4', 'a = 4').replace('1  ', '1'))
+
+    def test_invalid_protection(self):
+        source = 'subroutine step\nx=1\n'
+        self.file.write_text(source)
+        for entry in ['input.f90:missing', 'input.f90:step', 'input.f90:', 'missing.f90:step', 'step', 'input.f90:1-2']:
+            self.config.write_text(f'[format]\nprotect=["{entry}"]\n')
+            self.invoke('--only', 'assignment-spacing', '--write', status=2)
+            self.assertEqual(self.file.read_text(), source)
+
+    def test_protect_contained_unit(self):
+        self.config.write_text('[format]\nprotect=["input.f90:step"]\n')
+        body = 'subroutine step\nx=1\ncontains\nsubroutine inner\ny=2\nend\nend subroutine step\n'
+        self.check('assignment-spacing', 'module m\ncontains\n' + body + 'subroutine s\nz=3\nend\nend module\n',
+                   'module m\ncontains\n' + body + 'subroutine s\nz = 3\nend\nend module\n')
 
     def test_physical_layout(self):
         self.check('expand-tabs', "\tx\t= 'a\tb' !\t\n", "    x   = 'a\tb' !\t\n")
@@ -179,9 +208,7 @@ X=[1,2,3]; i=2
 if(X(i).gt.0)THEN
 print *, 'Literal  ; ! &', SUM(X(1 : i)),i
 endif
-! flint: off
 print *, 'off  '  ! keep
-! flint: on
 end
 """)
 

@@ -85,8 +85,9 @@ Real-addition grouping and length checks are diagnostic only. The Python
 formatter retains its own smaller set of editable rules.
 
 Wrapping operates on single-line statements with supported break points.
-Import sorting skips renames and generic specifications. Use protected
-regions around source that must remain byte-for-byte intact. Physical
+Import sorting skips renames and generic specifications. Use
+``format.protect`` in ``flint.toml`` for named units that must remain
+byte-for-byte intact. Physical
 cleanup checks include inactive preprocessor branches. Case conversion,
 structural transformations and alignment have additional restrictions
 described in the `formatter reference <cli.rst#native-formatter>`_.

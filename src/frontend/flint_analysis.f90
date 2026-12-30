@@ -249,13 +249,14 @@ contains
         req%semantic = req%capture_headers .or. any(style%enabled(indentation:addition)) .or. &
             style%enabled(continuation_indent).or.style%enabled(split_statements).or. &
             (config%enabled .and. (any(style%enabled(1:commas)).or.any(style%enabled(continuation_indent:))))
-        req%physical_units = .not. req%semantic
+        req%physical_units = .not.req%semantic.or.allocated(style%protect)
     end function format_request
 
-    subroutine prepare_format(self, style, plan, project, i)
+    subroutine prepare_format(self, style, plan, project, i, path)
         class(analysis_file), target, intent(in) :: self
         type(policy), intent(in) :: style
         type(format_plan), intent(out) :: plan
+        character(*), optional, intent(in) :: path
         type(analysis_set), optional, intent(in) :: project
         integer, optional, intent(in) :: i
         type(analysis_set), target :: local
@@ -303,7 +304,8 @@ contains
                 plan%failure = 'inconsistent analysis snapshot'
                 return
             end if
-            call protected_lines(self%source%text,idx%ends(:idx%lexemes),idx%kinds(:idx%lexemes),plan%protected)
+            call protected_lines(style,path,v,idx%ends(:idx%lexemes),idx%kinds(:idx%lexemes),plan%protected,plan%failure)
+            if (allocated(plan%failure)) return
             call propose_spacing(style, v, idx, linked, plan%changes, ok)
             call plan%changes%combine(layout)
             if (ok) call propose_layout(style,self%source%text,v,idx,plan%changes)
@@ -314,16 +316,17 @@ contains
 
     ! Return just the applicable spacing edits. This variant never emits
     ! diagnostics or writes files, even when the policy requests a diff.
-    subroutine spacing_edits(self, style, changes, ok, blocked, project, i)
+    subroutine spacing_edits(self, style, changes, ok, blocked, project, i, path)
         class(analysis_file), intent(in) :: self
         type(policy), intent(in) :: style
         type(edit_batch), intent(out) :: changes
         logical, intent(out) :: ok, blocked
+        character(*), optional, intent(in) :: path
         type(analysis_set), optional, intent(in) :: project
         integer, optional, intent(in) :: i
         type(format_plan) :: plan
         blocked = .false.
-        call self%prepare_format(style, plan, project, i)
+        call self%prepare_format(style, plan, project, i, path)
         ok = .not. allocated(plan%failure)
         if (.not. ok) return
         call move_alloc(plan%changes%items, changes%items)

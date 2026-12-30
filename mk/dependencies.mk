@@ -214,7 +214,8 @@ $(OUT)/json_output.o: $(OUT)/declarations.o
 $(OUT)/kind_queries.o: $(OUT)/array_specs.o $(OUT)/declarations.o $(OUT)/expressions.o \
     $(OUT)/flint_lexical.o $(OUT)/flint_processor.o $(OUT)/intrinsic_arguments.o \
     $(OUT)/intrinsic_catalog.o $(OUT)/semantic_views.o $(OUT)/type_facts.o
-$(OUT)/line_checks.o: $(OUT)/bulk.o $(OUT)/edits.o $(OUT)/format.o $(OUT)/format_rules.o
+$(OUT)/line_checks.o: $(OUT)/bulk.o $(OUT)/edits.o $(OUT)/format.o $(OUT)/format_rules.o \
+    $(OUT)/frontend.o
 $(OUT)/local_lifetimes.o: $(OUT)/array_characteristics.o $(OUT)/array_values.o \
     $(OUT)/attribute_inquiries.o $(OUT)/declarations.o $(OUT)/declared_types.o \
     $(OUT)/macro_records.o $(OUT)/procedure_interfaces.o $(OUT)/semantic_views.o $(OUT)/syntax.o \

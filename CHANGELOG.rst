@@ -5,7 +5,7 @@ Changelog
 Unreleased
 ==========
 
-* Protect source regions with ``! flint: off`` and ``! flint: on``.
+* Protect named program units with ``format.protect`` in ``flint.toml``.
   Add native policies for tab expansion, comment and directive layout,
   blank lines, delimiter spacing, case, declaration and expression
   wrapping, explicit unit endings and import ordering.

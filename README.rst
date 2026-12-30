@@ -160,8 +160,8 @@ alignment, spelling, line wrapping and import ordering. For example::
     flint format --only indentation,assignment-spacing --diff src/
     flint format --only indentation,assignment-spacing --write src/
 
-Enclose protected source in standalone ``! flint: off`` and
-``! flint: on`` comments. See the `native formatter reference
+Use ``format.exclude`` for whole files and ``format.protect`` for named
+program units in ``flint.toml``. See the `native formatter reference
 <docs/cli.rst#native-formatter>`_ for rule settings and safety limits.
 
 ``docs generate`` writes reStructuredText pages, one per module. Use a

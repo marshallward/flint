@@ -1,6 +1,7 @@
 module line_checks
     use iso_fortran_env, only: int8
-    use bulk_scanner, only: blank, comment, newline, space_gap, signature, inactive_bit, lower
+    use bulk_scanner, only: blank, comment, newline, space_gap, signature, inactive_bit, matches_key
+    use frontend, only: token_view
     use formatting, only: policy, rules, trailing, statement_length, line_length, mixed_indent, statement_tabs
     use format_rules, only: blank_lines, final_newline, split_calls, split_statements, align_comments
     use format_rules, only: procedure_blanks, block_blanks, declaration_blank
@@ -14,48 +15,56 @@ module line_checks
     character, parameter :: tab = achar(9)
     character(*), parameter :: red = achar(27)//'[31m', background = achar(27)//'[41m', reset = achar(27)//'[0m'
 contains
-    ! Only whole-line comment tokens can switch formatting. Keep parsing
-    ! the enclosed statements so scope and nesting survive the boundary.
-    subroutine protected_lines(text,ends,kinds,mask)
-        character, intent(in) :: text(:)
+    ! Resolve project selections on this snapshot. Protect entire physical
+    ! lines, including comments and whitespace between the header and END.
+    subroutine protected_lines(opts,path,v,ends,kinds,mask,failure)
+        type(policy), intent(in) :: opts
+        character(*), optional, intent(in) :: path
+        type(token_view), intent(in) :: v
         integer, intent(in) :: ends(:)
         integer(int8), intent(in) :: kinds(:)
         logical, allocatable, intent(out) :: mask(:)
-        integer :: row,i,a,left,depth
-        character(:), allocatable :: marker
+        character(:), allocatable, intent(out) :: failure
+        integer :: i,j,t,a,b,left,right
+        integer, allocatable :: breaks(:)
+        logical :: found
         allocate(mask(1+count(ibclr(kinds,trailz(inactive_bit))==newline)),source=.false.)
-        row=1
-        depth=0
-        left=1
-        a=1
-        do i=1,size(ends)
-            select case(ibclr(kinds(i),trailz(inactive_bit)))
-            case(signature)
-                left=ends(i)+1
-            case(newline)
-                row=row+1
-                mask(row)=depth>0
-                left=ends(i)+1
-            case(comment)
-                if (all(text(left:a-1)==' '.or.text(left:a-1)==tab)) then
-                    marker=lower(transfer(text(a:ends(i)),repeat(' ',ends(i)-a+1)))
-                    where_tabs: block
-                        integer :: j
-                        do j=1,len(marker)
-                            if (marker(j:j)==tab) marker(j:j)=' '
-                        end do
-                    end block where_tabs
-                    select case(adjustl(marker(2:)))
-                    case('flint: off','flint: format off')
-                        depth=depth+1
-                        mask(row)=.true.
-                    case('flint: on','flint: format on')
-                        depth=max(0,depth-1)
-                        mask(row)=.true.
-                    end select
+        if (.not.allocated(opts%protect)) return
+        if (.not.present(path).or..not.associated(v%units)) then
+            failure='format.protect requires a canonical path and physical program units'
+            return
+        end if
+        if (len(path)==0) then
+            failure='cannot resolve source path for format.protect'
+            return
+        end if
+        do i=1,size(opts%protect)
+            associate(entry=>opts%protect(i))
+                if (entry%path/=path) cycle
+                if (.not.allocated(breaks)) breaks=pack(ends,ibclr(kinds,trailz(inactive_bit))==newline)
+                found=.false.
+                do j=1,size(v%units)
+                    associate(unit=>v%units(j))
+                        t=unit%name
+                        if (t<=0.or.t>size(v%lo)) cycle
+                        if (.not.matches_key(v%text,v%lo(t),v%hi(t),entry%name)) cycle
+                        if (unit%closing==0) then
+                            failure='incomplete protected unit: '//entry%name
+                            return
+                        end if
+                        a=v%source_lo(v%stmt(unit%first)+1)
+                        b=v%source_hi(v%stmt(unit%closing+1))
+                        left=1+count(breaks<=a)
+                        right=1+count(breaks<b)
+                        mask(left:right)=.true.
+                        found=.true.
+                    end associate
+                end do
+                if (.not.found) then
+                    failure='missing protected unit: '//entry%name
+                    return
                 end if
-            end select
-            a=ends(i)+1
+            end associate
         end do
     end subroutine
 

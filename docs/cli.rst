@@ -2377,16 +2377,25 @@ code over 132 characters excluding trailing comments and whitespace.
 ``line-length`` checks lines over 512 characters including comments.
 Both count Unicode characters rather than UTF-8 bytes.
 
-Protected regions
-~~~~~~~~~~~~~~~~~
+Protected program units
+~~~~~~~~~~~~~~~~~~~~~~~
 
-Place ``! flint: off`` and ``! flint: on`` on lines of their own to
-suppress formatting diagnostics and edits, including whitespace cleanup.
-The marker lines are protected too. Markers are case insensitive, can
-nest and apply across preprocessor branches. An unmatched ``off`` lasts
-to the end of the file. Flint still parses the enclosed code to track
-scope and indentation. Strings and trailing comments cannot switch
-formatting on or off.
+Keep formatting exceptions in ``flint.toml``. Exclude entire directories
+or files with ``exclude``. To keep a named program unit in the analysis
+while suppressing formatting diagnostics and edits, use ``protect``::
+
+    [format]
+    exclude = ["vendor", "src/generated.f90"]
+    protect = ["src/model.f90:step", "src/io.f90:read_grid"]
+
+Paths are relative to the configuration file. Names are case insensitive.
+Flint protects all matching units from the first line of the header
+through the last line of the matching END, including contained procedures
+and inactive branches within those lines. A missing file is a configuration
+error. If a selected file has no complete matching unit, Flint reports an
+error and leaves that file unchanged. With preprocessing enabled the unit
+header and ending must be visible in the selected configuration.
+Source comments have no special formatting meaning.
 
 Whitespace cleanup
 ~~~~~~~~~~~~~~~~~~

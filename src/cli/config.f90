@@ -13,6 +13,7 @@ module format_config
     use format_rules, only: paren_gap, named_gap
     use format_rules, only: logical_case, identifier_case
     use format_rules, only: split_declarations, split_arguments
+    use format_rules, only: protected_unit
     implicit none
     private
     public :: configure, format_option
@@ -207,7 +208,7 @@ contains
             logical :: flag
             character(:), allocatable :: name,key
             name=key_part()
-            if (parent==root.or.(parent==format_table.and.name/='rules'.and.name/='exclude')) then
+            if (parent==root.or.(parent==format_table.and.name/='rules'.and.name/='exclude'.and.name/='protect')) then
                 r=child(parent,name)
                 if (src(p:p)=='.') then
                     if (state(r)>=declared) call fail('cannot redefine table: '//name)
@@ -242,7 +243,7 @@ contains
             call expect('=')
             call spaces(.false.)
             select case(name)
-            case ('rules','exclude','excluded-functions')
+            case ('rules','exclude','protect','excluded-functions')
                 if (r/=merge(commas,0,name=='excluded-functions')) call fail('invalid option: '//key)
                 call list(name)
             case ('strict','do-controls','module-contents','fix','compact','uppercase', &
@@ -323,6 +324,28 @@ contains
                 p=p+1
             end do
         end subroutine
+        subroutine protect(value)
+            character(*), intent(in) :: value
+            character(:), allocatable :: file,unit
+            type(protected_unit), allocatable :: entries(:)
+            integer :: colon,count
+            colon=index(value,':',back=.true.)
+            if (colon<=1.or.colon==len(value).or.index(value,achar(0))/=0) &
+                call fail('expected file:unit in format.protect')
+            unit=lower(value(colon+1:))
+            if (identifier(unit)/=len(unit)) call fail('invalid protected unit: '//unit)
+            file=value(:colon-1)
+            if (file(1:1)/='/') file=dir//file
+            file=canonical(file)
+            if (len(file)==0) call fail('cannot resolve protected file: '//value(:colon-1))
+            count=0
+            if (allocated(opts%protect)) count=size(opts%protect)
+            allocate(entries(count+1))
+            if (count>0) entries(:count)=opts%protect
+            entries(count+1)=protected_unit(file,unit)
+            call move_alloc(entries,opts%protect)
+        end subroutine
+
         subroutine list(name)
             character(*), intent(in) :: name
             character(:), allocatable :: value,excluded
@@ -343,6 +366,8 @@ contains
                     if (index(value,achar(0))/=0) call fail('NUL in path')
                     if (value(1:1)/='/') value=dir//value
                     call omit%add(value)
+                case ('protect')
+                    call protect(value)
                 case ('excluded-functions')
                     if (index(value,',')==0) excluded=excluded//lower(value)//','
                 end select

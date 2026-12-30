@@ -40,7 +40,12 @@ module format_rules
         'compound-keywords','explicit-end','declaration-separator','split-declarations','split-expressions', &
         'split-arguments','align-attributes','align-initializers','sort-use','sort-only','declaration-blank-line']
 
+    type, public :: protected_unit
+        character(:), allocatable :: path,name
+    end type
+
     type policy
+        type(protected_unit), allocatable :: protect(:)
         logical :: uppercase(size(rules))=.false.
         integer :: wrap_width(size(rules))=132
         integer :: tab_width=4
