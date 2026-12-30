@@ -13,6 +13,7 @@ module flint_analysis
     use formatting, only: policy, propose_spacing, commas, indentation, addition
     use format_rules, only: continuation_indent, split_statements
     use format_layout, only: propose_layout
+    use physical_layout, only: physical_edits
     use format_diagnostics, only: diagnose, diagnostic_batch
     use source_edits, only: edit_batch
     use line_checks, only: check_lines, protected_lines
@@ -305,6 +306,7 @@ contains
             call propose_spacing(style, v, idx, linked, plan%changes, ok)
             call plan%changes%combine(layout)
             if (ok) call propose_layout(style,self%source%text,v,idx,plan%changes)
+            if (ok) call physical_edits(style,self%source%text,v,idx,plan%protected,plan%changes)
             if (.not. ok) plan%failure = 'conflicting spacing edits'
         end associate
     end subroutine prepare_format

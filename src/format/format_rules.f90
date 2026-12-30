@@ -19,6 +19,8 @@ module format_rules
     integer, parameter, public :: split_calls=25
     integer, parameter, public :: symbolic_relations=26
     integer, parameter, public :: split_statements=27
+    integer, parameter, public :: expand_tabs=28, comment_indent=29, cpp_indent=30, amp_gap=31, &
+        procedure_blanks=32, block_blanks=33
     character(25), parameter :: rules(*) = [character(25) :: &
         'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses', &
         'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs', &
@@ -26,11 +28,14 @@ module format_rules
         'align-declarations','align-assignments','align-comments', &
         'declaration-spacing','pointer-spacing','comma-spacing','control-spacing', &
         'component-spacing','power-spacing','concat-spacing','keyword-case','split-calls','symbolic-relations', &
-        'split-statements']
+        'split-statements','expand-tabs','comment-indent','cpp-indent','ampersand-spacing', &
+        'procedure-blank-line','block-blank-line']
 
     type policy
         logical :: uppercase=.false.
         integer :: call_width=132
+        integer :: tab_width=4
+        logical :: indent_cases=.true.,flush_labels=.false.,align_open=.false.
         logical :: strict(size(rules))=.false., controls=.false., diff=.false., write_file=.false.
         logical :: module_contents=.false., strict_set=.false., controls_set=.false.
         integer :: width=4, continuation=0, declaration=0

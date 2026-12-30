@@ -123,7 +123,7 @@ contains
                 if (st(parent)%closing == s .or. st(s)%kind == stmt_branch) then
                     expected=layout(parent)%header
                 else if (st(s)%kind == stmt_guard) then
-                    expected=layout(parent)%header+opts%width
+                    expected=layout(parent)%header+merge(opts%width,0,opts%indent_cases)
                     layout(parent)%body=expected+opts%width
                 else if (st(s)%kind == stmt_contains) then
                     if (st(parent)%kind /= stmt_subroutine .and. st(parent)%kind /= stmt_function) expected = layout(parent)%header
@@ -145,6 +145,14 @@ contains
                 if (st(s)%action>0) action=v%source_lo(st(s)%action)+1
                 step=opts%continuation
                 if (st(s)%kind == stmt_declaration .and. .not. opts%strict(indentation)) step = opts%declaration
+                if (opts%align_open.and.opts%enabled(continuation_indent)) then
+                    do left=stmt(s)+1,stmt(s+1)
+                        if (hi(left)>finish(first)) exit
+                        if (text(lo(left)+1)/='('.and.text(lo(left)+1)/='[') cycle
+                        step=max(1,hi(left)-lo(stmt(s)+1))
+                        exit
+                    end do
+                end if
                 ! Physical fragments still need indentation checks even
                 ! when they have been combined into one logical token.
                 do while(t<=size(ends))
@@ -158,8 +166,13 @@ contains
                     end do
                     if (row==checked) cycle
                     checked=row
-                    if (opts%enabled(indentation).or.opts%enabled(continuation_indent)) &
-                        call check_line(row,first,expected,base,step,left+1==action)
+                    if (opts%enabled(indentation).or.opts%enabled(continuation_indent)) then
+                        if (opts%flush_labels.and.text(lo(stmt(s)+1)+1)>='0'.and.text(lo(stmt(s)+1)+1)<='9') then
+                            call check_line(row,first,0_int64,base,step,left+1==action)
+                        else
+                            call check_line(row,first,expected,base,step,left+1==action)
+                        end if
+                    end if
                 end do
                 if (st(s)%opens) then
                     step=opts%width
@@ -235,7 +248,11 @@ contains
                 item%kind=wrong_indent
                 item%expected=expected
             else
-                if (actual>=minimum.or.(action.and.actual==target)) return
+                if (opts%align_open.and.item%rule==continuation_indent) then
+                    if (actual==target) return
+                else if (actual>=minimum.or.(action.and.actual==target)) then
+                    return
+                end if
                 item%kind=merge(if_action,continuation,action)
                 item%expected=minimum
                 if (action) item%alternative=int(min(target,int(huge(actual),int64)))

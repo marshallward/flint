@@ -2355,6 +2355,19 @@ statements. Explicit ``fix = false`` retains diagnostics even with
 ``--only continuation-indent`` applies just the continuation part of
 this policy. With ``--only indentation --skip continuation-indent``
 only statement starts move. Deeper continuation alignment is preserved.
+Set ``indent-cases = false`` under ``[format.indentation]`` to line up
+guards with SELECT, or ``flush-labels = true`` to put numeric labels in
+column one. Under ``[format.continuation-indent]``, ``align-open = true``
+requests the column following the first opening delimiter.
+
+``comment-indent`` matches standalone comments to the following code.
+``cpp-indent`` flushes directives left. ``ampersand-spacing`` normalizes
+existing gaps before trailing markers. ``expand-tabs`` expands whitespace
+tabs to tab stops (``width = 4`` by default), preserving literal content.
+``procedure-blank-line`` and ``block-blank-line`` insert missing blank
+lines after CONTAINS or explicit procedure endings, and after common
+block endings, respectively. A selected blank-line maximum of zero takes
+precedence.
 
 Five default rules check physical lines, including inactive
 branches, before any edits. ``trailing-whitespace`` marks trailing blanks,

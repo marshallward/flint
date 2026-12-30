@@ -238,3 +238,26 @@ Replace .eq., .ne., .lt., .le., .gt. and .ge. in expressions with
 # split-statements
 Place semicolon-separated statements on separate lines. Keep the
 original indentation or select indentation to use block depth.
+
+# expand-tabs
+Expand tabs in lexer whitespace to tab stops (width = 4 by default).
+Tabs inside comments and strings are preserved.
+
+# comment-indent
+Match standalone comments to the following statement's indentation.
+Leave !$ directives and trailing comments alone.
+
+# cpp-indent
+Move preprocessor directive introducers to column one.
+
+# ampersand-spacing
+Reduce existing whitespace before trailing continuation markers to one
+space. Leave joined tokens, strings and leading markers alone.
+
+# procedure-blank-line
+Insert a blank after CONTAINS and between adjacent explicit procedure
+end statements and the next procedure. Preserve intervening comments.
+
+# block-blank-line
+Insert a blank after END IF, END DO, END SELECT, END BLOCK, END ASSOCIATE
+or END WHERE before ordinary code. A blank-lines maximum of zero wins.

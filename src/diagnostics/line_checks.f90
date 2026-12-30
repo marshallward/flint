@@ -3,6 +3,7 @@ module line_checks
     use bulk_scanner, only: blank, comment, newline, space_gap, signature, inactive_bit, lower
     use formatting, only: policy, rules, trailing, statement_length, line_length, mixed_indent, statement_tabs
     use format_rules, only: blank_lines, final_newline, split_calls, split_statements, align_comments
+    use format_rules, only: procedure_blanks, block_blanks
     use source_edits, only: edit, edit_batch
     implicit none
     private
@@ -239,6 +240,8 @@ contains
                     if (opts%fix(e%tag)) then
                         growth=len(e%replacement)-(e%last-e%first)
                         select case(e%tag)
+                        case(procedure_blanks,block_blanks)
+                            ! A standalone empty line adds no code columns.
                         case(align_comments)
                             comment_delta=comment_delta+growth
                         case(split_calls,split_statements)

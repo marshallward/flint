@@ -9,6 +9,7 @@ module format_config
     use conditions, only: identifier
     use format_rules, only: policy, rules, commas, assignment, indentation, trailing, blank_lines
     use format_rules, only: declaration_gap, concat_gap, keyword_case, split_calls
+    use format_rules, only: expand_tabs, continuation_indent
     implicit none
     private
     public :: configure, format_option
@@ -241,7 +242,10 @@ contains
             case ('rules','exclude','excluded-functions')
                 if (r/=merge(commas,0,name=='excluded-functions')) call fail('invalid option: '//key)
                 call list(name)
-            case ('strict','do-controls','module-contents','fix','compact','uppercase')
+            case ('strict','do-controls','module-contents','fix','compact','uppercase', &
+                  'indent-cases','flush-labels','align-open')
+                if ((name=='indent-cases'.or.name=='flush-labels').and.r/=indentation) call fail('invalid option: '//key)
+                if (name=='align-open'.and.r/=continuation_indent) call fail('invalid option: '//key)
                 if (name=='uppercase'.and.r/=keyword_case) call fail('invalid option: '//key)
                 if (name=='strict'.and.(r<assignment.or.r>indentation).and. &
                     (r<declaration_gap.or.r>concat_gap)) call fail('invalid option: '//key)
@@ -259,6 +263,9 @@ contains
                 if (name=='fix') opts%fix(r)=flag
                 if (name=='compact') opts%compact(r)=flag
                 if (name=='uppercase') opts%uppercase=flag
+                if (name=='indent-cases') opts%indent_cases=flag
+                if (name=='flush-labels') opts%flush_labels=flag
+                if (name=='align-open') opts%align_open=flag
             case ('max')
                 if (r/=blank_lines) call fail('invalid option: '//key)
                 if (src(p:p)=='0'.and.index('box',src(p+1:p+1))==0) then
@@ -268,6 +275,11 @@ contains
                     opts%max_blank_lines=positive_integer()
                 end if
             case ('width','continuation-width','declaration-continuation-width')
+                if (r==expand_tabs.and.name=='width') then
+                    opts%tab_width=positive_integer()
+                    if (opts%tab_width>132) call fail('tab width exceeds 132')
+                    return
+                end if
                 if (r==split_calls.and.name=='width') then
                     opts%call_width=positive_integer()
                     if (opts%call_width>132) call fail('call width exceeds 132')

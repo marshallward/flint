@@ -62,6 +62,25 @@ class LayoutTests(unittest.TestCase):
         self.invoke('--cpp', '--only', 'assignment-spacing,trailing-whitespace,final-newline', '--write')
         self.assertEqual(self.file.read_text(), source)
 
+    def test_physical_layout(self):
+        self.check('expand-tabs', "\tx\t= 'a\tb' !\t\n", "    x   = 'a\tb' !\t\n")
+        self.check('cpp-indent', '  #if A\nx=2\n #endif\n', '#if A\nx=2\n#endif\n')
+        self.check('comment-indent', '! a\n! b\n  x=1\n!$omp parallel\n  y=2\n',
+                   '  ! a\n  ! b\n  x=1\n!$omp parallel\n  y=2\n')
+        self.check('ampersand-spacing', "x=a+    &\n b\nprint *, 'x  &\n&y'\n",
+                   "x=a+ &\n b\nprint *, 'x  &\n&y'\n")
+        self.check('procedure-blank-line', 'module m\r\ncontains\r\nsubroutine s\r\nend subroutine\r\nend module\r\n',
+                   'module m\r\ncontains\r\n\r\nsubroutine s\r\nend subroutine\r\nend module\r\n')
+        self.check('block-blank-line', 'if (a) then\nendif\nx=1\n', 'if (a) then\nendif\n\nx=1\n')
+
+    def test_indent_options(self):
+        self.config.write_text('[format.indentation]\nindent-cases=false\nflush-labels=true\n'
+                               '[format.continuation-indent]\nalign-open=true\n')
+        self.check('indentation', 'select case(i)\n    case(1)\nx=1\nend select\n',
+                   'select case(i)\ncase(1)\n    x=1\nend select\n')
+        self.check('indentation', 'subroutine s\n  10 continue\nend\n', 'subroutine s\n10 continue\nend\n')
+        self.check('continuation-indent', 'call f(a, &\nb)\n', 'call f(a, &\n       b)\n')
+
     def test_indent(self):
         self.config.write_text('[format.indentation]\nwidth=2\n')
         self.check('indentation', '\ufeff  subroutine s\r\nif (a) then\r\n! x\r\n\tx=2\r\nelse\r\nx=3\r\nendif\r\nend',
