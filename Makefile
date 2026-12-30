@@ -43,7 +43,7 @@ export OMP_NUM_THREADS ?= 6
 export OMP_DYNAMIC = FALSE
 
 .PHONY: all cli frontend scanner install uninstall clean mom6 mom6-docs benchmark FORCE
-.PHONY: check check-native check-python check-integration check-all
+.PHONY: check check-native check-python check-integration check-all check-hlfir
 all: $(CLI)
 cli: $(CLI)
 scanner: $(LIB)
@@ -172,8 +172,12 @@ $(OUT)/test_liminals: src/lexical/bulk.f90 src/lexical/states.inc tests/liminals
 	mkdir -p $(OUT)/tests
 	$(FC) -g $(CHECK_FLAGS) $(call module_dir,$(OUT)/tests) $< tests/liminals.f90 -o $@
 
-$(OUT)/docstrings $(OUT)/dependencies $(OUT)/index_case: $(OUT)/%: examples/%.f90 $(FRONTEND)
+$(OUT)/docstrings $(OUT)/dependencies $(OUT)/index_case $(OUT)/hlfir: $(OUT)/%: examples/%.f90 $(FRONTEND)
 	$(FC) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@
+
+# Optional experiment: requires Flang and fir-opt 21.1.8.
+check-hlfir: $(OUT)/hlfir
+	$(PYTHON) tests/hlfir.py $<
 
 $(ARCHIVE_BINS): $(OUT)/test_%: tests/%.f90 $(FRONTEND)
 	$(FC) -g $(CHECK_FLAGS) $(OMP_FLAG) $(FFLAGS) -I$(OUT) $^ -o $@

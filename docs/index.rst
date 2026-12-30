@@ -34,6 +34,7 @@ Native command-line tool (flint)
 * `Checking comments and generating reference pages <cli.rst#native-documentation>`_.
 * `Native frontend library <frontend.rst>`_
   and `performance measurements <performance.rst>`_.
+* `Experiment: lowering a numerical kernel to HLFIR <hlfir.rst>`_.
 
 Python command-line tool (flint-py)
 ===================================
