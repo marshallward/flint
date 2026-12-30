@@ -15,7 +15,7 @@ module flint_analysis
     use format_layout, only: propose_layout
     use format_diagnostics, only: diagnose, diagnostic_batch
     use source_edits, only: edit_batch
-    use line_checks, only: check_lines
+    use line_checks, only: check_lines, protected_lines
     implicit none
     private
     public :: analysis_file, analysis_request, options, document, read_document, format_plan, policy, format_request
@@ -39,6 +39,7 @@ module flint_analysis
     end type
 
     type format_plan
+        logical, allocatable :: protected(:)
         type(diagnostic_batch) :: report
         type(edit_batch) :: changes
         character(:), allocatable :: failure
@@ -300,6 +301,7 @@ contains
                 plan%failure = 'inconsistent analysis snapshot'
                 return
             end if
+            call protected_lines(self%source%text,idx%ends(:idx%lexemes),idx%kinds(:idx%lexemes),plan%protected)
             call propose_spacing(style, v, idx, linked, plan%changes, ok)
             call plan%changes%combine(layout)
             if (ok) call propose_layout(style,self%source%text,v,idx,plan%changes)
@@ -325,7 +327,7 @@ contains
         changes%count = plan%changes%count
         associate(idx => self%source%index)
             call check_lines(style, '', self%source%text, idx%ends(:idx%lexemes), idx%kinds(:idx%lexemes), &
-                             .false., blocked, changes%items, changes%count, validate_only=.true.)
+                             .false., blocked, changes%items, changes%count, plan%protected, validate_only=.true.)
         end associate
     end subroutine spacing_edits
 
@@ -338,9 +340,9 @@ contains
         logical, intent(inout) :: issues
         if (.not. allocated(self%source%index%ends)) error stop 'flint_analysis: formatting requires token tables'
         associate(idx => self%source%index, raw => self%source%text, changes => plan%changes)
-            call plan%report%emit(style%diagnostic_unit(), path, raw, issues)
+            call plan%report%emit(style%diagnostic_unit(), path, raw, issues,plan%protected)
             call check_lines(style, path, raw, idx%ends(:idx%lexemes), idx%kinds(:idx%lexemes), &
-                             color, issues, changes%items, changes%count)
+                             color, issues, changes%items, changes%count, plan%protected)
         end associate
     end subroutine check_format
 end module

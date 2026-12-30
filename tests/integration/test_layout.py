@@ -51,6 +51,17 @@ class LayoutTests(unittest.TestCase):
                 self.assertIn(rule.encode(), self.invoke('--write', status=1).stdout)
                 self.assertEqual(self.file.read_text(), source)
 
+    def test_protected(self):
+        section = ('! FLINT: off  \r\nif(a)then\r\nx=1  \r\n!flint: off\r\n\r\n\r\n'
+                   '! flint: on\r\np=3\r\n! flint: format on\t\r\n')
+        self.check('assignment-spacing,indentation,blank-lines,trailing-whitespace,keyword-case',
+                   section + "y='! flint: off'\r\nendif\r\n",
+                   section + "    y = '! flint: off'\r\nendif\r\n")
+        source = '#if 0\n! flint: off\nx=1  \n#endif\na=4'
+        self.file.write_text(source)
+        self.invoke('--cpp', '--only', 'assignment-spacing,trailing-whitespace,final-newline', '--write')
+        self.assertEqual(self.file.read_text(), source)
+
     def test_indent(self):
         self.config.write_text('[format.indentation]\nwidth=2\n')
         self.check('indentation', '\ufeff  subroutine s\r\nif (a) then\r\n! x\r\n\tx=2\r\nelse\r\nx=3\r\nendif\r\nend',

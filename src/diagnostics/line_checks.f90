@@ -1,17 +1,62 @@
 module line_checks
     use iso_fortran_env, only: int8
-    use bulk_scanner, only: blank, comment, newline, space_gap, signature, inactive_bit
+    use bulk_scanner, only: blank, comment, newline, space_gap, signature, inactive_bit, lower
     use formatting, only: policy, rules, trailing, statement_length, line_length, mixed_indent, statement_tabs
     use format_rules, only: blank_lines, final_newline, split_calls, split_statements, align_comments
     use source_edits, only: edit, edit_batch
     implicit none
     private
-    public :: check_lines
+    public :: check_lines, protected_lines
     integer, parameter :: code_limit = 132, line_limit = 512
     character, parameter :: tab = achar(9)
     character(*), parameter :: red = achar(27)//'[31m', background = achar(27)//'[41m', reset = achar(27)//'[0m'
 contains
-    subroutine check_lines(opts,path,text,ends,kinds,color,issues,changes,n,validate_only)
+    ! Only whole-line comment tokens can switch formatting. Keep parsing
+    ! the enclosed statements so scope and nesting survive the boundary.
+    subroutine protected_lines(text,ends,kinds,mask)
+        character, intent(in) :: text(:)
+        integer, intent(in) :: ends(:)
+        integer(int8), intent(in) :: kinds(:)
+        logical, allocatable, intent(out) :: mask(:)
+        integer :: row,i,a,left,depth
+        character(:), allocatable :: marker
+        allocate(mask(1+count(ibclr(kinds,trailz(inactive_bit))==newline)),source=.false.)
+        row=1
+        depth=0
+        left=1
+        a=1
+        do i=1,size(ends)
+            select case(ibclr(kinds(i),trailz(inactive_bit)))
+            case(signature)
+                left=ends(i)+1
+            case(newline)
+                row=row+1
+                mask(row)=depth>0
+                left=ends(i)+1
+            case(comment)
+                if (all(text(left:a-1)==' '.or.text(left:a-1)==tab)) then
+                    marker=lower(transfer(text(a:ends(i)),repeat(' ',ends(i)-a+1)))
+                    where_tabs: block
+                        integer :: j
+                        do j=1,len(marker)
+                            if (marker(j:j)==tab) marker(j:j)=' '
+                        end do
+                    end block where_tabs
+                    select case(adjustl(marker(2:)))
+                    case('flint: off','flint: format off')
+                        depth=depth+1
+                        mask(row)=.true.
+                    case('flint: on','flint: format on')
+                        depth=max(0,depth-1)
+                        mask(row)=.true.
+                    end select
+                end if
+            end select
+            a=ends(i)+1
+        end do
+    end subroutine
+
+    subroutine check_lines(opts,path,text,ends,kinds,color,issues,changes,n,mask,validate_only)
         type(policy), intent(in) :: opts
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
@@ -21,6 +66,7 @@ contains
         logical, intent(inout) :: issues
         type(edit), allocatable, intent(inout) :: changes(:)
         integer, intent(inout) :: n
+        logical, intent(in) :: mask(:)
         logical, optional, intent(in) :: validate_only
         integer :: i, first, prev, number, code_end, indent, next, kept
         logical :: mixed, tabs, validate, silent, propose, splice
@@ -32,7 +78,7 @@ contains
         if (present(validate_only)) silent=validate_only
         propose=silent.or.opts%diff.or.opts%write_file
         validate=n>0.and.propose
-        if (.not.any(opts%enabled(trailing:)).and..not.validate) return
+        if (.not.any(opts%enabled(trailing:)).and.n==0) return
         next=1
         kept=0
         number = 1
@@ -67,7 +113,7 @@ contains
             prev = ends(i)
         end do
         if (first <= prev) call check_line(prev,prev)
-        if (validate) n=kept
+        n=kept
         if (cleanup%count>0) then
             call move_alloc(changes,combined%items)
             combined%count=n
@@ -87,6 +133,15 @@ contains
             integer, intent(in) :: last,finish
             integer :: trimmed, cut, code
             logical :: excess,remove,trim_line,unsafe_end,missing
+            if (mask(number)) then
+                blanks=0
+                splice=.false.
+                do while(next<=n)
+                    if (changes(next)%first>=finish) exit
+                    next=next+1
+                end do
+                return
+            end if
             trimmed = strip_end(last)
             code = strip_end(min(code_end,trimmed))
             ! A terminal backslash can splice the next physical line in
@@ -119,7 +174,16 @@ contains
                     missing=.false.
                 end if
             end if
-            if (validate) call validate_spacing(last,code)
+            if (validate) then
+                call validate_spacing(last,code)
+            else
+                do while(next<=n)
+                    if (changes(next)%first>=finish) exit
+                    kept=kept+1
+                    if (kept/=next) changes(kept)=changes(next)
+                    next=next+1
+                end do
+            end if
             if (silent.or.remove) return
             if (excess) then
                 call message(blank_lines,'Too many consecutive blank lines')

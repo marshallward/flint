@@ -2364,6 +2364,17 @@ code over 132 characters excluding trailing comments and whitespace.
 ``line-length`` checks lines over 512 characters including comments.
 Both count Unicode characters rather than UTF-8 bytes.
 
+Protected regions
+~~~~~~~~~~~~~~~~~
+
+Place ``! flint: off`` and ``! flint: on`` on lines of their own to
+suppress formatting diagnostics and edits, including whitespace cleanup.
+The marker lines are protected too. Markers are case insensitive, can
+nest and apply across preprocessor branches. An unmatched ``off`` lasts
+to the end of the file. Flint still parses the enclosed code to track
+scope and indentation. Strings and trailing comments cannot switch
+formatting on or off.
+
 Whitespace cleanup
 ~~~~~~~~~~~~~~~~~~
 

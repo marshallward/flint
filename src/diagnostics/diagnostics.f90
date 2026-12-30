@@ -495,25 +495,30 @@ contains
 
     ! Flush whole records in groups. In particular, error_unit can be
     ! unbuffered, so avoid two separate writes per indentation finding.
-    subroutine emit(self,unit,path,text,issues)
+    subroutine emit(self,unit,path,text,issues,mask)
         class(diagnostic_batch), intent(in) :: self
         integer, intent(in) :: unit
         character(*), intent(in) :: path
         character, intent(in) :: text(:)
         logical, intent(out) :: issues
+        logical, optional, intent(in) :: mask(:)
         character(:), allocatable :: buffer
         ! Longest message, four decimal integers and record separators.
         integer, parameter :: overhead=192
         integer :: i,k,n,first
         logical :: space
-        issues=self%n>0
-        if (.not.issues) return
+        issues=.false.
+        if (self%n==0) return
         ! Allow even an oversized physical line in one record.
         allocate(character(max(32768,len(path)+overhead+ &
             maxval(self%items(:self%n)%last-self%items(:self%n)%first+1))) :: buffer)
         n=0
         do i=1,self%n
             associate(item=>self%items(i))
+                if (present(mask)) then
+                    if (mask(item%row)) cycle
+                end if
+                issues=.true.
                 if (len(buffer)-n<len(path)+overhead+item%last-item%first+1) call flush_records()
                 call put(path)
                 call put(':')
