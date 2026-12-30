@@ -24,6 +24,8 @@ module format_rules
     integer, parameter, public :: paren_gap=34, array_gap=35, slice_gap=36, logical_gap=37, named_gap=38
     integer, parameter, public :: logical_case=39, intrinsic_case=40, identifier_case=41
     integer, parameter, public :: compound_keywords=42, explicit_end=43, declaration_separator=44
+    integer, parameter, public :: split_declarations=45, split_expressions=46, split_arguments=47, &
+        align_attributes=48, align_initializers=49
     character(25), parameter :: rules(*) = [character(25) :: &
         'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses', &
         'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs', &
@@ -34,11 +36,12 @@ module format_rules
         'split-statements','expand-tabs','comment-indent','cpp-indent','ampersand-spacing', &
         'procedure-blank-line','block-blank-line','parenthesis-spacing','array-spacing','slice-spacing', &
         'logical-spacing','named-argument-spacing','logical-case','intrinsic-case','identifier-case', &
-        'compound-keywords','explicit-end','declaration-separator']
+        'compound-keywords','explicit-end','declaration-separator','split-declarations','split-expressions', &
+        'split-arguments','align-attributes','align-initializers']
 
     type policy
         logical :: uppercase(size(rules))=.false.
-        integer :: call_width=132
+        integer :: wrap_width(size(rules))=132
         integer :: tab_width=4
         logical :: indent_cases=.true.,flush_labels=.false.,align_open=.false.
         logical :: strict(size(rules))=.false., controls=.false., diff=.false., write_file=.false.

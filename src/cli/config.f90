@@ -12,6 +12,7 @@ module format_config
     use format_rules, only: expand_tabs, continuation_indent
     use format_rules, only: paren_gap, named_gap
     use format_rules, only: logical_case, identifier_case
+    use format_rules, only: split_declarations, split_arguments
     implicit none
     private
     public :: configure, format_option
@@ -284,9 +285,9 @@ contains
                     if (opts%tab_width>132) call fail('tab width exceeds 132')
                     return
                 end if
-                if (r==split_calls.and.name=='width') then
-                    opts%call_width=positive_integer()
-                    if (opts%call_width>132) call fail('call width exceeds 132')
+                if ((r==split_calls.or.(r>=split_declarations.and.r<=split_arguments)).and.name=='width') then
+                    opts%wrap_width(r)=positive_integer()
+                    if (opts%wrap_width(r)>132) call fail('wrap width exceeds 132')
                     return
                 end if
                 if (r/=indentation) call fail('invalid option: '//key)

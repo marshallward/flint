@@ -2455,6 +2455,8 @@ rule works on consecutive single-statement lines. Blank lines, labels,
 directives, continuations, standalone comments and tabs in code break
 groups. Groups that would exceed the column limits are left alone.
 Alignment takes precedence over exact spacing before the aligned token.
+``align-attributes`` lines up first attribute commas and
+``align-initializers`` lines up first declaration initializers.
 
 Keyword case
 ~~~~~~~~~~~~
@@ -2476,6 +2478,12 @@ argument comma when code exceeds ``[format.split-calls]`` ``width``
 (default and maximum 132). It uses the continuation indentation setting.
 Already continued calls, files with CPP directives, calls with tabs or
 non-ASCII code and calls that cannot fit this way are left alone.
+
+``split-declarations`` wraps lists after ``::``. ``split-arguments``
+wraps first-level comma lists on assignment right-hand sides.
+``split-expressions`` breaks after top-level binary ``+``, ``-``,
+``//``, ``.and.`` and ``.or.``. Set ``width`` separately for each.
+All four rules preserve nested expressions and skip existing continuations.
 
 Syntactic normalization
 ~~~~~~~~~~~~~~~~~~~~~~~

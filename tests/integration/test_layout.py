@@ -147,6 +147,19 @@ class LayoutTests(unittest.TestCase):
         self.file.write_text("call f('one very long literal', x)\n")
         self.invoke('--only', 'split-calls', '--diff')
 
+    def test_wrap_and_align(self):
+        self.config.write_text('[format.split-expressions]\nwidth=20\n[format.split-declarations]\nwidth=20\n'
+                               '[format.split-arguments]\nwidth=20\n')
+        self.check('split-expressions,intrinsic-case', 'x=abcdefgh+ABS(y)+cdefg\n',
+                   'x=abcdefgh+ &\n        abs(y)+ &\n        cdefg\n')
+        self.check('split-declarations', 'integer :: aaaa, bbbb, cccc\n',
+                   'integer :: aaaa, &\n    bbbb, &\n    cccc\n')
+        self.check('split-arguments', 'x=foo(aaaa, bbbb, cccc)\n', 'x=foo(aaaa, &\n        bbbb, &\n        cccc)\n')
+        self.check('align-attributes', 'real, intent(in) :: x\ninteger, intent(in) :: y\n',
+                   'real   , intent(in) :: x\ninteger, intent(in) :: y\n')
+        self.check('align-initializers', 'integer :: x=1\ninteger :: long=2\n',
+                   'integer :: x    =1\ninteger :: long =2\n')
+
     def test_symbolic_relations(self):
         self.check('symbolic-relations', "if(a.EQ.b.and.c.ne.d) print *,'.gt.' ! .lt.\n",
                    "if(a==b.and.c/=d) print *,'.gt.' ! .lt.\n")

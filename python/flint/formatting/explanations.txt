@@ -301,3 +301,21 @@ Leave headerless programs and unmatched ends alone.
 # declaration-separator
 Insert :: in simple intrinsic declarations such as integer i, j.
 Skip prefixed procedures, selectors and legacy length syntax.
+
+# split-declarations
+Wrap declarations after outer commas following ::. Set width to the
+desired maximum code length (default 132).
+
+# split-expressions
+Wrap assignment expressions after top-level additions, subtractions,
+concatenations and logical AND or OR. Set width to the target length.
+
+# split-arguments
+Wrap argument lists on the right of assignments at first-level commas.
+Set width to the desired maximum code length (default 132).
+
+# align-attributes
+Align the first attribute comma of consecutive declarations.
+
+# align-initializers
+Align the first top-level initializer of consecutive declarations.

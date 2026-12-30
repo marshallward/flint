@@ -5,6 +5,7 @@ module line_checks
     use format_rules, only: blank_lines, final_newline, split_calls, split_statements, align_comments
     use format_rules, only: procedure_blanks, block_blanks
     use format_rules, only: explicit_end
+    use format_rules, only: split_declarations, split_arguments
     use source_edits, only: edit, edit_batch
     implicit none
     private
@@ -246,10 +247,10 @@ contains
                             ! A standalone empty line adds no code columns.
                         case(align_comments)
                             comment_delta=comment_delta+growth
-                        case(split_calls,split_statements)
+                        case(split_calls,split_statements,split_declarations:split_arguments)
                             width=e%first-origin+1+delta
                             width=width-count(iand(iachar(text(origin:e%first)),192)==128)
-                            if (e%tag==split_calls) width=width+2
+                            if (e%tag/=split_statements) width=width+2
                             if (width>code_limit) too_wide=.true.
                             origin=e%last+1
                             delta=len(e%replacement)-len_trim(e%replacement)

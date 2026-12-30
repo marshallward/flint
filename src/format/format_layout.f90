@@ -3,6 +3,7 @@
 module format_layout
     use format_rules, only: policy, align_declarations, align_assignments, align_comments
     use format_rules, only: split_calls, indentation, split_statements
+    use format_rules, only: split_declarations, split_expressions, split_arguments, align_attributes, align_initializers
     use bulk_scanner, only: directive
     use frontend, only: source_index, token_view
     use source_edits, only: edit_batch
@@ -15,6 +16,7 @@ module format_layout
         integer :: start=0, finish=0, code=0, comment=0, mark=0, rule=0
         logical :: call_stmt=.false.
         integer :: prefix=0
+        integer :: attribute=0,initializer=0
         logical :: separated=.false.,break_after=.false.
     end type
 contains
@@ -28,7 +30,8 @@ contains
         type(statement_head) :: head
         integer :: s,t,a,b,left,right,first,last,depth,next,kept,k
         character(16) :: word
-        if (.not.any(opts%enabled(align_declarations:align_comments)).and..not.opts%enabled(split_calls)) return
+        if (.not.any(opts%enabled(align_declarations:align_comments)).and..not.opts%enabled(split_calls) &
+            .and..not.any(opts%enabled(split_declarations:align_initializers))) return
         allocate(rows(size(v%stmt)-1))
         ! A semicolon scheduled for removal is already a row boundary for
         ! alignment. Its replacement supplies the new row's indentation.
@@ -98,18 +101,27 @@ contains
                     depth=depth+1
                 case(')',']','/)')
                     depth=depth-1
+                case(',')
+                    if (depth==0.and.rows(s)%rule==0.and.rows(s)%attribute==0.and.v%candidate(s)/=0) &
+                        rows(s)%attribute=v%lo(t)
                 case('::','=','=>')
                     if (depth/=0) cycle
+                    if (rows(s)%rule==align_declarations) then
+                        rows(s)%initializer=v%lo(t)
+                        exit
+                    end if
                     if (word=='::'.and.v%candidate(s)/=0) rows(s)%rule=align_declarations
                     if (word/='::'.and.head%assignment) rows(s)%rule=align_assignments
                     rows(s)%mark=v%lo(t)
-                    exit
+                    if (word/='::') exit
                 end select
             end do
         end do
-        if (opts%enabled(split_calls).and..not.idx%view%configured.and. &
-            .not.any(idx%kinds(:idx%lexemes)==directive)) call wrap_calls()
+        if ((opts%enabled(split_calls).or.any(opts%enabled(split_declarations:split_arguments))) &
+            .and..not.idx%view%configured.and..not.any(idx%kinds(:idx%lexemes)==directive)) call wrap_lines()
+        if (opts%enabled(align_attributes)) call align(align_attributes)
         do t=align_declarations,align_comments
+            if (t==align_comments.and.opts%enabled(align_initializers)) call align(align_initializers)
             if (opts%enabled(t)) call align(t)
         end do
         ! A strict spacing proposal may have been restored to its original
@@ -128,14 +140,29 @@ contains
     contains
         ! Replace only gaps after outer argument separators. Measure the
         ! planned spelling so spacing and indentation need no second pass.
-        subroutine wrap_calls()
+        subroutine wrap_lines()
             type(edit_batch) :: extra
             integer :: i,j,k,p,q,d,n,base,width,part,offset,at,prior(255),cuts(255)
+            integer :: rule,step,limit
+            logical :: rhs
             character(:), allocatable :: eol,replacement
             k=1
             calls: do i=1,size(rows)
-                if (.not.rows(i)%call_stmt) cycle
+                if (rows(i)%start==0.or.rows(i)%break_after.or.rows(i)%separated) cycle
                 associate(r=>rows(i))
+                    step=opts%continuation
+                    if (r%call_stmt) then
+                        rule=split_calls
+                    else if (r%rule==align_declarations) then
+                        rule=split_declarations
+                        if (.not.opts%strict(indentation)) step=opts%declaration
+                    else if (r%rule==align_assignments) then
+                        rule=merge(split_expressions,split_arguments,opts%enabled(split_expressions))
+                    else
+                        cycle
+                    end if
+                    if (.not.opts%enabled(rule)) cycle
+                    limit=opts%wrap_width(rule)
                     p=v%stmt(i)+1
                     q=v%stmt(i+1)
                     base=v%lo(p)-r%start+1+r%prefix
@@ -152,17 +179,41 @@ contains
                             if (e%tag==indentation) base=len(e%replacement)
                         end associate
                     end do
-                    if (width<=opts%call_width.or.base>132-opts%continuation) cycle
+                    if (width<=limit.or.base>132-step) cycle
                     n=0
                     d=0
+                    rhs=.false.
                     do j=p,q
                         select case(spelling(v%text,v%lo,v%hi,j))
                         case('(','[','(/')
                             d=d+1
                         case(')',']','/)')
                             d=d-1
-                        case(',')
-                            if (d/=1) cycle
+                        case('=','=>','::')
+                            if (d==0) rhs=.true.
+                        case(',', '+','-','//','.and.','.or.')
+                            if (rule==split_expressions.and.d==1.and.rhs.and.opts%enabled(split_arguments)) then
+                                if (spelling(v%text,v%lo,v%hi,j)==','.and.n==0) then
+                                    rule=split_arguments
+                                    limit=opts%wrap_width(rule)
+                                    if (width<=limit) cycle calls
+                                end if
+                            end if
+                            if (rule==split_expressions) then
+                                if (.not.rhs.or.d/=0.or.j==p) cycle
+                                if (spelling(v%text,v%lo,v%hi,j)==',') cycle
+                                select case(spelling(v%text,v%lo,v%hi,j-1))
+                                case('=','=>','+','-','*','/','**','//',',','.and.','.or.','.not.')
+                                    cycle
+                                end select
+                            else
+                                if (spelling(v%text,v%lo,v%hi,j)/=',') cycle
+                                if (rule==split_declarations) then
+                                    if (d/=0.or..not.rhs) cycle
+                                else
+                                    if (d/=1.or.(rule==split_arguments.and..not.rhs)) cycle
+                                end if
+                            end if
                             if (n==size(cuts).or.j==q) cycle calls
                             n=n+1
                             cuts(n)=j
@@ -180,16 +231,19 @@ contains
                             associate(e=>changes%items(k))
                                 if (e%first>at) exit
                                 if (e%first==at) then
-                                    if (j<=n) prior(j)=k
+                                    if (j<=n) then
+                                        if (e%last/=v%lo(cuts(j)+1)) exit
+                                        prior(j)=k
+                                    end if
                                 else if (opts%fix(e%tag)) then
                                     part=part+len(e%replacement)-(e%last-e%first)
                                 end if
                             end associate
                             k=k+1
                         end do
-                        if (part+merge(2,0,j<=n)>opts%call_width) cycle calls
+                        if (part+merge(2,0,j<=n)>limit) cycle calls
                         if (j<=n) offset=v%lo(cuts(j)+1)
-                        part=base+opts%continuation
+                        part=base+step
                     end do
                     eol=achar(10)
                     if (r%finish<size(text)) then
@@ -202,16 +256,16 @@ contains
                     else if (r%start>2) then
                         if (text(r%start-2)==achar(13)) eol=achar(13)//achar(10)
                     end if
-                    replacement=' &'//eol//repeat(' ',base+opts%continuation)
+                    replacement=' &'//eol//repeat(' ',base+step)
                     do j=1,n
-                        if (prior(j)>0.and.(opts%fix(split_calls).or..not.(opts%diff.or.opts%write_file))) then
+                        if (prior(j)>0.and.(opts%fix(rule).or..not.(opts%diff.or.opts%write_file))) then
                             changes%items(prior(j))%replacement=replacement
-                            changes%items(prior(j))%tag=split_calls
+                            changes%items(prior(j))%tag=rule
                         else
-                            call extra%append(v%source_hi(cuts(j)),v%lo(cuts(j)+1),replacement,split_calls)
+                            call extra%append(v%source_hi(cuts(j)),v%lo(cuts(j)+1),replacement,rule)
                         end if
                     end do
-                    if (opts%fix(split_calls)) r%start=0
+                    if (opts%fix(rule)) r%start=0
                 end associate
             end do calls
             call changes%combine(extra)
@@ -220,6 +274,10 @@ contains
         logical function eligible(i,rule)
             integer, intent(in) :: i,rule
             eligible=rows(i)%start>0.and.merge(rows(i)%comment>0,rows(i)%rule==rule,rule==align_comments)
+            if (rows(i)%start>0.and.rows(i)%rule==align_declarations) then
+                if (rule==align_attributes) eligible=rows(i)%attribute>0
+                if (rule==align_initializers) eligible=rows(i)%initializer>0
+            end if
         end function
 
         subroutine align(rule)
@@ -235,6 +293,8 @@ contains
                 if (.not.eligible(i,rule)) cycle
                 associate(r=>rows(i))
                     marks(i)=merge(r%comment,r%mark,rule==align_comments)
+                    if (rule==align_attributes) marks(i)=r%attribute
+                    if (rule==align_initializers) marks(i)=r%initializer
                     p=marks(i)
                     do while(p>=r%start)
                         if (text(p)/=' ') exit
@@ -279,6 +339,7 @@ contains
                     j=j+1
                 end do
                 goal=maxval(columns(i:j))+1
+                if (rule==align_attributes) goal=goal-1
                 fits=j>i
                 do p=i,j
                     delta=goal-columns(p)-(marks(p)-ends(p))
