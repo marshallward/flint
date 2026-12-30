@@ -127,9 +127,9 @@ $(OUT)/expression_types.o: $(OUT)/argument_checks.o $(OUT)/array_characteristics
 $(OUT)/expressions.o: $(OUT)/declarations.o $(OUT)/flint_lexical.o $(OUT)/semantic_views.o
 $(OUT)/fixed.o: $(OUT)/bulk.o $(OUT)/continuations.o
 $(OUT)/flint_analysis.o: $(OUT)/binding_maps.o $(OUT)/diagnostics.o $(OUT)/documentation.o \
-    $(OUT)/edits.o $(OUT)/format.o $(OUT)/format_rules.o $(OUT)/frontend.o $(OUT)/inclusion.o \
-    $(OUT)/line_checks.o $(OUT)/preprocess.o $(OUT)/project.o $(OUT)/semantic_views.o \
-    $(OUT)/syntax.o
+    $(OUT)/edits.o $(OUT)/format.o $(OUT)/format_layout.o $(OUT)/format_rules.o $(OUT)/frontend.o \
+    $(OUT)/inclusion.o $(OUT)/line_checks.o $(OUT)/preprocess.o $(OUT)/project.o \
+    $(OUT)/semantic_views.o $(OUT)/syntax.o
 $(OUT)/flint_effects.o: $(OUT)/declarations.o $(OUT)/expressions.o $(OUT)/local_lifetimes.o \
     $(OUT)/macro_records.o $(OUT)/region_model.o $(OUT)/storage_layouts.o $(OUT)/type_facts.o
 $(OUT)/flint_flow.o: $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/flint_effects.o \
@@ -163,6 +163,8 @@ $(OUT)/form_model.o: $(OUT)/control_syntax.o $(OUT)/declarations.o $(OUT)/scope_
     $(OUT)/semantic_views.o $(OUT)/token_syntax.o
 $(OUT)/format.o: $(OUT)/binding_maps.o $(OUT)/bulk.o $(OUT)/conditions.o $(OUT)/edits.o \
     $(OUT)/format_rules.o $(OUT)/frontend.o $(OUT)/semantic_views.o $(OUT)/symbols.o $(OUT)/syntax.o
+$(OUT)/format_layout.o: $(OUT)/declarations.o $(OUT)/edits.o $(OUT)/format_rules.o $(OUT)/frontend.o \
+    $(OUT)/syntax.o
 $(OUT)/format_output.o: $(OUT)/diff.o $(OUT)/edits.o $(OUT)/format.o
 $(OUT)/formats.o: $(OUT)/bulk.o $(OUT)/declarations.o $(OUT)/semantic_views.o
 $(OUT)/frontend.o: $(OUT)/bulk.o $(OUT)/continuations.o $(OUT)/expansion.o $(OUT)/fixed.o \

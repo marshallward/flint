@@ -169,7 +169,7 @@ contains
             do while(next<=n)
                 associate(e=>changes(next))
                     if (e%first>=last) exit
-                    delta=delta+len(e%replacement)-(e%last-e%first)
+                    if (opts%fix(e%tag)) delta=delta+len(e%replacement)-(e%last-e%first)
                 end associate
                 next=next+1
             end do
@@ -184,6 +184,14 @@ contains
                 end if
             end if
             do j=start,next-1
+                if (.not.opts%fix(changes(j)%tag)) then
+                    issues=.true.
+                    if (.not.silent) then
+                        call message(changes(j)%tag,'Fix disabled')
+                        write(output_unit,'(*(a))') text(first:last)
+                    end if
+                    cycle
+                end if
                 kept=kept+1
                 if (kept/=j) changes(kept)=changes(j)
             end do

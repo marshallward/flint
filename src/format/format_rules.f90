@@ -12,10 +12,12 @@ module format_rules
     integer, parameter :: trailing=6, statement_length=7, line_length=8, mixed_indent=9, statement_tabs=10
     integer, parameter :: blank_lines=11, final_newline=12
     integer, parameter, public :: continuation_indent=13
+    integer, parameter, public :: align_declarations=14, align_assignments=15, align_comments=16
     character(25), parameter :: rules(*) = [character(25) :: &
         'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses', &
         'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs', &
-        'blank-lines','final-newline','continuation-indent']
+        'blank-lines','final-newline','continuation-indent', &
+        'align-declarations','align-assignments','align-comments']
 
     type policy
         logical :: strict(size(rules))=.false., controls=.false., diff=.false., write_file=.false.

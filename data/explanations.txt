@@ -180,3 +180,20 @@ Indent continuation lines without moving their opening statement.
 Use continuation-width and declaration-continuation-width under
 [format.indentation]. Preserve deeper alignment and leading ampersands.
 Set fix = false under [format.continuation-indent] to report only.
+
+# align-declarations
+Native flint only; opt in with --only or format.rules
+
+Align :: in consecutive single-line declarations. Leave isolated lines alone.
+
+# align-assignments
+Native flint only; opt in with --only or format.rules
+
+Align = and => in consecutive assignments. Alignment takes precedence
+over exact spacing before the operator.
+
+# align-comments
+Native flint only; opt in with --only or format.rules
+
+Align trailing comments on consecutive single-statement lines.
+Blank lines, directives and standalone comments separate groups.

@@ -48,3 +48,13 @@ class LayoutTests(unittest.TestCase):
         self.check('indentation', 'subroutine s\ninteger :: &\ni\nif (a) &\ncall f()\nend\n',
                    'subroutine s\n  integer :: &\n    i\n  if (a) &\n    call f()\nend\n')
         self.check('continuation-indent', "print *, 'a&\n&  b'\n", "print *, 'a&\n    &  b'\n")
+
+    def test_alignment(self):
+        self.check('align-declarations', 'integer :: i\nreal:: x\n\nreal::y\n',
+                   'integer :: i\nreal    :: x\n\nreal::y\n')
+        self.check('align-assignments,align-comments', 'a=1 ! x\nlonger=22 ! y\n! end\nb=1\n',
+                   'a      =1  ! x\nlonger =22 ! y\n! end\nb=1\n')
+        self.config.write_text('[format.assignment-spacing]\nstrict=true\n')
+        self.check('align-assignments,assignment-spacing', 'a=1\nlonger=22\n', 'a      = 1\nlonger = 22\n')
+        self.file.write_text("x=1; y=2\nz=1\n\nx=1\n! gap\nlongname=2\n")
+        self.invoke('--only', 'align-assignments', '--diff')

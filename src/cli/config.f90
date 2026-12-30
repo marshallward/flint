@@ -244,7 +244,7 @@ contains
                 if (name=='strict'.and.(r<assignment.or.r>indentation)) call fail('invalid option: '//key)
                 if (name=='do-controls'.and.r/=assignment) call fail('invalid option: '//key)
                 if (name=='module-contents'.and.r/=indentation) call fail('invalid option: '//key)
-                if (name=='fix'.and.r<blank_lines.and.r/=indentation.and.r/=trailing) &
+                if (name=='fix'.and.r<blank_lines.and.r/=indentation.and.r/=trailing.and.(r<1.or.r>commas)) &
                     call fail('invalid option: '//key)
                 flag=index(src(p:),'true')==1
                 if (.not.flag.and.index(src(p:),'false')/=1) call fail('expected boolean: '//key)

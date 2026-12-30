@@ -2403,6 +2403,16 @@ and limit blank lines while only reporting missing final newlines::
     [format.final-newline]
     fix = false
 
+Column alignment
+~~~~~~~~~~~~~~~~
+
+Select ``align-declarations`` for ``::``, ``align-assignments`` for
+``=`` and ``=>``, and ``align-comments`` for trailing comments. Each
+rule works on consecutive single-statement lines. Blank lines, labels,
+directives, continuations, standalone comments and tabs in code break
+groups. Groups that would exceed the column limits are left alone.
+Alignment takes precedence over exact spacing before the aligned token.
+
 Formatter configuration
 ~~~~~~~~~~~~~~~~~~~~~~~
 
