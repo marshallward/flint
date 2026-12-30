@@ -220,3 +220,8 @@ Remove spaces around **. Set compact = false to request spaces.
 
 # concat-spacing
 Remove spaces around //. Set compact = false to request spaces.
+
+# keyword-case
+Lowercase common statement-leading keywords. Set uppercase = true
+under [format.keyword-case] to capitalize them instead. Skip CPP mode
+and files with macro definitions or includes.

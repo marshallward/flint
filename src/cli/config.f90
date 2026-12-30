@@ -8,7 +8,7 @@ module format_config
     use cli_help, only: usage
     use conditions, only: identifier
     use format_rules, only: policy, rules, commas, assignment, indentation, trailing, blank_lines
-    use format_rules, only: declaration_gap, concat_gap
+    use format_rules, only: declaration_gap, concat_gap, keyword_case
     implicit none
     private
     public :: configure, format_option
@@ -241,7 +241,8 @@ contains
             case ('rules','exclude','excluded-functions')
                 if (r/=merge(commas,0,name=='excluded-functions')) call fail('invalid option: '//key)
                 call list(name)
-            case ('strict','do-controls','module-contents','fix','compact')
+            case ('strict','do-controls','module-contents','fix','compact','uppercase')
+                if (name=='uppercase'.and.r/=keyword_case) call fail('invalid option: '//key)
                 if (name=='strict'.and.(r<assignment.or.r>indentation).and. &
                     (r<declaration_gap.or.r>concat_gap)) call fail('invalid option: '//key)
                 if (name=='compact'.and.(r<declaration_gap.or.r>concat_gap)) call fail('invalid option: '//key)
@@ -257,6 +258,7 @@ contains
                 if (name=='module-contents') opts%module_contents=flag
                 if (name=='fix') opts%fix(r)=flag
                 if (name=='compact') opts%compact(r)=flag
+                if (name=='uppercase') opts%uppercase=flag
             case ('max')
                 if (r/=blank_lines) call fail('invalid option: '//key)
                 if (src(p:p)=='0'.and.index('box',src(p+1:p+1))==0) then

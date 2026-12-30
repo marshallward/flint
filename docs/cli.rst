@@ -2426,6 +2426,15 @@ directives, continuations, standalone comments and tabs in code break
 groups. Groups that would exceed the column limits are left alone.
 Alignment takes precedence over exact spacing before the aligned token.
 
+Keyword case
+~~~~~~~~~~~~
+
+``keyword-case`` lowercases common statement-leading keywords. Set
+``uppercase = true`` under ``[format.keyword-case]`` for uppercase.
+Only the first keyword changes (``END IF`` becomes ``end IF``).
+Flint skips this rule under preprocessing and when it detects macro
+definitions or preprocessor includes.
+
 Formatter configuration
 ~~~~~~~~~~~~~~~~~~~~~~~
 

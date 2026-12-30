@@ -73,3 +73,12 @@ class LayoutTests(unittest.TestCase):
                 self.check(rule + '-spacing', old + '\n', new + '\n')
         self.config.write_text('[format.power-spacing]\ncompact=false\nstrict=true\n')
         self.check('power-spacing', 'a=b**  3', 'a=b ** 3')
+
+    def test_keyword_case(self):
+        self.check('keyword-case', "CALL Foo('CALL') ! CALL\nIF(i)=1\nEND\n",
+                   "call Foo('CALL') ! CALL\nIF(i)=1\nend\n")
+        self.config.write_text('[format.keyword-case]\nuppercase=true\n')
+        self.check('keyword-case,indentation', 'subroutine s\ncall Foo()\nend\n',
+                   'SUBROUTINE s\n    CALL Foo()\nEND\n')
+        self.file.write_text('#define CALL X\ncall Foo()\n')
+        self.invoke('--only', 'keyword-case', '--diff')

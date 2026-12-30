@@ -38,6 +38,10 @@ contains
             do k=1,size(merged)
                 take_first=b>other%count
                 if (a<=self%count.and.b<=other%count) take_first=self%items(a)%first<=other%items(b)%first
+                if (a<=self%count.and.b<=other%count) then
+                    if (self%items(a)%first==other%items(b)%first.and.other%items(b)%last==other%items(b)%first) &
+                        take_first=self%items(a)%first==self%items(a)%last
+                end if
                 if (take_first) then
                     merged(k)=self%items(a)
                     a=a+1

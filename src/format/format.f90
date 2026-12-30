@@ -2,6 +2,7 @@ module formatting
     use format_rules, only: policy, rules, assignment, operators, commas, indentation, addition
     use format_rules, only: trailing, statement_length, line_length, mixed_indent, statement_tabs
     use format_rules, only: declaration_gap, pointer_gap, comma_gap, control_gap, component_gap, power_gap, concat_gap
+    use format_rules, only: keyword_case
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
     use symbols, only: local_names
@@ -45,7 +46,7 @@ contains
         ok=linked%valid_for(idx%view)
         if (.not.ok) return
         enabled = opts%enabled
-        if (.not.any(enabled(:commas)).and..not.any(enabled(declaration_gap:concat_gap))) return
+        if (.not.any(enabled(:commas)).and..not.any(enabled(declaration_gap:keyword_case))) return
         if (size(tokens%stmt)<=1) return
         text=>tokens%text
         lo=>tokens%lo
@@ -56,6 +57,8 @@ contains
         call analysis_tokens(idx,tokens,v)
         unknown_macros=.false.
         if (.not.idx%view%configured) call raw_definitions()
+        ! Changing case can introduce a case-sensitive macro reference.
+        if (idx%view%configured.or.unknown_macros.or.raw_macros%used>0) enabled(keyword_case)=.false.
         next=1
         allocate(stack(0:maxval(stmt(2:)-stmt(:size(stmt)-1))))
         nt=stmt(size(stmt))
@@ -100,6 +103,7 @@ contains
             end if
             code=head%code
             if (code > last) cycle
+            if (enabled(keyword_case).and..not.head%assignment) call capitalize()
             if (head%keyword=='format'.or.head%keyword=='data') cycle
             loop = head%keyword == 'do'
             decl_candidate = v%candidate(s) /= 0 .and. .not.semantic%assignment
@@ -243,6 +247,32 @@ contains
             end do
         end do
     contains
+        subroutine capitalize()
+            character(:), allocatable :: replacement
+            integer :: k
+            select case(head%keyword)
+            case('program','module','submodule','subroutine','function','contains','use','implicit', &
+                 'integer','real','complex','logical','character','type','class','interface','procedure', &
+                 'call','return','stop','do','if','elseif','else','where','forall','select','case', &
+                 'block','associate','allocate','deallocate','cycle','exit','print','read','write', &
+                 'end','endif','enddo','endselect','endtype','endfunction','endsubroutine','endmodule','endprogram')
+                replacement=trim(head%keyword)
+            case default
+                return
+            end select
+            if (source_hi(code)-lo(code)/=len(replacement)) return
+            if (opts%uppercase) then
+                do k=1,len(replacement)
+                    replacement(k:k)=achar(iachar(replacement(k:k))-32)
+                end do
+            end if
+            do k=1,len(replacement)
+                if (text(lo(code)+k)==replacement(k:k)) cycle
+                call changes%append(lo(code),source_hi(code),replacement,keyword_case)
+                exit
+            end do
+        end subroutine
+
         ! Raw mode sees all branches. Keep the union of possible macro
         ! names, including aliases. An unread include can define any name.
         subroutine raw_definitions()

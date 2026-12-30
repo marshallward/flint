@@ -15,15 +15,17 @@ module format_rules
     integer, parameter, public :: align_declarations=14, align_assignments=15, align_comments=16
     integer, parameter, public :: declaration_gap=17, pointer_gap=18, comma_gap=19, control_gap=20, &
         component_gap=21, power_gap=22, concat_gap=23
+    integer, parameter, public :: keyword_case=24
     character(25), parameter :: rules(*) = [character(25) :: &
         'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses', &
         'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs', &
         'blank-lines','final-newline','continuation-indent', &
         'align-declarations','align-assignments','align-comments', &
         'declaration-spacing','pointer-spacing','comma-spacing','control-spacing', &
-        'component-spacing','power-spacing','concat-spacing']
+        'component-spacing','power-spacing','concat-spacing','keyword-case']
 
     type policy
+        logical :: uppercase=.false.
         logical :: strict(size(rules))=.false., controls=.false., diff=.false., write_file=.false.
         logical :: module_contents=.false., strict_set=.false., controls_set=.false.
         integer :: width=4, continuation=0, declaration=0
