@@ -2,7 +2,8 @@ module line_checks
     use iso_fortran_env, only: int8
     use bulk_scanner, only: blank, comment, newline, space_gap, signature, inactive_bit
     use formatting, only: policy, rules, trailing, statement_length, line_length, mixed_indent, statement_tabs
-    use source_edits, only: edit
+    use format_rules, only: blank_lines, final_newline
+    use source_edits, only: edit, edit_batch
     implicit none
     private
     public :: check_lines
@@ -22,20 +23,24 @@ contains
         integer, intent(inout) :: n
         logical, optional, intent(in) :: validate_only
         integer :: i, first, prev, number, code_end, indent, next, kept
-        logical :: mixed, tabs, validate, silent
-        integer :: output_unit
+        logical :: mixed, tabs, validate, silent, propose, splice
+        integer :: output_unit, blanks, ending_start
+        type(edit_batch) :: cleanup
 
         output_unit=opts%diagnostic_unit()
         silent=.false.
         if (present(validate_only)) silent=validate_only
-        validate=n>0.and.(silent.or.opts%diff.or.opts%write_file)
-        if (silent.and..not.validate) return
+        propose=silent.or.opts%diff.or.opts%write_file
+        validate=n>0.and.propose
         if (.not.any(opts%enabled(trailing:)).and..not.validate) return
         next=1
         kept=0
         number = 1
         first = 1
         prev = 0
+        blanks=0
+        splice=.false.
+        ending_start=0
         call reset_line()
         ! Check the physical snapshot, including inactive code.
         do i = 1,size(ends)
@@ -44,7 +49,8 @@ contains
                 first = ends(i)+1
                 call reset_line()
             case (newline)
-                call check_line(prev)
+                ending_start=prev+1
+                call check_line(prev,ends(i))
                 number = number+1
                 first = ends(i)+1
                 call reset_line()
@@ -60,8 +66,9 @@ contains
             end select
             prev = ends(i)
         end do
-        if (first <= prev) call check_line(prev)
+        if (first <= prev) call check_line(prev,prev)
         if (validate) n=kept
+        if (cleanup%count>0) call merge_edits()
     contains
         subroutine reset_line()
             mixed = .false.
@@ -70,14 +77,53 @@ contains
             code_end = size(text)
         end subroutine
 
-        subroutine check_line(last)
-            integer, intent(in) :: last
+        subroutine check_line(last,finish)
+            integer, intent(in) :: last,finish
             integer :: trimmed, cut, code
+            logical :: excess,remove,trim_line,unsafe_end,missing
             trimmed = strip_end(last)
             code = strip_end(min(code_end,trimmed))
+            ! A terminal backslash can splice the next physical line in
+            ! CPP. Never expose one, or remove the line it consumes.
+            unsafe_end=.false.
+            if (trimmed>=first) unsafe_end=text(trimmed)==achar(92)
+            if (trimmed<first) then
+                blanks=blanks+1
+            else
+                blanks=0
+            end if
+            excess=opts%enabled(blank_lines).and.blanks>opts%max_blank_lines
+            remove=excess.and.propose.and.opts%fix_blanks.and..not.splice
+            splice=unsafe_end
+            trim_line=opts%enabled(trailing).and.trimmed<last.and.propose.and.opts%fix_trailing.and..not.unsafe_end
+            missing=opts%enabled(final_newline).and.last==finish
+            if (remove) then
+                call cleanup%append(first-1,finish,'',blank_lines)
+            else
+                if (trim_line) call cleanup%append(trimmed,last,'',trailing)
+                if (missing.and.propose.and.opts%fix_newline.and..not.unsafe_end) then
+                    if (.not.trim_line.or.trimmed>=first) then
+                        if (ending_start==0) then
+                            call cleanup%append(last,last,achar(10),final_newline)
+                        else
+                            call cleanup%append(last,last,transfer(text(ending_start:first-1), &
+                                repeat(' ',first-ending_start)),final_newline)
+                        end if
+                    end if
+                    missing=.false.
+                end if
+            end if
             if (validate) call validate_spacing(last,code)
-            if (silent) return
-            if (opts%enabled(trailing).and.trimmed < last) then
+            if (silent.or.remove) return
+            if (excess) then
+                call message(blank_lines,'Too many consecutive blank lines')
+                write(output_unit,'(a)') '↵'
+            end if
+            if (missing) then
+                call message(final_newline,'Missing final newline')
+                write(output_unit,'(*(a))') text(first:last)
+            end if
+            if (opts%enabled(trailing).and.trimmed < last.and..not.trim_line) then
                 call message(trailing,'Trailing whitespace')
                 if (color) then
                     write(output_unit,'(*(a))') text(first:trimmed),background,text(trimmed+1:last),reset
@@ -104,6 +150,30 @@ contains
                 call show_tabs(indent+1,last)
                 write(output_unit,'(a)') ''
             end if
+        end subroutine
+
+        ! Both producers use the same immutable snapshot. Keep line-length
+        ! validation of intra-statement spacing independent of line deletions.
+        subroutine merge_edits()
+            type(edit), allocatable :: merged(:)
+            integer :: a,b,k
+            logical :: spacing
+            allocate(merged(n+cleanup%count))
+            a=1
+            b=1
+            do k=1,size(merged)
+                spacing=b>cleanup%count
+                if (a<=n.and.b<=cleanup%count) spacing=changes(a)%first<cleanup%items(b)%first
+                if (spacing) then
+                    merged(k)=changes(a)
+                    a=a+1
+                else
+                    merged(k)=cleanup%items(b)
+                    b=b+1
+                end if
+            end do
+            n=size(merged)
+            call move_alloc(merged,changes)
         end subroutine
 
         ! A spacing edit only changes ASCII gaps between tokens, never the

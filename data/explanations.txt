@@ -89,7 +89,7 @@ Integer sums are skipped. The type of x alone cannot establish the
 type of the sum. Choose the grouping appropriate to your calculation.
 
 # trailing-whitespace
-Diagnostic only
+Diagnostic only in flint-py; optional fix in native flint
 
 Flag spaces or tabs at the end of a physical line, including blank
 lines, comments and the last line even if it has no newline.
@@ -98,6 +98,9 @@ lines, comments and the last line even if it has no newline.
     x = 1                 clean
 
 Check includes inactive preprocessor branches.
+To trim with native flint, select --only trailing-whitespace or set
+fix = true under [format.trailing-whitespace]. Use --diff to preview
+or --write to apply. Set fix = false to keep this diagnostic only.
 
 # statement-length
 Diagnostic only
@@ -145,3 +148,27 @@ branches. Ignore indentation and tabs inside strings or comments.
     [tab]x = 1            allowed by this rule
 
 Use mixed-indentation to check for spaces and tabs in the same indent.
+
+# blank-lines
+Native flint only; opt in with --only or format.rules
+
+Keep at most one consecutive blank line by default. Whitespace-only
+lines count as blank. Comments and directives end a run.
+
+    [format.blank-lines]
+    max = 2
+    fix = false
+
+Use max = 0 to flag every blank line. Omit fix = false to allow
+--diff and --write to remove excess lines.
+
+# final-newline
+Native flint only; opt in with --only or format.rules
+
+Terminate a nonempty last line using the preceding line ending, or LF
+for a single line. Existing blank lines are preserved.
+
+    [format.final-newline]
+    fix = false
+
+Omit fix = false to allow --diff and --write to add the newline.

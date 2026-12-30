@@ -4,6 +4,7 @@ Flint documentation
 
 Start with `installation <../README.rst#build-and-install>`_ and
 `a worked example <../README.rst#try-it-on-the-included-example>`_.
+See the `vision for Flint 0.3 <vision-0.3.rst>`_ for development priorities.
 
 Native command-line tool (flint)
 ================================

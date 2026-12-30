@@ -12,6 +12,90 @@ from generate_states import HERE
 
 @unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'use make check-integration to build the CLI')
 class FormattingTests(unittest.TestCase):
+    def test_cleanup_selection_and_stability(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'sample.f90')
+            cli = [os.environ['FLINT_NATIVE'], 'format']
+            original = b'\xef\xbb\xbfx=1 \t\r\n \r\n\r\n\r\n! note  \r\nprint *, "  "'
+            cases = {
+                'trailing-whitespace': b'\xef\xbb\xbfx=1\r\n\r\n\r\n\r\n! note\r\nprint *, "  "',
+                'blank-lines': b'\xef\xbb\xbfx=1 \t\r\n \r\n! note  \r\nprint *, "  "',
+                'final-newline': original + b'\r\n',
+                'assignment-spacing,trailing-whitespace,blank-lines,final-newline':
+                    b'\xef\xbb\xbfx = 1\r\n\r\n! note\r\nprint *, "  "\r\n',
+            }
+            for rules, expected in cases.items():
+                with self.subTest(rules=rules):
+                    path.write_bytes(original)
+                    cmd = [*cli, '--only', rules, path.name]
+                    report = subprocess.run(cmd, cwd=tmp, capture_output=True)
+                    self.assertEqual(report.returncode, 1, report)
+                    for rule in rules.split(','):
+                        self.assertIn(f': {rule}:'.encode(), report.stdout)
+                    self.assertEqual(path.read_bytes(), original)
+                    patch = subprocess.run([*cmd, '--diff'], cwd=tmp, capture_output=True)
+                    self.assertEqual(patch.returncode, 1, patch)
+                    self.assertTrue(patch.stdout.startswith(b'--- sample.f90'))
+                    self.assertEqual(path.read_bytes(), original)
+                    if shutil.which('patch'):
+                        subprocess.run(['patch', '--batch', '--binary', '--fuzz=0', '-p0'], cwd=tmp,
+                                       input=patch.stdout, capture_output=True, check=True)
+                        self.assertEqual(path.read_bytes(), expected)
+                        path.write_bytes(original)
+                    subprocess.run([*cmd, '--write'], cwd=tmp, capture_output=True, check=True)
+                    self.assertEqual(path.read_bytes(), expected)
+                    self.assertEqual(subprocess.check_output([*cmd, '--diff'], cwd=tmp), b'')
+
+    def test_cleanup_config_and_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'test.F90'
+            config = root / 'flint.toml'
+            config.write_text('''[format]
+rules = ["blank-lines", "trailing-whitespace", "final-newline"]
+[format.blank-lines]
+max = 0
+[format.trailing-whitespace]
+fix = true
+[format.final-newline]
+fix = false
+''')
+            path.write_bytes(b'#if 0\nx=1  \n\n \n#endif\n\nend')
+            cmd = [os.environ['FLINT_NATIVE'], 'format', '--cpp', '--write', path]
+            result = subprocess.run([*cmd, '--skip', 'blank-lines'], cwd=tmp, capture_output=True)
+            self.assertEqual(result.returncode, 1, result)
+            self.assertIn(b':7: final-newline:', result.stdout)
+            self.assertEqual(path.read_bytes(), b'#if 0\nx=1\n\n\n#endif\n\nend')
+            result = subprocess.run([*cmd, '--skip', 'final-newline'], cwd=tmp, capture_output=True)
+            self.assertEqual(result.returncode, 0, result)
+            self.assertEqual(path.read_bytes(), b'#if 0\nx=1\n#endif\nend')
+            config.write_text('[format.trailing-whitespace]\nfix = false\n')
+            path.write_bytes(b'end  \n')
+            result = subprocess.run([*cmd, '--only', 'trailing-whitespace'], cwd=tmp, capture_output=True)
+            self.assertEqual(result.returncode, 1, result)
+            self.assertEqual(path.read_bytes(), b'end  \n')
+            for setting in ['max = -1', 'max = 01', 'fix = 1']:
+                config.write_text('[format.blank-lines]\n' + setting + '\n')
+                self.assertEqual(subprocess.run(cmd, cwd=tmp, capture_output=True).returncode, 2)
+
+    def test_cleanup_line_boundaries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'test.f90')
+            cmd = [os.environ['FLINT_NATIVE'], 'format', '--write', '--only',
+                   'trailing-whitespace,blank-lines,final-newline', path]
+            for before, after in [(b'', b''), (b'  ', b''), (b'\n\n\n', b'\n'), (b'end  ', b'end\n'),
+                                  (b'a\r\nb\nend', b'a\r\nb\nend\n'), (b'\n  ', b'\n'),
+                                  (b'\xef\xbb\xbf', b'\xef\xbb\xbf')]:
+                with self.subTest(before=before):
+                    path.write_bytes(before)
+                    subprocess.run(cmd, cwd=tmp, check=True, capture_output=True)
+                    self.assertEqual(path.read_bytes(), after)
+                    self.assertEqual(subprocess.check_output(cmd, cwd=tmp), b'')
+            path.write_bytes(b'#define M \\  \nend  \n')
+            result = subprocess.run(cmd, cwd=tmp, capture_output=True)
+            self.assertEqual(result.returncode, 1, result)
+            self.assertEqual(path.read_bytes(), b'#define M \\  \nend\n')
+
     def test_equivalent_spellings_in_diagnostics(self):
         cli = os.environ['FLINT_NATIVE']
         with tempfile.TemporaryDirectory() as tmp:

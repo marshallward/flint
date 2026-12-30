@@ -180,8 +180,8 @@ subroutine usage(command,unit)
             'Exit status: 0 = complete, 1 = missing documentation, 2 = error.'
     case ('format')
         write(out,'(a)') 'Usage: flint format [OPTIONS] PATH...', '', &
-            'Check formatting without changing files. Only spacing rules can apply', &
-            'fixes. Other rules report findings even with --write.', '', &
+            'Report findings by default. Preview fixes with --diff or apply them', &
+            'with --write. Use --explain RULE for fix availability and settings.', '', &
             'Examples:', &
             '  flint format --diff src/', &
             '  flint format --only operator-spacing --write step.F90', &
@@ -193,8 +193,8 @@ subroutine usage(command,unit)
             '  --skip LIST             Skip rules, overriding --only (repeatable)', &
             '  --config FILE           Use FILE instead of the nearest flint.toml', '', &
             'Options:', &
-            '  --diff                  Preview spacing fixes as a unified diff', &
-            '  --write                 Apply spacing fixes in place', &
+            '  --diff                  Preview selected fixes as a unified diff', &
+            '  --write                 Apply selected fixes in place', &
             '  --[no-]strict           Require exact spacing and stricter continuations', &
             '  --[no-]do-controls      Compact DO loop controls', &
             '  --exclude-function NAME Skip comma spacing for this callable', '', &

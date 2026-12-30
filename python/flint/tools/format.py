@@ -26,12 +26,14 @@ def format_statements(srcdirs=(), includes=None, excludes=None, *, only=None,
                       config=None, standard=True, explain=None):
     """Report formatting issues; preview or write available spacing fixes."""
     if explain is not None:
-        if explain not in ALL_RULES:
-            raise ValueError(f'Unknown rule: {explain}. Use --list-rules to see available rules.')
+        # The shared manual also documents native-only rules. Keep rule
+        # selection and --list-rules limited to this executable's checks.
         pages = files('flint.formatting').joinpath('explanations.txt').read_text(encoding='utf-8')
-        page = pages.split(f'# {explain}\n', 1)[1].split('\n# ', 1)[0]
+        entries = dict(page.split('\n', 1) for page in pages.removeprefix('# ').split('\n# '))
+        if explain not in entries:
+            raise ValueError(f'Unknown rule: {explain}. Use --list-rules to see available rules.')
         print(explain)
-        print(page.rstrip())
+        print(entries[explain].rstrip())
         return 0
     if list_rules:
         print('\n'.join(ALL_RULES))

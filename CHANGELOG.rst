@@ -5,6 +5,11 @@ Changelog
 Unreleased
 ==========
 
+* Native ``flint format`` can trim trailing whitespace, limit consecutive
+  blank lines and add a missing final newline. Select cleanup rules with
+  ``--only`` and preview changes with ``--diff``. Existing configurations
+  retain their previous write behavior.
+
 0.2.0 (2026-12-29)
 ==================
 

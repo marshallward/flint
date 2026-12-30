@@ -5,20 +5,24 @@ module format_rules
     private
     public :: rules, assignment, operators, commas, indentation, addition
     public :: trailing, statement_length, line_length, mixed_indent, statement_tabs
-    public :: policy
+    public :: policy, blank_lines, final_newline
 
     integer, parameter :: assignment=1, operators=2, commas=3
     integer, parameter :: indentation=4, addition=5
     integer, parameter :: trailing=6, statement_length=7, line_length=8, mixed_indent=9, statement_tabs=10
+    integer, parameter :: blank_lines=11, final_newline=12
     character(25), parameter :: rules(*) = [character(25) :: &
         'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses', &
-        'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs']
+        'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs', &
+        'blank-lines','final-newline']
 
     type policy
         logical :: strict(size(rules))=.false., controls=.false., diff=.false., write_file=.false.
         logical :: module_contents=.false., strict_set=.false., controls_set=.false.
         integer :: width=4, continuation=0, declaration=0
-        logical :: enabled(size(rules))=.true.
+        logical :: enabled(size(rules))=rules/=rules(blank_lines).and.rules/=rules(final_newline)
+        integer :: max_blank_lines=1
+        logical :: fix_trailing=.false., fix_blanks=.true., fix_newline=.true.
         logical :: only(size(rules))=.false., skip(size(rules))=.false.
         character(:), allocatable :: excluded
     contains

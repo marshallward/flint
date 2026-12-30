@@ -2290,7 +2290,7 @@ without writing by default. Preview the combined edits before applying them::
     flint format --only assignment-spacing,operator-spacing,callable-comma-spacing --diff --write src/
     flint format --config project.toml --exclude vendor src/
 
-The editable rules are ``assignment-spacing``, ``operator-spacing`` and
+The token spacing rules are ``assignment-spacing``, ``operator-spacing`` and
 ``callable-comma-spacing``. Repeat ``--only`` and ``--skip`` or pass
 comma-separated names. Existing alignment spaces are normally preserved.
 ``--strict`` requests exact spacing, ``--do-controls`` compacts loop
@@ -2349,13 +2349,55 @@ declarations when the corresponding reference is resolved.
 Unresolved operands do not establish a real sum. Both checks use semantic
 tokens when preprocessing is enabled. Neither rewrites source.
 
-Five more diagnostic rules check physical lines, including inactive
+Five default rules check physical lines, including inactive
 branches, before any edits. ``trailing-whitespace`` marks trailing blanks,
 ``mixed-indentation`` flags tabs and spaces in the same indent, and
 ``statement-tabs`` flags tabs between tokens. ``statement-length`` checks
 code over 132 characters excluding trailing comments and whitespace.
 ``line-length`` checks lines over 512 characters including comments.
 Both count Unicode characters rather than UTF-8 bytes.
+
+Whitespace cleanup
+~~~~~~~~~~~~~~~~~~
+
+Start with a report, preview the patch, then apply the same selection::
+
+    flint format --only trailing-whitespace,blank-lines,final-newline src/
+    flint format --only trailing-whitespace,blank-lines,final-newline --diff src/
+    flint format --only trailing-whitespace,blank-lines,final-newline --write src/
+
+These native fixes work on physical lines, **including inactive CPP
+branches**. They can be selected independently of token spacing. A
+trailing backslash can splice lines during preprocessing, so Flint
+leaves potentially affected whitespace in place and reports the finding.
+
+* ``trailing-whitespace`` reports by default. Allow trimming with
+  ``--only trailing-whitespace`` or ``fix = true`` in its table.
+  Existing ``format.rules`` lists alone do not authorize trimming.
+* ``blank-lines`` limits consecutive blank or whitespace-only lines.
+  The default maximum is one. Comments and directives end a run.
+* ``final-newline`` terminates a nonempty last line, using the preceding
+  line ending or LF for single-line input. It leaves empty files alone.
+
+The latter two rules require explicit selection. Each cleanup rule
+accepts ``fix = false`` to keep findings diagnostic even with ``--only``,
+``--diff`` or ``--write``. For example, to preview or apply trimming
+and limit blank lines while only reporting missing final newlines::
+
+    [format]
+    rules = ["trailing-whitespace", "blank-lines", "final-newline"]
+
+    [format.trailing-whitespace]
+    fix = true
+
+    [format.blank-lines]
+    max = 2
+
+    [format.final-newline]
+    fix = false
+
+Formatter configuration
+~~~~~~~~~~~~~~~~~~~~~~~
 
 The nearest ``flint.toml`` in the working directory or its ancestors supplies
 defaults. ``--config FILE`` selects a single file instead. For example::
@@ -2374,7 +2416,7 @@ defaults. ``--config FILE`` selects a single file instead. For example::
     [format.callable-comma-spacing]
     excluded-functions = ["max", "min"]
 
-Omitting ``format.rules`` selects all rules; ``rules = []`` selects none.
+Omitting ``format.rules`` selects the default rules; ``rules = []`` selects none.
 ``--only`` replaces that list and ``--skip`` removes rules. ``--strict`` or
 ``--no-strict`` overrides per-rule settings, and ``--do-controls`` or
 ``--no-do-controls`` overrides the loop policy. CLI exclusions replace their

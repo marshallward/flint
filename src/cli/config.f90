@@ -7,7 +7,7 @@ module format_config
     use cli_arguments, only: argument
     use cli_help, only: usage
     use conditions, only: identifier
-    use format_rules, only: policy, rules, commas, assignment, indentation
+    use format_rules, only: policy, rules, commas, assignment, indentation, trailing, blank_lines, final_newline
     implicit none
     private
     public :: configure, format_option
@@ -122,6 +122,9 @@ contains
                 dir=dir(:max(1,index(dir,'/',back=.true.)-1))
             end do
         end if
+        ! Preserve diagnostic-only trailing whitespace for existing configs.
+        ! An explicit project fix policy below takes precedence over --only.
+        opts%fix_trailing=opts%only(trailing)
         if (allocated(path)) then
             call read_source(path,bytes)
             if (.not.allocated(bytes)) call exit_status(2)
@@ -236,16 +239,30 @@ contains
             case ('rules','exclude','excluded-functions')
                 if (r/=merge(commas,0,name=='excluded-functions')) call fail('invalid option: '//key)
                 call list(name)
-            case ('strict','do-controls','module-contents')
+            case ('strict','do-controls','module-contents','fix')
                 if (name=='strict'.and.(r<assignment.or.r>indentation)) call fail('invalid option: '//key)
                 if (name=='do-controls'.and.r/=assignment) call fail('invalid option: '//key)
                 if (name=='module-contents'.and.r/=indentation) call fail('invalid option: '//key)
+                if (name=='fix'.and..not.any(r==[trailing,blank_lines,final_newline])) call fail('invalid option: '//key)
                 flag=index(src(p:),'true')==1
                 if (.not.flag.and.index(src(p:),'false')/=1) call fail('expected boolean: '//key)
                 p=p+merge(4,5,flag)
                 if (name=='strict'.and..not.opts%strict_set) opts%strict(r)=flag
                 if (name=='do-controls'.and..not.opts%controls_set) opts%controls=flag
                 if (name=='module-contents') opts%module_contents=flag
+                if (name=='fix') then
+                    if (r==trailing) opts%fix_trailing=flag
+                    if (r==blank_lines) opts%fix_blanks=flag
+                    if (r==final_newline) opts%fix_newline=flag
+                end if
+            case ('max')
+                if (r/=blank_lines) call fail('invalid option: '//key)
+                if (src(p:p)=='0'.and.index('box',src(p+1:p+1))==0) then
+                    opts%max_blank_lines=0
+                    p=p+1
+                else
+                    opts%max_blank_lines=positive_integer()
+                end if
             case ('width','continuation-width','declaration-continuation-width')
                 if (r/=indentation) call fail('invalid option: '//key)
                 num=positive_integer()
