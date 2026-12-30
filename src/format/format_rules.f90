@@ -17,13 +17,14 @@ module format_rules
         component_gap=21, power_gap=22, concat_gap=23
     integer, parameter, public :: keyword_case=24
     integer, parameter, public :: split_calls=25
+    integer, parameter, public :: symbolic_relations=26
     character(25), parameter :: rules(*) = [character(25) :: &
         'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses', &
         'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs', &
         'blank-lines','final-newline','continuation-indent', &
         'align-declarations','align-assignments','align-comments', &
         'declaration-spacing','pointer-spacing','comma-spacing','control-spacing', &
-        'component-spacing','power-spacing','concat-spacing','keyword-case','split-calls']
+        'component-spacing','power-spacing','concat-spacing','keyword-case','split-calls','symbolic-relations']
 
     type policy
         logical :: uppercase=.false.

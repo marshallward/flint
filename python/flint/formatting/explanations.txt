@@ -230,3 +230,7 @@ and files with macro definitions or includes.
 Wrap long single-line CALL statements after outer argument commas.
 Set width under [format.split-calls] (default 132). Leave calls alone
 if a resulting line would still be too long.
+
+# symbolic-relations
+Replace .eq., .ne., .lt., .le., .gt. and .ge. in expressions with
+==, /=, <, <=, > and >=. Select operator-spacing separately for spaces.

@@ -2444,6 +2444,14 @@ argument comma when code exceeds ``[format.split-calls]`` ``width``
 Already continued calls, files with CPP directives, calls with tabs or
 non-ASCII code and calls that cannot fit this way are left alone.
 
+Comparison spelling
+~~~~~~~~~~~~~~~~~~~
+
+``symbolic-relations`` converts dotted comparisons such as ``.ne.`` to
+symbolic operators such as ``/=``. It preserves generic operator names
+and follows the same macro restrictions as ``keyword-case``.
+Use ``operator-spacing`` separately to change surrounding whitespace.
+
 Formatter configuration
 ~~~~~~~~~~~~~~~~~~~~~~~
 

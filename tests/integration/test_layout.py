@@ -89,3 +89,10 @@ class LayoutTests(unittest.TestCase):
                    "call run(alpha, &\r\n        f(a, b), &\r\n        'x,y') ! note\r\n")
         self.file.write_text("call f('one very long literal', x)\n")
         self.invoke('--only', 'split-calls', '--diff')
+
+    def test_symbolic_relations(self):
+        self.check('symbolic-relations', "if(a.EQ.b.and.c.ne.d) print *,'.gt.' ! .lt.\n",
+                   "if(a==b.and.c/=d) print *,'.gt.' ! .lt.\n")
+        self.check('symbolic-relations,operator-spacing', 'ok=a.le.b\n', 'ok=a <= b\n')
+        self.file.write_text('interface operator(.eq.)\nend interface\n')
+        self.invoke('--only', 'symbolic-relations', '--diff')

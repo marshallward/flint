@@ -2,7 +2,7 @@ module formatting
     use format_rules, only: policy, rules, assignment, operators, commas, indentation, addition
     use format_rules, only: trailing, statement_length, line_length, mixed_indent, statement_tabs
     use format_rules, only: declaration_gap, pointer_gap, comma_gap, control_gap, component_gap, power_gap, concat_gap
-    use format_rules, only: keyword_case
+    use format_rules, only: keyword_case, symbolic_relations
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
     use symbols, only: local_names
@@ -33,6 +33,7 @@ contains
         logical :: enabled(size(rules)),loop,call_stmt,prefix,unary,arithmetic,op,argument,compact,callable
         type(group), allocatable :: stack(:)
         type(edit_batch), intent(out) :: changes
+        type(edit_batch) :: relations
         character(:), allocatable, target :: window(:)
         character(:), pointer :: word,prior,before
         integer :: s,first,last,j,depth,code,scope,nt,extra,position,finish,next
@@ -46,7 +47,8 @@ contains
         ok=linked%valid_for(idx%view)
         if (.not.ok) return
         enabled = opts%enabled
-        if (.not.any(enabled(:commas)).and..not.any(enabled(declaration_gap:keyword_case))) return
+        if (.not.any(enabled(:commas)).and..not.any(enabled(declaration_gap:keyword_case)) &
+            .and..not.enabled(symbolic_relations)) return
         if (size(tokens%stmt)<=1) return
         text=>tokens%text
         lo=>tokens%lo
@@ -59,6 +61,7 @@ contains
         if (.not.idx%view%configured) call raw_definitions()
         ! Changing case can introduce a case-sensitive macro reference.
         if (idx%view%configured.or.unknown_macros.or.raw_macros%used>0) enabled(keyword_case)=.false.
+        if (idx%view%configured.or.unknown_macros.or.raw_macros%used>0) enabled(symbolic_relations)=.false.
         next=1
         allocate(stack(0:maxval(stmt(2:)-stmt(:size(stmt)-1))))
         nt=stmt(size(stmt))
@@ -120,6 +123,7 @@ contains
             do j = code,last
                 word => window(mod(j,3)+1)(:hi(j)-lo(j))
                 call fold_span(text,lo(j),hi(j),word)
+                if (enabled(symbolic_relations).and..not.stack(depth)%generic) call normalize_relation()
                 op = .false.
                 if (j==head%first_group_end+1.and.head%keyword=='if'.and.word=='call') call_stmt=.true.
                 select case(word)
@@ -246,7 +250,30 @@ contains
                 prior => word
             end do
         end do
+        call changes%combine(relations)
     contains
+        subroutine normalize_relation()
+            character(2) :: symbol
+            if (source_hi(j)-lo(j)/=4.or.j==code.or.j==last) return
+            select case(word)
+            case('.eq.')
+                symbol='=='
+            case('.ne.')
+                symbol='/='
+            case('.lt.')
+                symbol='<'
+            case('.le.')
+                symbol='<='
+            case('.gt.')
+                symbol='>'
+            case('.ge.')
+                symbol='>='
+            case default
+                return
+            end select
+            call relations%append(lo(j),source_hi(j),trim(symbol),symbolic_relations)
+        end subroutine
+
         subroutine capitalize()
             character(:), allocatable :: replacement
             integer :: k
