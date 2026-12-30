@@ -290,3 +290,14 @@ Set uppercase = true to uppercase them.
 # identifier-case
 Lowercase bound data names, excluding component selectors. Set
 uppercase = true for uppercase. Unresolved names are left alone.
+
+# compound-keywords
+Expand common compound spellings such as endif, selectcase and enddo.
+
+# explicit-end
+Expand bare END with the kind and name of the matching program unit.
+Leave headerless programs and unmatched ends alone.
+
+# declaration-separator
+Insert :: in simple intrinsic declarations such as integer i, j.
+Skip prefixed procedures, selectors and legacy length syntax.

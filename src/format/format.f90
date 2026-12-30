@@ -5,6 +5,7 @@ module formatting
     use format_rules, only: keyword_case, symbolic_relations
     use format_rules, only: paren_gap, array_gap, slice_gap, logical_gap, named_gap
     use format_rules, only: logical_case, intrinsic_case, identifier_case
+    use format_rules, only: compound_keywords, explicit_end, declaration_separator
     use declarations, only: spelling
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
@@ -42,7 +43,7 @@ contains
         type(edit_batch) :: relations,casing
         character(:), allocatable, target :: window(:)
         character(:), pointer :: word,prior,before
-        integer :: s,first,last,j,depth,code,scope,nt,extra,position,finish,next
+        integer :: s,first,last,j,depth,code,scope,nt,extra,position,finish,next,closing
         integer, allocatable :: scratch(:)
         type(local_names) :: names
         type(statement_head) :: head,semantic
@@ -54,7 +55,7 @@ contains
         if (.not.ok) return
         enabled = opts%enabled
         if (.not.any(enabled(:commas)).and..not.any(enabled(declaration_gap:keyword_case)) &
-            .and..not.enabled(symbolic_relations).and..not.any(enabled(paren_gap:identifier_case))) return
+            .and..not.enabled(symbolic_relations).and..not.any(enabled(paren_gap:declaration_separator))) return
         if (size(tokens%stmt)<=1) return
         text=>tokens%text
         lo=>tokens%lo
@@ -69,7 +70,7 @@ contains
         if (idx%view%configured.or.unknown_macros.or.raw_macros%used>0) then
             enabled(keyword_case)=.false.
             enabled(symbolic_relations)=.false.
-            enabled(logical_case:identifier_case)=.false.
+            enabled(logical_case:declaration_separator)=.false.
         end if
         bind=enabled(commas).or.any(enabled(intrinsic_case:identifier_case))
         next=1
@@ -97,6 +98,7 @@ contains
                 semantic=head
                 semantic%code=head%code+(position-first)
             end if
+            closing=cursor%current
             call cursor%advance(v%units,s)
             header=.false.
             if (cursor%opening>0) header=v%units(cursor%opening)%keyword/=0
@@ -116,7 +118,10 @@ contains
             end if
             code=head%code
             if (code > last) cycle
-            if (enabled(keyword_case).and..not.head%assignment) call capitalize()
+            if (.not.head%assignment) then
+                if (enabled(keyword_case)) call capitalize()
+                if (any(enabled(compound_keywords:declaration_separator))) call normalize_head()
+            end if
             if (head%keyword=='format'.or.head%keyword=='data') cycle
             loop = head%keyword == 'do'
             decl_candidate = v%candidate(s) /= 0 .and. .not.semantic%assignment
@@ -299,6 +304,68 @@ contains
         call changes%combine(relations)
         call changes%combine(casing)
     contains
+        subroutine normalize_head()
+            integer :: k,n,at
+            character(:), allocatable :: replacement,unit_kind
+            if (source_hi(code)/=hi(code)) return
+            at=source_hi(code)
+            if (enabled(declaration_separator).and.code<last.and..not.header.and.tokens%candidate(s)/=0) then
+                select case(head%keyword)
+                case('integer','real','logical','complex','character')
+                    if (hash(code+1)/=0.and.head%second/='function'.and.head%second/='subroutine') then
+                        if (all(text(at+1:lo(code+1))==' ')) then
+                            if (code+1==last) then
+                                call relations%append(at,lo(code+1),' :: ',declaration_separator)
+                            else
+                                select case(spelling(text,lo,hi,code+2))
+                                case('(',',','[')
+                                    call relations%append(at,lo(code+1),' :: ',declaration_separator)
+                                end select
+                            end if
+                        end if
+                    end if
+                end select
+            end if
+            if (enabled(explicit_end).and.cursor%closing.and.closing>0.and.head%keyword=='end'.and.code==last) then
+                k=v%units(closing)%keyword
+                n=v%units(closing)%name
+                if (k==0.or.n==0.or.n>nt) return
+                unit_kind=trim(spelling(text,lo,hi,k))
+                select case(unit_kind)
+                case('function','subroutine','program','module','submodule')
+                    if (source_hi(n)/=hi(n).or.hash(n)==0) return
+                    if (enabled(keyword_case).and.opts%fix(keyword_case).and.opts%uppercase(keyword_case)) then
+                        do k=1,len(unit_kind)
+                            unit_kind(k:k)=achar(iachar(unit_kind(k:k))-32)
+                        end do
+                    end if
+                    replacement=' '//unit_kind//' '//transfer(text(lo(n)+1:hi(n)),repeat(' ',hi(n)-lo(n)))
+                    call relations%append(at,at,replacement,explicit_end)
+                end select
+            end if
+            if (.not.enabled(compound_keywords)) return
+            select case(head%keyword)
+            case('endif','enddo','endselect','endwhere','endforall','endblock','endassociate','endinterface', &
+                 'endtype','endfunction','endsubroutine','endprogram','endmodule','endsubmodule','endcritical')
+                k=3
+            case('elseif','elsewhere')
+                k=4
+            case('selectcase','selecttype','selectrank','doubleprecision')
+                k=6
+            case default
+                return
+            end select
+            replacement=transfer(text(lo(code)+1:at),repeat(' ',at-lo(code)))
+            if (casing%count>0) then
+                if (casing%items(casing%count)%first==lo(code)) then
+                    if (.not.opts%fix(compound_keywords)) return
+                    if (opts%fix(keyword_case)) replacement=casing%items(casing%count)%replacement
+                    casing%count=casing%count-1
+                end if
+            end if
+            call relations%append(lo(code),at,replacement(:k)//' '//replacement(k+1:),compound_keywords)
+        end subroutine
+
         subroutine side(t,rule)
             integer, intent(in) :: t,rule
             if (.not.enabled(rule)) return
@@ -343,8 +410,10 @@ contains
 
         subroutine capitalize()
             select case(head%keyword)
-            case('program','module','submodule','subroutine','function','contains','use','implicit', &
+            case('program','module','submodule','subroutine','function','contains','use','implicit','double', &
                  'integer','real','complex','logical','character','type','class','interface','procedure', &
+                 'doubleprecision','selectcase','selecttype','selectrank','endwhere','endforall','endblock', &
+                 'endassociate','endinterface','endsubmodule','endcritical','elsewhere', &
                  'call','return','stop','do','if','elseif','else','where','forall','select','case', &
                  'block','associate','allocate','deallocate','cycle','exit','print','read','write', &
                  'end','endif','enddo','endselect','endtype','endfunction','endsubroutine','endmodule','endprogram')

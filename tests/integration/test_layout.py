@@ -154,6 +154,13 @@ class LayoutTests(unittest.TestCase):
         self.file.write_text('interface operator(.eq.)\nend interface\n')
         self.invoke('--only', 'symbolic-relations', '--diff')
 
+    def test_normalization(self):
+        self.check('explicit-end', 'subroutine Foo()\nend', 'subroutine Foo()\nend subroutine Foo')
+        self.check('compound-keywords', 'if (a) then\nELSEIF (b) then\nENDIF\n', 'if (a) then\nELSE IF (b) then\nEND IF\n')
+        self.check('compound-keywords,keyword-case', 'IF (a) THEN\nENDIF\n', 'if (a) then\nend if\n')
+        self.check('declaration-separator', 'integer i,j\nreal a(2)\nreal function f()\nend\n',
+                   'integer :: i,j\nreal :: a(2)\nreal function f()\nend\n')
+
     def test_split_statements(self):
         self.check('split-statements', 'x='+'1'*70+';y='+'2'*70+'\n',
                    'x='+'1'*70+'\ny='+'2'*70+'\n')

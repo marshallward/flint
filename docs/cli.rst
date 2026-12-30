@@ -2477,8 +2477,14 @@ argument comma when code exceeds ``[format.split-calls]`` ``width``
 Already continued calls, files with CPP directives, calls with tabs or
 non-ASCII code and calls that cannot fit this way are left alone.
 
-Comparison spelling
-~~~~~~~~~~~~~~~~~~~
+Syntactic normalization
+~~~~~~~~~~~~~~~~~~~~~~~
+
+``compound-keywords`` expands spellings such as ``endif`` to ``end if``.
+``explicit-end`` supplies the matching program unit kind and name on a
+bare ``end``. ``declaration-separator`` adds ``::`` to simple intrinsic
+declarations without selectors. Each is opt-in and follows the keyword
+case rule's macro restrictions.
 
 ``symbolic-relations`` converts dotted comparisons such as ``.ne.`` to
 symbolic operators such as ``/=``. It preserves generic operator names

@@ -4,6 +4,7 @@ module line_checks
     use formatting, only: policy, rules, trailing, statement_length, line_length, mixed_indent, statement_tabs
     use format_rules, only: blank_lines, final_newline, split_calls, split_statements, align_comments
     use format_rules, only: procedure_blanks, block_blanks
+    use format_rules, only: explicit_end
     use source_edits, only: edit, edit_batch
     implicit none
     private
@@ -138,7 +139,7 @@ contains
                 blanks=0
                 splice=.false.
                 do while(next<=n)
-                    if (changes(next)%first>=finish) exit
+                    if (changes(next)%first>=finish.and.last/=finish) exit
                     next=next+1
                 end do
                 return
@@ -179,7 +180,7 @@ contains
                 call validate_spacing(last,code)
             else
                 do while(next<=n)
-                    if (changes(next)%first>=finish) exit
+                    if (changes(next)%first>=finish.and.last/=finish) exit
                     kept=kept+1
                     if (kept/=next) changes(kept)=changes(next)
                     next=next+1
@@ -236,7 +237,8 @@ contains
             delta=0
             do while(next<=n)
                 associate(e=>changes(next))
-                    if (e%first>=last) exit
+                    if (e%first>=last.and.e%tag/=explicit_end) exit
+                    if (e%first>last) exit
                     if (opts%fix(e%tag)) then
                         growth=len(e%replacement)-(e%last-e%first)
                         select case(e%tag)
