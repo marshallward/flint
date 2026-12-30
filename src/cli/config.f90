@@ -10,6 +10,7 @@ module format_config
     use format_rules, only: policy, rules, commas, assignment, indentation, trailing, blank_lines
     use format_rules, only: declaration_gap, concat_gap, keyword_case, split_calls
     use format_rules, only: expand_tabs, continuation_indent
+    use format_rules, only: paren_gap, named_gap
     implicit none
     private
     public :: configure, format_option
@@ -248,8 +249,9 @@ contains
                 if (name=='align-open'.and.r/=continuation_indent) call fail('invalid option: '//key)
                 if (name=='uppercase'.and.r/=keyword_case) call fail('invalid option: '//key)
                 if (name=='strict'.and.(r<assignment.or.r>indentation).and. &
-                    (r<declaration_gap.or.r>concat_gap)) call fail('invalid option: '//key)
-                if (name=='compact'.and.(r<declaration_gap.or.r>concat_gap)) call fail('invalid option: '//key)
+                    (r<declaration_gap.or.r>concat_gap).and.(r<paren_gap.or.r>named_gap)) call fail('invalid option: '//key)
+                if (name=='compact'.and.(r<declaration_gap.or.r>concat_gap).and.(r<paren_gap.or.r>named_gap)) &
+                    call fail('invalid option: '//key)
                 if (name=='do-controls'.and.r/=assignment) call fail('invalid option: '//key)
                 if (name=='module-contents'.and.r/=indentation) call fail('invalid option: '//key)
                 if (name=='fix'.and.r<blank_lines.and.r/=indentation.and.r/=trailing.and.(r<1.or.r>commas)) &

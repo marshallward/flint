@@ -261,3 +261,21 @@ end statements and the next procedure. Preserve intervening comments.
 # block-blank-line
 Insert a blank after END IF, END DO, END SELECT, END BLOCK, END ASSOCIATE
 or END WHERE before ordinary code. A blank-lines maximum of zero wins.
+
+# parenthesis-spacing
+Remove padding inside parentheses. Set compact = false to add padding.
+
+# array-spacing
+Remove padding inside brackets and (/ /). Set compact = false to add it.
+
+# slice-spacing
+Remove spaces next to explicit bounds at a colon. Set compact = false
+for spaces. Omitted bounds do not acquire padding.
+
+# logical-spacing
+Space .and., .or., .eqv., .neqv. and the operand of .not.
+Set compact = true for compact spelling.
+
+# named-argument-spacing
+Compact keyword assignments in argument lists. Set compact = false
+for spaces around the equals sign.

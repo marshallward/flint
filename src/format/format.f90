@@ -3,6 +3,8 @@ module formatting
     use format_rules, only: trailing, statement_length, line_length, mixed_indent, statement_tabs
     use format_rules, only: declaration_gap, pointer_gap, comma_gap, control_gap, component_gap, power_gap, concat_gap
     use format_rules, only: keyword_case, symbolic_relations
+    use format_rules, only: paren_gap, array_gap, slice_gap, logical_gap, named_gap
+    use declarations, only: spelling
     use bulk_scanner, only: fold_span, directive, lower
     use conditions, only: environment, identifier, whitespace
     use symbols, only: local_names
@@ -48,7 +50,7 @@ contains
         if (.not.ok) return
         enabled = opts%enabled
         if (.not.any(enabled(:commas)).and..not.any(enabled(declaration_gap:keyword_case)) &
-            .and..not.enabled(symbolic_relations)) return
+            .and..not.enabled(symbolic_relations).and..not.any(enabled(paren_gap:named_gap))) return
         if (size(tokens%stmt)<=1) return
         text=>tokens%text
         lo=>tokens%lo
@@ -129,7 +131,22 @@ contains
                 select case(word)
                 case ('::')
                     if (depth==0) call boundary(declaration_gap)
+                    if (depth>0.and.stack(depth)%arguments) call slice()
                     prefix = .false.
+                case (':')
+                    if (depth>0) call slice()
+                case ('.and.','.or.','.eqv.','.neqv.','.not.')
+                    op=.true.
+                    if (.not.stack(depth)%generic.and..not.prefix) then
+                        if (enabled(logical_gap)) then
+                            if (word/='.not.') call side(j-1,logical_gap)
+                            call side(j,logical_gap)
+                        else if (word=='.not.') then
+                            call gap(j,operators,' ')
+                        else
+                            call around(operators,' ')
+                        end if
+                    end if
                 case ('%')
                     call boundary(component_gap)
                 case ('**')
@@ -187,7 +204,21 @@ contains
                         if (raw_macros%lookup(prior)>0) stack(depth+1)%protected=.true.
                     end if
                     depth = depth+1
+                    if (j<last.and.word/='{') then
+                        select case(spelling(text,lo,hi,j+1))
+                        case(')',']','/)','/','//')
+                        case default
+                            call side(j,merge(paren_gap,array_gap,word=='('))
+                        end select
+                    end if
                 case (')',']','/)', '}')
+                    if (word/='}') then
+                        select case(prior)
+                        case('(','[','(/','/','//')
+                        case default
+                            call side(j-1,merge(paren_gap,array_gap,word==')'))
+                        end select
+                    end if
                     depth = max(0,depth-1)
                 case ('=')
                     if (stack(depth)%generic) then
@@ -196,7 +227,13 @@ contains
                         (depth > 0 .and. before == ',' .and. .not. stack(depth)%arguments)) then
                         if (opts%controls) call around(assignment,'')
                     else if (depth > 0 .and. j > code) then
-                        if (hash(j-1) /= 0) call around(assignment,'')
+                        if (hash(j-1)/=0) then
+                            if (enabled(named_gap).and.stack(depth)%arguments) then
+                                call boundary(named_gap)
+                            else
+                                call around(assignment,'')
+                            end if
+                        end if
                     else
                         call around(assignment,' ')
                     end if
@@ -252,6 +289,26 @@ contains
         end do
         call changes%combine(relations)
     contains
+        subroutine side(t,rule)
+            integer, intent(in) :: t,rule
+            if (.not.enabled(rule)) return
+            call gap(t,rule,repeat(' ',merge(0,1,opts%compact(rule))))
+        end subroutine
+
+        subroutine slice()
+            if (.not.enabled(slice_gap).or.j==last) return
+            select case(prior)
+            case('(',',',':','::','[')
+            case default
+                call side(j-1,slice_gap)
+            end select
+            select case(spelling(text,lo,hi,j+1))
+            case(')',',',':','::',']')
+            case default
+                call side(j,slice_gap)
+            end select
+        end subroutine
+
         subroutine normalize_relation()
             character(2) :: symbol
             if (source_hi(j)-lo(j)/=4.or.j==code.or.j==last) return

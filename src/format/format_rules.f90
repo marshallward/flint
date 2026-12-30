@@ -21,6 +21,7 @@ module format_rules
     integer, parameter, public :: split_statements=27
     integer, parameter, public :: expand_tabs=28, comment_indent=29, cpp_indent=30, amp_gap=31, &
         procedure_blanks=32, block_blanks=33
+    integer, parameter, public :: paren_gap=34, array_gap=35, slice_gap=36, logical_gap=37, named_gap=38
     character(25), parameter :: rules(*) = [character(25) :: &
         'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses', &
         'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs', &
@@ -29,7 +30,8 @@ module format_rules
         'declaration-spacing','pointer-spacing','comma-spacing','control-spacing', &
         'component-spacing','power-spacing','concat-spacing','keyword-case','split-calls','symbolic-relations', &
         'split-statements','expand-tabs','comment-indent','cpp-indent','ampersand-spacing', &
-        'procedure-blank-line','block-blank-line']
+        'procedure-blank-line','block-blank-line','parenthesis-spacing','array-spacing','slice-spacing', &
+        'logical-spacing','named-argument-spacing']
 
     type policy
         logical :: uppercase=.false.
@@ -42,7 +44,8 @@ module format_rules
         logical :: enabled(size(rules))=[rules(:statement_tabs)/='',rules(blank_lines:)=='']
         integer :: max_blank_lines=1
         logical :: fix(size(rules))=rules/=rules(trailing).and.rules/=rules(indentation)
-        logical :: compact(size(rules))=rules==rules(component_gap).or.rules==rules(power_gap).or.rules==rules(concat_gap)
+        logical :: compact(size(rules))=rules==rules(component_gap).or.rules==rules(power_gap).or.rules==rules(concat_gap) &
+            .or.rules==rules(paren_gap).or.rules==rules(array_gap).or.rules==rules(slice_gap).or.rules==rules(named_gap)
         logical :: only(size(rules))=.false., skip(size(rules))=.false.
         character(:), allocatable :: excluded
     contains

@@ -2440,6 +2440,12 @@ to request spaces and ``strict = true`` for exactly one space.
 The dedicated comma and pointer rules take precedence over the older
 callable and operator rules. Each accepts ``fix = false`` for reports.
 
+``parenthesis-spacing``, ``array-spacing``, ``slice-spacing`` and
+``named-argument-spacing`` default to compact gaps inside parentheses,
+inside array delimiters, next to section bounds and around keyword
+argument equals signs. ``logical-spacing`` defaults to spaced operators.
+Each supports ``compact`` and ``strict`` independently.
+
 Column alignment
 ~~~~~~~~~~~~~~~~
 

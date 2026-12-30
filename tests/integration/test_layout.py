@@ -108,6 +108,11 @@ class LayoutTests(unittest.TestCase):
 
     def test_spacing(self):
         for rule, old, new in [
+            ('parenthesis', 'x=f( a, b )', 'x=f(a, b)'),
+            ('array', 'x=[ 1,2 ]', 'x=[1,2]'),
+            ('slice', 'x=a(1 : 3, : ,a :: 2)', 'x=a(1:3, : ,a::2)'),
+            ('logical', 'x=a.and..not.b', 'x=a .and. .not. b'),
+            ('named-argument', 'call foo(arg = 1)', 'call foo(arg=1)'),
             ('declaration', 'integer::i\nx=a(::2)', 'integer :: i\nx=a(::2)'),
             ('pointer', 'p=>q', 'p => q'),
             ('comma', 'x=f(a ,b,"c,d")', 'x=f(a, b, "c,d")'),
