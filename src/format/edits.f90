@@ -18,8 +18,40 @@ module source_edits
         type(edit), allocatable :: items(:)
     contains
         procedure :: append
+        procedure :: combine
     end type
 contains
+    ! Merge ordered producers addressing the same physical snapshot.
+    subroutine combine(self,other)
+        class(edit_batch), intent(inout) :: self
+        type(edit_batch), intent(inout) :: other
+        type(edit), allocatable :: merged(:)
+        integer :: a,b,k
+        logical :: take_first
+        if (other%count==0) return
+        if (self%count==0) then
+            call move_alloc(other%items,self%items)
+        else
+            allocate(merged(self%count+other%count))
+            a=1
+            b=1
+            do k=1,size(merged)
+                take_first=b>other%count
+                if (a<=self%count.and.b<=other%count) take_first=self%items(a)%first<=other%items(b)%first
+                if (take_first) then
+                    merged(k)=self%items(a)
+                    a=a+1
+                else
+                    merged(k)=other%items(b)
+                    b=b+1
+                end if
+            end do
+            call move_alloc(merged,self%items)
+        end if
+        self%count=self%count+other%count
+        other%count=0
+    end subroutine
+
     subroutine append(self,first,last,replacement,tag)
         class(edit_batch), intent(inout) :: self
         integer, intent(in) :: first,last

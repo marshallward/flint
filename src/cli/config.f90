@@ -124,7 +124,8 @@ contains
         end if
         ! Preserve diagnostic-only trailing whitespace for existing configs.
         ! An explicit project fix policy below takes precedence over --only.
-        opts%fix_trailing=opts%only(trailing)
+        opts%fix(trailing)=opts%only(trailing)
+        opts%fix(indentation)=opts%only(indentation)
         if (allocated(path)) then
             call read_source(path,bytes)
             if (.not.allocated(bytes)) call exit_status(2)
@@ -243,18 +244,15 @@ contains
                 if (name=='strict'.and.(r<assignment.or.r>indentation)) call fail('invalid option: '//key)
                 if (name=='do-controls'.and.r/=assignment) call fail('invalid option: '//key)
                 if (name=='module-contents'.and.r/=indentation) call fail('invalid option: '//key)
-                if (name=='fix'.and..not.any(r==[trailing,blank_lines,final_newline])) call fail('invalid option: '//key)
+                if (name=='fix'.and..not.any(r==[indentation,trailing,blank_lines,final_newline])) &
+                    call fail('invalid option: '//key)
                 flag=index(src(p:),'true')==1
                 if (.not.flag.and.index(src(p:),'false')/=1) call fail('expected boolean: '//key)
                 p=p+merge(4,5,flag)
                 if (name=='strict'.and..not.opts%strict_set) opts%strict(r)=flag
                 if (name=='do-controls'.and..not.opts%controls_set) opts%controls=flag
                 if (name=='module-contents') opts%module_contents=flag
-                if (name=='fix') then
-                    if (r==trailing) opts%fix_trailing=flag
-                    if (r==blank_lines) opts%fix_blanks=flag
-                    if (r==final_newline) opts%fix_newline=flag
-                end if
+                if (name=='fix') opts%fix(r)=flag
             case ('max')
                 if (r/=blank_lines) call fail('invalid option: '//key)
                 if (src(p:p)=='0'.and.index('box',src(p+1:p+1))==0) then

@@ -2347,7 +2347,11 @@ declarations, derived-type components and selected numeric intrinsics.
 It also uses explicit numeric function prefixes and typed EXTERNAL
 declarations when the corresponding reference is resolved.
 Unresolved operands do not establish a real sum. Both checks use semantic
-tokens when preprocessing is enabled. Neither rewrites source.
+tokens when preprocessing is enabled. Real addition is diagnostic only.
+Select ``--only indentation`` or set ``fix = true`` under
+``[format.indentation]`` to preview or correct leading whitespace on
+statements. Explicit ``fix = false`` retains diagnostics even with
+``--only``. Comments and directives retain their indentation.
 
 Five default rules check physical lines, including inactive
 branches, before any edits. ``trailing-whitespace`` marks trailing blanks,

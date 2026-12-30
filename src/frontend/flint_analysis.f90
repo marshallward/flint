@@ -253,6 +253,7 @@ contains
         type(analysis_set), optional, intent(in) :: project
         integer, optional, intent(in) :: i
         type(analysis_set), target :: local
+        type(edit_batch) :: layout
         type(binding_map) :: linked
         type(token_view) :: v
         logical :: ok
@@ -290,12 +291,13 @@ contains
             end if
             if (ok .and. any(style%enabled(indentation:addition))) &
                 call diagnose(style, self%source%text, v%lo, v%source_hi, v%stmt, idx%ends(:idx%lexemes), &
-                              idx%kinds(:idx%lexemes), idx%view, linked, plan%report, ok)
+                              idx%kinds(:idx%lexemes), idx%view, linked, plan%report, ok, layout)
             if (.not. ok) then
                 plan%failure = 'inconsistent analysis snapshot'
                 return
             end if
             call propose_spacing(style, v, idx, linked, plan%changes, ok)
+            call plan%changes%combine(layout)
             if (.not. ok) plan%failure = 'conflicting spacing edits'
         end associate
     end subroutine prepare_format

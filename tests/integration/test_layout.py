@@ -1,0 +1,42 @@
+"""Opt-in native formatting: report, preview, apply, check the second pass."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+@unittest.skipUnless(os.getenv('FLINT_NATIVE'), 'requires native CLI')
+class LayoutTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.file = self.root / 'input.f90'
+        self.config = self.root / 'flint.toml'
+        self.config.write_text('')
+
+    def invoke(self, *args, status=0):
+        cmd = [os.environ['FLINT_NATIVE'], 'format', *args, self.file.name]
+        result = subprocess.run(cmd, cwd=self.root, capture_output=True)
+        self.assertEqual(result.returncode, status, result)
+        return result
+
+    def check(self, rules, before, after):
+        args = ['--only', rules]
+        self.file.write_bytes(before.encode())
+        self.assertIn(rules.split(',')[0].encode(), self.invoke(*args, status=1).stdout)
+        self.assertIn(b'@@', self.invoke(*args, '--diff', status=1).stdout)
+        self.assertEqual(self.file.read_bytes(), before.encode())
+        self.invoke(*args, '--write')
+        self.assertEqual(self.file.read_bytes(), after.encode())
+        self.assertEqual(self.invoke(*args, '--diff').stdout, b'')
+        self.invoke(*args, '--skip', rules, '--write')
+        self.assertEqual(self.file.read_bytes(), after.encode())
+
+    def test_indent(self):
+        self.config.write_text('[format.indentation]\nwidth=2\n')
+        self.check('indentation', '\ufeff  subroutine s\r\nif (a) then\r\n! x\r\n\tx=2\r\nelse\r\nx=3\r\nendif\r\nend',
+                   '\ufeffsubroutine s\r\n  if (a) then\r\n! x\r\n    x=2\r\n  else\r\n    x=3\r\n  endif\r\nend')
+        self.check('indentation,assignment-spacing,trailing-whitespace', 'subroutine s\nx=1  \nend\n',
+                   'subroutine s\n  x = 1\nend\n')

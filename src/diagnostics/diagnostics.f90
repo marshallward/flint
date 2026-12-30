@@ -1,8 +1,9 @@
-! Read-only formatting rules. Semantic tokens supply scope and expression
+! Formatting rules. Semantic tokens supply scope and expression
 ! structure; indentation and all reported locations refer to physical bytes.
 module format_diagnostics
     use iso_fortran_env, only: int64,int8
-    use bulk_scanner, only: code_token
+    use bulk_scanner, only: code_token, signature
+    use source_edits, only: edit_batch
     use formatting, only: policy, indentation, addition
     use semantic_views, only: semantic_source
     use expression_bindings, only: association_at
@@ -51,7 +52,7 @@ contains
         self%items(self%n)=item
     end subroutine
 
-    subroutine diagnose(opts,text,lo,hi,stmt,ends,kinds,v,linked,report,ok)
+    subroutine diagnose(opts,text,lo,hi,stmt,ends,kinds,v,linked,report,ok,edits)
         type(policy), intent(in) :: opts
         character, intent(in) :: text(:)
         integer, intent(in) :: lo(:),hi(:),stmt(:)
@@ -61,6 +62,7 @@ contains
         type(binding_map), intent(in) :: linked
         type(diagnostic_batch), intent(out) :: report
         logical, intent(out) :: ok
+        type(edit_batch), optional, intent(out) :: edits
         type(statement), allocatable :: st(:)
         integer, allocatable :: start(:),finish(:)
         type(local_names) :: names
@@ -75,6 +77,9 @@ contains
         allocate(finish(size(start)))
         line=1
         start(1)=1
+        if (size(kinds)>0) then
+            if (kinds(1)==signature) start(1)=ends(1)+1
+        end if
         i=1
         do while(i<=size(text))
             if (text(i)==achar(10).or.text(i)==achar(13)) then
@@ -190,6 +195,11 @@ contains
                 item%kind=merge(if_action,continuation,action)
                 item%expected=minimum
                 item%alternative=base+opts%width
+            end if
+            if (present(edits).and.opts%fix(indentation).and.(opts%diff.or.opts%write_file).and. &
+                row==first.and.expected<=132) then
+                call edits%append(item%first-1,item%first-1+actual,repeat(' ',int(expected)),indentation)
+                return
             end if
             call report%append(item)
         end subroutine

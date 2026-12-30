@@ -332,7 +332,9 @@ excluded-functions = ["MAX"]
                     expected.extend(f'{path}:{len(lines)-1}: real-addition-parentheses: 3 terms in an '
                                     'unparenthesized real addition chain\n  a = a + & b + c\n'.encode())
                 path.write_bytes(('\r\n'.join([*lines, 'end']) + '\r\n').encode())
-            args = [os.environ['FLINT_NATIVE'], 'format', '--only',
+            config = Path(tmp, 'report.toml')
+            config.write_text('[format.indentation]\nfix = false\n')
+            args = [os.environ['FLINT_NATIVE'], 'format', '--config', config, '--only',
                     'indentation,real-addition-parentheses', *paths]
             for workers, extra in [('1', []), ('4', ['--diff'])]:
                 result = subprocess.run([*args, *extra], capture_output=True,

@@ -22,7 +22,7 @@ module format_rules
         integer :: width=4, continuation=0, declaration=0
         logical :: enabled(size(rules))=rules/=rules(blank_lines).and.rules/=rules(final_newline)
         integer :: max_blank_lines=1
-        logical :: fix_trailing=.false., fix_blanks=.true., fix_newline=.true.
+        logical :: fix(size(rules))=rules/=rules(trailing).and.rules/=rules(indentation)
         logical :: only(size(rules))=.false., skip(size(rules))=.false.
         character(:), allocatable :: excluded
     contains

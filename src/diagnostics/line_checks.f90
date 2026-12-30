@@ -25,7 +25,7 @@ contains
         integer :: i, first, prev, number, code_end, indent, next, kept
         logical :: mixed, tabs, validate, silent, propose, splice
         integer :: output_unit, blanks, ending_start
-        type(edit_batch) :: cleanup
+        type(edit_batch) :: cleanup,combined
 
         output_unit=opts%diagnostic_unit()
         silent=.false.
@@ -68,7 +68,13 @@ contains
         end do
         if (first <= prev) call check_line(prev,prev)
         if (validate) n=kept
-        if (cleanup%count>0) call merge_edits()
+        if (cleanup%count>0) then
+            call move_alloc(changes,combined%items)
+            combined%count=n
+            call combined%combine(cleanup)
+            call move_alloc(combined%items,changes)
+            n=combined%count
+        end if
     contains
         subroutine reset_line()
             mixed = .false.
@@ -93,15 +99,15 @@ contains
                 blanks=0
             end if
             excess=opts%enabled(blank_lines).and.blanks>opts%max_blank_lines
-            remove=excess.and.propose.and.opts%fix_blanks.and..not.splice
+            remove=excess.and.propose.and.opts%fix(blank_lines).and..not.splice
             splice=unsafe_end
-            trim_line=opts%enabled(trailing).and.trimmed<last.and.propose.and.opts%fix_trailing.and..not.unsafe_end
+            trim_line=opts%enabled(trailing).and.trimmed<last.and.propose.and.opts%fix(trailing).and..not.unsafe_end
             missing=opts%enabled(final_newline).and.last==finish
             if (remove) then
                 call cleanup%append(first-1,finish,'',blank_lines)
             else
                 if (trim_line) call cleanup%append(trimmed,last,'',trailing)
-                if (missing.and.propose.and.opts%fix_newline.and..not.unsafe_end) then
+                if (missing.and.propose.and.opts%fix(final_newline).and..not.unsafe_end) then
                     if (.not.trim_line.or.trimmed>=first) then
                         if (ending_start==0) then
                             call cleanup%append(last,last,achar(10),final_newline)
@@ -150,30 +156,6 @@ contains
                 call show_tabs(indent+1,last)
                 write(output_unit,'(a)') ''
             end if
-        end subroutine
-
-        ! Both producers use the same immutable snapshot. Keep line-length
-        ! validation of intra-statement spacing independent of line deletions.
-        subroutine merge_edits()
-            type(edit), allocatable :: merged(:)
-            integer :: a,b,k
-            logical :: spacing
-            allocate(merged(n+cleanup%count))
-            a=1
-            b=1
-            do k=1,size(merged)
-                spacing=b>cleanup%count
-                if (a<=n.and.b<=cleanup%count) spacing=changes(a)%first<cleanup%items(b)%first
-                if (spacing) then
-                    merged(k)=changes(a)
-                    a=a+1
-                else
-                    merged(k)=cleanup%items(b)
-                    b=b+1
-                end if
-            end do
-            n=size(merged)
-            call move_alloc(merged,changes)
         end subroutine
 
         ! A spacing edit only changes ASCII gaps between tokens, never the

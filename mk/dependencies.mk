@@ -88,7 +88,7 @@ $(OUT)/declared_types.o: $(OUT)/array_specs.o $(OUT)/declarations.o $(OUT)/flint
     $(OUT)/procedure_headers.o $(OUT)/semantic_views.o $(OUT)/syntax.o $(OUT)/type_selectors.o
 $(OUT)/dependency_output.o: $(OUT)/build_dependencies.o $(OUT)/json_output.o $(OUT)/project_names.o
 $(OUT)/diagnostics.o: $(OUT)/binding_maps.o $(OUT)/bulk.o $(OUT)/declarations.o \
-    $(OUT)/declared_types.o $(OUT)/expression_bindings.o $(OUT)/expression_types.o \
+    $(OUT)/declared_types.o $(OUT)/edits.o $(OUT)/expression_bindings.o $(OUT)/expression_types.o \
     $(OUT)/flint_statements.o $(OUT)/format.o $(OUT)/semantic_views.o $(OUT)/symbols.o \
     $(OUT)/syntax.o
 $(OUT)/diff.o: $(OUT)/edits.o

@@ -54,7 +54,7 @@ flint.toml example:
     excluded-functions = ["max", "min"]
 
 # indentation
-Diagnostic only
+Diagnostic only by default; native --only indentation or fix = true enables fixes
 
 Check block bodies and continuation lines. The default is four spaces
 per level. Module, submodule and program bodies start at column one.
