@@ -154,9 +154,15 @@ matching headers or ``--strict-includes`` to disable this fallback.
 
 Use ``flint format --list-rules`` to see available checks and
 ``flint format --explain operator-spacing`` to read a rule. The formatter
-reads ``flint.toml``. It can fix spacing around assignments and operators
-and after commas in calls. Checks such as indentation, line length and
-real addition grouping report findings without rewriting the source.
+reads ``flint.toml``. Select rules independently for whitespace, indentation,
+alignment, spelling, line wrapping and import ordering. For example::
+
+    flint format --only indentation,assignment-spacing --diff src/
+    flint format --only indentation,assignment-spacing --write src/
+
+Enclose protected source in standalone ``! flint: off`` and
+``! flint: on`` comments. See the `native formatter reference
+<docs/cli.rst#native-formatter>`_ for rule settings and safety limits.
 
 ``docs generate`` writes reStructuredText pages, one per module. Use a
 dedicated output directory because matching pages are replaced.

@@ -2470,7 +2470,7 @@ modules to distinguish user functions from intrinsic calls. Flint skips
 these rules under preprocessing and when it detects macro definitions
 or preprocessor includes.
 
-Call wrapping
+Line wrapping
 ~~~~~~~~~~~~~
 
 ``split-calls`` breaks single-line ``call`` statements after each outer
@@ -2535,6 +2535,25 @@ defaults. ``--config FILE`` selects a single file instead. For example::
 
     [format.callable-comma-spacing]
     excluded-functions = ["max", "min"]
+
+For a project that wants two-space indentation, uppercase keywords
+and wrapping at 100 columns, with import ordering reported for review::
+
+    [format]
+    rules = ["indentation", "keyword-case", "split-calls", "sort-use"]
+
+    [format.indentation]
+    width = 2
+    fix = true
+
+    [format.keyword-case]
+    uppercase = true
+
+    [format.split-calls]
+    width = 100
+
+    [format.sort-use]
+    fix = false
 
 Omitting ``format.rules`` selects the default rules; ``rules = []`` selects none.
 ``--only`` replaces that list and ``--skip`` removes rules. ``--strict`` or

@@ -79,9 +79,17 @@ individually selected files.
 Formatting
 ==========
 
-Spacing rules can propose and apply edits. Indentation and real-addition
-grouping rules are diagnostic-only. Indentation checks do not support legacy
-label-terminated DO loops.
+Native formatting requires free-form source. Indentation fixes are opt-in;
+indentation checks do not support legacy label-terminated DO loops.
+Real-addition grouping and length checks are diagnostic only. The Python
+formatter retains its own smaller set of editable rules.
+
+Wrapping operates on single-line statements with supported break points.
+Import sorting skips renames and generic specifications. Use protected
+regions around source that must remain byte-for-byte intact. Physical
+cleanup checks include inactive preprocessor branches. Case conversion,
+structural transformations and alignment have additional restrictions
+described in the `formatter reference <cli.rst#native-formatter>`_.
 
 The addition rule skips unresolved expressions. It does not infer an
 expression's type from its assignment target. The `native formatter

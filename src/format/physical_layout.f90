@@ -5,7 +5,7 @@ module physical_layout
     use format_rules, only: policy, expand_tabs, comment_indent, cpp_indent, amp_gap, procedure_blanks, &
         block_blanks, indentation, blank_lines, trailing
     use source_edits, only: edit_batch
-    use format_rules, only: declaration_blank
+    use format_rules, only: declaration_blank, continuation_indent, declaration_separator
     use frontend, only: source_index, token_view
     use declarations, only: spelling
     implicit none
@@ -73,7 +73,8 @@ contains
                     target=a-left
                     if (k<=changes%count) then
                         associate(e=>changes%items(k))
-                            if (e%tag==indentation.and.e%first==left.and.opts%fix(indentation)) target=len(e%replacement)
+                            if ((e%tag==indentation.or.e%tag==continuation_indent).and.e%first==left.and.opts%fix(e%tag)) &
+                                target=len(e%replacement)
                         end associate
                     end if
                     do j=1,pending
@@ -125,6 +126,7 @@ contains
         call changes%combine(extra)
         if (.not.any(opts%enabled(procedure_blanks:block_blanks)).and..not.opts%enabled(declaration_blank)) return
         if (opts%enabled(blank_lines).and.opts%max_blank_lines==0) return
+        k=1
         do s=1,size(v%stmt)-2
             t=v%stmt(s)+1
             u=v%stmt(s+1)
@@ -138,7 +140,15 @@ contains
                 rule=block_blanks
             case default
                 if (.not.opts%enabled(declaration_blank).or.v%candidate(s)==0.or.v%candidate(s+1)/=0) cycle
-                if (.not.any(text(v%lo(t)+1:v%source_hi(u))==':')) cycle
+                if (.not.any(text(v%lo(t)+1:v%source_hi(u))==':')) then
+                    do while(k<=changes%count)
+                        if (changes%items(k)%first>=v%source_hi(t)) exit
+                        k=k+1
+                    end do
+                    if (k>changes%count) cycle
+                    if (changes%items(k)%first/=v%source_hi(t).or.changes%items(k)%tag/=declaration_separator &
+                        .or..not.opts%fix(declaration_separator)) cycle
+                end if
                 rule=declaration_blank
             end select
             if (.not.opts%enabled(rule)) cycle

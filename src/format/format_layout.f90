@@ -5,7 +5,7 @@ module format_layout
     use format_rules, only: split_calls, indentation, split_statements
     use format_rules, only: split_declarations, split_expressions, split_arguments, align_attributes, align_initializers
     use bulk_scanner, only: directive, lower
-    use format_rules, only: sort_only, sort_use
+    use format_rules, only: sort_only, sort_use, declaration_separator
     use frontend, only: source_index, token_view
     use source_edits, only: edit_batch
     use syntax, only: classify_head, statement_head
@@ -18,7 +18,7 @@ module format_layout
         logical :: call_stmt=.false.
         logical :: use_stmt=.false.
         integer :: prefix=0
-        integer :: attribute=0,initializer=0
+        integer :: attribute=0,initializer=0,separator=0
         logical :: separated=.false.,break_after=.false.
     end type
 contains
@@ -54,6 +54,7 @@ contains
             end do
         end if
         next=1
+        k=1
         do s=1,size(rows)
             first=v%stmt(s)+1
             last=v%stmt(s+1)
@@ -96,6 +97,21 @@ contains
             rows(s)%code=right
             rows(s)%call_stmt=head%keyword=='call'
             rows(s)%use_stmt=head%keyword=='use'
+            if (opts%enabled(declaration_separator).and.opts%fix(declaration_separator)) then
+                do while(k<=changes%count)
+                    if (changes%items(k)%first>=v%source_hi(first)) exit
+                    k=k+1
+                end do
+                if (k<=changes%count) then
+                    associate(e=>changes%items(k))
+                        if (e%first==v%source_hi(first).and.e%tag==declaration_separator) then
+                            rows(s)%rule=align_declarations
+                            rows(s)%mark=e%first
+                            rows(s)%separator=e%last-e%first
+                        end if
+                    end associate
+                end if
+            end if
             depth=0
             do t=first,last
                 word=spelling(v%text,v%lo,v%hi,t)
@@ -271,7 +287,7 @@ contains
                     if (width<=limit.or.base>132-step) cycle
                     n=0
                     d=0
-                    rhs=.false.
+                    rhs=r%separator>0
                     do j=p,q
                         select case(spelling(v%text,v%lo,v%hi,j))
                         case('(','[','(/')
@@ -400,6 +416,10 @@ contains
                                 delta=len(e%replacement)-(e%last-e%first)
                                 if (e%first==p.and.e%last==marks(i)) then
                                     prior(i)=k
+                                else if (e%tag==declaration_separator.and.rule==align_declarations) then
+                                    prior(i)=k
+                                    codes(i)=codes(i)+3-r%separator
+                                    lengths(i)=lengths(i)+3-r%separator
                                 else
                                     if (e%first<p) columns(i)=columns(i)+delta
                                     if (e%first<r%code) codes(i)=codes(i)+delta
@@ -438,6 +458,10 @@ contains
                 if (fits) then
                     do p=i,j
                         gap=goal-columns(p)
+                        if (rows(p)%separator>0.and.rule==align_declarations.and.prior(p)>0) then
+                            if (opts%fix(rule)) changes%items(prior(p))%replacement=repeat(' ',gap)//':: '
+                            cycle
+                        end if
                         if (prior(p)>0.and.(opts%fix(rule).or..not.(opts%diff.or.opts%write_file))) then
                             if (len(changes%items(prior(p))%replacement)/=gap) changes%items(prior(p))%tag=rule
                             changes%items(prior(p))%replacement=repeat(' ',gap)

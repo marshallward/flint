@@ -148,6 +148,7 @@ class LayoutTests(unittest.TestCase):
         self.invoke('--only', 'split-calls', '--diff')
 
     def test_wrap_and_align(self):
+        self.check('continuation-indent,comment-indent', 'x=a+ &\n! b\nb\n', 'x=a+ &\n        ! b\n        b\n')
         self.config.write_text('[format.split-expressions]\nwidth=20\n[format.split-declarations]\nwidth=20\n'
                                '[format.split-arguments]\nwidth=20\n')
         self.check('split-expressions,intrinsic-case', 'x=abcdefgh+ABS(y)+cdefg\n',
@@ -167,6 +168,37 @@ class LayoutTests(unittest.TestCase):
                    'use m, only: A, cd,zoo ! order\nuse n, only: z, a=>b\n')
         self.check('declaration-blank-line', 'integer :: a\nreal :: b\na=1\n', 'integer :: a\nreal :: b\n\na=1\n')
 
+    @unittest.skipUnless(shutil.which('gfortran'), 'requires GNU Fortran')
+    def test_compile_and_run(self):
+        self.file.write_text("""program Test
+use iso_fortran_env, only: real64, int32
+implicit none
+integer i
+real(real64) :: X(3)
+X=[1,2,3]; i=2
+if(X(i).gt.0)THEN
+print *, 'Literal  ; ! &', SUM(X(1 : i)),i
+endif
+! flint: off
+print *, 'off  '  ! keep
+! flint: on
+end
+""")
+
+        def run():
+            subprocess.run(['gfortran', '-std=f2018', '-fcheck=all', self.file.name, '-o', 'test'],
+                           check=True, cwd=self.root)
+            return subprocess.check_output([self.root / 'test'], cwd=self.root)
+
+        before = run()
+        rules = ('indentation,keyword-case,identifier-case,intrinsic-case,assignment-spacing,comma-spacing,'
+                 'split-statements,sort-only,declaration-separator,explicit-end,slice-spacing,control-spacing,'
+                 'compound-keywords,symbolic-relations,operator-spacing')
+        self.invoke('--only', rules, '--write')
+        self.assertIn('end program Test', self.file.read_text())
+        self.assertEqual(before, run())
+        self.invoke('--only', rules, '--diff')
+
     def test_symbolic_relations(self):
         self.check('symbolic-relations', "if(a.EQ.b.and.c.ne.d) print *,'.gt.' ! .lt.\n",
                    "if(a==b.and.c/=d) print *,'.gt.' ! .lt.\n")
@@ -175,6 +207,8 @@ class LayoutTests(unittest.TestCase):
         self.invoke('--only', 'symbolic-relations', '--diff')
 
     def test_normalization(self):
+        self.check('declaration-separator,align-declarations,declaration-blank-line',
+                   'integer :: i\nreal x\nx=1\n', 'integer :: i\nreal    :: x\n\nx=1\n')
         self.check('explicit-end', 'subroutine Foo()\nend', 'subroutine Foo()\nend subroutine Foo')
         self.check('compound-keywords', 'if (a) then\nELSEIF (b) then\nENDIF\n', 'if (a) then\nELSE IF (b) then\nEND IF\n')
         self.check('compound-keywords,keyword-case', 'IF (a) THEN\nENDIF\n', 'if (a) then\nend if\n')
