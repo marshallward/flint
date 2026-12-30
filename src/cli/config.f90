@@ -7,7 +7,7 @@ module format_config
     use cli_arguments, only: argument
     use cli_help, only: usage
     use conditions, only: identifier
-    use format_rules, only: policy, rules, commas, assignment, indentation, trailing, blank_lines, final_newline
+    use format_rules, only: policy, rules, commas, assignment, indentation, trailing, blank_lines
     implicit none
     private
     public :: configure, format_option
@@ -244,7 +244,7 @@ contains
                 if (name=='strict'.and.(r<assignment.or.r>indentation)) call fail('invalid option: '//key)
                 if (name=='do-controls'.and.r/=assignment) call fail('invalid option: '//key)
                 if (name=='module-contents'.and.r/=indentation) call fail('invalid option: '//key)
-                if (name=='fix'.and..not.any(r==[indentation,trailing,blank_lines,final_newline])) &
+                if (name=='fix'.and.r<blank_lines.and.r/=indentation.and.r/=trailing) &
                     call fail('invalid option: '//key)
                 flag=index(src(p:),'true')==1
                 if (.not.flag.and.index(src(p:),'false')/=1) call fail('expected boolean: '//key)

@@ -2352,6 +2352,9 @@ Select ``--only indentation`` or set ``fix = true`` under
 ``[format.indentation]`` to preview or correct leading whitespace on
 statements. Explicit ``fix = false`` retains diagnostics even with
 ``--only``. Comments and directives retain their indentation.
+``--only continuation-indent`` applies just the continuation part of
+this policy. With ``--only indentation --skip continuation-indent``
+only statement starts move. Deeper continuation alignment is preserved.
 
 Five default rules check physical lines, including inactive
 branches, before any edits. ``trailing-whitespace`` marks trailing blanks,

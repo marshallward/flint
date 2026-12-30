@@ -5,6 +5,7 @@ module format_diagnostics
     use bulk_scanner, only: code_token, signature
     use source_edits, only: edit_batch
     use formatting, only: policy, indentation, addition
+    use format_rules, only: continuation_indent
     use semantic_views, only: semantic_source
     use expression_bindings, only: association_at
     use expression_types, only: association_table, collect_associations
@@ -24,6 +25,7 @@ module format_diagnostics
     type finding
         integer(int64) :: expected=0
         integer :: kind,row,first,last,actual=0,alternative=0
+        integer :: rule=indentation
     end type
     type diagnostic_batch
         private
@@ -93,7 +95,7 @@ contains
             i=i+1
         end do
         finish(line)=size(text)
-        if (opts%enabled(indentation)) call check_indent()
+        if (opts%enabled(indentation).or.opts%enabled(continuation_indent)) call check_indent()
         if (opts%enabled(addition)) call check_additions()
     contains
         function word(t) result(key)
@@ -170,9 +172,11 @@ contains
             integer(int64), intent(in) :: expected
             logical, intent(in) :: action
             integer :: k,actual
-            integer(int64) :: minimum
+            integer(int64) :: minimum,target,origin
             logical :: tab
             type(finding) :: item
+            if (row==first.and..not.opts%enabled(indentation)) return
+            if (row/=first.and.opts%skip(continuation_indent)) return
             tab=.false.
             do k=start(row),finish(row)
                 if (text(k)/=' '.and.text(k)/=achar(9)) exit
@@ -183,6 +187,16 @@ contains
             item%first=start(row)
             item%last=finish(row)
             item%actual=actual
+            item%rule=indentation
+            target=expected
+            if (row/=first) then
+                if (opts%enabled(continuation_indent)) item%rule=continuation_indent
+                origin=base
+                if (opts%enabled(indentation).and.opts%fix(indentation)) origin=expected
+                minimum=origin+step
+                target=minimum
+                if (action) target=origin+opts%width
+            end if
             if (tab) then
                 item%kind=tabs
             else if (row==first) then
@@ -190,15 +204,13 @@ contains
                 item%kind=wrong_indent
                 item%expected=expected
             else
-                minimum=int(base,int64)+step
-                if (actual>=minimum.or.(action.and.actual==base+opts%width)) return
+                if (actual>=minimum.or.(action.and.actual==target)) return
                 item%kind=merge(if_action,continuation,action)
                 item%expected=minimum
-                item%alternative=base+opts%width
+                if (action) item%alternative=int(min(target,int(huge(actual),int64)))
             end if
-            if (present(edits).and.opts%fix(indentation).and.(opts%diff.or.opts%write_file).and. &
-                row==first.and.expected<=132) then
-                call edits%append(item%first-1,item%first-1+actual,repeat(' ',int(expected)),indentation)
+            if (present(edits).and.opts%fix(item%rule).and.(opts%diff.or.opts%write_file).and.target<=132) then
+                call edits%append(item%first-1,item%first-1+actual,repeat(' ',int(target)),item%rule)
                 return
             end if
             call report%append(item)
@@ -491,7 +503,11 @@ contains
                         call put(text(k))
                     end do
                 else
-                    call put(': indentation: ')
+                    if (item%rule==continuation_indent) then
+                        call put(': continuation-indent: ')
+                    else
+                        call put(': indentation: ')
+                    end if
                     if (item%kind==tabs) then
                         call put('indentation must use spaces, not tabs')
                     else

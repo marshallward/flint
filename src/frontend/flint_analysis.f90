@@ -11,6 +11,7 @@ module flint_analysis
     use syntax, only: statement
     use binding_maps, only: binding_map
     use formatting, only: policy, propose_spacing, commas, indentation, addition
+    use format_rules, only: continuation_indent
     use format_diagnostics, only: diagnose, diagnostic_batch
     use source_edits, only: edit_batch
     use line_checks, only: check_lines
@@ -242,6 +243,7 @@ contains
         type(analysis_request) :: req
         req%capture_headers = style%enabled(commas) .or. style%enabled(addition)
         req%semantic = req%capture_headers .or. any(style%enabled(indentation:addition)) .or. &
+            style%enabled(continuation_indent).or. &
             (config%enabled .and. any(style%enabled(1:commas)))
         req%physical_units = .not. req%semantic
     end function format_request
@@ -289,7 +291,7 @@ contains
                     ok = .true. ! Incomplete scopes still allow conservative physical edits.
                 end if
             end if
-            if (ok .and. any(style%enabled(indentation:addition))) &
+            if (ok .and. (any(style%enabled(indentation:addition)).or.style%enabled(continuation_indent))) &
                 call diagnose(style, self%source%text, v%lo, v%source_hi, v%stmt, idx%ends(:idx%lexemes), &
                               idx%kinds(:idx%lexemes), idx%view, linked, plan%report, ok, layout)
             if (.not. ok) then

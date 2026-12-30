@@ -40,3 +40,11 @@ class LayoutTests(unittest.TestCase):
                    '\ufeffsubroutine s\r\n  if (a) then\r\n! x\r\n    x=2\r\n  else\r\n    x=3\r\n  endif\r\nend')
         self.check('indentation,assignment-spacing,trailing-whitespace', 'subroutine s\nx=1  \nend\n',
                    'subroutine s\n  x = 1\nend\n')
+
+    def test_continuations(self):
+        self.config.write_text('[format.indentation]\nwidth=2\n')
+        self.check('continuation-indent', 'subroutine s\n x=a+ &\n& b + &\n        c\nend\n',
+                   'subroutine s\n x=a+ &\n     & b + &\n        c\nend\n')
+        self.check('indentation', 'subroutine s\ninteger :: &\ni\nif (a) &\ncall f()\nend\n',
+                   'subroutine s\n  integer :: &\n    i\n  if (a) &\n    call f()\nend\n')
+        self.check('continuation-indent', "print *, 'a&\n&  b'\n", "print *, 'a&\n    &  b'\n")

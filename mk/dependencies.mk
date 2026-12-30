@@ -89,8 +89,8 @@ $(OUT)/declared_types.o: $(OUT)/array_specs.o $(OUT)/declarations.o $(OUT)/flint
 $(OUT)/dependency_output.o: $(OUT)/build_dependencies.o $(OUT)/json_output.o $(OUT)/project_names.o
 $(OUT)/diagnostics.o: $(OUT)/binding_maps.o $(OUT)/bulk.o $(OUT)/declarations.o \
     $(OUT)/declared_types.o $(OUT)/edits.o $(OUT)/expression_bindings.o $(OUT)/expression_types.o \
-    $(OUT)/flint_statements.o $(OUT)/format.o $(OUT)/semantic_views.o $(OUT)/symbols.o \
-    $(OUT)/syntax.o
+    $(OUT)/flint_statements.o $(OUT)/format.o $(OUT)/format_rules.o $(OUT)/semantic_views.o \
+    $(OUT)/symbols.o $(OUT)/syntax.o
 $(OUT)/diff.o: $(OUT)/edits.o
 $(OUT)/directive_text.o: $(OUT)/bulk.o $(OUT)/source_selection.o
 $(OUT)/doc_checks.o: $(OUT)/documentation.o $(OUT)/paths.o
@@ -127,8 +127,9 @@ $(OUT)/expression_types.o: $(OUT)/argument_checks.o $(OUT)/array_characteristics
 $(OUT)/expressions.o: $(OUT)/declarations.o $(OUT)/flint_lexical.o $(OUT)/semantic_views.o
 $(OUT)/fixed.o: $(OUT)/bulk.o $(OUT)/continuations.o
 $(OUT)/flint_analysis.o: $(OUT)/binding_maps.o $(OUT)/diagnostics.o $(OUT)/documentation.o \
-    $(OUT)/edits.o $(OUT)/format.o $(OUT)/frontend.o $(OUT)/inclusion.o $(OUT)/line_checks.o \
-    $(OUT)/preprocess.o $(OUT)/project.o $(OUT)/semantic_views.o $(OUT)/syntax.o
+    $(OUT)/edits.o $(OUT)/format.o $(OUT)/format_rules.o $(OUT)/frontend.o $(OUT)/inclusion.o \
+    $(OUT)/line_checks.o $(OUT)/preprocess.o $(OUT)/project.o $(OUT)/semantic_views.o \
+    $(OUT)/syntax.o
 $(OUT)/flint_effects.o: $(OUT)/declarations.o $(OUT)/expressions.o $(OUT)/local_lifetimes.o \
     $(OUT)/macro_records.o $(OUT)/region_model.o $(OUT)/storage_layouts.o $(OUT)/type_facts.o
 $(OUT)/flint_flow.o: $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/flint_effects.o \

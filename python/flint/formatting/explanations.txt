@@ -172,3 +172,11 @@ for a single line. Existing blank lines are preserved.
     fix = false
 
 Omit fix = false to allow --diff and --write to add the newline.
+
+# continuation-indent
+Native flint only; opt in with --only or format.rules
+
+Indent continuation lines without moving their opening statement.
+Use continuation-width and declaration-continuation-width under
+[format.indentation]. Preserve deeper alignment and leading ampersands.
+Set fix = false under [format.continuation-indent] to report only.

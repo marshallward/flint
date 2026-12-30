@@ -11,16 +11,17 @@ module format_rules
     integer, parameter :: indentation=4, addition=5
     integer, parameter :: trailing=6, statement_length=7, line_length=8, mixed_indent=9, statement_tabs=10
     integer, parameter :: blank_lines=11, final_newline=12
+    integer, parameter, public :: continuation_indent=13
     character(25), parameter :: rules(*) = [character(25) :: &
         'assignment-spacing','operator-spacing','callable-comma-spacing','indentation','real-addition-parentheses', &
         'trailing-whitespace','statement-length','line-length','mixed-indentation','statement-tabs', &
-        'blank-lines','final-newline']
+        'blank-lines','final-newline','continuation-indent']
 
     type policy
         logical :: strict(size(rules))=.false., controls=.false., diff=.false., write_file=.false.
         logical :: module_contents=.false., strict_set=.false., controls_set=.false.
         integer :: width=4, continuation=0, declaration=0
-        logical :: enabled(size(rules))=rules/=rules(blank_lines).and.rules/=rules(final_newline)
+        logical :: enabled(size(rules))=[rules(:statement_tabs)/='',rules(blank_lines:)=='']
         integer :: max_blank_lines=1
         logical :: fix(size(rules))=rules/=rules(trailing).and.rules/=rules(indentation)
         logical :: only(size(rules))=.false., skip(size(rules))=.false.
