@@ -22,7 +22,8 @@ contains
             else
                 ! A bare path is also valid input for the default index command.
                 call suggest(cur,prefix,'find calls callers uses extends macros dependencies coupling complexity cfg '// &
-                             'outline index symbols imports effects procedures format docs tag lexemes', &
+                             'outline index symbols imports effects procedures format docs tag lexemes '// &
+                             'definition references inspect', &
                              fallback=':files')
             end if
             return
@@ -47,7 +48,7 @@ contains
             end select
         end if
         select case(cmd)
-        case ('find','calls','callers','uses','extends','cfg')
+        case ('find','calls','callers','uses','extends','cfg','definition','references','inspect')
             if (n==4) then
                 if (index(cur,'-')==1) then
                     if (cmd=='cfg') then
@@ -124,7 +125,7 @@ contains
                 options=options//' --json -C --context'
             case ('calls','callers','extends')
                 options=options//' --ascii --depth --json --dependency'
-            case ('uses','symbols','imports','effects','procedures')
+            case ('uses','symbols','imports','effects','procedures','definition','references','inspect')
                 options=options//' --json --dependency'
                 if (cmd=='imports'.or.cmd=='procedures') options=options//' --unused'
                 if (cmd=='procedures') options=options//' --unused-arguments'

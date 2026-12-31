@@ -39,6 +39,9 @@ module project_reader
     ! materialize strings for a caller explicitly requesting provenance.
     type name_resolution
         integer :: status=name_unknown, file=0
+        ! In the provider's composed view: a declarator token for data,
+        ! or the opening statement for a named scope.
+        integer :: token=0, opening=0
         logical :: incomplete=.false.
         character(:), allocatable :: module_name, remote_name, dependency_path
     end type
@@ -84,6 +87,7 @@ module project_reader
         procedure :: specification_value
         procedure :: imported_reference
         procedure :: resolve_name
+        procedure :: resolve_component
         procedure :: local_object
         procedure :: object_origin
         procedure :: module_scope
@@ -364,7 +368,7 @@ contains
         character(*), intent(in) :: name
         type(name_resolution) :: info
         type(binding_result) :: answer
-        integer :: current,via
+        integer :: current,via,provider_file
         current=self%scope_owner(v,scope)
         if (current<=1) then
             info%incomplete=.true.
@@ -393,6 +397,11 @@ contains
             end if
             info%file=self%entries(answer%owner)%file
             if (info%file<=0) return
+            if (answer%kind==data_binding) then
+                call self%object_origin(answer%owner,answer%entity,provider_file,info%token)
+            else if (answer%kind==procedure_binding.or.answer%kind==type_binding) then
+                info%opening=self%entries(answer%owner)%unit%opening
+            end if
             if (allocated(self%files(info%file)%dependency_path)) then
                 info%status=name_dependency
                 info%dependency_path=self%files(info%file)%dependency_path
@@ -402,6 +411,35 @@ contains
                 info%status=name_local
             end if
         end select
+    end function
+
+    ! Follow a simple chain of declared objects, never a same-spelled
+    ! component in an unrelated type. Calls and subscripts need inference.
+    function resolve_component(self,v,scope,first,last) result(info)
+        class(project_lookup), intent(inout) :: self
+        type(semantic_source), intent(in) :: v
+        integer, intent(in) :: scope,first,last
+        type(name_resolution) :: info
+        type(binding_result) :: answer
+        type(linked_type) :: receiver,member
+        integer :: owner,slot,t,via
+        logical :: found
+        character(:), allocatable :: name
+        owner=self%scope_owner(v,scope)
+        if (owner<=1.or.first<1.or.last>size(v%lo).or.last<=first.or.mod(last-first,2)/=0) return
+        name=lower(transfer(v%text(v%lo(first)+1:v%hi(first)),repeat(' ',v%hi(first)-v%lo(first))))
+        answer=self%lookup_unit(owner,name,site_operand,info%incomplete,via)
+        if (answer%kind/=data_binding.or.answer%owner<=1.or.answer%entity<=0) return
+        receiver=self%entries(answer%owner)%type_of(answer%entity)
+        do t=first+2,last,2
+            if (v%hi(t-1)-v%lo(t-1)/=1.or.v%text(v%lo(t-1)+1)/='%') return
+            owner=receiver%definition
+            call self%component(v,scope,owner,t,member,found,slot)
+            if (.not.found) return
+            receiver=member
+        end do
+        call self%object_origin(owner,slot,info%file,info%token)
+        if (info%file>0) info%status=merge(name_local,name_project,info%file==self%entries(self%owner(scope))%file)
     end function
 
     ! Only classify a visible import when its declaration settles the

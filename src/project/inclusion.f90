@@ -113,11 +113,12 @@ contains
         end do
     end function
 
-    subroutine locate(self,offset,path,line)
+    subroutine locate(self,offset,path,line,column)
         class(source_locations), intent(in) :: self
         integer, intent(in) :: offset
         character(:), allocatable, intent(out) :: path
         integer, intent(out) :: line
+        integer, optional, intent(out) :: column
         integer :: i,hi,mid
         i=1
         hi=self%count+1
@@ -141,6 +142,10 @@ contains
                     hi=mid
                 end if
             end do
+            if (present(column)) then
+                column=offset-f%base+1
+                if (line>1) column=column-f%ends(line-1)
+            end if
         end associate
     end subroutine
 

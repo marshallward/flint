@@ -24,6 +24,8 @@ module flint_cli
     use omp_lib, only: omp_set_num_threads, omp_get_max_threads, omp_get_num_procs
     use index_output, only: report_index
     use navigation, only: navigate
+    use command_line, only: cmd_symbol
+    use symbol_queries, only: query_symbols
     use macro_inventory, only: report_macros
     implicit none
     private
@@ -87,7 +89,7 @@ contains
         call add_dependencies(cli%dependencies,cli%explicit_files,cli%roots,cli%omit,inputs,failed)
         if (cli%dependencies%n>0.and.failed) call exit_status(2)
         if (.not.cli%strict_includes) call discover_headers(cli%config,cli%omit,any(cli%action==[cmd_check,cmd_generate]))
-        if (any(cli%action==[cmd_navigate,cmd_macros,cmd_dependencies,cmd_complexity,cmd_cfg])) then
+        if (any(cli%action==[cmd_navigate,cmd_macros,cmd_dependencies,cmd_complexity,cmd_cfg,cmd_symbol])) then
             if (failed) call exit_status(2)
             if (nfiles==0) then
                 write(error_unit,'(a)') 'flint: no Fortran sources selected'
@@ -118,8 +120,14 @@ contains
             else
                 cli%config%cache=>cache
                 cache%pinned=.true.
-                call navigate(files(:inputs),cli%config,cli%navigation,cli%query,cli%graph%depth,cli%ascii,cli%json, &
-                    status,cli%roots,cli%omit)
+                if (cli%action==cmd_symbol) then
+                    policy_includes%roots=cli%roots
+                    policy_includes%omit=cli%omit
+                    call query_symbols(files(:inputs),cli,policy_includes,status)
+                else
+                    call navigate(files(:inputs),cli%config,cli%navigation,cli%query,cli%graph%depth,cli%ascii,cli%json, &
+                        status,cli%roots,cli%omit)
+                end if
             end if
             call exit_status(status)
         end if

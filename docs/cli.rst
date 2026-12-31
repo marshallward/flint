@@ -107,6 +107,34 @@ their summary output.
 Project navigation
 ------------------
 
+Locate declarations and inspect the symbols visible at a source position::
+
+    flint definition readings::daily_mean tests/corpus/stations
+    flint definition report::mean tests/corpus/stations
+    flint inspect readings::station::temperature --json tests/corpus/stations
+    flint references tests/corpus/stations/report.f90:9:16 tests/corpus/stations
+
+The first two queries resolve to the same function through a USE rename.
+Give a unique name, a scope chain separated by ``::``, or a file, line and
+byte column (both one-based). Include the file in the input project.
+``inspect`` shows the declaration line, preceding comment block and known
+rank. JSON records also include the written type and attributes for data.
+
+``references`` reports individual bound tokens, including explicit
+imports, with their local spellings, scopes and original locations.
+It omits the declaration itself. ``definition`` in the JSON output is
+the qualified provider name. The search follows host and USE association,
+including re-exports, and simple declared component chains. Subscripted
+receivers, indirect calls, implicit names, generic dispatch and missing
+dependencies can leave sites unresolved. The site labels identify syntax,
+not a complete read/write analysis. Use ``find`` for spelling matches.
+Supply additional source trees with ``--dependency``. The queries return
+0 for a resolved target, 1 for a missing definition and 2 for errors or
+ambiguous names.
+
+Call and type trees
+~~~~~~~~~~~~~~~~~~~
+
 Give Flint the directory containing both the definitions and the code
 that uses them. For example, from the top of a `MOM6 checkout
 <tracing-a-call.rst>`_::

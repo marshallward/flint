@@ -53,7 +53,8 @@ $(OUT)/cli.o: $(OUT)/build_dependencies.o $(OUT)/bulk.o $(OUT)/cfg_command.o $(O
     $(OUT)/complexity_output.o $(OUT)/config.o $(OUT)/dependency_output.o $(OUT)/doc_checks.o \
     $(OUT)/flint_analysis.o $(OUT)/flint_source.o $(OUT)/format_output.o $(OUT)/format_rules.o \
     $(OUT)/index_output.o $(OUT)/macros.o $(OUT)/navigation.o $(OUT)/paths.o $(OUT)/preprocess.o \
-    $(OUT)/rst.o $(OUT)/semantic_reports.o $(OUT)/source_output.o $(OUT)/tag.o $(OUT)/termination.o
+    $(OUT)/rst.o $(OUT)/semantic_reports.o $(OUT)/source_output.o $(OUT)/symbol_queries.o \
+    $(OUT)/tag.o $(OUT)/termination.o
 $(OUT)/cli_completion.o: $(OUT)/cli_arguments.o $(OUT)/feature_catalog.o $(OUT)/format_rules.o
 $(OUT)/cli_help.o: src/cli/help.inc $(OUT)/termination.o
 $(OUT)/cli_options.o: $(OUT)/version.inc $(OUT)/cli_arguments.o $(OUT)/cli_completion.o \
@@ -340,6 +341,9 @@ $(OUT)/storage_layouts.o: $(OUT)/array_characteristics.o $(OUT)/array_specs.o $(
     $(OUT)/declared_types.o $(OUT)/flint_lexical.o $(OUT)/flint_statements.o \
     $(OUT)/procedure_headers.o $(OUT)/project_names.o $(OUT)/semantic_views.o \
     $(OUT)/specification_syntax.o $(OUT)/syntax.o $(OUT)/token_syntax.o
+$(OUT)/symbol_queries.o: $(OUT)/association_syntax.o $(OUT)/bulk.o $(OUT)/cli_options.o \
+    $(OUT)/flint_analysis.o $(OUT)/flint_semantics.o $(OUT)/flint_statements.o $(OUT)/inclusion.o \
+    $(OUT)/json_output.o $(OUT)/paths.o $(OUT)/preprocess.o
 $(OUT)/symbols.o: $(OUT)/array_characteristics.o $(OUT)/association_syntax.o \
     $(OUT)/attribute_objects.o $(OUT)/binding_maps.o $(OUT)/bulk.o $(OUT)/declarations.o \
     $(OUT)/declared_types.o $(OUT)/flint_processor.o $(OUT)/flint_statements.o \

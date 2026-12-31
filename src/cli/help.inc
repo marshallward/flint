@@ -9,6 +9,9 @@ subroutine usage(command,unit)
         write(out,'(a)') 'Usage: flint COMMAND [OPTIONS] [PATH...]', '', &
             'Explore source', &
             '  find NAME    Search identifiers and component chains', &
+            '  definition NAME  Locate a declaration or follow a USE alias', &
+            '  references NAME  List sites bound to a declaration', &
+            '  inspect NAME     Show a declaration and its documentation', &
             '  calls NAME   Show procedures called by NAME', &
             '  callers NAME Show procedures calling NAME', &
             '  uses NAME    Locate resolved procedure and type references', &
@@ -108,6 +111,13 @@ subroutine usage(command,unit)
             '  --external NAME  Allow an externally supplied module (repeatable)'
     case ('find')
         call find_help(out)
+    case ('definition','references','inspect')
+        write(out,'(a)') 'Usage: flint '//trim(command)//' NAME [OPTIONS] [PATH...]', '', &
+            'Resolve a declared name or a qualified name such as model::step::dt.', &
+            'Use FILE:LINE:COLUMN to follow a reference (one-based byte columns).', &
+            'Include defining modules and their clients in the selected project.', '', &
+            '  --json       Write one JSON object per result', &
+            'Status: 0 = found, 1 = missing, 2 = ambiguous name or error.'
     case ('calls','callers','extends','uses')
         write(out,'(a)') 'Usage: flint '//trim(command)//' NAME [OPTIONS] [PATH...]', ''
         select case(command)
@@ -284,7 +294,7 @@ subroutine usage(command,unit)
         select case(command)
         case ('tag')
             write(out,'(a)') '  --dependency PATH  Link Fortran sources without tagging them (repeatable; implies --types)'
-        case ('calls','callers','uses','extends')
+        case ('calls','callers','uses','extends','definition','references','inspect')
             write(out,'(a)') '  --dependency PATH  Follow references into additional Fortran sources (repeatable)'
         case ('symbols','imports','effects','procedures')
             write(out,'(a)') '  --dependency PATH  Link additional sources without reporting them (repeatable)'
