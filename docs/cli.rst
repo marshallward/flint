@@ -2240,6 +2240,19 @@ omit findings from specific included headers in relaxed mode. Strict mode
 still checks them. Exit statuses are 0 for no omissions,
 1 for missing documentation and 2 for input or processing errors.
 
+To include direct module relationships and links to source lines, run
+from the repository root with relative input paths::
+
+    flint docs generate src/ -o reference/ --module-links --link-format html \
+        --source-url 'https://example.org/project/blob/main/{path}#L{line}'
+
+``--module-links`` adds **Uses** and **Used by** lists for documented
+modules, including imports inside their procedures. Links target RST
+pages by default or HTML with ``--link-format html``. ``--source-url``
+substitutes the URL-encoded input path (required ``{path}``) and optional
+one-based ``{line}`` for each documented unit. Absolute input paths
+will also be absolute in the generated links.
+
 ``docs generate`` writes reStructuredText pages named after lowercase module
 names, with a separate ``External.rst`` for standalone program units.
 It creates the output directory, replacing the pages it generates. Reference

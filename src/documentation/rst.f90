@@ -19,7 +19,7 @@ module rst
         type(unit_doc), pointer :: notes=>null()
         integer :: page=0,section=0
         character(:), allocatable :: qualified,id
-        type(names) :: calls,callers,specifics,external
+        type(names) :: calls,callers,specifics,external,providers,consumers
     end type
     interface
         integer(c_int) function ensure_directory(path) bind(c)
@@ -262,6 +262,21 @@ contains
             if (.not.ok) return
             ok=.false.
         end if
+        if (options%module_links) then
+            do i=2,n
+                if (entries(i)%page<=0) cycle
+                associate(d=>units(i)%unit)
+                    if (allocated(d%uses)) then
+                        do j=1,size(d%uses)
+                            call relationship(entries(i)%page,d%uses(j)%module_name)
+                        end do
+                    end if
+                    do j=1,d%imports%n
+                        call relationship(entries(i)%page,d%imports%list(j)%module_name)
+                    end do
+                end associate
+            end do
+        end if
         do page=1,n
             if (entries(page)%page/=page) cycle
             file=dir//'/'//units(page)%key//'.rst'
@@ -274,6 +289,9 @@ contains
                 title=model%name//' module reference'
                 if (model%kind==stmt_submodule) title=model%name//' submodule reference'
                 call emit(repeat('=',len(title))//lf//title//lf//repeat('=',len(title))//lf//prose(d%summary,'')//lf)
+                if (page>1.and.allocated(options%source_url)) call emit(source_link(page)//lf)
+                call module_list('Uses',entries(page)%providers)
+                call module_list('Used by',entries(page)%consumers)
                 do section=1,4
                     found=.false.
                     do k=2,n
@@ -308,6 +326,60 @@ contains
         if (allocated(options%index_file)) call write_index()
         ok=.true.
     contains
+        subroutine relationship(from,name)
+            integer, intent(in) :: from
+            character(*), intent(in) :: name
+            integer :: h
+            do h=2,n
+                if (entries(h)%page/=h.or.h==from) cycle
+                if (units(h)%key/=name) cycle
+                call entries(from)%providers%add(page_link(h))
+                call entries(h)%consumers%add(page_link(from))
+                return
+            end do
+        end subroutine
+
+        function page_link(h) result(value)
+            integer, intent(in) :: h
+            character(:), allocatable :: value
+            value='`'//units(h)%unit%name//' <'//units(h)%key//trim(merge('.html','.rst ',graph%html))//'>`__'
+        end function
+
+        subroutine module_list(heading,items)
+            character(*), intent(in) :: heading
+            type(names), intent(inout) :: items
+            integer :: h
+            if (items%n==0) return
+            call sort_names(items)
+            call emit('**'//heading//'**'//lf)
+            do h=1,items%n
+                call emit('* '//items%list(h)%value)
+            end do
+            call emit('')
+        end subroutine
+
+        function source_link(h) result(value)
+            integer, intent(in) :: h
+            character(:), allocatable :: value,path,url
+            character(16) :: row
+            character(2) :: hex
+            integer :: a
+            path=''
+            associate(raw=>docs(units(h)%file)%path)
+                do a=1,len(raw)
+                    if (index('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/',raw(a:a))>0) then
+                        path=path//raw(a:a)
+                    else
+                        write(hex,'(z2.2)') iachar(raw(a:a))
+                        path=path//'%'//hex
+                    end if
+                end do
+            end associate
+            write(row,'(i0)') entries(h)%notes%line
+            url=replace_all(replace_all(options%source_url,'{path}',path),'{line}',trim(row))
+            value='`Source (line '//trim(row)//') <'//url//'>`__'
+        end function
+
         subroutine write_index()
             integer :: pages(n),h,m,num,length
             character(:), allocatable :: suffix
@@ -407,6 +479,7 @@ contains
                 line=prose(d%summary,pad//'  ')
                 body=body//line
                 body=body//lf//lf
+                if (allocated(options%source_url)) body=body//pad//'  '//source_link(idx)//lf//lf
                 params=.false.
                 do h=1,d%count
                     associate(v=>d%vars(h))

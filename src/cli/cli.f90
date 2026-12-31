@@ -373,6 +373,7 @@ contains
             if (.not.ok) return
             if (any(cli%action==[cmd_check,cmd_generate])) then
                 call file%documentation(docs(file_index),ok)
+                docs(file_index)%path=info%path
                 info%failed=.not.ok
                 if (.not.ok) write(error_unit,'(a)') info%path//': incomplete documentation scope'
             else if (cli%action==cmd_format) then

@@ -173,6 +173,8 @@ subroutine usage(command,unit)
             '  --index FILE.rst        Add a module listing in the output directory', &
             '  --index-title TITLE     Set the listing title (default: API reference)', &
             '  --link-format html      Link to HTML pages and anchors', &
+            '  --module-links          Link modules to providers and consumers', &
+            '  --source-url TEMPLATE   Link to source using {path} and optional {line}', &
             '  --call-graphs FORMAT    Export caller and callee graphs as dot or d2', &
             '  --graph-depth N         Follow N calls in each direction (default: 1)', &
             '  --include-private       Generate graphs for private procedures too', &

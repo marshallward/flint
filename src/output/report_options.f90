@@ -35,6 +35,7 @@ module report_options
     integer, parameter, public :: markup_plain=1, markup_rst=2, markup_doxygen=3
     character(7), parameter, public :: markup_label(*) = [character(7) :: 'plain', 'rst', 'doxygen']
     type doc_options
-        character(:), allocatable :: title,index_file,reports
+        character(:), allocatable :: title,index_file,reports,source_url
+        logical :: module_links=.false.
     end type
 end module report_options

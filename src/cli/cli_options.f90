@@ -320,7 +320,7 @@ contains
                 if (k==0) k=len(arg)+1
                 select case(arg(:k-1))
                 case ('--fixed-line-length','--markup','--call-graphs','--graph-depth','--depth','--link-format','--index', &
-                      '--index-title','--std','--enable-feature','--disable-feature','--cpp-mode', &
+                      '--index-title','--source-url','--std','--enable-feature','--disable-feature','--cpp-mode', &
                       '--processor','--processor-file','--dependency','--build-dir','--external', &
                       '--reports','--jobs','-j','--defer-include','--exclude','--include','--output','-o','-L','--lines')
                     if (k<=len(arg)) then
@@ -465,6 +465,13 @@ contains
                 read(value,*,iostat=status) cli%jobs
                 if (status/=0) call usage(command)
                 if (cli%jobs<1) call usage(command)
+            case ('--module-links')
+                if (cli%action/=cmd_generate) call usage(command)
+                cli%output%module_links=.true.
+            case ('--source-url')
+                if (cli%action/=cmd_generate.or.index(value,'{path}')==0) call usage(command)
+                if (scan(value,' <>`'//achar(10)//achar(13))/=0) call usage(command)
+                cli%output%source_url=value
             case ('--link-format')
                 if (cli%action/=cmd_generate.or.value/='html') call usage(command)
                 cli%graph%html=.true.

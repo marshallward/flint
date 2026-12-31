@@ -41,6 +41,7 @@ module documentation
         logical :: from_header
     end type
     type, extends(project_file) :: document
+        character(:), allocatable :: path
         type(unit_doc), allocatable :: notes(:)
     contains
         procedure :: missing => missing_docs

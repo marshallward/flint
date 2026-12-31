@@ -70,3 +70,12 @@ class SymbolQueries(unittest.TestCase):
         self.assertEqual([(r['direction'], r['name']) for r in rows],
                          [('callers', 'api::step'), ('callers', 'client::run'),
                           ('calls', 'api::step'), ('calls', 'missing')])
+
+    def test_doc_links(self):
+        self.invoke('docs', 'generate', '-o', 'out', '--module-links', '--link-format=html',
+                    '--source-url=https://example.org/src/{path}#L{line}', 'api.f90', 'client.f90')
+        api = (self.root / 'out/api.rst').read_text()
+        client = (self.root / 'out/client.rst').read_text()
+        self.assertIn('https://example.org/src/api.f90#L5', api)
+        self.assertIn('`client <client.html>`__', api)
+        self.assertEqual(client.count('`api <api.html>`__'), 1)

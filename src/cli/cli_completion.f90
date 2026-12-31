@@ -107,7 +107,7 @@ contains
         case ('--config','--exclude','--defer-include','--processor-file','--dependency')
             print '(a)',':files'
         case ('-L','--lines','-D','-U','-C','--context','--jobs','-j','--depth','--graph-depth', &
-              '--index','--index-title','--exclude-function','--external')
+              '--index','--index-title','--source-url','--exclude-function','--external')
             return
         case default
             if (len(prefix)>0) return
@@ -159,7 +159,7 @@ contains
                 options=options//' --arguments --strict --defer-include'
             case ('gendoc')
                 options=options//' -o --output -j --jobs --markup --call-graphs --graph-depth --include-private'// &
-                    ' --link-format --index --index-title --reports'
+                    ' --link-format --index --index-title --reports --module-links --source-url'
             end select
             call suggest(cur,prefix,options)
         end select
