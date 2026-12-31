@@ -112,6 +112,9 @@ $(OUT)/expression_bindings.o: $(OUT)/binding_maps.o $(OUT)/concurrent.o $(OUT)/c
     $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/expressions.o $(OUT)/flint_statements.o \
     $(OUT)/project_reader.o $(OUT)/regions.o $(OUT)/semantic_views.o $(OUT)/symbols.o \
     $(OUT)/syntax.o $(OUT)/type_facts.o
+$(OUT)/expression_report.o: $(OUT)/access.o $(OUT)/array_characteristics.o $(OUT)/binding_maps.o \
+    $(OUT)/declared_types.o $(OUT)/expressions.o $(OUT)/flint_roles.o $(OUT)/flint_semantics.o \
+    $(OUT)/flint_statements.o $(OUT)/inclusion.o $(OUT)/json_output.o $(OUT)/type_facts.o
 $(OUT)/expression_results.o: $(OUT)/array_characteristics.o $(OUT)/array_specs.o \
     $(OUT)/declarations.o $(OUT)/declared_types.o $(OUT)/expressions.o $(OUT)/flint_processor.o \
     $(OUT)/integer_values.o $(OUT)/semantic_views.o $(OUT)/type_facts.o
@@ -341,10 +344,11 @@ $(OUT)/storage_layouts.o: $(OUT)/array_characteristics.o $(OUT)/array_specs.o $(
     $(OUT)/declared_types.o $(OUT)/flint_lexical.o $(OUT)/flint_statements.o \
     $(OUT)/procedure_headers.o $(OUT)/project_names.o $(OUT)/semantic_views.o \
     $(OUT)/specification_syntax.o $(OUT)/syntax.o $(OUT)/token_syntax.o
-$(OUT)/symbol_queries.o: $(OUT)/association_syntax.o $(OUT)/bulk.o $(OUT)/cli_options.o \
-    $(OUT)/declarations.o $(OUT)/edits.o $(OUT)/flint_analysis.o $(OUT)/flint_semantics.o \
-    $(OUT)/flint_statements.o $(OUT)/format_output.o $(OUT)/inclusion.o $(OUT)/intrinsic_modules.o \
-    $(OUT)/json_output.o $(OUT)/paths.o $(OUT)/preprocess.o
+$(OUT)/symbol_queries.o: $(OUT)/array_characteristics.o $(OUT)/association_syntax.o $(OUT)/bulk.o \
+    $(OUT)/cli_options.o $(OUT)/declarations.o $(OUT)/edits.o $(OUT)/expression_report.o \
+    $(OUT)/flint_analysis.o $(OUT)/flint_semantics.o $(OUT)/flint_statements.o \
+    $(OUT)/format_output.o $(OUT)/inclusion.o $(OUT)/intrinsic_modules.o $(OUT)/json_output.o \
+    $(OUT)/paths.o $(OUT)/preprocess.o
 $(OUT)/symbols.o: $(OUT)/array_characteristics.o $(OUT)/association_syntax.o \
     $(OUT)/attribute_objects.o $(OUT)/binding_maps.o $(OUT)/bulk.o $(OUT)/declarations.o \
     $(OUT)/declared_types.o $(OUT)/flint_processor.o $(OUT)/flint_statements.o \

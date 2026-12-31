@@ -88,6 +88,8 @@ Replace ``src/`` with a source file or directory. For example::
 
    flint index src/
    flint symbols src/
+   flint inspect readings::station::temperature tests/corpus/stations
+   flint explain tests/corpus/stations/report.f90:8:48 tests/corpus/stations
    flint imports src/
    flint imports --unused src/
    flint procedures src/
@@ -139,6 +141,9 @@ Use ``flint cfg --unreachable src/`` to find code with no path from a
 procedure entry point.
 The `semantic reports <docs/cli.rst#semantic-reports>`_ show declarations,
 renames, procedure signatures and possible effects at each statement.
+Use `explain <docs/cli.rst#expression-inspection>`_ on a name, literal
+or operator to see the inferred type, kind, rank and shape and follow
+the operands back to their declarations.
 
 For projects with conditional compilation, compare all occurrences with
 those active in a particular build::

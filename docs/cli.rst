@@ -13,6 +13,7 @@ Run ``flint COMMAND --help`` for the options and exit statuses of a command.
 * `Module coupling <#module-coupling>`_.
 * `Procedure complexity <#procedure-complexity>`_.
 * `Control-flow graphs <#control-flow-graphs>`_.
+* `Expression inspection <#expression-inspection>`_.
 * `Symbols, imports, procedures and effects <#semantic-reports>`_.
 * `Source files and preprocessor branches <#source-selection>`_.
 * `Formatting <#native-formatter>`_ and `documentation <#native-documentation>`_.
@@ -118,7 +119,8 @@ The first two queries resolve to the same function through a USE rename.
 Give a unique name, a scope chain separated by ``::``, or a file, line and
 byte column (both one-based). Include the file in the input project.
 ``inspect`` shows the declaration line, preceding comment block and known
-rank. JSON records also include the written type and attributes for data.
+rank, shape, lower bounds, positive corank and integer constant value.
+JSON records also include the written type and attributes for data.
 
 ``references`` reports individual bound tokens, including explicit
 imports, with their local spellings, scopes and original locations.
@@ -232,6 +234,53 @@ Fortran ``INCLUDE 'name'`` works independently of CPP. Flint looks in
 the including file's directory, then the ``-I`` directories and finally
 the selected directory trees. It reads the included Fortran without
 expanding CPP macros inside it.
+
+Expression inspection
+---------------------
+
+Point ``explain`` at an expression token using a one-based line and
+byte column. Include the file and its providers in the input paths::
+
+    flint explain tests/corpus/stations/report.f90:8:48 tests/corpus/stations
+    flint explain tests/corpus/stations/report.f90:9:16 --json tests/corpus/stations
+    flint explain tests/corpus/stations/readings.f90:13:29 --whole tests/corpus/stations
+
+The first query selects ``+``. The left operand is a four-element real
+array constructor and the right operand is a scalar integer expression.
+The result takes its kind from the real operand and keeps the array's
+shape, ``[4]``. The second query selects ``mean(site)`` through the
+local name ``mean`` and locates its function in ``readings.f90``.
+
+Select a literal or variable to inspect just that operand. Selecting the
+name of a function or subscripted array includes its arguments or
+subscripts. ``--whole`` expands the selection to the expression region,
+such as the right side of an assignment. Separate call arguments have
+their own regions. A statement may also report an assignment check or a
+requirement on the enclosing region, such as a scalar logical condition.
+These checks describe the surrounding code even when you select a
+smaller operand. A conflict or unknown result is an inspection result.
+
+``--json`` emits one object. ``nodes`` starts with the selected result,
+followed by its operands. ``root``, ``id`` and ``parent`` identify nodes
+within this response. Each ``span`` is a zero-based, half-open byte range
+in the input file. ``expression`` shows up to 48 space-separated semantic
+tokens. A declaration location identifies the declaring name or the
+start of a procedure header. Source locations can point into included
+files or providers supplied with ``--dependency``.
+
+``kind`` is the selector spelling or its origin (for example ``default``).
+``kind_value`` is supplied when the processor model resolves it. The
+default model is ``gfortran``; use ``--processor standard`` for portable
+assumptions, or use the same ``--processor-file`` and default-kind options
+as ``tag``. ``shape`` lists extents in dimension order: ``[]`` is scalar,
+``[null,3]`` has an unknown first extent and ``null`` means unknown rank.
+Unknown categories are labeled ``unknown``. Syntax nodes such as section
+triplets and procedure names need not have a separate value type.
+
+Status 0 means Flint found a parsed expression, 1 means no supported
+expression at the position, and 2 indicates an invalid query or project
+error. Query positions refer to selected primary files. For declarations
+use ``inspect``; for all expressions in a file use ``tag --types``.
 
 Semantic reports
 ----------------

@@ -5,6 +5,10 @@ Changelog
 Unreleased
 ==========
 
+* Explain a selected expression with ``flint explain FILE:LINE:COLUMN``.
+  Follow inferred types, kinds, shapes and argument checks through its
+  operands. Show known extents, lower bounds and integer values in ``inspect``.
+
 * Navigate declarations and bound references by name or source position
   with ``definition``, ``references`` and ``inspect``. Show both call
   directions with ``hierarchy``. Preview a scope-aware ``rename`` with

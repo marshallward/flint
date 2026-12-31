@@ -18,6 +18,8 @@ module symbol_queries
     use association_syntax, only: read_use, use_spec, use_item, next_use_item
     use bulk_scanner, only: lower, matches_key
     use json_output, only: json_buffer
+    use expression_report, only: expression_origin,explain_expression,dimensions
+    use array_characteristics, only: unknown_bound
     implicit none
     private
     public :: query_symbols
@@ -32,7 +34,7 @@ module symbol_queries
         type(identity) :: id
         character(:), allocatable :: path,name,scope,kind
         character(:), allocatable :: spec,attrs
-        integer :: rank=-1
+        type(array_info) :: array
         integer :: line=0,column=0
     end type
 contains
@@ -58,17 +60,26 @@ contains
         type(semantic_index) :: idx
         type(source_locations) :: locations
         type(snapshot), allocatable :: sources(:)
+        type(expression_origin), allocatable :: origins(:)
         type(site) :: target,other
         type(identity) :: alias
         character(:), allocatable :: key,owner,leaf,at_path,module_query
-        integer :: i,s,t,scope,code,last,kind,split,hits,at_line,at_column
+        integer :: i,s,t,scope,code,last,kind,split,hits,at_line,at_column,selected
         logical :: ok,ambiguous
         status=2
+        selected=0
         key=lower(cli%query)
         split=index(key,'::',back=.true.)
         owner=''
         leaf=key
-        if (split>0) then
+        if (cli%report=='explain') then
+            call parse_position()
+            if (.not.ok) then
+                write(error_unit,'(a)') 'flint explain: expected an existing FILE:LINE:COLUMN'
+                return
+            end if
+            allocate(origins(size(paths)))
+        else if (split>0) then
             owner=key(:split-1)
             leaf=key(split+2:)
             if (len(owner)==0.or.len(leaf)==0) then
@@ -85,16 +96,41 @@ contains
         allocate(sources(size(paths)))
         call project%reserve(size(paths))
         do i=1,size(paths)
-            call file%load(paths(i)%value,ok,cli%config,includes=policy)
+            if (allocated(origins)) then
+                call file%load(paths(i)%value,ok,cli%config)
+                if (ok) call compose_includes(paths(i)%value,file%source,cli%config,policy,file%joined,ok, &
+                    origins(i)%locations,file%mapping)
+                if (ok) then
+                    if (allocated(file%joined%stmt)) then
+                        origins(i)%offset=file%joined%source_lo
+                    else
+                        origins(i)%offset=file%source%index%view%source_lo
+                    end if
+                    if (canonical(paths(i)%value)==at_path) selected=i
+                end if
+            else
+                call file%load(paths(i)%value,ok,cli%config,includes=policy)
+            end if
             if (ok) call project%capture(i,file,ok,types=.true.,operands=.false.)
             if (.not.ok) then
                 write(error_unit,'(a)') 'flint: cannot index '//paths(i)%value
                 return
             end if
-            call file%take_snapshot(sources(i)%bytes)
+            if (.not.allocated(origins).or.i==selected) call file%take_snapshot(sources(i)%bytes)
         end do
         call project%link(.true.,ok)
         if (.not.ok) return
+        if (allocated(origins)) then
+            if (selected==0) then
+                status=1
+                write(error_unit,'(a)') 'flint explain: file is outside the selected sources'
+                return
+            end if
+            i=selected
+            call select_source()
+            if (ok) call explain_expression(idx,origins,i,at_line,at_column,cli%whole_expression,cli%json,status)
+            return
+        end if
         hits=0
         ambiguous=.false.
         do i=1,size(paths)
@@ -491,7 +527,7 @@ contains
             call file%load(paths(i)%value,ok,cli%config,snapshot=sources(i)%bytes)
             if (ok) call compose_includes(paths(i)%value,file%source,cli%config,policy,file%joined,ok,locations,file%mapping)
             if (ok) call project%select_file(i,file,ok)
-            if (ok) call idx%build(file,lookup=project%imports)
+            if (ok) call idx%build(file,lookup=project%imports,processor=cli%tags%processor)
             if (.not.ok) write(error_unit,'(a)') 'flint: cannot select '//paths(i)%value
         end subroutine
 
@@ -605,7 +641,6 @@ contains
             type(site), intent(inout) :: item
             integer, intent(in) :: entity
             type(attribute_info) :: attrs
-            type(array_info) :: array
             integer :: j,a,p,current,shift
             associate(d=>idx%scopes(s)%decl)
                 item%spec=''
@@ -627,9 +662,8 @@ contains
             do p=1,idx%count()
                 call idx%translate(p,current,shift)
                 if (current/=s) cycle
-                array=idx%array(p,entity)
+                item%array=idx%array(p,entity)
                 attrs=idx%attributes(p,entity)
-                item%rank=array%rank
                 if (attrs%dummy>0) item%kind='dummy'
                 if (attrs%result_name>0) item%kind='result'
                 exit
@@ -716,7 +750,15 @@ contains
                     call out%string(',"documentation":',notes)
                     if (allocated(item%spec)) call out%string(',"type":',item%spec)
                     if (allocated(item%attrs)) call out%string(',"attributes":',item%attrs)
-                    if (item%rank>=0) call out%put(',"rank":',item%rank)
+                    associate(a=>item%array)
+                        if (a%rank>=0) then
+                            call out%put(',"rank":',a%rank)
+                            call out%put(',"shape":'//dimensions(a%extent,a%rank,-1))
+                            call out%put(',"lower_bounds":'//dimensions(a%lower,a%rank,unknown_bound))
+                        end if
+                        if (a%corank>0) call out%put(',"corank":',a%corank)
+                        if (a%count==0.and.a%value(1)/=unknown_bound) call out%put(',"integer_value":',a%value(1))
+                    end associate
                 end if
                 call out%put('}')
                 call out%finish()
@@ -724,7 +766,13 @@ contains
                 print '(a,i0,a,i0,a)',item%path//':',item%line,':',item%column,': '//item%kind//' '//qualified(item)
                 if (allocated(source)) then
                     print '(a)',source
-                    if (item%rank>=0) print '(a,i0)','rank: ',item%rank
+                    associate(a=>item%array)
+                        if (a%rank>=0) print '(a,i0)','rank: ',a%rank
+                        if (a%rank>0) print '(a)','shape: '//dimensions(a%extent,a%rank,-1)// &
+                            ' lower bounds: '//dimensions(a%lower,a%rank,unknown_bound)
+                        if (a%corank>0) print '(a,i0)','corank: ',a%corank
+                        if (a%count==0.and.a%value(1)/=unknown_bound) print '(a,i0)','value: ',a%value(1)
+                    end associate
                     if (len(notes)>0) print '(a)',notes
                 end if
             end if

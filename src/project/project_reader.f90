@@ -191,18 +191,21 @@ contains
 
     ! Object owners and selected specifics identify the defining unit
     ! even when USE association passes through several other modules.
-    subroutine provider(self,binding,file,dependency_path)
+    subroutine provider(self,binding,file,dependency_path,offset)
         class(project_lookup), intent(in) :: self
         type(reference_binding), intent(in) :: binding
         integer, intent(out) :: file
         character(:), allocatable, optional, intent(out) :: dependency_path
+        integer, optional, intent(out) :: offset
         integer :: unit
         file=0
+        if (present(offset)) offset=-1
         unit=max(binding%project_function,binding%project_subroutine)
         if (unit==0) unit=binding%object_owner
         if (unit<=1.or..not.associated(self%files)) return
         if (unit>size(self%entries)) return
         file=self%entries(unit)%file
+        if (present(offset)) offset=self%entries(unit)%unit%offset
         if (file==0.or..not.present(dependency_path)) return
         if (allocated(self%files(file)%dependency_path)) dependency_path=self%files(file)%dependency_path
     end subroutine

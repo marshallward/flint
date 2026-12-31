@@ -12,6 +12,7 @@ subroutine usage(command,unit)
             '  definition NAME  Locate a declaration or follow a USE alias', &
             '  references NAME  List sites bound to a declaration', &
             '  inspect NAME     Show a declaration and its documentation', &
+            '  explain POS      Explain an expression at FILE:LINE:COLUMN', &
             '  rename NAME NEW  Plan a project-wide symbol rename', &
             '  calls NAME   Show procedures called by NAME', &
             '  callers NAME Show procedures calling NAME', &
@@ -113,6 +114,16 @@ subroutine usage(command,unit)
             '  --external NAME  Allow an externally supplied module (repeatable)'
     case ('find')
         call find_help(out)
+    case ('explain')
+        write(out,'(a)') 'Usage: flint explain FILE:LINE:COLUMN [OPTIONS] [PATH...]', '', &
+            'Select an expression token by one-based line and byte column.', &
+            'Include the queried file and providers in the selected paths.', &
+            'Shows inferred types, kinds, ranks, shapes and supporting declarations.', '', &
+            '  --whole         Explain the enclosing expression region', &
+            '  --json          Write one JSON object with the operand tree', &
+            '  --processor standard|gfortran    Interpret kind numbers', &
+            '  --processor-file FILE           Load a processor profile', &
+            '  --default-integer-8, --default-real-8, --default-double-8'
     case ('rename')
         write(out,'(a)') 'Usage: flint rename NAME NEW [OPTIONS] [PATH...]', '', &
             'Select a declared variable, parameter or procedure by name or FILE:LINE:COLUMN.', &
@@ -307,7 +318,7 @@ subroutine usage(command,unit)
         select case(command)
         case ('tag')
             write(out,'(a)') '  --dependency PATH  Link Fortran sources without tagging them (repeatable; implies --types)'
-        case ('calls','callers','hierarchy','uses','extends','definition','references','inspect')
+        case ('calls','callers','hierarchy','uses','extends','definition','references','inspect','explain')
             write(out,'(a)') '  --dependency PATH  Follow references into additional Fortran sources (repeatable)'
         case ('symbols','imports','effects','procedures')
             write(out,'(a)') '  --dependency PATH  Link additional sources without reporting them (repeatable)'

@@ -39,6 +39,7 @@ module command_line
         type(names) :: dependencies, explicit_files, external_modules
         character(4) :: graph_mode=''
         logical :: coupling=.false.
+        logical :: whole_expression=.false.
         type(cfg_options) :: cfg
         logical :: strict_includes=.false.
         character(10) :: report=''
@@ -146,7 +147,7 @@ contains
                 end select
             end if
             select case (arg)
-            case ('definition','references','inspect','rename')
+            case ('definition','references','inspect','rename','explain')
                 command=arg
                 cli%modern=.true.
                 cli%action=cmd_symbol
@@ -422,6 +423,9 @@ contains
         logical function report_option() result(handled)
             handled=.true.
             select case(arg)
+            case ('--whole')
+                if (cli%report/='explain') call usage(command)
+                cli%whole_expression=.true.
             case ('--diff','--write')
                 if (cli%report/='rename') call usage(command)
                 if (arg=='--diff') cli%style%diff=.true.
@@ -533,6 +537,13 @@ contains
         logical function tag_option() result(handled)
             character(:), allocatable :: message
             handled = cli%action==cmd_tag
+            if (cli%report=='explain') then
+                select case(arg)
+                case ('--processor','--processor-file','-fdefault-integer-8','--default-integer-8', &
+                      '-fdefault-real-8','--default-real-8','-fdefault-double-8','--default-double-8')
+                    handled=.true.
+                end select
+            end if
             if (.not.handled) return
             select case (arg)
             case ('--processor','--processor-file')
@@ -541,7 +552,7 @@ contains
                 if (arg=='--processor-file') then
                     call cli%tags%processor%load(value,valid,message)
                     if (.not.valid) then
-                        write(error_unit,'(a)') 'flint tag: '//message
+                        write(error_unit,'(a)') 'flint '//trim(command)//': '//message
                         call exit_status(2)
                     end if
                 else
@@ -551,7 +562,7 @@ contains
                     case('gfortran')
                         cli%tags%processor=gfortran_model
                     case default
-                        write(error_unit,'(a)') 'flint tag: unknown processor: '//value
+                        write(error_unit,'(a)') 'flint '//trim(command)//': unknown processor: '//value
                         call exit_status(2)
                     end select
                 end if
