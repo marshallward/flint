@@ -141,10 +141,14 @@ that uses them. For example, from the top of a `MOM6 checkout
 
     flint calls remapping_core_h src/
     flint callers remapping_core_h --depth 2 src/
+    flint hierarchy remapping_core_h --depth 2 src/
     flint extends Recon1d --depth 7 src/ALE/
     flint uses VarMix_CS src/
     flint uses MOM_error_handler::MOM_error src/
 
+``hierarchy`` prints the incoming and outgoing trees from a single
+project build. ``--depth`` applies to both trees; JSON records include
+``direction`` (``callers`` or ``calls``) and a root for each direction.
 ``calls`` shows the procedures a routine calls, ``callers`` follows
 the same links in reverse, and ``extends`` shows descendants of a
 derived type. The trees show definition locations and expand one level

@@ -14,6 +14,7 @@ subroutine usage(command,unit)
             '  inspect NAME     Show a declaration and its documentation', &
             '  calls NAME   Show procedures called by NAME', &
             '  callers NAME Show procedures calling NAME', &
+            '  hierarchy NAME  Show both callers and callees', &
             '  uses NAME    Locate resolved procedure and type references', &
             '  extends NAME Show types derived from NAME', &
             '  macros       List CPP names tested, defined or undefined', &
@@ -118,7 +119,7 @@ subroutine usage(command,unit)
             'Include defining modules and their clients in the selected project.', '', &
             '  --json       Write one JSON object per result', &
             'Status: 0 = found, 1 = missing, 2 = ambiguous name or error.'
-    case ('calls','callers','extends','uses')
+    case ('calls','callers','hierarchy','extends','uses')
         write(out,'(a)') 'Usage: flint '//trim(command)//' NAME [OPTIONS] [PATH...]', ''
         select case(command)
         case ('calls')
@@ -126,6 +127,8 @@ subroutine usage(command,unit)
                 'statements, including component calls, are leaves at the call site.'
         case ('callers')
             write(out,'(a)') 'Follow resolved calls back to the procedures or programs making them.'
+        case ('hierarchy')
+            write(out,'(a)') 'Show both callers and calls, with independent depth and cycle tracking.'
         case ('extends')
             write(out,'(a)') 'Show derived types that extend NAME, following resolved parent types.'
         case ('uses')
@@ -294,7 +297,7 @@ subroutine usage(command,unit)
         select case(command)
         case ('tag')
             write(out,'(a)') '  --dependency PATH  Link Fortran sources without tagging them (repeatable; implies --types)'
-        case ('calls','callers','uses','extends','definition','references','inspect')
+        case ('calls','callers','hierarchy','uses','extends','definition','references','inspect')
             write(out,'(a)') '  --dependency PATH  Follow references into additional Fortran sources (repeatable)'
         case ('symbols','imports','effects','procedures')
             write(out,'(a)') '  --dependency PATH  Link additional sources without reporting them (repeatable)'

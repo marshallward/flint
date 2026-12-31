@@ -63,3 +63,10 @@ class SymbolQueries(unittest.TestCase):
         self.assertEqual((row['line'], row['column']), (9, 5))
         row, = self.rows('definition', 'api.f90:9:5', 'api.f90')
         self.assertEqual(row['line'], 3)
+
+    def test_hierarchy(self):
+        self.api.write_text(self.api.read_text().replace('Time=Time+1', 'call missing'))
+        rows = self.rows('hierarchy', 'api::step', '--depth=2')
+        self.assertEqual([(r['direction'], r['name']) for r in rows],
+                         [('callers', 'api::step'), ('callers', 'client::run'),
+                          ('calls', 'api::step'), ('calls', 'missing')])

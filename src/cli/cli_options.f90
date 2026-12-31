@@ -189,11 +189,16 @@ contains
                 else
                     cli%action=findloc(source_commands,arg(3:),dim=1)
                 end if
-            case (query_label(query_calls),query_label(query_callers),query_label(query_extends),query_label(query_uses),'cfg')
+            case (query_label(query_calls),query_label(query_callers),query_label(query_extends),query_label(query_uses), &
+                  'hierarchy','cfg')
                 command=arg
                 cli%action=merge(cmd_cfg,cmd_navigate,arg=='cfg')
                 if (arg=='cfg') cli%config%enabled=.true.
                 cli%navigation=findloc(query_label,arg,dim=1)
+                if (arg=='hierarchy') then
+                    cli%navigation=query_callers
+                    cli%report='hierarchy'
+                end if
                 cli%modern=.true.
                 if (first==n) call usage(command)
                 first=first+1

@@ -126,7 +126,7 @@ contains
                     call query_symbols(files(:inputs),cli,policy_includes,status)
                 else
                     call navigate(files(:inputs),cli%config,cli%navigation,cli%query,cli%graph%depth,cli%ascii,cli%json, &
-                        status,cli%roots,cli%omit)
+                        status,cli%roots,cli%omit,cli%report=='hierarchy')
                 end if
             end if
             call exit_status(status)
