@@ -12,6 +12,7 @@ subroutine usage(command,unit)
             '  definition NAME  Locate a declaration or follow a USE alias', &
             '  references NAME  List sites bound to a declaration', &
             '  inspect NAME     Show a declaration and its documentation', &
+            '  rename NAME NEW  Plan a project-wide symbol rename', &
             '  calls NAME   Show procedures called by NAME', &
             '  callers NAME Show procedures calling NAME', &
             '  hierarchy NAME  Show both callers and callees', &
@@ -112,6 +113,13 @@ subroutine usage(command,unit)
             '  --external NAME  Allow an externally supplied module (repeatable)'
     case ('find')
         call find_help(out)
+    case ('rename')
+        write(out,'(a)') 'Usage: flint rename NAME NEW [OPTIONS] [PATH...]', '', &
+            'Select a declared variable, parameter or procedure by name or FILE:LINE:COLUMN.', &
+            'Include all clients. Free-form source without preprocessing or includes only.', &
+            'Reports proposed edits by default. Explicit USE aliases keep their local spelling.', '', &
+            '  --diff       Preview a unified patch', &
+            '  --write      Apply verified edits'
     case ('definition','references','inspect')
         write(out,'(a)') 'Usage: flint '//trim(command)//' NAME [OPTIONS] [PATH...]', '', &
             'Resolve a declared name or a qualified name such as model::step::dt.', &

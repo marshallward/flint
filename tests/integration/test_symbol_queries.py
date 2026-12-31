@@ -39,6 +39,7 @@ class SymbolQueries(unittest.TestCase):
             self.assertEqual((row['type'], row['rank']), ('real', 0))
         self.assertEqual(self.rows('definition', 'client.f90:6:10')[0]['definition'], 'api::Time')
         self.assertEqual(self.rows('definition', 'client.f90:2:24')[0]['definition'], 'api::Time')
+        self.assertEqual(self.rows('definition', 'client.f90:2:6')[0]['definition'], 'api')
         self.assertEqual(self.rows('definition', 'client::advance')[0]['line'], 5)
         self.assertEqual(self.rows('definition', 'client::other::time')[0]['line'], 9)
 
@@ -79,3 +80,48 @@ class SymbolQueries(unittest.TestCase):
         self.assertIn('https://example.org/src/api.f90#L5', api)
         self.assertIn('`client <client.html>`__', api)
         self.assertEqual(client.count('`api <api.html>`__'), 1)
+
+    def test_rename(self):
+        raw = self.api.read_bytes().replace(b'Time=Time+1', b'Time=Time+1 ! time\nprint *, "Time"')
+        raw = raw.replace(b'\n', b'\r\n').rstrip()
+        self.api.write_bytes(raw)
+        client = self.client.read_bytes()
+        self.assertIn(b'3 edits', self.invoke('rename', 'client::clock', 'Seconds').stdout)
+        patch = self.invoke('rename', 'api::time', 'Seconds', '--diff').stdout
+        self.assertIn(b'+Seconds=Seconds+1 ! time', patch)
+        self.assertEqual(self.api.read_bytes(), raw)
+        self.assertEqual(self.client.read_bytes(), client)
+        self.invoke('rename', 'client.f90:6:10', 'Seconds', '--write')
+        self.assertEqual(self.api.read_bytes(), raw.replace(b':: Time', b':: Seconds')
+                         .replace(b'Time=Time', b'Seconds=Seconds'))
+        self.assertEqual(self.client.read_bytes(), client.replace(b'=>time', b'=>Seconds'))
+        self.invoke('rename', 'api::step', 'tick', '--write')
+        self.assertIn(b'end subroutine tick', self.api.read_bytes())
+        self.assertIn(b'advance=>tick', self.client.read_bytes())
+        self.assertEqual(self.rows('definition', 'client::advance')[0]['definition'], 'api::tick')
+
+    def test_rename_rejections(self):
+        raw = self.api.read_bytes()
+        for new in ['run', 'TIME', '_bad', '1foo', 'a-b', 'x' * 64]:
+            self.invoke('rename', 'api::time', new, '--write', status=2)
+        for extra in ['#define TIME x\n', "include 'x.inc'\n", 'print *,time\n']:
+            (self.root / 'z.f90').write_text('program z\n' + extra + 'end\n')
+            self.invoke('rename', 'api::time', 'seconds', '--write', status=2)
+            self.assertEqual(self.api.read_bytes(), raw)
+
+    def test_rename_syntax(self):
+        for name, code in [('wp', 'integer, parameter :: wp=8\nreal(wp) :: x=1.0_wp'),
+                           ('x', 'integer :: x\nassociate(x=>x)\nprint *,x\nend associate'),
+                           ('x', 'integer :: x\ncall f(1,x=x)'),
+                           ('in', 'integer :: in\ncontains\nsubroutine f(a)\ninteger,intent(in)::a\nin=a\nend')]:
+            self.api.write_text('program p\n' + code + '\nend\n')
+            self.invoke('rename', name, 'renamed', '--diff', self.api, status=2)
+
+    def test_reexport(self):
+        user = self.root / 'user.f90'
+        user.write_text('program user\nuse client, only: clock\nprint *,clock\nend\n')
+        self.assertEqual(self.rows('definition', 'user::clock')[0]['definition'], 'api::Time')
+        before = user.read_bytes()
+        self.invoke('rename', 'user::clock', 'seconds', '--write')
+        self.assertEqual(user.read_bytes(), before)
+        self.assertEqual(self.rows('definition', 'user::clock')[0]['definition'], 'api::seconds')

@@ -6,8 +6,13 @@ module symbol_queries
     use preprocessing, only: string, read_source
     use inclusion, only: include_policy, compose_includes, source_locations
     use flint_analysis, only: analysis_file, analysis_set
-    use flint_semantics, only: semantic_index, name_resolution, attribute_info, array_info
+    use flint_semantics, only: semantic_index, name_resolution, attribute_info, array_info, name_ambiguous
     use paths, only: canonical
+    use source_edits, only: edit_batch,apply_edits,verify_edits
+    use format_output, only: finish_spacing
+    use flint_statements, only: stmt_end,stmt_include,stmt_associate,stmt_select,stmt_forall,stmt_forall_stmt
+    use declarations, only: attr_intent,attr_bind
+    use intrinsic_modules, only: intrinsic_module
     use flint_statements, only: stmt_label, stmt_module, stmt_submodule, stmt_program, stmt_type, &
         stmt_interface, stmt_function, stmt_subroutine, stmt_procedure, stmt_use, stmt_assignment, stmt_call
     use association_syntax, only: read_use, use_spec, use_item, next_use_item
@@ -18,6 +23,7 @@ module symbol_queries
     public :: query_symbols
     type snapshot
         character, allocatable :: bytes(:)
+        type(edit_batch) :: changes
     end type
     type identity
         integer :: file=0,token=0,opening=0
@@ -54,7 +60,7 @@ contains
         type(snapshot), allocatable :: sources(:)
         type(site) :: target,other
         type(identity) :: alias
-        character(:), allocatable :: key,owner,leaf,at_path
+        character(:), allocatable :: key,owner,leaf,at_path,module_query
         integer :: i,s,t,scope,code,last,kind,split,hits,at_line,at_column
         logical :: ok,ambiguous
         status=2
@@ -65,6 +71,10 @@ contains
         if (split>0) then
             owner=key(:split-1)
             leaf=key(split+2:)
+            if (len(owner)==0.or.len(leaf)==0) then
+                write(error_unit,'(a)') 'flint: expected SCOPE::NAME'
+                return
+            end if
         else if (index(key,':')>0) then
             call parse_position()
             if (.not.ok) then
@@ -97,6 +107,15 @@ contains
             end if
             call file%take_snapshot(sources(i)%bytes)
         end do
+        if (allocated(module_query)) then
+            leaf=module_query
+            do i=1,size(paths)
+                call select_source()
+                if (.not.ok) return
+                call declarations(.false.)
+                call file%take_snapshot(sources(i)%bytes)
+            end do
+        end if
         if (hits==0.and.alias%file>0.and..not.ambiguous) then
             i=alias%file
             call select_source()
@@ -115,7 +134,10 @@ contains
             status=1
             return
         end if
-        if (cli%report=='references') then
+        if (cli%report=='rename') then
+            call rename_symbol()
+            if (.not.ok) return
+        else if (cli%report=='references') then
             do i=1,size(paths)
                 call select_source()
                 if (.not.ok) return
@@ -127,6 +149,275 @@ contains
         end if
         status=0
     contains
+        subroutine rename_symbol()
+            type(snapshot), allocatable :: proposed(:)
+            integer :: j
+            character(:), allocatable :: original
+            ok=.false.
+            original=lower(target%name)
+            if (cli%config%enabled) then
+                write(error_unit,'(a)') 'flint rename: preprocessing is unsupported'
+                return
+            end if
+            select case(target%kind)
+            case('variable','parameter','function','subroutine')
+            case default
+                write(error_unit,'(a)') 'flint rename: unsupported declaration: '//target%kind
+                return
+            end select
+            if (original==lower(cli%replacement)) then
+                write(error_unit,'(a)') 'flint rename: choose a different name'
+                return
+            end if
+            allocate(proposed(size(paths)))
+            do i=1,size(paths)
+                call select_source()
+                if (.not.ok) return
+                call plan(original,sources(i)%changes,.false.)
+                if (.not.ok) return
+                call file%take_snapshot(sources(i)%bytes)
+                associate(batch=>sources(i)%changes,raw=>sources(i)%bytes)
+                    if (batch%count==0) then
+                        proposed(i)%bytes=raw
+                    else
+                        call apply_edits(raw,batch%items(:batch%count),proposed(i)%bytes,ok)
+                        if (ok) ok=verify_edits(raw,batch%items(:batch%count),proposed(i)%bytes)
+                        if (.not.ok) return
+                        if (.not.line_lengths_ok(proposed(i)%bytes)) then
+                            call refuse('edited line exceeds 132 bytes')
+                            return
+                        end if
+                    end if
+                end associate
+            end do
+            ! The substitution must preserve token indices, statement ownership
+            ! and the complete set of sites resolving to this declaration.
+            call project%reserve(size(paths))
+            do i=1,size(paths)
+                call file%load(paths(i)%value,ok,cli%config,snapshot=proposed(i)%bytes)
+                if (ok) call project%capture(i,file,ok,types=.true.,operands=.false.)
+                if (.not.ok) return
+                call file%take_snapshot(proposed(i)%bytes)
+            end do
+            call project%link(.true.,ok)
+            if (.not.ok) return
+            do i=1,size(paths)
+                call file%load(paths(i)%value,ok,cli%config,snapshot=proposed(i)%bytes)
+                if (ok) call project%select_file(i,file,ok)
+                if (.not.ok) return
+                call idx%build(file,lookup=project%imports)
+                call plan(lower(cli%replacement),proposed(i)%changes,.true.)
+                if (.not.ok) return
+                associate(a=>sources(i)%changes,b=>proposed(i)%changes)
+                    if (a%count/=b%count) then
+                        call refuse('reference count changed')
+                        return
+                    end if
+                    do j=1,a%count
+                        if (a%items(j)%tag/=b%items(j)%tag) then
+                            call refuse('binding changed')
+                            return
+                        end if
+                    end do
+                end associate
+            end do
+            do i=1,size(paths)
+                associate(batch=>sources(i)%changes)
+                    if (batch%count==0) cycle
+                    if (cli%style%diff.or.cli%style%write_file) then
+                        call finish_spacing(cli%style,paths(i)%value,sources(i)%bytes,batch%items(:batch%count),ok)
+                        if (.not.ok) return
+                    else
+                        print '(a,i0,a)',paths(i)%value//': ',batch%count,' edits: '//target%name//' -> '//cli%replacement
+                    end if
+                end associate
+            end do
+        end subroutine
+
+        logical function line_lengths_ok(raw)
+            character, intent(in) :: raw(:)
+            integer :: j,start
+            start=1
+            line_lengths_ok=.false.
+            do j=1,size(raw)
+                if (raw(j)==achar(10).or.raw(j)==achar(13)) start=j+1
+                if (j-start>=132) return
+            end do
+            line_lengths_ok=.true.
+        end function
+
+        subroutine refuse(reason)
+            character(*), intent(in) :: reason
+            ok=.false.
+            write(error_unit,'(a)') 'flint rename: '//paths(i)%value//': '//reason
+        end subroutine
+
+        subroutine plan(old,batch,checking)
+            character(*), intent(in) :: old
+            type(edit_batch), intent(out) :: batch
+            logical, intent(in) :: checking
+            type(use_spec) :: spec
+            type(use_item) :: item
+            type(identity) :: id
+            integer :: cursor,a,b,line,column,j
+            logical :: exact,declared
+            associate(raw=>file%source%text,v=>idx%context)
+                if (file%source%index%fixed.or.file%source%history%included>0.or.allocated(file%joined%stmt)) then
+                    call refuse('fixed form or included source')
+                    return
+                end if
+                do j=1,size(raw)
+                    if (raw(j)=='#') then
+                        a=j-1
+                        do while(a>0)
+                            if (raw(a)/=' '.and.raw(a)/=achar(9)) exit
+                            a=a-1
+                        end do
+                        if (a>0) then
+                            if (raw(a)/=achar(10).and.raw(a)/=achar(13)) cycle
+                        end if
+                        call refuse('preprocessor directive')
+                        return
+                    else if (raw(j)=='!'.and.j<size(raw)) then
+                        if (raw(j+1)=='$') then
+                            call refuse('conditional source or directive')
+                            return
+                        end if
+                    end if
+                end do
+                declared=.false.
+                do s=1,size(v%stmt)-1
+                    scope=idx%scopes(s)%scope
+                    kind=idx%scopes(s)%kind
+                    code=idx%scopes(s)%code
+                    last=v%stmt(s+1)
+                    if (idx%scopes(s)%opens.and.idx%scopes(s)%closing==0) then
+                        call refuse('incomplete scope')
+                        return
+                    end if
+                    if (kind==stmt_include) then
+                        call refuse('INCLUDE statement')
+                        return
+                    end if
+                    if (kind==stmt_function.or.kind==stmt_subroutine) scope=s
+                    do t=v%stmt(s)+1,last
+                        if (v%hi(t)-v%lo(t)>len(old)) then
+                            if (embedded_kind(lower(idx%spelling(t)),old)) then
+                                call refuse('name embedded in a literal kind')
+                                return
+                            end if
+                        end if
+                        if (v%hash(t)==0) cycle
+                        if (.not.checking.and.matches_key(v%text,v%lo(t),v%hi(t),lower(cli%replacement))) then
+                            call refuse('new name already occurs in selected project: '//cli%replacement)
+                            return
+                        end if
+                        if (.not.matches_key(v%text,v%lo(t),v%hi(t),old)) cycle
+                        if (any(kind==[stmt_associate,stmt_select,stmt_forall,stmt_forall_stmt])) then
+                            call refuse('possible construct-local name')
+                            return
+                        end if
+                        if (kind==stmt_use) then
+                            spec=read_use(v,code,last)
+                            cursor=spec%list%first
+                            id=identity()
+                            do while(next_use_item(v,spec,cursor,item))
+                                if (item%remote%first/=t) cycle
+                                id=resolve(idx%spelling(item%local%first))
+                                exit
+                            end do
+                        else if (t==idx%scopes(s)%name) then
+                            id=identity(i,0,s)
+                            if (same(id,target%id)) then
+                                declared=.true.
+                                do j=t+1,last
+                                    if (lower(idx%spelling(j))=='bind') then
+                                        call refuse('procedure with language binding')
+                                        return
+                                    end if
+                                end do
+                            end if
+                        else if (kind==stmt_end.and.t==last.and.t>code) then
+                            id=identity(i,0,idx%scopes(s)%parent)
+                        else
+                            if (syntax_word(t)) then
+                                call refuse('possible syntax keyword: '//old)
+                                return
+                            end if
+                            id=token_identity(t)
+                            if (same(id,target%id).and.target%id%token==t.and.i==target%id%file) declared=.true.
+                            if (same(id,target%id)) then
+                                if (allocated(idx%scopes(s)%decl)) then
+                                    if (idx%scopes(s)%decl%has(attr_bind)) then
+                                        call refuse('object with language binding')
+                                        return
+                                    end if
+                                end if
+                                if (t>code.and.t<last) then
+                                    if (idx%spelling(t+1)=='='.and. &
+                                        (idx%spelling(t-1)=='('.or.idx%spelling(t-1)==',')) then
+                                        call refuse('possible keyword argument or implied DO')
+                                        return
+                                    end if
+                                end if
+                            end if
+                        end if
+                        if (id%file==0) then
+                            call refuse('unresolved occurrence of '//old)
+                            return
+                        end if
+                        if (.not.same(id,target%id)) cycle
+                        call idx%location(t,line,column,exact)
+                        if (.not.exact) then
+                            call refuse('nonliteral or continued token')
+                            return
+                        end if
+                        a=v%source_lo(t)
+                        b=a+len(old)
+                        call batch%append(a,b,cli%replacement,t)
+                    end do
+                end do
+                if (i==target%id%file.and..not.declared) call refuse('cannot verify declaration')
+            end associate
+        end subroutine
+
+        logical function embedded_kind(word,name)
+            character(*), intent(in) :: word,name
+            integer :: n
+            n=len(name)
+            embedded_kind=.false.
+            if (len(word)<=n) return
+            if (index('0123456789._',word(:1))>0) embedded_kind=word(len(word)-n:)=='_'//name
+            if (len(word)>n+1.and.word(:n+1)==name//'_') then
+                embedded_kind=word(n+2:n+2)=='"'.or.word(n+2:n+2)=="'"
+            end if
+        end function
+
+        logical function syntax_word(token)
+            integer, intent(in) :: token
+            integer :: j
+            syntax_word=.true.
+            associate(st=>idx%scopes(s))
+                if (token==st%code.and.st%kind/=stmt_assignment) return
+                if (allocated(st%decl)) then
+                    associate(d=>st%decl)
+                        if (allocated(d%attributes)) then
+                            do j=1,size(d%attributes)
+                                associate(attr=>d%attributes(j))
+                                    if (token==attr%first) return
+                                    if (attr%kind==attr_intent.and.token>attr%first.and.token<=attr%last) return
+                                end associate
+                            end do
+                        end if
+                    end associate
+                end if
+                if (token>st%code.and.token<idx%context%stmt(s+1)) then
+                    if (idx%spelling(token+1)=='='.and.idx%spelling(token-1)=='(') return
+                end if
+            end associate
+            syntax_word=.false.
+        end function
+
         subroutine parse_position()
             integer :: a,b,ios
             ok=.false.
@@ -165,6 +456,10 @@ contains
                             id=identity(i,0,s)
                         else if (kind==stmt_use) then
                             spec=read_use(v,idx%scopes(s)%code,v%stmt(s+1))
+                            if (spec%module_token==t.and.spec%preference/=intrinsic_module) then
+                                module_query=lower(idx%spelling(t))
+                                cycle
+                            end if
                             cursor=spec%list%first
                             id=identity()
                             do while(next_use_item(v,spec,cursor,item))
@@ -172,6 +467,7 @@ contains
                                 id=resolve(idx%spelling(item%local%first))
                             end do
                         else
+                            if (syntax_word(t)) cycle
                             id=token_identity(t)
                             if (allocated(idx%scopes(s)%decl)) then
                                 associate(d=>idx%scopes(s)%decl)
@@ -220,6 +516,7 @@ contains
             type(identity) :: id
             type(name_resolution) :: answer
             answer=project%imports%resolve_name(idx%context,scope,name)
+            if (hits==0.and.answer%status==name_ambiguous) ambiguous=.true.
             if (answer%token>0.or.answer%opening>0) id=identity(answer%file,answer%token,answer%opening)
         end function
 
@@ -282,6 +579,7 @@ contains
             logical, intent(in) :: by_id
             integer, optional, intent(in) :: entity
             type(site) :: item
+            if (allocated(module_query).and.label/='module') return
             if (by_id) then
                 if (.not.same(alias,id)) return
             else
@@ -363,7 +661,7 @@ contains
                     if (code<=0.or.code>last) cycle
                     if (kind==stmt_use) then
                         spec=read_use(v,code,last)
-                        if (target%kind=='module'.and.spec%module_token>0) then
+                        if (target%kind=='module'.and.spec%module_token>0.and.spec%preference/=intrinsic_module) then
                             if (lower(idx%spelling(spec%module_token))==lower(target%name)) then
                                 call describe(ref,spec%module_token,'import')
                                 call emit(ref)
@@ -382,7 +680,7 @@ contains
                     if (kind==stmt_function.or.kind==stmt_subroutine) scope=s
                     do t=code,last
                         if (v%hash(t)==0.or.t==idx%scopes(s)%name) cycle
-                        if (t==code.and.kind/=stmt_assignment) cycle
+                        if (syntax_word(t)) cycle
                         if (i==target%id%file.and.t==target%id%token) cycle
                         id=token_identity(t)
                         if (.not.same(id,target%id)) cycle

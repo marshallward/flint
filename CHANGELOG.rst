@@ -5,6 +5,13 @@ Changelog
 Unreleased
 ==========
 
+* Navigate declarations and bound references by name or source position
+  with ``definition``, ``references`` and ``inspect``. Show both call
+  directions with ``hierarchy``. Preview a scope-aware ``rename`` with
+  ``--diff`` and apply it with ``--write``.
+* Add optional module relationships and source links to ``docs generate``
+  with ``--module-links`` and ``--source-url``.
+
 * Protect named program units with ``format.protect`` in ``flint.toml``.
   Add native policies for tab expansion, comment and directive layout,
   blank lines, delimiter spacing, case, declaration and expression

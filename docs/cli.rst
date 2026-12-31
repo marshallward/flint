@@ -132,6 +132,34 @@ Supply additional source trees with ``--dependency``. The queries return
 0 for a resolved target, 1 for a missing definition and 2 for errors or
 ambiguous names.
 
+Renaming a symbol
+~~~~~~~~~~~~~~~~~
+
+Select the provider or one of its references. Include all providers and
+clients in the input paths. Start with a report, then review the patch::
+
+    flint rename report::mean mean_reading tests/corpus/stations
+    flint rename report::mean mean_reading --diff tests/corpus/stations
+    flint rename report::mean mean_reading --write tests/corpus/stations
+
+This edits ``daily_mean`` in its defining module and on the right of
+``mean => daily_mean``. The local name ``mean`` stays unchanged. Names
+in comments, strings and unrelated scopes retain their original bytes.
+The replacement spelling is used exactly as given.
+
+Rename supports explicit variables, parameters, functions and subroutines
+in free-form sources. It refuses dummy arguments, components, preprocessing,
+includes, fixed form, some context-dependent uses, unresolved occurrences
+of the old name and any existing identifier matching the new name anywhere
+in the selected project. Changed files must fit the 132-byte line limit.
+Use ordinary input paths for all sources; ``--dependency`` is unavailable.
+
+Flint links the proposed sources again and checks the set of edited token
+positions before writing. Only ``--write`` changes files. Each replacement
+checks the original bytes, but a later I/O failure can leave earlier
+files changed. Review the diff and rebuild and test all clients, including
+any outside the selected paths.
+
 Call and type trees
 ~~~~~~~~~~~~~~~~~~~
 

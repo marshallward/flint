@@ -28,7 +28,7 @@ module command_line
 
     type cli_options
         integer :: action=cmd_scan, navigation=0
-        character(:), allocatable :: query, destination, config_file
+        character(:), allocatable :: query, destination, config_file,replacement
         integer :: markup=markup_plain
         type(options) :: config
         type(policy) :: style
@@ -146,7 +146,7 @@ contains
                 end select
             end if
             select case (arg)
-            case ('definition','references','inspect')
+            case ('definition','references','inspect','rename')
                 command=arg
                 cli%modern=.true.
                 cli%action=cmd_symbol
@@ -156,6 +156,14 @@ contains
                 cli%query=argument(first)
                 if (cli%query=='--help'.or.cli%query=='-h') call usage(command,output_unit)
                 if (len(cli%query)==0.or.index(cli%query,'-')==1) call usage(command)
+                if (arg=='rename') then
+                    if (first==n) call usage(command)
+                    first=first+1
+                    value=argument(first)
+                    if (len(value)<1.or.len(value)>63.or.identifier(value)/=len(value)) call usage(command)
+                    if (verify(lower(value(:1)),'abcdefghijklmnopqrstuvwxyz')/=0) call usage(command)
+                    cli%replacement=value
+                end if
             case ('symbols','imports','effects','procedures')
                 command=arg
                 cli%modern=.true.
@@ -258,6 +266,10 @@ contains
         end function consume_argument
 
         subroutine validate_options()
+            if (cli%report=='rename') then
+                if (cli%json.or.cli%dependencies%n>0) call usage(command)
+                if (cli%style%diff.and.cli%style%write_file) call usage(command)
+            end if
             if (cli%json .and. cli%context > 0) call usage(command)
             associate(cfg=>cli%cfg)
                 if (cfg%candidates.and.cfg%obstacles) call usage(command)
@@ -410,6 +422,10 @@ contains
         logical function report_option() result(handled)
             handled=.true.
             select case(arg)
+            case ('--diff','--write')
+                if (cli%report/='rename') call usage(command)
+                if (arg=='--diff') cli%style%diff=.true.
+                if (arg=='--write') cli%style%write_file=.true.
             case ('--unused')
                 if (cli%unused.or.(cli%report/='imports'.and.cli%report/='procedures')) call usage(command)
                 cli%unused=.true.

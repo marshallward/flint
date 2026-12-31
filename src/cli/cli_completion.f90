@@ -23,7 +23,7 @@ contains
                 ! A bare path is also valid input for the default index command.
                 call suggest(cur,prefix,'find calls callers hierarchy uses extends macros dependencies coupling complexity cfg '// &
                              'outline index symbols imports effects procedures format docs tag lexemes '// &
-                             'definition references inspect', &
+                             'definition references inspect rename', &
                              fallback=':files')
             end if
             return
@@ -48,7 +48,8 @@ contains
             end select
         end if
         select case(cmd)
-        case ('find','calls','callers','hierarchy','uses','extends','cfg','definition','references','inspect')
+        case ('find','calls','callers','hierarchy','uses','extends','cfg','definition','references','inspect','rename')
+            if (cmd=='rename'.and.n==5) return
             if (n==4) then
                 if (index(cur,'-')==1) then
                     if (cmd=='cfg') then
@@ -125,6 +126,8 @@ contains
                 options=options//' --json -C --context'
             case ('calls','callers','hierarchy','extends')
                 options=options//' --ascii --depth --json --dependency'
+            case ('rename')
+                options=options//' --diff --write'
             case ('uses','symbols','imports','effects','procedures','definition','references','inspect')
                 options=options//' --json --dependency'
                 if (cmd=='imports'.or.cmd=='procedures') options=options//' --unused'

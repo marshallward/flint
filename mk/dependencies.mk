@@ -342,7 +342,8 @@ $(OUT)/storage_layouts.o: $(OUT)/array_characteristics.o $(OUT)/array_specs.o $(
     $(OUT)/procedure_headers.o $(OUT)/project_names.o $(OUT)/semantic_views.o \
     $(OUT)/specification_syntax.o $(OUT)/syntax.o $(OUT)/token_syntax.o
 $(OUT)/symbol_queries.o: $(OUT)/association_syntax.o $(OUT)/bulk.o $(OUT)/cli_options.o \
-    $(OUT)/flint_analysis.o $(OUT)/flint_semantics.o $(OUT)/flint_statements.o $(OUT)/inclusion.o \
+    $(OUT)/declarations.o $(OUT)/edits.o $(OUT)/flint_analysis.o $(OUT)/flint_semantics.o \
+    $(OUT)/flint_statements.o $(OUT)/format_output.o $(OUT)/inclusion.o $(OUT)/intrinsic_modules.o \
     $(OUT)/json_output.o $(OUT)/paths.o $(OUT)/preprocess.o
 $(OUT)/symbols.o: $(OUT)/array_characteristics.o $(OUT)/association_syntax.o \
     $(OUT)/attribute_objects.o $(OUT)/binding_maps.o $(OUT)/bulk.o $(OUT)/declarations.o \
